@@ -176,7 +176,7 @@ def sample(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.fixture(scope="session")
 def target(sample: Path) -> Target:
-    return Target(root=sample, package_dir=sample / "src" / "shop", interpreter=Path(sys.executable))
+    return Target(root=sample, package_dirs=(sample / "src" / "shop",), interpreter=Path(sys.executable))
 
 
 @pytest.fixture(scope="session")
@@ -197,6 +197,7 @@ def board(scan: StaticScan) -> Board:
 @pytest.fixture
 def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))  # Path.home() on Windows
     return tmp_path
 
 
@@ -211,4 +212,4 @@ def results(home: Path, sample: Path, scan: StaticScan, recording: Recording) ->
 
 @pytest.fixture
 def broken_target(sample: Path) -> Target:
-    return Target(root=sample, package_dir=sample / "src" / "missing", interpreter=Path(sys.executable))
+    return Target(root=sample, package_dirs=(sample / "src" / "missing",), interpreter=Path(sys.executable))

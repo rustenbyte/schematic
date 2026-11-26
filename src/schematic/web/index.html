@@ -52,6 +52,13 @@
   <div class="progress" aria-hidden="true"></div>
   <svg id="drawing" aria-label="Sheet"></svg>
   <div class="toolbar sheet-tools" id="sheet-controls">
+    <div class="segmented" role="group" aria-label="C4 level">
+      <button data-level="context" aria-pressed="false">Context</button>
+      <button data-level="container" aria-pressed="true">Container</button>
+      <button data-level="component" aria-pressed="false">Component</button>
+      <button data-level="code" aria-pressed="false">Code</button>
+    </div>
+    <span class="divider" aria-hidden="true"></span>
     <div class="segmented" role="group" aria-label="Group by">
       <button data-grouping="none" aria-pressed="true">No groups</button>
       <button data-grouping="role" aria-pressed="false">Roles</button>

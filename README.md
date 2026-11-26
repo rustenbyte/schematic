@@ -19,6 +19,7 @@ target: results are kept in `~/.cache/schematic/<project path>/`.
 uv sync                                   # once, in this folder
 cd <project>                              # or pass --project <path>
 schematic scan                            # resolve the package (--package <name> if not the project name)
+schematic scan --package server/api --package server/backend   # several packages, by name or folder, as one
 schematic routes                          # every FastAPI route and its handler
 schematic trace "GET /orders/{item}"      # every path a route or a function may take
 schematic chip MemoryOrders               # one component: wires, pins, holders, callers
@@ -36,11 +37,23 @@ npm ci --prefix ui && npm run build --prefix ui   # once, and after a change in 
 schematic serve                                   # the sheets in the browser, on 127.0.0.1
 ```
 
-The overview has a part per top-level module or package; click one to open its sheet. On a sheet, a part is a
-class with behaviour or a module, with one wire to each part it calls. Click a part to show its methods as rows,
-with each call at the method that makes it and the method it reaches. Select a flow to see the methods and calls
-that test ran; calls to other sheets and libraries are flags at the pins. The address keeps the sheet, the grouping,
-the expanded parts and the flow, so a view can be shared as a link.
+Every folder has a sheet, from the folder that holds the scanned packages down, and every sheet is drawn at the
+four C4 levels:
+
+| Level | Inside the folder |
+| --- | --- |
+| Context | the folder as one box |
+| Container | its subfolders and its own files |
+| Component | every class with behaviour and module of functions in it and below |
+| Code | the components, with their methods as rows |
+
+Above Context the folder is a boundary round what is inside it. Outside it stand the nearest folders or files out
+there that its calls reach or come from, and the libraries it calls. Click a folder to open its sheet, a file outside
+to open the folder that holds it, and a part to show its methods as rows, with each call at the method that makes it
+and the method it reaches. The rail lists the folders down to the open one, and Backspace opens the folder above.
+Select a flow to see the methods and calls that test ran. Each sheet and level opened is a step in the browser's
+history, and the address keeps the sheet, the level, the grouping, the expanded parts and the flow, so a view can be
+shared as a link.
 
 ## Flows
 

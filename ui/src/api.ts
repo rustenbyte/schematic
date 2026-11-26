@@ -1,11 +1,17 @@
-export type PartKind = "class" | "module" | "package";
-export type Role = "service" | "internal" | "module" | "package";
+export type PartKind = "class" | "module" | "package" | "library";
+export type Role = "service" | "internal" | "module" | "package" | "library";
+
+/** The C4 levels every folder is drawn at; Code is the Component level with every method shown. */
+export type Level = "context" | "container" | "component" | "code";
+export const LEVELS: readonly Level[] = ["context", "container", "component", "code"];
 
 export interface Part {
   readonly id: string;
   readonly title: string;
   readonly kind: PartKind;
   readonly role: Role;
+  /** Out of the sheet's folder: the nearest folder or file out there, or a library. */
+  readonly outside: boolean;
   readonly file: string;
   readonly path: string;
   readonly service: string;
@@ -21,39 +27,27 @@ export interface Call {
   readonly lines: readonly number[];
 }
 
-export interface Inbound {
-  readonly sheet: string;
-  readonly target: number;
-  readonly target_method: string;
-  readonly count: number;
-}
-
-export interface Outbound {
-  readonly source: number;
-  readonly source_method: string;
-  readonly target: string;
-  readonly count: number;
-}
-
+/** One folder at one C4 level: the elements inside it and outside it, and the calls between them. */
 export interface Sheet {
   readonly id: string;
   readonly title: string;
+  readonly level: Level;
   readonly parts: readonly Part[];
   readonly calls: readonly Call[];
-  readonly inbound: readonly Inbound[];
-  readonly outbound: readonly Outbound[];
 }
 
+/** A folder's sheet: `parent` is the sheet of the folder that holds it, `files` the modules in and below it. */
 export interface SheetSummary {
   readonly id: string;
   readonly title: string;
-  readonly parts: number;
+  readonly parent: string | null;
+  readonly files: number;
 }
 
 export interface SheetIndex {
   readonly project: string;
   readonly root: string;
-  readonly overview: string;
+  readonly top: string;
   readonly sheets: readonly SheetSummary[];
 }
 
@@ -87,7 +81,6 @@ export interface PartDetail {
 }
 
 export interface FunctionRef {
-  readonly sheet: string;
   readonly part: string;
   readonly method: string;
 }
@@ -120,13 +113,12 @@ export interface SheetComparison {
   readonly sheet: Sheet;
   readonly parts: readonly PartChange[];
   readonly calls: readonly Status[];
-  readonly inbound: readonly Status[];
-  readonly outbound: readonly Status[];
 }
 
 export interface SheetChanges {
   readonly id: string;
   readonly title: string;
+  readonly parent: string | null;
   readonly status: Status;
   readonly changes: number;
 }
@@ -134,7 +126,7 @@ export interface SheetChanges {
 export interface ComparisonIndex {
   readonly base: string;
   readonly head: string;
-  readonly overview: string;
+  readonly top: string;
   readonly sheets: readonly SheetChanges[];
 }
 

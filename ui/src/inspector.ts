@@ -1,6 +1,6 @@
-import type { DataType, FlowPath, Part, PartDetail, Sheet, SheetComparison, SheetIndex, Signature, State, Status } from "./api.ts";
+import type { Call, DataType, FlowPath, Level, Part, PartDetail, Sheet, SheetComparison, SheetIndex, Signature, State, Status } from "./api.ts";
 import type { Drawing, Wire } from "./model.ts";
-import { at, combine, flagLabel, reference } from "./model.ts";
+import { at, combine, reference } from "./model.ts";
 import { QUALIFIED, lastName, readableTest, relativePath, shortName } from "./names.ts";
 
 export interface PanelContext {
@@ -29,7 +29,8 @@ export interface WireData {
 }
 
 export interface PanelEvents {
-  readonly open: (sheetId: string) => void;
+  /** Open what a part stands for: the sheet of a folder or of the folder that holds a file. */
+  readonly open: (partId: string) => void;
   readonly selectPart: (index: number) => void;
   readonly toggle: (index: number) => void;
   readonly clearFlow: () => void;
@@ -39,8 +40,11 @@ const ROLE_NAMES: Readonly<Record<string, string>> = {
   service: "Service",
   internal: "Internal class",
   module: "Module",
-  package: "Package",
+  package: "Folder",
+  library: "Library",
 };
+
+const LEVEL_NAMES: Readonly<Record<Level, string>> = { context: "Context", container: "Container", component: "Component", code: "Code" };
 
 type Content = Node | string | null;
 
@@ -101,39 +105,44 @@ export class Inspector {
 
   showSheet(c: PanelContext): void {
     const sheet = c.sheet;
-    const overview = sheet.id === c.index.overview;
-    const libraries = new Set(sheet.outbound.filter((o) => o.target.startsWith("library:")).map((o) => o.target));
-    const rows: [string, string][] = overview
-      ? [
-          ["Packages", String(sheet.parts.length)],
-          ["Wires", String(sheet.calls.length)],
-          ["Libraries", String(libraries.size)],
-          ["Flows", String(c.flows)],
-        ]
-      : [
-          ["Services", String(sheet.parts.filter((p) => p.role === "service").length)],
-          ["Internal classes", String(sheet.parts.filter((p) => p.role === "internal").length)],
-          ["Modules", String(sheet.parts.filter((p) => p.role === "module").length)],
-          ["Calls inside", String(sheet.calls.reduce((sum, call) => sum + call.count, 0))],
-          ["From other sheets", String(new Set(sheet.inbound.map((i) => i.sheet)).size)],
-          ["To other sheets", String(new Set(sheet.outbound.filter((o) => o.target.startsWith("sheet:")).map((o) => o.target)).size)],
-          ["Libraries", String(libraries.size)],
-          ["Flows", String(c.flows)],
-        ];
+    const tally = (outside: boolean, role: string): number => sheet.parts.filter((p) => p.outside === outside && p.role === role).length;
+    const present = (rows: readonly (readonly [string, number])[]): [string, string][] =>
+      rows.filter(([, n]) => n > 0).map(([name, n]): [string, string] => [name, String(n)]);
+    const across = (call: Call): boolean => at(sheet.parts, call.source).outside !== at(sheet.parts, call.target).outside;
+    const sum = (calls: readonly Call[]): string => String(calls.reduce((total, call) => total + call.count, 0));
+    const inside = present([
+      ["Folders", tally(false, "package")],
+      ["Services", tally(false, "service")],
+      ["Internal classes", tally(false, "internal")],
+      ["Modules", tally(false, "module")],
+    ]);
+    const outside = present([
+      ["Folders", tally(true, "package")],
+      ["Files", tally(true, "module")],
+      ["Libraries", tally(true, "library")],
+    ]);
+    const calls: [string, string][] = [
+      ["Inside", sum(sheet.calls.filter((call) => !across(call)))],
+      ["Across the boundary", sum(sheet.calls.filter(across))],
+      ["Flows", String(c.flows)],
+    ];
+    const level = LEVEL_NAMES[sheet.level];
     const comparison = c.comparison;
-    const title = overview ? c.index.project : sheet.title;
     if (comparison === null || c.base === null) {
-      this.replace(this.head([{ text: overview ? "Overview" : "Sheet" }, { text: c.head.label }], title, null), this.section("On this sheet", this.facts(rows)));
+      this.replace(
+        this.head([{ text: level }, { text: c.head.label }], sheet.title, null),
+        this.section("Inside", this.facts(inside)),
+        outside.length ? this.section("Outside", this.facts(outside)) : null,
+        this.section("Calls", this.facts(calls)),
+      );
       return;
     }
     const parts = comparison.parts.map((part) => part.status);
-    const flags = [...comparison.inbound, ...comparison.outbound];
     const kinds: readonly Status[] = ["added", "removed", "changed"];
     this.replace(
-      this.head([{ text: overview ? "Overview" : "Sheet" }, { text: `${c.base.label} to ${c.head.label}`, kind: "changed" }], title, null),
+      this.head([{ text: level }, { text: `${c.base.label} to ${c.head.label}`, kind: "changed" }], sheet.title, null),
       this.section("Parts", this.facts(kinds.map((kind) => count(parts, kind)))),
-      this.section("Calls inside", this.facts(kinds.map((kind) => count(comparison.calls, kind)))),
-      this.section("Calls with other sheets and libraries", this.facts(kinds.map((kind) => count(flags, kind)))),
+      this.section("Calls", this.facts(kinds.map((kind) => count(comparison.calls, kind)))),
     );
   }
 
@@ -173,14 +182,12 @@ export class Inspector {
         ? this.section("Built with", node("div", detail.built_with.flatMap((w) => [node("span", [w.name], "name"), node("span", [shortName(project, w.type)], "type")]), "pairs"))
         : null,
       detail && detail.held_by.length ? this.section("Held by", this.list(detail.held_by.map((name) => [shortName(project, name)]))) : null,
-      this.connections(c, index, part),
+      this.connections(c, index),
       detail ? this.members(c, part, detail) : node("p", ["Loading"], "quiet"),
       detail && detail.raises.length ? this.section("Raises", this.list(detail.raises.map((name) => [shortName(project, name)]), "fault-list")) : null,
       detail && detail.types.length ? this.section("Data types", this.list(detail.types.map((name) => [shortName(project, name)]))) : null,
       this.flowPart(c, index),
-      node("div", [part.kind === "package"
-        ? this.button("Open sheet", () => this.events.open(part.id), "button primary")
-        : this.button(c.expanded.has(index) ? "Collapse" : "Expand", () => this.events.toggle(index), "button")], "actions"),
+      this.actions(c, index, part),
     );
   }
 
@@ -298,24 +305,26 @@ export class Inspector {
     return this.section(`Changes since ${c.base.label}`, body);
   }
 
-  private connections(c: PanelContext, index: number, part: Part): HTMLElement | null {
+  /** What a part's button does: a folder or an outside file opens its sheet, a part with methods folds them. */
+  private actions(c: PanelContext, index: number, part: Part): HTMLElement | null {
+    if (part.kind === "package" || (part.outside && part.kind === "module")) {
+      return node("div", [this.button("Open sheet", () => this.events.open(part.id), "button primary")], "actions");
+    }
+    if (part.methods.length === 0) {
+      return null;
+    }
+    return node("div", [this.button(c.expanded.has(index) ? "Collapse" : "Expand", () => this.events.toggle(index), "button")], "actions");
+  }
+
+  private connections(c: PanelContext, index: number): HTMLElement | null {
     const sheet = c.sheet;
     const out = tally(sheet.calls.filter((call) => call.source === index).map((call): [number, number] => [call.target, call.count]));
     const into = tally(sheet.calls.filter((call) => call.target === index).map((call): [number, number] => [call.source, call.count]));
-    const from = tally(sheet.inbound.filter((call) => call.target === index).map((call): [string, number] => [call.sheet, call.count]));
-    const to = tally(sheet.outbound.filter((call) => call.source === index).map((call): [string, number] => [call.target, call.count]));
     const partRows = (counts: Map<number, number>): Content[][] =>
       [...counts].map(([other, count]) => [this.button(at(sheet.parts, other).title, () => this.events.selectPart(other), "link"), node("span", [String(count)], "n")]);
     const sections = [
-      out.size ? this.section(part.kind === "package" ? "Calls into" : "Calls", this.list(partRows(out))) : null,
+      out.size ? this.section("Calls", this.list(partRows(out))) : null,
       into.size ? this.section("Called by", this.list(partRows(into))) : null,
-      from.size ? this.section("Called from other sheets", this.list([...from].map(([sheetId, count]) => [this.button(sheetId, () => this.events.open(sheetId), "link"), node("span", [String(count)], "n")]))) : null,
-      to.size
-        ? this.section("Calls to other sheets and libraries", this.list([...to].map(([key, count]) => [
-            key.startsWith("sheet:") ? this.button(flagLabel(key), () => this.events.open(flagLabel(key)), "link") : flagLabel(key),
-            node("span", [String(count)], "n"),
-          ])))
-        : null,
     ].filter((found) => found !== null);
     return sections.length ? node("div", sections) : null;
   }

@@ -1,4 +1,11 @@
+import sys
+from pathlib import Path
+
+from schematic.board import Board
+from schematic.routes import FastApiRoutes
 from schematic.scan import Argument, CallKind, StaticScan
+from schematic.sheets import Sheets
+from schematic.target import Target
 
 
 def calls_from(scan: StaticScan, caller: str) -> set[tuple[CallKind, str]]:
@@ -46,3 +53,42 @@ def test_docstrings_are_kept_for_modules_classes_and_functions(scan: StaticScan)
     functions = {function.fullname: function.doc for function in scan.functions}
     assert functions["shop.store.MemoryOrders._count"] == "Count every order placed so far."
     assert functions["shop.store.MemoryOrders.place"] is None
+
+
+NAMESPACE_SAMPLE = {
+    "pyproject.toml": """
+[project]
+name = "ns"
+version = "0"
+
+[tool.mypy]
+mypy_path = ["src"]
+explicit_package_bases = true
+""",
+    "src/ns/vocabulary.py": """
+def word() -> str:
+    return "order"
+""",
+    "src/ns/services/__init__.py": "",
+    "src/ns/services/store.py": """
+from ns.vocabulary import word
+
+
+def label() -> str:
+    return word()
+""",
+}
+
+
+def test_a_namespace_package_is_scanned(tmp_path: Path) -> None:
+    for name, text in NAMESPACE_SAMPLE.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text.lstrip(), encoding="utf-8")
+    target = Target(root=tmp_path, package_dirs=(tmp_path / "src" / "ns",), interpreter=Path(sys.executable))
+    scan = target.scan(output=tmp_path / "results" / "scan.json")
+    assert (scan.project, scan.packages, scan.sources) == ("ns", ("ns",), ("src/ns",))
+    assert {function.fullname for function in scan.functions} == {"ns.vocabulary.word", "ns.services.store.label"}
+    assert calls_from(scan, "ns.services.store.label") == {(CallKind.FUNCTION, "ns.vocabulary.word")}
+    sheets = Sheets(board=Board(scan=scan, routes=FastApiRoutes(scan=scan)), recording=None)
+    assert Path(sheets.index().root) == tmp_path / "src"

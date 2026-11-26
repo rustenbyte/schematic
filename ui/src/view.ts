@@ -1,10 +1,9 @@
 import type { Status } from "./api.ts";
 import type { Layout, PlacedPart } from "./layout.ts";
-import type { Drawing, Point, PortInfo, Wire } from "./model.ts";
-import { OTHER, ROW, ROWS_TOP, at, combine, flagLabel, reference, wireKey } from "./model.ts";
+import type { Drawing, Point, Wire } from "./model.ts";
+import { OTHER, ROW, ROWS_TOP, at, combine, reference, wireKey } from "./model.ts";
 import { cloud, element, path, text } from "./svg.ts";
 
-const FLAG_CHAR = 6.2;
 const ZONE = 260;
 const REF_CHAR = 5.6;
 
@@ -137,7 +136,8 @@ export class SheetView {
     const rows = at(d.rows, index);
     const facts = d.facts;
     const warm = facts?.touched(index) ?? false;
-    const opens = part.kind === "package";
+    // A folder's box, or a file out of this folder, opens the sheet that holds it.
+    const opens = part.kind === "package" || (part.outside && part.kind === "module");
     const change = d.comparison?.parts[index];
     const status = change?.status ?? "same";
     const g = element("g", {
@@ -145,7 +145,7 @@ export class SheetView {
       "data-part": index,
       tabindex: 0,
       role: "button",
-      "aria-label": opens ? `Open sheet ${part.title}` : `${rows === null ? "Expand" : "Collapse"} ${part.title}`,
+      "aria-label": opens ? `Open sheet ${part.title}` : part.methods.length === 0 ? part.title : `${rows === null ? "Expand" : "Collapse"} ${part.title}`,
     }, parent);
     g.addEventListener("click", (event) => {
       event.stopPropagation();
@@ -180,7 +180,7 @@ export class SheetView {
     if (rows === null) {
       text(g, 9, h / 2 + 4, ref, "ref");
       text(g, titleX, h / 2 + 4.3, part.title, "title");
-      text(g, w - 10, h / 2 + 4, opens ? "›" : "+", "toggle", { "text-anchor": "end" });
+      text(g, w - 10, h / 2 + 4, opens ? "›" : part.methods.length === 0 ? "" : "+", "toggle", { "text-anchor": "end" });
     } else {
       element("line", { x1: 0, y1: 26, x2: w, y2: 26, class: "rule" }, g);
       text(g, 9, 17.3, ref, "ref");
@@ -194,20 +194,11 @@ export class SheetView {
         text(g, 8, ROWS_TOP + r * ROW + 3.6, other ? "other methods" : `${mark}${row}`, `row ${method}${other ? " other" : ""}${lit ? " lit" : ""}`);
       });
     }
-    const sides = at(d.sides, index);
     for (const [id, port] of placed.ports) {
-      const west = id.includes("|w|");
-      const info = (west ? sides.west : sides.east).get(id);
-      if (port.y < 0.5 || port.y > h - 0.5) {
-        const down = port.y > h - 0.5;
-        element("line", { x1: port.x, y1: down ? h : -6, x2: port.x, y2: down ? h + 6 : 0, class: "pin" }, g);
-        element("circle", { cx: port.x, cy: down ? h + 6 : -6, r: 1.8, class: "dot" }, g);
-        continue;
-      }
-      if (west) {
-        this.westPin(g, index, id, port.y, info, d);
+      if (id.includes("|w|")) {
+        this.westPin(g, index, id, port.y, d);
       } else {
-        this.eastPin(g, w, port.y, info);
+        this.eastPin(g, w, port.y);
       }
     }
     return g;
@@ -243,7 +234,7 @@ export class SheetView {
     }
   }
 
-  private westPin(g: SVGGElement, index: number, id: string, y: number, info: PortInfo | undefined, d: Drawing): void {
+  private westPin(g: SVGGElement, index: number, id: string, y: number, d: Drawing): void {
     element("line", { x1: -6, y1: y, x2: 0, y2: y, class: "pin" }, g);
     element("circle", { cx: -6, cy: y, r: 1.8, class: "dot" }, g);
     if (d.facts?.entries.has(`${index}|${id.slice(id.lastIndexOf("|") + 1)}`)) {
@@ -251,40 +242,11 @@ export class SheetView {
       element("path", { d: `M-23.5 ${y}q1.75 -4 3.5 0t3.5 0`, class: "entry" }, g);
       element("line", { x1: -14, y1: y, x2: -6, y2: y, class: "entry" }, g);
     }
-    if (info === undefined || info.flags.size === 0) {
-      return;
-    }
-    let x = -10;
-    element("line", { x1: x, y1: y, x2: -6, y2: y, class: "stub" }, g);
-    for (const [key, flag] of [...info.flags].reverse()) {
-      const width = key.length * FLAG_CHAR + 20;
-      x -= width + 4;
-      this.flag(g, x, y, width, key, flag.lit, "sheet", combine(flag.statuses));
-    }
   }
 
-  private eastPin(g: SVGGElement, w: number, y: number, info: PortInfo | undefined): void {
+  private eastPin(g: SVGGElement, w: number, y: number): void {
     element("line", { x1: w, y1: y, x2: w + 6, y2: y, class: "pin" }, g);
     element("circle", { cx: w + 6, cy: y, r: 1.8, class: "dot" }, g);
-    if (info === undefined || info.flags.size === 0) {
-      return;
-    }
-    let x = w + 10;
-    element("line", { x1: w + 6, y1: y, x2: x, y2: y, class: "stub" }, g);
-    for (const [key, flag] of info.flags) {
-      const label = flagLabel(key);
-      const width = label.length * FLAG_CHAR + 20;
-      this.flag(g, x, y, width, label, flag.lit, key.startsWith("library:") ? "library" : "sheet", combine(flag.statuses));
-      x += width + 4;
-    }
-  }
-
-  private flag(g: SVGGElement, x: number, y: number, width: number, label: string, lit: boolean, kind: "sheet" | "library", status: Status): void {
-    const shape = kind === "library"
-      ? `M${x + 6.5} ${y - 6.5}H${x + width - 6.5}A6.5 6.5 0 0 1 ${x + width - 6.5} ${y + 6.5}H${x + 6.5}A6.5 6.5 0 0 1 ${x + 6.5} ${y - 6.5}Z`
-      : `M${x} ${y - 6.5}H${x + width - 7}L${x + width} ${y}L${x + width - 7} ${y + 6.5}H${x}Z`;
-    element("path", { d: shape, class: `flag ${status}${lit ? " lit" : ""}` }, g);
-    text(g, x + 6, y + 3.4, label, `flag-text ${status}${lit ? " lit" : ""}`);
   }
 
   private focus(hovered: Focus): void {

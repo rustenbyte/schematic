@@ -1,5 +1,6 @@
 import type {
   CallData,
+  Level,
   ComparisonIndex,
   FlowPath,
   PartDetail,
@@ -10,20 +11,23 @@ import type {
   State,
   StateList,
 } from "./api.ts";
-import { fetchJson } from "./api.ts";
+import { LEVELS, fetchJson } from "./api.ts";
 import { Inspector } from "./inspector.ts";
 import type { PanelContext, WireData } from "./inspector.ts";
 import { LayoutEngine } from "./layout.ts";
 import { Panels } from "./panels.ts";
 import type { Drawing, Grouping, Point, ViewState, Wire } from "./model.ts";
-import { at, combine, drawing, elkGraph, wireKey } from "./model.ts";
+import { at, drawing, elkGraph, wireKey } from "./model.ts";
 import { readableTest } from "./names.ts";
 import { Theme } from "./theme.ts";
+import type { Node } from "./tree.ts";
+import { childrenOf, nearestSheet, parentOf, pathTo } from "./tree.ts";
 import { SheetView } from "./view.ts";
 import type { Selection } from "./view.ts";
 import { Viewport } from "./viewport.ts";
 
 const GROUPINGS: readonly Grouping[] = ["none", "role", "file", "service"];
+const LEVEL_TITLES: Readonly<Record<Level, string>> = { context: "Context", container: "Container", component: "Component", code: "Code" };
 const NO_FLOWS: SheetFlows = { functions: [], flows: [] };
 
 function byId<T extends Element>(id: string, kind: { new (): T; prototype: T }): T {
@@ -47,7 +51,19 @@ function part(value: string): string {
   return encodeURIComponent(value);
 }
 
-/** The page: picks the states, the sheet, the flow, the grouping and the expanded parts, and has the sheet drawn. */
+/** A row of the folder tree in the rail. */
+interface TreeRow extends Node {
+  readonly title: string;
+  readonly count: string;
+  readonly status: string;
+}
+
+/**
+ * The page: picks the states, the sheet, the flow, the grouping and the expanded parts, and has the sheet drawn.
+ *
+ * Opening another sheet adds a step to the browser's history, so Back and Forward walk the sheets seen; Backspace
+ * opens the sheet of the folder above.
+ */
 class App {
   private readonly svg = byId("drawing", SVGSVGElement);
   private readonly stage = byId("stage", HTMLElement);
@@ -70,7 +86,7 @@ class App {
     dragging: () => this.viewport.dragging,
   });
   private readonly inspector = new Inspector(byId("inspector", HTMLDivElement), {
-    open: (sheetId) => this.go(this.open(sheetId)),
+    open: (partId) => this.go(this.enter(partId)),
     selectPart: (index) => this.select({ part: index }),
     toggle: (index) => this.toggle(index),
     clearFlow: () => this.chooseFlow(null),
@@ -101,6 +117,7 @@ class App {
   private comparison: SheetComparison | null = null;
   private flows: SheetFlows = NO_FLOWS;
   private grouping: Grouping = "none";
+  private level: Level = "container";
   private flow: FlowPath | null = null;
   private placed = new Map<string, Point>();
   private run = 0;
@@ -114,6 +131,12 @@ class App {
         this.grouping = GROUPINGS.find((grouping) => grouping === button.dataset["grouping"]) ?? "none";
         this.renderControls();
         void this.relayout(true);
+      });
+    }
+    for (const button of document.querySelectorAll<HTMLButtonElement>("[data-level]")) {
+      button.addEventListener("click", () => {
+        const level = LEVELS.find((found) => found === button.dataset["level"]) ?? this.level;
+        this.go(this.zoom(level));
       });
     }
     byId("expand-all", HTMLButtonElement).addEventListener("click", () => {
@@ -152,6 +175,17 @@ class App {
       if (event.key === "]") {
         this.panels.toggle("side");
       }
+      if (event.key === "Backspace") {
+        const up = this.sheet === null ? null : parentOf(this.nodes, this.sheet.id);
+        if (up !== null) {
+          event.preventDefault();
+          this.go(this.navigate(up));
+        }
+      }
+    });
+    window.addEventListener("popstate", () => {
+      const hash = new URLSearchParams(location.hash.slice(1));
+      this.go(this.open(nearestSheet(this.nodes, hash.get("sheet") ?? this.index?.top ?? ""), hash));
     });
   }
 
@@ -163,7 +197,7 @@ class App {
     this.base = known(hash.get("base"));
     this.renderStates();
     await this.loadIndex();
-    await this.open(hash.get("sheet") ?? this.index?.overview ?? "", hash);
+    await this.open(nearestSheet(this.nodes, hash.get("sheet") ?? this.index?.top ?? ""), hash);
   }
 
   fail(error: unknown): void {
@@ -175,8 +209,19 @@ class App {
     work.catch((error: unknown) => this.fail(error));
   }
 
-  private get overview(): boolean {
-    return this.sheet !== null && this.sheet.id === this.index?.overview;
+  /** The folder tree: of both states when comparing, as a folder may be in one only. */
+  private get nodes(): readonly Node[] {
+    return this.changes?.sheets ?? this.index?.sheets ?? [];
+  }
+
+  /** Open a sheet as a new step in the browser's history; a flag naming a file opens the folder that holds it. */
+  private async navigate(sheetId: string): Promise<void> {
+    const target = nearestSheet(this.nodes, sheetId);
+    if (target === this.sheet?.id) {
+      return;
+    }
+    history.pushState(null, "", location.href);
+    await this.open(target);
   }
 
   private state(id: string | null): State | null {
@@ -188,7 +233,7 @@ class App {
     const shown = this.sheet?.id;
     await this.loadIndex();
     const sheets = this.changes?.sheets ?? this.index?.sheets ?? [];
-    await this.open(shown !== undefined && sheets.some((found) => found.id === shown) ? shown : (this.index?.overview ?? ""));
+    await this.open(shown !== undefined && sheets.some((found) => found.id === shown) ? shown : (this.index?.top ?? ""));
   }
 
   private async loadIndex(): Promise<void> {
@@ -197,20 +242,32 @@ class App {
     this.changes = this.base === null ? null : await fetchJson<ComparisonIndex>(`/api/compare/${part(this.base)}/${head}`);
   }
 
+  /** Open a folder's sheet at the current level; at the Code level every part shows its methods. */
   private async open(sheetId: string, hash: URLSearchParams | null = null): Promise<void> {
+    if (hash !== null) {
+      this.level = LEVELS.find((level) => level === hash.get("level")) ?? this.level;
+    }
     const head = part(this.head);
+    const level = `?level=${this.level}`;
     const inHead = this.index?.sheets.some((found) => found.id === sheetId) ?? false;
     if (this.base === null) {
       this.comparison = null;
-      this.sheet = await fetchJson<Sheet>(`/api/states/${head}/sheets/${part(sheetId)}`);
+      this.sheet = await fetchJson<Sheet>(`/api/states/${head}/sheets/${part(sheetId)}${level}`);
     } else {
-      this.comparison = await fetchJson<SheetComparison>(`/api/compare/${part(this.base)}/${head}/sheets/${part(sheetId)}`);
+      this.comparison = await fetchJson<SheetComparison>(`/api/compare/${part(this.base)}/${head}/sheets/${part(sheetId)}${level}`);
       this.sheet = this.comparison.sheet;
     }
     const recorded = this.state(this.head)?.flows ?? false;
-    this.flows = recorded && inHead ? await fetchJson<SheetFlows>(`/api/states/${head}/sheets/${part(sheetId)}/flows`) : NO_FLOWS;
+    this.flows = recorded && inHead ? await fetchJson<SheetFlows>(`/api/states/${head}/sheets/${part(sheetId)}/flows${level}`) : NO_FLOWS;
     const sheet = this.sheet;
     this.expanded.clear();
+    if (this.level === "code") {
+      sheet.parts.forEach((found, index) => {
+        if (found.methods.length > 0) {
+          this.expanded.add(index);
+        }
+      });
+    }
     this.flow = null;
     this.placed = new Map();
     this.selection = null;
@@ -240,7 +297,7 @@ class App {
     }
     const run = ++this.run;
     this.stage.classList.add("busy");
-    const state: ViewState = { grouping: this.overview ? "none" : this.grouping, expanded: this.expanded, flow: this.flow };
+    const state: ViewState = { grouping: this.grouping, expanded: this.expanded, flow: this.flow };
     const d = drawing(sheet, state, this.flows.functions, this.comparison);
     const layout = await this.engine.arrange(elkGraph(d, state, this.placed));
     if (run !== this.run) {
@@ -320,7 +377,9 @@ class App {
 
   /** The details of a part from the state that has it, and from the base state when it changed there. */
   private async details(index: number): Promise<[PartDetail, PartDetail | null]> {
-    const id = part(at(this.sheet?.parts ?? [], index).id);
+    const found = at(this.sheet?.parts ?? [], index);
+    // A package's own module and its folder's box share a name; the kind says which one is asked for.
+    const id = `${part(found.id)}${found.kind === "package" ? "?kind=package" : ""}`;
     const status = this.comparison?.parts[index]?.status ?? "same";
     const shownIn = status === "removed" && this.base !== null ? this.base : this.head;
     const detail = fetchJson<PartDetail>(`/api/states/${part(shownIn)}/parts/${id}`);
@@ -353,13 +412,39 @@ class App {
     return { signatures, types: [...types.values()] };
   }
 
+  /** Draw the open folder at another C4 level, as a new step in the browser's history. */
+  private async zoom(level: Level): Promise<void> {
+    if (this.sheet === null || level === this.level) {
+      return;
+    }
+    history.pushState(null, "", location.href);
+    this.level = level;
+    await this.open(this.sheet.id);
+  }
+
+  /**
+   * Open what a part stands for: the folder's own box at the Context level opens its inside at the Container level,
+   * any other folder opens its sheet, and a file out of this folder opens the folder that holds it.
+   */
+  private async enter(partId: string): Promise<void> {
+    if (partId === this.sheet?.id) {
+      await this.zoom("container");
+      return;
+    }
+    await this.navigate(partId);
+  }
+
   private onPart(index: number): void {
     const found = this.sheet?.parts[index];
     if (found === undefined) {
       return;
     }
-    if (found.kind === "package") {
-      this.go(this.open(found.id));
+    if (found.kind === "package" || (found.outside && found.kind === "module")) {
+      this.go(this.enter(found.id));
+      return;
+    }
+    if (found.methods.length === 0) {
+      this.select({ part: index });
       return;
     }
     this.selection = { part: index };
@@ -389,34 +474,59 @@ class App {
     this.baseSelect.value = this.base ?? "";
   }
 
+  /**
+   * The folder tree as far as it leads to the open sheet: the folders beside each step down to it, and its own
+   * subfolders. Each row keeps its sheet's number, as the title block gives it.
+   */
   private renderSheets(): void {
-    this.sheetList.textContent = "";
-    const rows = this.changes?.sheets.map((found) => ({ id: found.id, title: found.title, count: found.changes ? String(found.changes) : "", status: found.status }))
-      ?? (this.index?.sheets ?? []).map((found) => ({ id: found.id, title: found.title, count: String(found.parts), status: "same" }));
-    for (const row of rows) {
-      const button = html("button");
-      button.setAttribute("aria-current", String(row.id === this.sheet?.id));
-      button.append(html("span", row.title, `name ${row.status}`), html("span", row.count, `count ${row.status}`));
-      button.addEventListener("click", () => this.go(this.open(row.id)));
-      const item = html("li");
-      item.append(button);
-      this.sheetList.append(item);
-    }
+    const rows: TreeRow[] = this.changes?.sheets.map((found) => ({ id: found.id, parent: found.parent, title: found.title, count: found.changes ? String(found.changes) : "", status: found.status }))
+      ?? (this.index?.sheets ?? []).map((found) => ({ id: found.id, parent: found.parent, title: found.title, count: String(found.files), status: "same" }));
+    const numbers = new Map(rows.map((row, n) => [row.id, n + 1]));
+    const children = childrenOf(rows);
+    const shown = new Set(this.sheet === null ? [] : pathTo(rows, this.sheet.id).map((step) => step.id));
+    const branch = (parent: string | null): HTMLLIElement[] =>
+      (children.get(parent) ?? []).map((row) => {
+        const button = html("button");
+        button.setAttribute("aria-current", String(row.id === this.sheet?.id));
+        button.style.setProperty("counter-set", `sheet ${(numbers.get(row.id) ?? 1) - 1}`);
+        button.title = row.id;
+        button.append(html("span", row.title, `name ${row.status}`), html("span", row.count, `count ${row.status}`));
+        button.addEventListener("click", () => this.go(this.navigate(row.id)));
+        const item = html("li");
+        item.append(button);
+        if (shown.has(row.id) && children.has(row.id)) {
+          const list = html("ol");
+          list.append(...branch(row.id));
+          item.append(list);
+        }
+        return item;
+      });
+    this.sheetList.replaceChildren(...branch(null));
   }
 
+  /** The path from the top sheet to the open one, each step a way back up. */
   private renderCrumbs(): void {
     this.crumbs.textContent = "";
-    const project = this.index?.project ?? "";
-    const home = html("button", project, this.overview ? "here" : "");
-    home.addEventListener("click", () => this.go(this.open(this.index?.overview ?? project)));
-    this.crumbs.append(home);
-    if (!this.overview && this.sheet !== null) {
-      this.crumbs.append(html("span", "/", "sep"), html("span", this.sheet.title, "here"));
-    }
+    const path = this.sheet === null ? [] : pathTo(this.nodes, this.sheet.id);
+    path.forEach((step, n) => {
+      if (n > 0) {
+        this.crumbs.append(html("span", "/", "sep"));
+      }
+      const title = n === 0 ? (this.index?.project ?? step.id) : step.id.slice(step.id.lastIndexOf(".") + 1);
+      if (n === path.length - 1) {
+        this.crumbs.append(html("span", title, "here"));
+        return;
+      }
+      const button = html("button", title);
+      button.addEventListener("click", () => this.go(this.navigate(step.id)));
+      this.crumbs.append(button);
+    });
   }
 
   private renderControls(): void {
-    this.sheetControls.hidden = this.overview;
+    for (const button of document.querySelectorAll<HTMLButtonElement>("[data-level]")) {
+      button.setAttribute("aria-pressed", String(button.dataset["level"] === this.level));
+    }
     for (const button of document.querySelectorAll<HTMLButtonElement>("[data-grouping]")) {
       button.setAttribute("aria-pressed", String(button.dataset["grouping"] === this.grouping));
     }
@@ -483,9 +593,9 @@ class App {
       found.append(html("span", key, "key"), html("span", value, `value ${valueClass}`));
       return found;
     };
-    const title = this.overview ? (this.index?.project ?? sheet.title) : `${this.index?.project ?? ""} / ${sheet.title}`;
+    const title = [this.index?.project ?? sheet.title, ...pathTo(this.nodes, sheet.id).slice(1).map((step) => step.id.slice(step.id.lastIndexOf(".") + 1))].join(" / ");
     const rows: HTMLDivElement[][] = [
-      [cell("Sheet", title, "double", "title"), cell("Sheet", `${number} of ${sheets.length}`)],
+      [cell(LEVEL_TITLES[this.level], title, "double", "title"), cell("Sheet", `${number} of ${sheets.length}`)],
       base === null
         ? [cell("State", head.label), cell("Parts", String(parts)), cell("Wires", String(d.wires.length))]
         : [cell("State", head.label), cell("Compared with", base.label), cell("Changes", String(changed), "", changed ? "changed" : "")],
@@ -507,7 +617,7 @@ class App {
     if (sheet === null) {
       return;
     }
-    const params = new URLSearchParams({ sheet: sheet.id });
+    const params = new URLSearchParams({ sheet: sheet.id, level: this.level });
     if (this.head !== this.states.current) {
       params.set("head", this.head);
     }

@@ -14,10 +14,11 @@ class TextView:
 
     def __init__(self, *, board: Board) -> None:
         self._board = board
-        self._prefix = f"{board.package}."
+        # With one package its name is left out; with several, the package names which one.
+        self._prefix = f"{board.packages[0]}." if len(board.packages) == 1 else ""
 
     def short(self, name: str) -> str:
-        return name.removeprefix(self._prefix)
+        return name.removeprefix(self._prefix) if self._prefix else name
 
     def summary(self) -> list[str]:
         scan = self._board.scan
@@ -26,7 +27,7 @@ class TextView:
         protocols = self._board.protocols()
         unbound = [found.fullname for found in protocols if not self._board.implementations(found.fullname)]
         lines = [
-            f"{scan.package}: {len(scan.modules)} modules, {len(scan.classes)} classes, "
+            f"{', '.join(scan.packages)}: {len(scan.modules)} modules, {len(scan.classes)} classes, "
             f"{len(scan.functions)} functions",
             f"calls      {len(scan.calls)}: {resolved} resolved ({percent(resolved, len(scan.calls))}), "
             f"{kinds[CallKind.PROTOCOL]} through a Protocol, {kinds[CallKind.VALUE]} to callables passed as values, "

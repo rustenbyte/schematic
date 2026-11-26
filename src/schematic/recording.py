@@ -1,10 +1,10 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
-from schematic.scan import FROZEN
+from schematic.scan import FROZEN, one_package
 
 
 class FlowEdge(BaseModel):
-    """One caller-to-callee step of a flow; a caller of None entered from outside the package."""
+    """One caller-to-callee step of a flow; a caller of None entered from outside the packages."""
 
     model_config = FROZEN
 
@@ -55,9 +55,11 @@ class Flow(BaseModel):
 class Recording(BaseModel):
     model_config = FROZEN
 
-    package: str
+    packages: tuple[str, ...]
     pytest_exit_code: int
     flows: tuple[Flow, ...]
+
+    _one_package = model_validator(mode="before")(one_package)
 
     def flow(self, name: str) -> tuple[Flow, ...]:
         return tuple(flow for flow in self.flows if name in (flow.name, flow.test))

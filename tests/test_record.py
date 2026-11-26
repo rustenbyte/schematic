@@ -1,9 +1,11 @@
+from pathlib import Path
+
 import pytest
 
 from schematic.board import Board
-from schematic.errors import ProbeFailedError
+from schematic.errors import ProbeFailedError, TargetError
 from schematic.recording import RaiseStep, Recording
-from schematic.target import Target
+from schematic.target import Results, Target, is_package
 from schematic.trace import flow_coverage
 
 
@@ -39,6 +41,27 @@ def test_a_flow_through_a_handler_shows_what_it_left_untaken(board: Board, recor
     coverage = flow_coverage(board, flow)
     assert coverage.handlers == ("shop.app.place",)
     assert coverage.missed == {"shop.app.caller_name", "shop.errors.ShopError.__init__"}
+
+
+def test_results_are_kept_in_the_home_cache_whatever_the_project_path(home: Path, sample: Path) -> None:
+    directory = Results.of(sample).directory
+    assert directory.parent == home / ".cache" / "schematic"
+    assert directory.name.endswith("sample0")
+
+
+def test_a_namespace_package_is_a_package(tmp_path: Path) -> None:
+    (tmp_path / "backend" / "services").mkdir(parents=True)
+    (tmp_path / "backend" / "services" / "store.py").write_text("", encoding="utf-8")
+    (tmp_path / "empty").mkdir()
+    assert is_package(tmp_path / "backend")
+    assert not is_package(tmp_path / "empty")
+    assert not is_package(tmp_path / "absent")
+
+
+def test_a_folder_without_modules_is_not_a_target(tmp_path: Path) -> None:
+    (tmp_path / "src" / "empty").mkdir(parents=True)
+    with pytest.raises(TargetError, match="no package 'empty'"):
+        Target.at(tmp_path, packages=("empty",))
 
 
 def test_a_probe_that_fails_is_reported(broken_target: Target) -> None:

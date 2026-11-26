@@ -4,7 +4,7 @@ from enum import StrEnum
 from pydantic import BaseModel
 
 from schematic.scan import FROZEN
-from schematic.sheets import Call, Inbound, Outbound, Part, Sheet, Sheets
+from schematic.sheets import Call, Level, Part, PartKind, Sheet, Sheets
 
 
 class Status(StrEnum):
@@ -18,7 +18,7 @@ class PartChange(BaseModel):
     """How a part changed: its status, each method's status, and whether its docstring changed.
 
     `changes` counts what changed inside it: methods and docstring for a class or module, and every changed item
-    of its sheet for a package on the overview.
+    of the folder's components for a folder's box.
     """
 
     model_config = FROZEN
@@ -39,11 +39,9 @@ class SheetComparison(BaseModel):
     sheet: Sheet
     parts: tuple[PartChange, ...]
     calls: tuple[Status, ...]
-    inbound: tuple[Status, ...]
-    outbound: tuple[Status, ...]
 
     def changes(self) -> int:
-        statuses = (*(part.status for part in self.parts), *self.calls, *self.inbound, *self.outbound)
+        statuses = (*(part.status for part in self.parts), *self.calls)
         return sum(1 for status in statuses if status is not Status.SAME)
 
 
@@ -52,6 +50,7 @@ class SheetChanges(BaseModel):
 
     id: str
     title: str
+    parent: str | None
     status: Status
     changes: int
 
@@ -61,7 +60,7 @@ class ComparisonIndex(BaseModel):
 
     base: str
     head: str
-    overview: str
+    top: str
     sheets: tuple[SheetChanges, ...]
 
 
@@ -81,45 +80,58 @@ class Comparison:
         self._head = head
         self._base_id = base_id
         self._head_id = head_id
+        self._sheets: dict[tuple[str, Level], SheetComparison] = {}
 
     def index(self) -> ComparisonIndex:
-        overview = self._head.overview
-        base_ids, head_ids = set(self._base.ids), set(self._head.ids)
-        overview_changes = self.sheet(overview).changes()
-        rows = [
-            SheetChanges(
-                id=overview,
-                title=overview,
-                status=Status.CHANGED if overview_changes else Status.SAME,
-                changes=overview_changes,
-            )
-        ]
-        for sheet_id in sorted(base_ids | head_ids):
-            changes = self.sheet(sheet_id).changes()
+        """Every folder of either state, each after the one that holds it, with what changed in it as components."""
+        top = self._head.top
+        base_ids = {self._in_head(found) for found in self._base.ids}
+        head_ids = set(self._head.ids)
+        rows = []
+        for sheet_id in sorted(base_ids | head_ids, key=lambda found: (found != top, found.split("."))):
+            changes = self.sheet(sheet_id, Level.COMPONENT).changes()
             status = status_of(sheet_id if sheet_id in base_ids else None, sheet_id if sheet_id in head_ids else None)
+            summary = self._head.summary(sheet_id) if sheet_id in head_ids else self._base.summary(sheet_id)
             rows.append(
                 SheetChanges(
                     id=sheet_id,
-                    title=sheet_id,
+                    title=summary.title,
+                    parent=None if sheet_id == top or summary.parent is None else self._in_head(summary.parent),
                     status=Status.CHANGED if status is Status.SAME and changes else status,
                     changes=changes,
                 )
             )
-        return ComparisonIndex(base=self._base_id, head=self._head_id, overview=overview, sheets=tuple(rows))
+        return ComparisonIndex(base=self._base_id, head=self._head_id, top=top, sheets=tuple(rows))
 
-    def sheet(self, sheet_id: str) -> SheetComparison:
-        overview = sheet_id == self._head.overview
-        base = self._sheet(self._base, self._base.overview if overview else sheet_id)
-        head = self._sheet(self._head, sheet_id)
+    def sheet(self, sheet_id: str, level: Level) -> SheetComparison:
+        found = self._sheets.get((sheet_id, level))
+        if found is None:
+            found = self._sheets[(sheet_id, level)] = self._compare(sheet_id, level)
+        return found
+
+    def _in_head(self, sheet_id: str) -> str:
+        """The head's name for a sheet of the base: the same, but for the top sheet, should the packages differ."""
+        return self._head.top if sheet_id == self._base.top else sheet_id
+
+    def _compare(self, sheet_id: str, level: Level) -> SheetComparison:
+        base = self._sheet(self._base, self._base.top if sheet_id == self._head.top else sheet_id, level)
+        head = self._sheet(self._head, sheet_id, level)
         base_parts = {part.id: part for part in base.parts}
         head_parts = {part.id: part for part in head.parts}
-        ids = sorted(base_parts.keys() | head_parts.keys())
+        ids = sorted(
+            base_parts.keys() | head_parts.keys(),
+            key=lambda found: (
+                (head_parts.get(found) or base_parts[found]).outside,
+                (head_parts.get(found) or base_parts[found]).kind is PartKind.LIBRARY,
+                found,
+            ),
+        )
         index = {part_id: position for position, part_id in enumerate(ids)}
         parts: list[Part] = []
         changes: list[PartChange] = []
         for part_id in ids:
             shown = head_parts.get(part_id) or base_parts[part_id]
-            part, change = self._part(shown, base_parts.get(part_id), head_parts.get(part_id), overview=overview)
+            part, change = self._part(shown, base_parts.get(part_id), head_parts.get(part_id))
             parts.append(part)
             changes.append(change)
         calls, call_statuses = merge(
@@ -133,42 +145,20 @@ class Comparison:
             ),
             weight=lambda c: c.count,
         )
-        inbound, inbound_statuses = merge(
-            base.inbound,
-            head.inbound,
-            base.parts,
-            head.parts,
-            key=lambda c, p: (c.sheet, p[c.target].id, c.target_method),
-            rebuild=lambda c, p: c.model_copy(update={"target": index[p[c.target].id]}),
-            weight=lambda c: c.count,
-        )
-        outbound, outbound_statuses = merge(
-            base.outbound,
-            head.outbound,
-            base.parts,
-            head.parts,
-            key=lambda c, p: (p[c.source].id, c.source_method, c.target),
-            rebuild=lambda c, p: c.model_copy(update={"source": index[p[c.source].id]}),
-            weight=lambda c: c.count,
-        )
         return SheetComparison(
             base=self._base_id,
             head=self._head_id,
-            sheet=head.model_copy(
-                update={"parts": tuple(parts), "calls": calls, "inbound": inbound, "outbound": outbound}
-            ),
+            sheet=head.model_copy(update={"parts": tuple(parts), "calls": calls}),
             parts=tuple(changes),
             calls=call_statuses,
-            inbound=inbound_statuses,
-            outbound=outbound_statuses,
         )
 
-    def _sheet(self, sheets: Sheets, sheet_id: str) -> Sheet:
-        if sheet_id == sheets.overview or sheet_id in sheets.ids:
-            return sheets.sheet(sheet_id)
-        return Sheet(id=sheet_id, title=sheet_id, parts=(), calls=(), inbound=(), outbound=())
+    def _sheet(self, sheets: Sheets, sheet_id: str, level: Level) -> Sheet:
+        if sheet_id in sheets.ids:
+            return sheets.sheet(sheet_id, level)
+        return Sheet(id=sheet_id, title=sheet_id, level=level, parts=(), calls=())
 
-    def _part(self, shown: Part, base: Part | None, head: Part | None, *, overview: bool) -> tuple[Part, PartChange]:
+    def _part(self, shown: Part, base: Part | None, head: Part | None) -> tuple[Part, PartChange]:
         status = status_of(
             (base.kind, base.role) if base is not None else None, (head.kind, head.role) if head is not None else None
         )
@@ -180,15 +170,16 @@ class Comparison:
         }
         doc = base is not None and head is not None and self._base.doc_of(base.id) != self._head.doc_of(head.id)
         changes = sum(1 for method in methods.values() if method is not Status.SAME) + int(doc)
-        if overview and status is not Status.ADDED and status is not Status.REMOVED:
-            changes = self.sheet(shown.id).changes()
+        inside_folder = shown.kind is PartKind.PACKAGE and not shown.outside
+        if inside_folder and status is not Status.ADDED and status is not Status.REMOVED:
+            changes = self.sheet(shown.id, Level.COMPONENT).changes()
         if status is Status.CHANGED or (status is Status.SAME and changes):
             status = Status.CHANGED
         merged = shown.model_copy(update={"methods": tuple(methods)})
         return merged, PartChange(status=status, methods=methods, doc=doc, changes=changes)
 
 
-def merge[T: (Call, Inbound, Outbound)](
+def merge[T: Call](
     base: Sequence[T],
     head: Sequence[T],
     base_parts: Sequence[Part],

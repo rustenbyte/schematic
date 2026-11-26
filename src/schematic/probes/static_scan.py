@@ -1,15 +1,45 @@
-"""Scan a package with the target's own mypy and write what it resolves as JSON.
+"""Scan packages with the target's own mypy and write what it resolves as JSON.
 
 Runs inside the target's interpreter, so it imports only the standard library and
-mypy: `python -I -B static_scan.py <package dir> <output file>`, from the target's root.
+mypy: `python -I -B static_scan.py <package dirs> <output file>`, from the target's root.
+The package folders are joined with `os.pathsep`.
 """
 
 import ast
 import json
 import os
 import sys
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
+from importlib.machinery import ModuleSpec
+from importlib.util import spec_from_file_location
 from pathlib import Path
+from types import ModuleType
+
+
+class PureMypy:
+    """Load mypy from the .py sources its wheel ships next to the mypyc-compiled modules.
+
+    A compiled mypy refuses Python subclasses of its visitors ("interpreted classes cannot inherit from compiled
+    traits"), and this probe subclasses `TraverserVisitor`.
+    """
+
+    @classmethod
+    def find_spec(
+        cls, name: str, path: Sequence[str] | None = None, target: ModuleType | None = None
+    ) -> ModuleSpec | None:
+        if name != "mypy" and not name.startswith("mypy."):
+            return None
+        tail = name.rpartition(".")[2]
+        for entry in sys.path if path is None else path:
+            base = Path(entry or Path.cwd()) / tail
+            if (base / "__init__.py").is_file():
+                return spec_from_file_location(name, base / "__init__.py", submodule_search_locations=[str(base)])
+            if base.with_suffix(".py").is_file():
+                return spec_from_file_location(name, base.with_suffix(".py"))
+        return None
+
+
+sys.meta_path.insert(0, PureMypy)
 
 from mypy import build
 from mypy.argmap import map_actuals_to_formals
@@ -631,22 +661,28 @@ class Scan(TraverserVisitor):
         )
 
 
-def package_trees(result: build.BuildResult, package: str) -> Iterator[tuple[str, MypyFile]]:
+def package_trees(result: build.BuildResult, packages: Sequence[str]) -> Iterator[tuple[str, MypyFile]]:
+    """The modules of the packages; a namespace package's folder is a module of mypy's too, but has no source."""
     for module, state in sorted(result.graph.items()):
-        if (module == package or module.startswith(f"{package}.")) and state.tree is not None:
+        if (
+            any(module == package or module.startswith(f"{package}.") for package in packages)
+            and state.tree is not None
+            and Path(state.tree.path).is_file()
+        ):
             yield module, state.tree
 
 
 def main() -> None:
-    package_dir, output = Path(sys.argv[1]).resolve(), Path(sys.argv[2])
-    package = package_dir.name
-    targets, options = process_options([str(package_dir)])
+    package_dirs = [Path(found).resolve() for found in sys.argv[1].split(os.pathsep)]
+    output = Path(sys.argv[2])
+    packages = [package_dir.name for package_dir in package_dirs]
+    targets, options = process_options([str(package_dir) for package_dir in package_dirs])
     options.export_types = True
     options.preserve_asts = True
     options.incremental = False
     options.cache_dir = os.devnull
     result = build.build(targets, options)
-    trees = dict(package_trees(result, package))
+    trees = dict(package_trees(result, packages))
     sources = {module: ast.parse(Path(tree.path).read_text(encoding="utf-8")) for module, tree in trees.items()}
     docstrings = Docstrings(sources=sources)
     scan = Scan(
@@ -660,7 +696,7 @@ def main() -> None:
     output.write_text(
         json.dumps(
             {
-                "package": package,
+                "packages": packages,
                 "modules": [
                     {"name": module, "path": tree.path, "doc": docstrings.module(module)}
                     for module, tree in trees.items()

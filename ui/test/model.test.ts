@@ -1,29 +1,36 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { FlowPath, FunctionRef, Sheet, SheetComparison } from "../src/api.ts";
-import { OTHER, ROWS_TOP, ROW, at, combine, drawing, elkGraph } from "../src/model.ts";
+import type { FlowPath, FunctionRef, Part, Sheet, SheetComparison } from "../src/api.ts";
+import { BOUNDARY, OTHER, ROWS_TOP, ROW, at, combine, drawing, elkGraph, reference } from "../src/model.ts";
 import type { Drawing, ViewState } from "../src/model.ts";
 
+function part(changes: Partial<Part> & Pick<Part, "id" | "title" | "kind" | "role">): Part {
+  return { outside: false, file: "", path: "", service: "", methods: [], ...changes };
+}
+
 const SHEET: Sheet = {
-  id: "store",
+  id: "shop.store",
   title: "store",
+  level: "component",
   parts: [
-    { id: "shop.store.Orders", title: "Orders", kind: "class", role: "service", file: "store.py", path: "/shop/store.py", service: "Orders", methods: ["run"] },
-    { id: "shop.store.Ledger", title: "Ledger", kind: "class", role: "internal", file: "store.py", path: "/shop/store.py", service: "Orders", methods: ["read", "write"] },
-    { id: "shop.store.rules", title: "rules", kind: "module", role: "module", file: "rules.py", path: "/shop/rules.py", service: "Orders", methods: ["helper"] },
+    part({ id: "shop.store.Orders", title: "Orders", kind: "class", role: "service", file: "store.py", path: "/shop/store.py", service: "Orders", methods: ["run"] }),
+    part({ id: "shop.store.Ledger", title: "Ledger", kind: "class", role: "internal", file: "store.py", path: "/shop/store.py", service: "Orders", methods: ["read", "write"] }),
+    part({ id: "shop.store.rules", title: "rules", kind: "module", role: "module", file: "rules.py", path: "/shop/rules.py", service: "Orders", methods: ["helper"] }),
+    part({ id: "shop.app", title: "shop.app", kind: "module", role: "module", outside: true, file: "app.py", path: "/shop/app.py" }),
+    part({ id: "library:pyoxigraph", title: "pyoxigraph", kind: "library", role: "library", outside: true }),
   ],
   calls: [
     { source: 0, source_method: "run", target: 1, target_method: "read", count: 2, lines: [4, 6] },
     { source: 0, source_method: "run", target: 1, target_method: "write", count: 1, lines: [7] },
     { source: 1, source_method: "read", target: 2, target_method: "helper", count: 1, lines: [12] },
+    { source: 3, source_method: "", target: 0, target_method: "run", count: 1, lines: [] },
+    { source: 1, source_method: "write", target: 4, target_method: "", count: 1, lines: [] },
   ],
-  inbound: [{ sheet: "app", target: 0, target_method: "run", count: 1 }],
-  outbound: [{ source: 1, source_method: "write", target: "library:pyoxigraph", count: 1 }],
 };
 const FUNCTIONS: FunctionRef[] = [
-  { sheet: "store", part: "shop.store.Orders", method: "run" },
-  { sheet: "store", part: "shop.store.Ledger", method: "read" },
-  { sheet: "store", part: "shop.store.rules", method: "helper" },
+  { part: "shop.store.Orders", method: "run" },
+  { part: "shop.store.Ledger", method: "read" },
+  { part: "shop.store.rules", method: "helper" },
 ];
 const FLOW: FlowPath = {
   test: "tests/test_store.py::test_an_order_reads_the_ledger",
@@ -41,34 +48,34 @@ function wires(d: Drawing): string[] {
   return d.wires.map((w) => `${w.sourcePort} > ${w.targetPort}${w.lit ? " lit" : ""}`);
 }
 
-test("collapsed parts have one wire per pair, with a port per neighbour", () => {
+test("collapsed parts have one wire per pair, with a port per neighbour, outside parts as any other", () => {
   const d = drawing(SHEET, state(), FUNCTIONS);
-  assert.deepEqual(wires(d), ["0|e|c1 > 1|w|c0", "1|e|c2 > 2|w|c1"]);
-  assert.deepEqual(d.rows, [null, null, null]);
-});
-
-test("calls from and to other sheets are flags on their own ports", () => {
-  const d = drawing(SHEET, state(), FUNCTIONS);
-  assert.deepEqual([...(d.sides[0]?.west.get("0|w|p:app")?.flags ?? [])], [["app", { count: 1, lit: false, statuses: ["same"] }]]);
-  assert.deepEqual([...(d.sides[1]?.east.get("1|e|k:library:pyoxigraph")?.flags ?? [])], [["library:pyoxigraph", { count: 1, lit: false, statuses: ["same"] }]]);
+  assert.deepEqual(wires(d), ["0|e|c1 > 1|w|c0", "1|e|c2 > 2|w|c1", "3|e|c0 > 0|w|c3", "1|e|c4 > 4|w|c1"]);
+  assert.deepEqual(d.rows, [null, null, null, null, null]);
 });
 
 test("an expanded part shows its methods as rows and takes each call at its method", () => {
   const d = drawing(SHEET, state({ expanded: new Set([1]) }), FUNCTIONS);
   assert.deepEqual(d.rows[1], ["read", "write"]);
-  assert.deepEqual(wires(d), ["0|e|c1 > 1|w|read", "0|e|c1 > 1|w|write", "1|e|read > 2|w|c1"]);
+  assert.deepEqual(wires(d), ["0|e|c1 > 1|w|read", "0|e|c1 > 1|w|write", "1|e|read > 2|w|c1", "3|e|c0 > 0|w|c3", "1|e|write > 4|w|c1"]);
+});
+
+test("a box without methods shows no rows, even when asked to expand", () => {
+  const d = drawing(SHEET, state({ expanded: new Set([3, 4]) }), FUNCTIONS);
+  assert.deepEqual([d.rows[3], d.rows[4]], [null, null]);
 });
 
 test("a flow details only its own calls, and gathers the others on the other-methods row", () => {
   const d = drawing(SHEET, state({ flow: FLOW }), FUNCTIONS);
-  assert.deepEqual(d.rows, [["run", OTHER], ["read", OTHER], ["helper"]]);
-  assert.deepEqual(wires(d), ["0|e|run > 1|w|read lit", `0|e|${OTHER} > 1|w|${OTHER}`, "1|e|read > 2|w|helper lit"]);
+  assert.deepEqual(d.rows.slice(0, 3), [["run", OTHER], ["read", OTHER], ["helper"]]);
+  assert.deepEqual(wires(d).slice(0, 3), ["0|e|run > 1|w|read lit", `0|e|${OTHER} > 1|w|${OTHER}`, "1|e|read > 2|w|helper lit"]);
   assert.equal(d.facts?.entries.has("0|run"), true);
 });
 
 test("a part with rows fixes each port at the height of its row", () => {
   const d = drawing(SHEET, state({ expanded: new Set([1]) }), FUNCTIONS);
-  const ledger = elkGraph(d, state({ expanded: new Set([1]) }), new Map()).root.children?.find((node) => node.id === "p1");
+  const boundary = elkGraph(d, state({ expanded: new Set([1]) }), new Map()).root.children?.find((node) => node.id === BOUNDARY);
+  const ledger = boundary?.children?.find((node) => node.id === "p1");
   assert.deepEqual(ledger?.ports?.map((port) => [port.id, port.y]), [
     ["1|w|read", ROWS_TOP],
     ["1|w|write", ROWS_TOP + ROW],
@@ -77,14 +84,41 @@ test("a part with rows fixes each port at the height of its row", () => {
   ]);
 });
 
-test("grouping by role puts each part in its role's frame, in the order services, internal classes, modules", () => {
-  const d = drawing(SHEET, state({ grouping: "role" }), FUNCTIONS);
-  const graph = elkGraph(d, state({ grouping: "role" }), new Map());
-  assert.deepEqual(graph.root.children?.map((node) => [node.id, node.layoutOptions?.["elk.partitioning.partition"]]), [
+test("the folder is a boundary round the parts inside it, and what is outside stands round it", () => {
+  const graph = elkGraph(drawing(SHEET, state(), FUNCTIONS), state(), new Map());
+  assert.deepEqual(graph.root.children?.map((node) => node.id), [BOUNDARY, "p3", "p4"]);
+  assert.deepEqual(graph.root.children?.[0]?.children?.map((node) => node.id), ["p0", "p1", "p2"]);
+  assert.equal(graph.titles.get(BOUNDARY), "store");
+});
+
+test("at the context level the folder is a part of its own, with no boundary", () => {
+  const context: Sheet = {
+    id: "shop",
+    title: "shop",
+    level: "context",
+    parts: [part({ id: "shop", title: "shop", kind: "package", role: "package" }), part({ id: "library:fastapi", title: "fastapi", kind: "library", role: "library", outside: true })],
+    calls: [{ source: 0, source_method: "", target: 1, target_method: "", count: 7, lines: [] }],
+  };
+  const graph = elkGraph(drawing(context, state(), []), state(), new Map());
+  assert.deepEqual(graph.root.children?.map((node) => node.id), ["p0", "p1"]);
+  assert.deepEqual([reference(at(context.parts, 0), 0), reference(at(context.parts, 1), 1)], ["F1", "L2"]);
+});
+
+test("a part with no call is drawn too, as a folder holds it whether or not it calls", () => {
+  const lone: Sheet = { ...SHEET, level: "container", parts: [...SHEET.parts, part({ id: "shop.store.idle", title: "idle", kind: "module", role: "module" })] };
+  const boundary = elkGraph(drawing(lone, state(), FUNCTIONS), state(), new Map()).root.children?.find((node) => node.id === BOUNDARY);
+  assert.equal(boundary?.children?.some((node) => node.id === "p5"), true);
+});
+
+test("grouping by role frames the parts inside the boundary, in the order services, internal classes, modules", () => {
+  const graph = elkGraph(drawing(SHEET, state({ grouping: "role" }), FUNCTIONS), state({ grouping: "role" }), new Map());
+  const boundary = graph.root.children?.find((node) => node.id === BOUNDARY);
+  assert.deepEqual(boundary?.children?.map((node) => [node.id, node.layoutOptions?.["elk.partitioning.partition"]]), [
     ["g:service", "0"],
     ["g:internal", "1"],
     ["g:module", "2"],
   ]);
+  assert.equal(boundary?.layoutOptions?.["elk.partitioning.activate"], "true");
   assert.equal(graph.titles.get("g:internal"), "Internal classes");
 });
 
@@ -99,13 +133,10 @@ test("in a comparison a wire takes the status of its calls, and changed when the
     head: "v2",
     sheet: SHEET,
     parts: SHEET.parts.map(() => ({ status: "same", methods: {}, doc: false, changes: 0 })),
-    calls: ["added", "removed", "added"],
-    inbound: ["removed"],
-    outbound: ["same"],
+    calls: ["added", "removed", "added", "removed", "same"],
   };
   const d = drawing(SHEET, state(), FUNCTIONS, comparison);
-  assert.deepEqual(d.wires.map((w) => combine(w.statuses)), ["changed", "added"]);
-  assert.deepEqual(d.sides[0]?.west.get("0|w|p:app")?.flags.get("app")?.statuses, ["removed"]);
+  assert.deepEqual(d.wires.map((w) => combine(w.statuses)), ["changed", "added", "removed", "same"]);
 });
 
 test("a flow finds its parts by id, so it also fits a sheet merged from two states", () => {

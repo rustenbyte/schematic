@@ -1,8 +1,17 @@
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, model_validator
 
 FROZEN = ConfigDict(frozen=True, extra="forbid")
+
+
+def one_package(data: object) -> object:
+    """Read results written when a scan covered one package, named by `package`."""
+    if isinstance(data, dict) and "package" in data:
+        found = {key: value for key, value in data.items() if key != "package"}
+        found["packages"] = (data["package"],)
+        return found
+    return data
 
 
 class CallKind(StrEnum):
@@ -164,9 +173,16 @@ class ModuleScan(BaseModel):
 
 
 class StaticScan(BaseModel):
+    """What the probe resolved in the scanned packages.
+
+    `project` names the whole, `sources` are the package folders relative to the project root.
+    """
+
     model_config = FROZEN
 
-    package: str
+    project: str = ""
+    packages: tuple[str, ...]
+    sources: tuple[str, ...] = ()
     modules: tuple[ModuleScan, ...]
     classes: tuple[ClassScan, ...]
     functions: tuple[FunctionScan, ...]
@@ -175,3 +191,5 @@ class StaticScan(BaseModel):
     bindings: tuple[Binding, ...]
     constructions: tuple[Construction, ...]
     type_errors: int
+
+    _one_package = model_validator(mode="before")(one_package)

@@ -159,6 +159,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .text-button { border: 0; background: none; padding: 0; color: var(--ink-2); font-size: var(--t-sm); text-decoration: underline; text-underline-offset: 3px; }
 .text-button:hover { color: var(--ink); }
 .sheet-list { list-style: none; margin: 0; padding: 0; counter-reset: sheet; }
+.sheet-list ol { list-style: none; margin: 0; padding: 0 0 0 14px; }
 .sheet-list button {
   width: 100%;
   display: grid;
@@ -305,9 +306,6 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .dot { fill: var(--ink); }
 .row { fill: var(--ink); font-size: 10.5px; font-stretch: condensed; }
 .row.other { fill: var(--ink-3); font-style: italic; }
-.flag { fill: var(--film); stroke: var(--ink-2); stroke-width: 0.9; }
-.flag-text { fill: var(--ink-2); font-size: 10px; font-weight: 600; font-stretch: condensed; }
-.stub { stroke: var(--ink-2); stroke-width: 0.9; }
 .entry { fill: none; stroke: var(--current); stroke-width: 1.4; }
 .fault { fill: var(--fault); font-size: 10.5px; font-weight: 650; paint-order: stroke; stroke: var(--film); stroke-width: 3px; }
 
@@ -319,8 +317,6 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .flowing .wire.lit { opacity: 1; stroke: var(--current); stroke-width: 1.6; }
 .flowing .junction.lit { opacity: 1; fill: var(--current); }
 .flowing .row.lit { fill: var(--current); font-weight: 700; }
-.flowing .flag.lit { stroke: var(--current); fill: var(--current-soft); }
-.flowing .flag-text.lit { fill: var(--current); }
 .focusing .near { opacity: 1; }
 .focusing .wire.near { stroke-width: 2; }
 .part.selected .body { stroke-width: 2.6; }
@@ -340,10 +336,6 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .junction.added { fill: var(--added); }
 .junction.removed { fill: var(--removed); }
 .junction.changed { fill: var(--changed); }
-.flag.added { stroke: var(--added); fill: var(--added-soft); }
-.flag.removed { stroke: var(--removed); stroke-dasharray: 3 2; }
-.flag-text.added { fill: var(--added); }
-.flag-text.removed { fill: var(--removed); text-decoration: line-through; }
 .comparing .wire.same, .comparing .junction.same { opacity: 0.28; }
 .comparing .part.same { opacity: 0.5; }
 

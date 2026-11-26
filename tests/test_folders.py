@@ -1,0 +1,267 @@
+"""Sheets per folder: a project of several packages, one of them a namespace package with subfolders."""
+
+import shutil
+import sys
+from pathlib import Path
+
+import pytest
+
+from schematic.board import Board
+from schematic.changes import Comparison, Status
+from schematic.errors import UnknownNameError
+from schematic.recording import Recording
+from schematic.routes import FastApiRoutes
+from schematic.scan import StaticScan
+from schematic.sheets import ROOT, Call, FunctionRef, Level, PartKind, Sheets, SheetSummary
+from schematic.target import Target
+
+LAYERS = {
+    "pyproject.toml": """
+[project]
+name = "layers"
+version = "0"
+
+[tool.mypy]
+mypy_path = ["src"]
+explicit_package_bases = true
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+""",
+    "src/api/__init__.py": "",
+    "src/api/routes.py": """
+from backend.controllers.orders import place_order
+
+
+def post_order(item: str) -> int:
+    return place_order(item)
+""",
+    "src/backend/vocabulary.py": """
+def word(item: str) -> str:
+    return item.strip()
+""",
+    "src/backend/controllers/__init__.py": "",
+    "src/backend/controllers/orders.py": """
+from backend.services.store import Store
+from backend.vocabulary import word
+from common.clock import now
+
+
+def place_order(item: str) -> int:
+    now()
+    return Store().add(word(item))
+""",
+    "src/backend/services/__init__.py": '"""Where orders are kept."""\n',
+    "src/backend/services/store.py": """
+class Store:
+    def __init__(self) -> None:
+        self.items: list[str] = []
+
+    def add(self, item: str) -> int:
+        self.items.append(item)
+        return len(self.items)
+""",
+    "src/common/__init__.py": "",
+    "src/common/clock.py": """
+import time
+
+
+def now() -> float:
+    return time.time()
+""",
+    "tests/test_layers.py": """
+from api.routes import post_order
+
+
+def test_an_order_is_posted() -> None:
+    assert post_order(" tea ") == 1
+""",
+}
+
+
+@pytest.fixture(scope="module")
+def layers(tmp_path_factory: pytest.TempPathFactory) -> Target:
+    root = tmp_path_factory.mktemp("layers")
+    for name, text in LAYERS.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text.lstrip(), encoding="utf-8")
+    return Target(
+        root=root,
+        package_dirs=tuple(root / "src" / name for name in ("api", "backend", "common")),
+        interpreter=Path(sys.executable),
+    )
+
+
+@pytest.fixture(scope="module")
+def layered_scan(layers: Target) -> StaticScan:
+    return layers.scan(output=layers.root / "results" / "scan.json")
+
+
+@pytest.fixture(scope="module")
+def sheets(layers: Target, layered_scan: StaticScan) -> Sheets:
+    recording = layers.record(("-q", "tests"), output=layers.root / "results" / "recording.json")
+    return Sheets(board=Board(scan=layered_scan, routes=FastApiRoutes(scan=layered_scan)), recording=recording)
+
+
+def test_several_packages_are_scanned_as_one_project(layered_scan: StaticScan) -> None:
+    assert (layered_scan.project, layered_scan.packages) == ("layers", ("api", "backend", "common"))
+    assert layered_scan.sources == ("src/api", "src/backend", "src/common")
+
+
+def test_a_recording_covers_every_package(sheets: Sheets, layers: Target) -> None:
+    recording = Recording.model_validate_json((layers.root / "results" / "recording.json").read_bytes())
+    assert recording.packages == ("api", "backend", "common")
+    assert {edge.callee for edge in recording.flows[0].edges} >= {"api.routes.post_order", "common.clock.now"}
+
+
+def test_there_is_a_sheet_per_folder_each_after_the_folder_that_holds_it(sheets: Sheets) -> None:
+    assert sheets.index().sheets == (
+        SheetSummary(id=ROOT, title="layers", parent=None, files=9),
+        SheetSummary(id="api", title="api", parent=ROOT, files=2),
+        SheetSummary(id="backend", title="backend", parent=ROOT, files=5),
+        SheetSummary(id="backend.controllers", title="controllers", parent="backend", files=2),
+        SheetSummary(id="backend.services", title="services", parent="backend", files=2),
+        SheetSummary(id="common", title="common", parent=ROOT, files=2),
+    )
+    assert sheets.index().top == ROOT
+
+
+@pytest.mark.parametrize("level", list(Level))
+def test_every_folder_is_drawn_alike_at_every_level(sheets: Sheets, level: Level) -> None:
+    for sheet_id in sheets.ids:
+        sheet = sheets.sheet(sheet_id, level)
+        assert (sheet.id, sheet.level) == (sheet_id, level)
+        assert any(not part.outside for part in sheet.parts)
+        assert all(not (sheet.parts[c.source].outside and sheet.parts[c.target].outside) for c in sheet.calls)
+
+
+def elements(sheets: Sheets, sheet_id: str, level: Level) -> list[tuple[str, PartKind, bool]]:
+    return [(part.id, part.kind, part.outside) for part in sheets.sheet(sheet_id, level).parts]
+
+
+def test_at_the_context_level_a_folder_is_one_box_among_the_folders_it_calls_or_is_called_by(sheets: Sheets) -> None:
+    assert elements(sheets, "backend", Level.CONTEXT) == [
+        ("backend", PartKind.PACKAGE, False),
+        ("api", PartKind.PACKAGE, True),
+        ("common", PartKind.PACKAGE, True),
+    ]
+    assert sheets.sheet("backend", Level.CONTEXT).calls == (
+        Call(source=0, source_method="", target=2, target_method="", count=1, lines=()),
+        Call(source=1, source_method="", target=0, target_method="", count=1, lines=()),
+    )
+    assert elements(sheets, ROOT, Level.CONTEXT) == [(ROOT, PartKind.PACKAGE, False)]
+
+
+def test_at_the_container_level_a_folder_holds_its_subfolders_and_its_own_files(sheets: Sheets) -> None:
+    assert elements(sheets, "backend", Level.CONTAINER) == [
+        ("backend.controllers", PartKind.PACKAGE, False),
+        ("backend.services", PartKind.PACKAGE, False),
+        ("backend.vocabulary", PartKind.MODULE, False),
+        ("api", PartKind.PACKAGE, True),
+        ("common", PartKind.PACKAGE, True),
+    ]
+    assert sheets.sheet("backend", Level.CONTAINER).calls == (
+        Call(source=0, source_method="", target=1, target_method="", count=2, lines=()),
+        Call(source=0, source_method="", target=2, target_method="", count=1, lines=()),
+        Call(source=0, source_method="", target=4, target_method="", count=1, lines=()),
+        Call(source=3, source_method="", target=0, target_method="", count=1, lines=()),
+    )
+    assert [part.id for part in sheets.sheet(ROOT, Level.CONTAINER).parts] == ["api", "backend", "common"]
+
+
+def test_at_the_component_level_a_folder_holds_the_parts_of_every_file_in_it_and_below(sheets: Sheets) -> None:
+    assert [part.id for part in sheets.sheet(ROOT, Level.COMPONENT).parts] == [
+        "api.routes",
+        "backend.controllers.orders",
+        "backend.services.store.Store",
+        "backend.vocabulary",
+        "common.clock",
+    ]
+
+
+def test_the_world_outside_a_folder_is_the_nearest_folder_or_file_out_there(sheets: Sheets) -> None:
+    controllers = sheets.sheet("backend.controllers", Level.COMPONENT)
+    assert [(part.id, part.kind, part.outside) for part in controllers.parts] == [
+        ("backend.controllers.orders", PartKind.MODULE, False),
+        ("api", PartKind.PACKAGE, True),
+        ("backend.services", PartKind.PACKAGE, True),
+        ("backend.vocabulary", PartKind.MODULE, True),
+        ("common", PartKind.PACKAGE, True),
+    ]
+    assert controllers.calls == (
+        Call(source=0, source_method="place_order", target=2, target_method="", count=2, lines=(8,)),
+        Call(source=0, source_method="place_order", target=3, target_method="", count=1, lines=(8,)),
+        Call(source=0, source_method="place_order", target=4, target_method="", count=1, lines=(7,)),
+        Call(source=1, source_method="", target=0, target_method="place_order", count=1, lines=()),
+    )
+
+
+def test_a_flow_names_the_element_of_the_sheet_each_function_it_ran_stands_at(sheets: Sheets) -> None:
+    flows = sheets.flows("backend.controllers", Level.COMPONENT)
+    (flow,) = flows.flows
+    ran = {flows.functions[callee] for _, callee, _ in flow.edges}
+    assert ran == {
+        FunctionRef(part="api", method=""),
+        FunctionRef(part="backend.controllers.orders", method="place_order"),
+        FunctionRef(part="backend.vocabulary", method=""),
+        FunctionRef(part="common", method=""),
+        FunctionRef(part="backend.services", method=""),
+    }
+
+
+def test_a_flow_runs_on_the_folders_it_reached_only(sheets: Sheets) -> None:
+    assert len(sheets.flows("backend.services", Level.CONTAINER).flows) == 1
+    assert len(sheets.flows(ROOT, Level.CONTEXT).flows) == 1
+
+
+def test_a_box_has_the_details_of_its_folder(sheets: Sheets, layers: Target) -> None:
+    services = sheets.detail("backend.services", folder=True)
+    assert (services.kind, services.title, services.doc) == (PartKind.PACKAGE, "services", "Where orders are kept.")
+    assert Path(services.path) == layers.root / "src" / "backend" / "services"
+    assert Path(sheets.detail("backend").path) == layers.root / "src" / "backend"
+    assert sheets.detail("backend.services").kind is PartKind.MODULE
+    assert (sheets.detail(ROOT).title, Path(sheets.detail(ROOT).path)) == ("layers", layers.root / "src")
+
+
+def test_a_file_is_no_sheet(sheets: Sheets) -> None:
+    with pytest.raises(UnknownNameError, match=r"no sheet 'backend\.vocabulary'"):
+        sheets.sheet("backend.vocabulary", Level.CONTAINER)
+    with pytest.raises(UnknownNameError, match="no sheet ''"):
+        sheets.sheet("", Level.CONTAINER)
+    with pytest.raises(UnknownNameError, match=r"no folder 'backend\.vocabulary'"):
+        sheets.detail("backend.vocabulary", folder=True)
+
+
+def test_the_root_is_the_folder_that_holds_the_packages(sheets: Sheets, layers: Target) -> None:
+    assert Path(sheets.index().root) == layers.root / "src"
+
+
+def test_a_change_in_a_folder_shows_on_its_sheet_and_on_the_box_of_each_folder_above(
+    layers: Target, sheets: Sheets, tmp_path: Path
+) -> None:
+    shutil.copytree(layers.root, tmp_path, dirs_exist_ok=True, ignore=shutil.ignore_patterns("results"))
+    store = tmp_path / "src" / "backend" / "services" / "store.py"
+    store.write_text(
+        store.read_text(encoding="utf-8").replace(
+            "        self.items.append(item)\n", "        Audit().note(item)\n        self.items.append(item)\n"
+        )
+        + "\n\nclass Audit:\n    def note(self, item: str) -> None:\n        self.last = item\n",
+        encoding="utf-8",
+    )
+    changed = Target(
+        root=tmp_path,
+        package_dirs=tuple(tmp_path / "src" / name for name in ("api", "backend", "common")),
+        interpreter=Path(sys.executable),
+    )
+    scan = changed.scan(output=tmp_path / "results" / "scan.json")
+    head = Sheets(board=Board(scan=scan, routes=FastApiRoutes(scan=scan)), recording=None)
+    index = Comparison(base=sheets, head=head, base_id="before", head_id="after").index()
+    assert [(row.id, row.parent, row.status, row.changes) for row in index.sheets] == [
+        (ROOT, None, Status.CHANGED, 3),
+        ("api", ROOT, Status.SAME, 0),
+        ("backend", ROOT, Status.CHANGED, 3),
+        ("backend.controllers", "backend", Status.SAME, 0),
+        ("backend.services", "backend", Status.CHANGED, 3),
+        ("common", ROOT, Status.SAME, 0),
+    ]

@@ -1,7 +1,8 @@
-"""Run tests of the target and record, per test, which functions of its package call which.
+"""Run tests of the target and record, per test, which functions of its packages call which.
 
 Runs inside the target's interpreter, so it imports only the standard library and
-pytest: `python -I -B flow_recorder.py <package dir> <output file> [pytest args...]`.
+pytest: `python -I -B flow_recorder.py <package dirs> <output file> [pytest args...]`,
+with the package folders joined by `os.pathsep`.
 A test marked `@pytest.mark.flow("<use case>")` records under that name, any other
 test under its node id. Only the call phase of a test is recorded, not its fixtures.
 """
@@ -10,7 +11,7 @@ import json
 import os
 import sys
 import time
-from collections.abc import Generator
+from collections.abc import Generator, Sequence
 from importlib.util import find_spec
 from pathlib import Path
 from types import CodeType, FrameType
@@ -86,9 +87,9 @@ def exception_name(exception: BaseException) -> str:
 
 
 class Recorder:
-    def __init__(self, *, package_dir: Path) -> None:
-        self._package_dir = package_dir
-        self._prefix = f"{package_dir}{os.sep}"
+    def __init__(self, *, package_dirs: Sequence[Path]) -> None:
+        self._package_dirs = tuple(package_dirs)
+        self._prefixes = tuple(f"{package_dir}{os.sep}" for package_dir in package_dirs)
         self._names: dict[CodeType, str | None] = {}
         self.current: Flow | None = None
         self.flows: list[Flow] = []
@@ -110,10 +111,12 @@ class Recorder:
         if code in self._names:
             return self._names[code]
         name = None
-        if code.co_filename.startswith(self._prefix):
-            parts = Path(code.co_filename).relative_to(self._package_dir.parent).with_suffix("").parts
-            module = ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
-            name = ".".join([module, *enclosing_function(code.co_qualname)])
+        for package_dir, prefix in zip(self._package_dirs, self._prefixes, strict=True):
+            if code.co_filename.startswith(prefix):
+                parts = Path(code.co_filename).relative_to(package_dir.parent).with_suffix("").parts
+                module = ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
+                name = ".".join([module, *enclosing_function(code.co_qualname)])
+                break
         self._names[code] = name
         return name
 
@@ -189,8 +192,9 @@ def quiet_options() -> list[str]:
 
 
 def main() -> None:
-    package_dir, output = Path(sys.argv[1]).resolve(), Path(sys.argv[2])
-    recorder = Recorder(package_dir=package_dir)
+    package_dirs = [Path(found).resolve() for found in sys.argv[1].split(os.pathsep)]
+    output = Path(sys.argv[2])
+    recorder = Recorder(package_dirs=package_dirs)
     recorder.start()
     try:
         exit_code = pytest.main([*quiet_options(), *sys.argv[3:]], plugins=[FlowPlugin(recorder=recorder)])
@@ -199,7 +203,7 @@ def main() -> None:
     output.write_text(
         json.dumps(
             {
-                "package": package_dir.name,
+                "packages": [package_dir.name for package_dir in package_dirs],
                 "pytest_exit_code": int(exit_code),
                 "flows": [flow.as_json() for flow in recorder.flows],
             }

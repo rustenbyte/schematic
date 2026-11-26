@@ -24,7 +24,7 @@ class Commands:
         self._results = Results.of(project)
 
     def scan(self, arguments: argparse.Namespace) -> list[str]:
-        target = Target.at(self._project, package=arguments.package)
+        target = Target.at(self._project, packages=arguments.package or ())
         if arguments.revision is not None:
             revision = Repository(root=target.root).resolve(arguments.revision)
             scan = target.scan_revision(revision, results=self._results)
@@ -49,7 +49,7 @@ class Commands:
 
     def record(self, arguments: argparse.Namespace) -> list[str]:
         board = self._board()
-        target = Target.at(self._project, package=board.package)
+        target = Target.at(self._project, packages=board.scan.sources or board.packages)
         pytest_args = tuple(arguments.pytest_args)
         recording = target.record(
             pytest_args[1:] if pytest_args[:1] == ("--",) else pytest_args, output=self._results.recording_file
@@ -91,8 +91,13 @@ def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(prog="schematic", description="Map the architecture of a Python application.")
     root.add_argument("--project", type=Path, default=Path.cwd(), help="root of the project (default: here)")
     verbs = root.add_subparsers(dest="verb", required=True)
-    scan = verbs.add_parser("scan", help="resolve every call of the package with the project's own mypy")
-    scan.add_argument("--package", help="the package to scan (default: the project's name)")
+    scan = verbs.add_parser("scan", help="resolve every call of the packages with the project's own mypy")
+    scan.add_argument(
+        "--package",
+        action="append",
+        help="a package to scan, by name or folder such as server/api; repeat it for several "
+        "(default: the project's name)",
+    )
     scan.add_argument("--revision", help="a commit, tag or branch to scan instead of the working tree")
     verbs.add_parser("routes", help="list the HTTP routes and their handlers")
     trace = verbs.add_parser("trace", help="every path a route or a function may take")
