@@ -48,10 +48,16 @@ four C4 levels:
 | Code | the components, with their methods as rows |
 
 Above Context the folder is a boundary round what is inside it. Outside it stand the nearest folders or files out
-there that its calls reach or come from, and the libraries it calls. Click a folder to open its sheet, a file outside
-to open the folder that holds it, and a part to show its methods as rows, with each call at the method that makes it
-and the method it reaches. The rail lists the folders down to the open one, and Backspace opens the folder above.
-Select a flow to see the methods and calls that test ran. Each sheet and level opened is a step in the browser's
+there that its calls reach or come from, and the libraries it calls.
+
+A click selects a part or a wire and shows its details; it never opens anything. A right-click offers what can be
+done with a part: **Go there** opens the sheet it stands for (a folder its own, a file or a component the folder that
+holds it, or the same folder a level deeper), **Open beside** opens that sheet next to this one, and **Show methods**
+shows its methods as rows. Open beside from the sheet beside walks on: it becomes the open sheet and the next one opens
+beside it. A selection stays lit when its sheet changes level: a level up as the part that holds it, a level down as
+the parts it holds. The rail lists the folders down to the open one, and Backspace opens the folder above. Select a
+flow to see the methods and calls that test ran, on both sheets, so a flow can be followed from one into the next.
+Each sheet and level opened is a step in the browser's
 history, and the address keeps the sheet, the level, the grouping, the expanded parts and the flow, so a view can be
 shared as a link.
 

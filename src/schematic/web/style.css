@@ -244,6 +244,16 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .sheet-tools { left: 14px; }
 .sheet-tools[hidden] { display: none; }
 .zoom { right: 14px; }
+/* The sheet beside: the open sheet keeps the left half of the stage, the one beside takes the right half. */
+.stage.split > #drawing { width: 50%; }
+.stage.split > .zoom, .stage.split > .title-block { right: calc(50% + 14px); }
+.pane { position: absolute; top: 0; right: 0; bottom: 0; width: 50%; border-left: 1px solid var(--rule-strong); }
+.pane[hidden] { display: none; }
+.pane-tools { right: 14px; }
+/* The menu a right-click opens, at the pointer. */
+.menu { position: fixed; z-index: 10; flex-direction: column; align-items: stretch; }
+.menu[hidden] { display: none; }
+.menu .tool { text-align: left; }
 .tool { border: 0; background: none; padding: 3px 10px; min-width: 30px; border-radius: 6px; color: var(--ink-2); white-space: nowrap; }
 .tool:hover { color: var(--ink); background: var(--current-soft); }
 .divider { width: 1px; align-self: stretch; margin: 3px 2px; background: var(--rule); }
@@ -301,7 +311,6 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .title { fill: var(--ink); font-size: 12.5px; font-weight: 640; }
 .module .title { font-weight: 560; }
 .package .title { font-size: 15px; font-stretch: expanded; font-weight: 720; letter-spacing: -0.01em; }
-.toggle { fill: var(--ink-3); font-size: 11px; font-weight: 650; }
 .pin { stroke: var(--ink); stroke-width: 1.1; }
 .dot { fill: var(--ink); }
 .row { fill: var(--ink); font-size: 10.5px; font-stretch: condensed; }

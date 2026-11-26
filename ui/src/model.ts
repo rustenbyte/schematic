@@ -346,3 +346,77 @@ function shape(part: Part, index: number, sides: Sides, rows: readonly string[] 
     layoutOptions: { "elk.portConstraints": "FIXED_POS" },
   };
 }
+
+/** What is selected, by what it is rather than where it is drawn: a part, or the parts at both ends of a wire. */
+export type Choice = { readonly part: string } | { readonly wire: readonly [string, string] };
+
+/** The parts and wires (by key) a selection lights on a drawing. */
+export interface Highlight {
+  readonly parts: readonly number[];
+  readonly wires: readonly string[];
+}
+
+const LIBRARY = "library:";
+
+/** Whether the element `holder` is or holds the element `id`; the top folder's own box, `*`, holds all but libraries. */
+function holds(holder: string, id: string): boolean {
+  if (holder === id) {
+    return true;
+  }
+  if (holder.startsWith(LIBRARY) || id.startsWith(LIBRARY)) {
+    return false;
+  }
+  return holder === "*" || id.startsWith(`${holder}.`);
+}
+
+/**
+ * The parts of a sheet that stand for an element: the part itself, else the nearest part that holds it, as a level up
+ * draws a class within its file or folder, else every part it holds, as a level down draws a folder's insides.
+ */
+export function standIns(sheet: Sheet, id: string): number[] {
+  const exact = sheet.parts.findIndex((part) => part.id === id);
+  if (exact >= 0) {
+    return [exact];
+  }
+  let nearest = -1;
+  sheet.parts.forEach((part, index) => {
+    if (holds(part.id, id) && (nearest < 0 || part.id.length > at(sheet.parts, nearest).id.length)) {
+      nearest = index;
+    }
+  });
+  if (nearest >= 0) {
+    return [nearest];
+  }
+  return sheet.parts.flatMap((part, index) => (holds(id, part.id) ? [index] : []));
+}
+
+/**
+ * What a selection lights on a drawing, at whatever level it is drawn: the parts that stand for a part, and the wires
+ * between the parts that stand for a wire's ends; when its ends are drawn as one part, that part.
+ */
+export function highlight(pick: Choice | null, d: Drawing): Highlight | null {
+  if (pick === null) {
+    return null;
+  }
+  if ("part" in pick) {
+    const parts = standIns(d.sheet, pick.part);
+    return parts.length > 0 ? { parts, wires: [] } : null;
+  }
+  const [source, target] = pick.wire;
+  const from = new Set(standIns(d.sheet, source));
+  const to = new Set(standIns(d.sheet, target));
+  const wires = d.wires.filter((wire) => from.has(wire.source) && to.has(wire.target)).map(wireKey);
+  if (wires.length > 0) {
+    return { parts: [], wires };
+  }
+  const parts = [...new Set([...from, ...to])];
+  return parts.length > 0 ? { parts, wires: [] } : null;
+}
+
+export function pickPart(d: Drawing, index: number): Choice {
+  return { part: at(d.sheet.parts, index).id };
+}
+
+export function pickWire(d: Drawing, wire: Wire): Choice {
+  return { wire: [at(d.sheet.parts, wire.source).id, at(d.sheet.parts, wire.target).id] };
+}

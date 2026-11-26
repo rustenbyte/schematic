@@ -2,6 +2,7 @@ import type { Call, DataType, FlowPath, Level, Part, PartDetail, Sheet, SheetCom
 import type { Drawing, Wire } from "./model.ts";
 import { at, combine, reference } from "./model.ts";
 import { QUALIFIED, lastName, readableTest, relativePath, shortName } from "./names.ts";
+import { besideOf } from "./tree.ts";
 
 export interface PanelContext {
   readonly index: SheetIndex;
@@ -29,8 +30,10 @@ export interface WireData {
 }
 
 export interface PanelEvents {
-  /** Open what a part stands for: the sheet of a folder or of the folder that holds a file. */
-  readonly open: (partId: string) => void;
+  /** Open the sheet a part stands for in the pane it is in. */
+  readonly go: (index: number) => void;
+  /** Open the sheet a part stands for beside the pane it is in. */
+  readonly beside: (index: number) => void;
   readonly selectPart: (index: number) => void;
   readonly toggle: (index: number) => void;
   readonly clearFlow: () => void;
@@ -305,15 +308,15 @@ export class Inspector {
     return this.section(`Changes since ${c.base.label}`, body);
   }
 
-  /** What a part's button does: a folder or an outside file opens its sheet, a part with methods folds them. */
+  /** What can be done with a part, as its right-click menu offers: open its sheet here or beside, show its methods. */
   private actions(c: PanelContext, index: number, part: Part): HTMLElement | null {
-    if (part.kind === "package" || (part.outside && part.kind === "module")) {
-      return node("div", [this.button("Open sheet", () => this.events.open(part.id), "button primary")], "actions");
-    }
-    if (part.methods.length === 0) {
-      return null;
-    }
-    return node("div", [this.button(c.expanded.has(index) ? "Collapse" : "Expand", () => this.events.toggle(index), "button")], "actions");
+    const opens = besideOf(part, { sheet: c.sheet.id, level: c.sheet.level }, c.index.sheets) !== null;
+    const buttons = [
+      opens ? this.button("Go there", () => this.events.go(index), "button primary") : null,
+      opens ? this.button("Open beside", () => this.events.beside(index), "button") : null,
+      part.methods.length > 0 ? this.button(c.expanded.has(index) ? "Hide methods" : "Show methods", () => this.events.toggle(index), "button") : null,
+    ].filter((found) => found !== null);
+    return buttons.length ? node("div", buttons, "actions") : null;
   }
 
   private connections(c: PanelContext, index: number): HTMLElement | null {

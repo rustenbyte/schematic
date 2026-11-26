@@ -1,6 +1,6 @@
 import type { Status } from "./api.ts";
 import type { Layout, PlacedPart } from "./layout.ts";
-import type { Drawing, Point, Wire } from "./model.ts";
+import type { Drawing, Highlight, Point, Wire } from "./model.ts";
 import { OTHER, ROW, ROWS_TOP, at, combine, reference, wireKey } from "./model.ts";
 import { cloud, element, path, text } from "./svg.ts";
 
@@ -12,13 +12,14 @@ function letter(index: number): string {
 }
 
 export interface SheetEvents {
+  /** A part was clicked: show its details. */
   readonly part: (index: number) => void;
+  /** A part was right-clicked, at a point of the window: offer what can be done with it. */
+  readonly menu: (index: number, x: number, y: number) => void;
   readonly wire: (wire: Wire) => void;
   readonly clear: () => void;
   readonly dragging: () => boolean;
 }
-
-export type Selection = { readonly part: number } | { readonly wire: string } | null;
 
 type Focus = { readonly part: number } | { readonly wire: Wire } | null;
 
@@ -28,7 +29,7 @@ export class SheetView {
   private readonly events: SheetEvents;
   private adjacency = new Map<number, Wire[]>();
   private wires = new Map<string, Wire>();
-  private selection: Selection = null;
+  private selection: Highlight | null = null;
 
   constructor(svg: SVGSVGElement, events: SheetEvents) {
     this.svg = svg;
@@ -126,7 +127,8 @@ export class SheetView {
     return view;
   }
 
-  select(selection: Selection): void {
+  /** Light the selected parts and wires, with the parts and wires next to them. */
+  select(selection: Highlight | null): void {
     this.selection = selection;
     this.focus(null);
   }
@@ -136,8 +138,6 @@ export class SheetView {
     const rows = at(d.rows, index);
     const facts = d.facts;
     const warm = facts?.touched(index) ?? false;
-    // A folder's box, or a file out of this folder, opens the sheet that holds it.
-    const opens = part.kind === "package" || (part.outside && part.kind === "module");
     const change = d.comparison?.parts[index];
     const status = change?.status ?? "same";
     const g = element("g", {
@@ -145,7 +145,7 @@ export class SheetView {
       "data-part": index,
       tabindex: 0,
       role: "button",
-      "aria-label": opens ? `Open sheet ${part.title}` : part.methods.length === 0 ? part.title : `${rows === null ? "Expand" : "Collapse"} ${part.title}`,
+      "aria-label": `${part.title}: details, or the context menu key for more`,
     }, parent);
     g.addEventListener("click", (event) => {
       event.stopPropagation();
@@ -158,6 +158,16 @@ export class SheetView {
         event.preventDefault();
         this.events.part(index);
       }
+      if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) {
+        event.preventDefault();
+        const box = g.getBoundingClientRect();
+        this.events.menu(index, box.left + box.width / 2, box.top + box.height / 2);
+      }
+    });
+    g.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      this.events.menu(index, event.clientX, event.clientY);
     });
     g.addEventListener("mouseenter", () => this.focus({ part: index }));
     g.addEventListener("mouseleave", () => this.focus(null));
@@ -180,12 +190,10 @@ export class SheetView {
     if (rows === null) {
       text(g, 9, h / 2 + 4, ref, "ref");
       text(g, titleX, h / 2 + 4.3, part.title, "title");
-      text(g, w - 10, h / 2 + 4, opens ? "›" : part.methods.length === 0 ? "" : "+", "toggle", { "text-anchor": "end" });
     } else {
       element("line", { x1: 0, y1: 26, x2: w, y2: 26, class: "rule" }, g);
       text(g, 9, 17.3, ref, "ref");
       text(g, titleX, 17.5, part.title, "title");
-      text(g, w - 10, 17.5, "−", "toggle", { "text-anchor": "end" });
       rows.forEach((row, r) => {
         const lit = facts?.rows.get(index)?.has(row) ?? false;
         const other = row === OTHER;
@@ -250,46 +258,49 @@ export class SheetView {
   }
 
   private focus(hovered: Focus): void {
-    const target = hovered ?? this.pinned();
-    this.svg.classList.toggle("focusing", target !== null);
+    const selected = this.selection;
+    const selectedParts = new Set(selected?.parts ?? []);
+    const selectedWires = new Set((selected?.wires ?? []).flatMap((key) => this.wires.get(key)?.id ?? []));
     const parts = new Set<number>();
     const wires = new Set<string>();
-    if (target !== null && "part" in target) {
-      parts.add(target.part);
-      for (const wire of this.adjacency.get(target.part) ?? []) {
+    const nearPart = (part: number): void => {
+      parts.add(part);
+      for (const wire of this.adjacency.get(part) ?? []) {
         wires.add(wire.id);
         parts.add(wire.source);
         parts.add(wire.target);
       }
+    };
+    const nearWire = (wire: Wire): void => {
+      wires.add(wire.id);
+      parts.add(wire.source);
+      parts.add(wire.target);
+    };
+    if (hovered !== null) {
+      if ("part" in hovered) {
+        nearPart(hovered.part);
+      } else {
+        nearWire(hovered.wire);
+      }
+    } else {
+      selectedParts.forEach(nearPart);
+      for (const key of selected?.wires ?? []) {
+        const wire = this.wires.get(key);
+        if (wire !== undefined) {
+          nearWire(wire);
+        }
+      }
     }
-    if (target !== null && "wire" in target) {
-      wires.add(target.wire.id);
-      parts.add(target.wire.source);
-      parts.add(target.wire.target);
-    }
-    const selected = this.selection;
-    const selectedWire = selected !== null && "wire" in selected ? this.wires.get(selected.wire)?.id : undefined;
+    this.svg.classList.toggle("focusing", parts.size > 0 || wires.size > 0);
     for (const node of this.svg.querySelectorAll("[data-part]")) {
       const index = Number(node.getAttribute("data-part"));
       node.classList.toggle("near", parts.has(index));
-      node.classList.toggle("selected", selected !== null && "part" in selected && selected.part === index);
+      node.classList.toggle("selected", selectedParts.has(index));
     }
     for (const node of this.svg.querySelectorAll("[data-wire]")) {
       const id = node.getAttribute("data-wire") ?? "";
       node.classList.toggle("near", wires.has(id));
-      node.classList.toggle("selected", id === selectedWire);
+      node.classList.toggle("selected", selectedWires.has(id));
     }
-  }
-
-  private pinned(): Focus {
-    const selected = this.selection;
-    if (selected === null) {
-      return null;
-    }
-    if ("part" in selected) {
-      return { part: selected.part };
-    }
-    const wire = this.wires.get(selected.wire);
-    return wire === undefined ? null : { wire };
   }
 }

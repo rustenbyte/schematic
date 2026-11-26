@@ -1,3 +1,5 @@
+import type { Level, Part } from "./api.ts";
+
 /** A sheet in the folder tree: its id, and the id of the sheet of the folder that holds it. */
 export interface Node {
   readonly id: string;
@@ -42,4 +44,28 @@ export function nearestSheet(nodes: readonly Node[], id: string): string {
 /** The sheet above, or null on the top sheet. */
 export function parentOf(nodes: readonly Node[], id: string): string | null {
   return nodes.find((node) => node.id === id)?.parent ?? null;
+}
+
+const DEEPER: Readonly<Record<Level, Level | null>> = { context: "container", container: "component", component: "code", code: null };
+
+/** A sheet at a C4 level. */
+export interface SheetAt {
+  readonly sheet: string;
+  readonly level: Level;
+}
+
+/**
+ * The sheet an element of a sheet opens beside it: a folder its own, a file or a component the folder that holds it,
+ * at the same level. When that is the sheet the element is on, it opens one level deeper; a library opens none.
+ */
+export function besideOf(part: Pick<Part, "id" | "kind">, on: SheetAt, nodes: readonly Node[]): SheetAt | null {
+  if (part.kind === "library") {
+    return null;
+  }
+  const sheet = nearestSheet(nodes, part.id);
+  if (sheet !== on.sheet) {
+    return { sheet, level: on.level };
+  }
+  const level = DEEPER[on.level];
+  return level === null ? null : { sheet, level };
 }

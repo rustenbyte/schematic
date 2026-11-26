@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { FlowPath, FunctionRef, Part, Sheet, SheetComparison } from "../src/api.ts";
-import { BOUNDARY, OTHER, ROWS_TOP, ROW, at, combine, drawing, elkGraph, reference } from "../src/model.ts";
+import { BOUNDARY, OTHER, ROWS_TOP, ROW, at, combine, drawing, elkGraph, highlight, pickPart, pickWire, reference, standIns, wireKey } from "../src/model.ts";
 import type { Drawing, ViewState } from "../src/model.ts";
 
 function part(changes: Partial<Part> & Pick<Part, "id" | "title" | "kind" | "role">): Part {
@@ -143,4 +143,67 @@ test("a flow finds its parts by id, so it also fits a sheet merged from two stat
   const merged: Sheet = { ...SHEET, parts: [{ ...at(SHEET.parts, 2), id: "shop.store.gone" }, ...SHEET.parts] };
   const d = drawing(merged, state({ flow: FLOW }), FUNCTIONS);
   assert.deepEqual([...(d.facts?.rows.keys() ?? [])], [1, 2, 3]);
+});
+
+const CONTAINER: Sheet = {
+  id: "backend",
+  title: "backend",
+  level: "container",
+  parts: [
+    part({ id: "backend.services", title: "services", kind: "package", role: "package" }),
+    part({ id: "backend.vocabulary", title: "vocabulary", kind: "module", role: "module" }),
+    part({ id: "api", title: "api", kind: "package", role: "package", outside: true }),
+  ],
+  calls: [
+    { source: 2, source_method: "", target: 0, target_method: "", count: 1, lines: [] },
+    { source: 0, source_method: "", target: 1, target_method: "", count: 2, lines: [] },
+  ],
+};
+const COMPONENT: Sheet = {
+  id: "backend",
+  title: "backend",
+  level: "component",
+  parts: [
+    part({ id: "backend.services.store.Store", title: "Store", kind: "class", role: "service", methods: ["add"] }),
+    part({ id: "backend.services.store.Audit", title: "Audit", kind: "class", role: "internal", methods: ["note"] }),
+    part({ id: "backend.vocabulary", title: "vocabulary", kind: "module", role: "module", methods: ["word"] }),
+    part({ id: "api", title: "api", kind: "package", role: "package", outside: true }),
+  ],
+  calls: [
+    { source: 3, source_method: "", target: 0, target_method: "add", count: 1, lines: [] },
+    { source: 0, source_method: "add", target: 2, target_method: "word", count: 2, lines: [3] },
+  ],
+};
+
+test("a part selected a level down stays lit a level up as the part that holds it", () => {
+  const container = drawing(CONTAINER, state(), []);
+  assert.deepEqual(highlight({ part: "backend.services.store.Store" }, container), { parts: [0], wires: [] });
+  assert.deepEqual(highlight({ part: "api" }, container), { parts: [2], wires: [] });
+});
+
+test("a folder selected a level up stays lit a level down as every part it holds", () => {
+  const component = drawing(COMPONENT, state(), []);
+  assert.deepEqual(highlight({ part: "backend.services" }, component), { parts: [0, 1], wires: [] });
+  assert.deepEqual(standIns(COMPONENT, "backend"), [0, 1, 2]);
+});
+
+test("the top folder's own box holds all but the libraries", () => {
+  assert.deepEqual(standIns({ ...COMPONENT, parts: [...COMPONENT.parts, part({ id: "library:pymongo", title: "pymongo", kind: "library", role: "library", outside: true })] }, "*"), [0, 1, 2, 3]);
+});
+
+test("a wire stays lit as the wires between what stands for its ends", () => {
+  const component = drawing(COMPONENT, state(), []);
+  const container = drawing(CONTAINER, state(), []);
+  const chosen = pickWire(component, at(component.wires, 1));
+  assert.deepEqual(chosen, { wire: ["backend.services.store.Store", "backend.vocabulary"] });
+  assert.deepEqual(highlight(chosen, container), { parts: [], wires: [wireKey(at(container.wires, 1))] });
+  assert.deepEqual(highlight(pickWire(container, at(container.wires, 0)), component), { parts: [], wires: [wireKey(at(component.wires, 0))] });
+});
+
+test("a wire whose ends one part holds stays lit as that part, and a selection with nothing to stand for it lights none", () => {
+  const context: Sheet = { ...CONTAINER, level: "context", parts: [part({ id: "backend", title: "backend", kind: "package", role: "package" })], calls: [] };
+  const d = drawing(context, state(), []);
+  assert.deepEqual(highlight({ wire: ["backend.services.store.Store", "backend.vocabulary"] }, d), { parts: [0], wires: [] });
+  assert.equal(highlight({ part: "common.clock" }, d), null);
+  assert.deepEqual(pickPart(d, 0), { part: "backend" });
 });

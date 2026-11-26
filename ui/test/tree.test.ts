@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { childrenOf, nearestSheet, parentOf, pathTo } from "../src/tree.ts";
+import { besideOf, childrenOf, nearestSheet, parentOf, pathTo } from "../src/tree.ts";
 
 const NODES = [
   { id: "*", parent: null },
@@ -36,4 +36,24 @@ test("the sheet above is the parent, and the top sheet has none", () => {
   assert.equal(parentOf(NODES, "backend.services"), "backend");
   assert.equal(parentOf(NODES, "backend"), "*");
   assert.equal(parentOf(NODES, "*"), null);
+});
+
+test("a folder opens its own sheet beside, at the same level", () => {
+  assert.deepEqual(besideOf({ id: "backend.services", kind: "package" }, { sheet: "backend", level: "container" }, NODES), { sheet: "backend.services", level: "container" });
+  assert.deepEqual(besideOf({ id: "api", kind: "package" }, { sheet: "backend", level: "context" }, NODES), { sheet: "api", level: "context" });
+});
+
+test("a file or a component opens the folder that holds it", () => {
+  assert.deepEqual(besideOf({ id: "backend.controllers.importing.single_run.SingleRun", kind: "class" }, { sheet: "backend", level: "component" }, NODES), { sheet: "backend.controllers.importing", level: "component" });
+  assert.deepEqual(besideOf({ id: "backend.vocabulary", kind: "module" }, { sheet: "backend.services", level: "component" }, NODES), { sheet: "backend", level: "component" });
+});
+
+test("what stands on its own folder's sheet opens that folder one level deeper, and Code has none deeper", () => {
+  assert.deepEqual(besideOf({ id: "backend", kind: "package" }, { sheet: "backend", level: "context" }, NODES), { sheet: "backend", level: "container" });
+  assert.deepEqual(besideOf({ id: "backend.vocabulary", kind: "module" }, { sheet: "backend", level: "container" }, NODES), { sheet: "backend", level: "component" });
+  assert.equal(besideOf({ id: "backend.Store", kind: "class" }, { sheet: "backend", level: "code" }, NODES), null);
+});
+
+test("a library opens no sheet", () => {
+  assert.equal(besideOf({ id: "library:pymongo", kind: "library" }, { sheet: "backend", level: "container" }, NODES), null);
 });
