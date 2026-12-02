@@ -16,7 +16,7 @@ import type { PanelContext, WireData } from "./inspector.ts";
 import { LayoutEngine } from "./layout.ts";
 import { Panels } from "./panels.ts";
 import type { Drawing, Grouping, Point, ViewState, Wire } from "./model.ts";
-import { at, combine, drawing, elkGraph, wireKey } from "./model.ts";
+import { at, combine, drawing, elkGraph, layerNumbers, wireKey } from "./model.ts";
 import { readableTest } from "./names.ts";
 import { Theme } from "./theme.ts";
 import { SheetView } from "./view.ts";
@@ -241,7 +241,8 @@ class App {
     const run = ++this.run;
     this.stage.classList.add("busy");
     const state: ViewState = { grouping: this.overview ? "none" : this.grouping, expanded: this.expanded, flow: this.flow };
-    const d = drawing(sheet, state, this.flows.functions, this.comparison);
+    const layers = this.overview ? layerNumbers(this.index?.layers ?? []) : new Map<string, number>();
+    const d = drawing(sheet, state, this.flows.functions, this.comparison, layers);
     const layout = await this.engine.arrange(elkGraph(d, state, this.placed));
     if (run !== this.run) {
       return;
@@ -389,17 +390,44 @@ class App {
     this.baseSelect.value = this.base ?? "";
   }
 
+  /** The sheets by layer, the top layer first: the overview, then one group per layer, then sheets only the base state has. */
   private renderSheets(): void {
     this.sheetList.textContent = "";
+    const index = this.index;
     const rows = this.changes?.sheets.map((found) => ({ id: found.id, title: found.title, count: found.changes ? String(found.changes) : "", status: found.status }))
-      ?? (this.index?.sheets ?? []).map((found) => ({ id: found.id, title: found.title, count: String(found.parts), status: "same" }));
-    for (const row of rows) {
-      const button = html("button");
-      button.setAttribute("aria-current", String(row.id === this.sheet?.id));
-      button.append(html("span", row.title, `name ${row.status}`), html("span", row.count, `count ${row.status}`));
-      button.addEventListener("click", () => this.go(this.open(row.id)));
-      const item = html("li");
-      item.append(button);
+      ?? (index?.sheets ?? []).map((found) => ({ id: found.id, title: found.title, count: String(found.parts), status: "same" }));
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    const layers = index?.layers ?? [];
+    const placed = new Set([index?.overview ?? "", ...layers.flatMap((layer) => layer.sheets)]);
+    const groups = [
+      { layer: null, ids: [index?.overview ?? ""] },
+      ...layers.map((layer) => ({ layer: layer.number, ids: layer.sheets })),
+      { layer: null, ids: rows.map((row) => row.id).filter((id) => !placed.has(id)) },
+    ];
+    for (const group of groups) {
+      const found = group.ids.flatMap((id) => byId.get(id) ?? []);
+      if (found.length === 0) {
+        continue;
+      }
+      const list = html("ol");
+      for (const row of found) {
+        const button = html("button");
+        button.setAttribute("aria-current", String(row.id === this.sheet?.id));
+        button.append(html("span", row.title, `name ${row.status}`), html("span", row.count, `count ${row.status}`));
+        button.addEventListener("click", () => this.go(this.open(row.id)));
+        const item = html("li");
+        item.append(button);
+        list.append(item);
+      }
+      const level = html("span", group.layer === null ? "" : `L${group.layer}`, `level${group.layer !== null && found.length > 1 ? " span" : ""}`);
+      level.setAttribute("aria-hidden", "true");
+      const item = html("li", "", group.layer === null ? "" : "layer");
+      if (group.layer !== null) {
+        item.setAttribute("aria-label", `Layer ${group.layer} of ${layers.length}`);
+        item.title = `Layer ${group.layer} of ${layers.length}`;
+        item.classList.toggle("here", found.some((row) => row.id === this.sheet?.id));
+      }
+      item.append(level, list);
       this.sheetList.append(item);
     }
   }

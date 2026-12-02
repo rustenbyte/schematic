@@ -50,10 +50,17 @@ export interface SheetSummary {
   readonly parts: number;
 }
 
+/** One layer of sheets, the top layer first: a sheet's code names only sheets in lower layers, or in its own. */
+export interface Layer {
+  readonly number: number;
+  readonly sheets: readonly string[];
+}
+
 export interface SheetIndex {
   readonly project: string;
   readonly root: string;
   readonly overview: string;
+  readonly layers: readonly Layer[];
   readonly sheets: readonly SheetSummary[];
 }
 

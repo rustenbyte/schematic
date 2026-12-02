@@ -1,6 +1,6 @@
 import type { DataType, FlowPath, Part, PartDetail, Sheet, SheetComparison, SheetIndex, Signature, State, Status } from "./api.ts";
 import type { Drawing, Wire } from "./model.ts";
-import { at, combine, flagLabel, reference } from "./model.ts";
+import { at, combine, flagLabel, layerNumbers, reference } from "./model.ts";
 import { QUALIFIED, lastName, readableTest, relativePath, shortName } from "./names.ts";
 
 export interface PanelContext {
@@ -106,11 +106,13 @@ export class Inspector {
     const rows: [string, string][] = overview
       ? [
           ["Packages", String(sheet.parts.length)],
+          ["Layers", String(c.index.layers.length)],
           ["Wires", String(sheet.calls.length)],
           ["Libraries", String(libraries.size)],
           ["Flows", String(c.flows)],
         ]
       : [
+          ["Layer", `${layerNumbers(c.index.layers).get(sheet.id) ?? "none"} of ${c.index.layers.length}`],
           ["Services", String(sheet.parts.filter((p) => p.role === "service").length)],
           ["Internal classes", String(sheet.parts.filter((p) => p.role === "internal").length)],
           ["Modules", String(sheet.parts.filter((p) => p.role === "module").length)],
@@ -206,10 +208,16 @@ export class Inspector {
       { text: "Wire" },
       ...(status !== "same" ? [{ text: STATUS_NAMES[status], kind: status }] : []),
       ...(wire.lit > 0 ? [{ text: `${wire.lit} calls in this flow`, kind: "current" }] : []),
+      ...(wire.rises ? [{ text: "Up a layer" }] : []),
     ];
     const total = wire.calls.reduce((sum, call) => sum + call.count, 0);
+    const from = at(c.drawing.layers, wire.source);
+    const to = at(c.drawing.layers, wire.target);
     this.replace(
       this.head(marks, `${source.title} to ${target.title}`, null),
+      wire.rises && from !== null && to !== null
+        ? node("p", [`Goes up from layer ${from} to layer ${to}. The code of ${source.title} does not name ${target.title}: the calls reach it through a protocol or a value handed over at run time.`], "quiet")
+        : null,
       calls.length
         ? this.section(`Calls (${total})`, node("ul", calls, "wire-calls"))
         : node("p", ["Recorded in this flow; the scan does not resolve these calls."], "quiet"),

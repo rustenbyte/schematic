@@ -159,6 +159,22 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .text-button { border: 0; background: none; padding: 0; color: var(--ink-2); font-size: var(--t-sm); text-decoration: underline; text-underline-offset: 3px; }
 .text-button:hover { color: var(--ink); }
 .sheet-list { list-style: none; margin: 0; padding: 0; counter-reset: sheet; }
+.sheet-list ol { list-style: none; margin: 0; padding: 0; min-width: 0; }
+.sheet-list > li { display: grid; grid-template-columns: 24px 1fr; }
+.sheet-list > li + li { border-top: 1px solid var(--rule); padding-top: 2px; margin-top: 2px; }
+.sheet-list .level {
+  /* The layer's number stands in the margin once, and a rule carries it down past the layer's other sheets. */
+  position: relative;
+  padding: 6px 0 0 1px;
+  color: var(--ink-2);
+  font-size: var(--t-xs);
+  font-weight: 560;
+  font-stretch: condensed;
+  font-variant-numeric: tabular-nums;
+}
+.sheet-list .level.span::after { content: ""; position: absolute; left: 7px; top: 22px; bottom: 7px; width: 1px; background: var(--rule-strong); }
+.sheet-list .layer.here .level { color: var(--ink); font-weight: 700; }
+.sheet-list .layer.here .level.span::after { background: var(--ink-2); }
 .sheet-list button {
   width: 100%;
   display: grid;
@@ -336,6 +352,11 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .row.removed { fill: var(--removed); text-decoration: line-through; }
 .wire.added { stroke: var(--added); stroke-width: 1.6; }
 .wire.removed { stroke: var(--removed); stroke-dasharray: 5 3; }
+.wire.rises { stroke-dasharray: 1.5 3; stroke-linecap: round; stroke-width: 1.4; }
+.level-line { stroke: var(--ink-3); stroke-width: 0.8; stroke-dasharray: 16 3 3 3; }
+.datum { fill: var(--film); stroke: var(--ink-2); stroke-width: 1; }
+.datum-fill { fill: var(--ink-2); }
+.level-label { fill: var(--ink-2); font-size: 11px; font-weight: 600; font-stretch: condensed; paint-order: stroke; stroke: var(--film); stroke-width: 3px; }
 .wire.changed { stroke: var(--changed); stroke-width: 1.4; }
 .junction.added { fill: var(--added); }
 .junction.removed { fill: var(--removed); }

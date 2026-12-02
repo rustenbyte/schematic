@@ -1,5 +1,5 @@
 import type { ElkLabel, ElkNode, ElkPort, LayoutOptions } from "elkjs/lib/elk-api.js";
-import type { Call, FlowPath, FunctionRef, Part, Sheet, SheetComparison, Status } from "./api.ts";
+import type { Call, FlowPath, FunctionRef, Layer, Part, Sheet, SheetComparison, Status } from "./api.ts";
 
 export const ROW = 14;
 export const ROWS_TOP = 34;
@@ -34,6 +34,11 @@ export function callKey(source: number, sourceMethod: string, target: number, ta
 
 function add(counts: Map<string, number>, key: string, count: number): void {
   counts.set(key, (counts.get(key) ?? 0) + count);
+}
+
+/** The number of each sheet's layer. */
+export function layerNumbers(layers: readonly Layer[]): Map<string, number> {
+  return new Map(layers.flatMap((layer) => layer.sheets.map((sheet): [string, number] => [sheet, layer.number])));
 }
 
 /** The status of something made of several items: theirs when they agree, else changed. */
@@ -137,6 +142,8 @@ export interface Wire {
   readonly methods: Set<string>;
   readonly calls: Call[];
   readonly statuses: Status[];
+  /** The wire runs from a lower layer up to a higher one, which the code of its source does not name. */
+  readonly rises: boolean;
 }
 
 export function wireKey(wire: Pick<Wire, "sourcePort" | "targetPort">): string {
@@ -148,6 +155,8 @@ export interface Drawing {
   readonly sheet: Sheet;
   readonly comparison: SheetComparison | null;
   readonly facts: FlowFacts | null;
+  /** The layer of each part that is a sheet with a layer, as on the overview. */
+  readonly layers: readonly (number | null)[];
   readonly rows: readonly (readonly string[] | null)[];
   readonly sides: readonly Sides[];
   readonly wires: readonly Wire[];
@@ -168,8 +177,15 @@ function baseRows(part: Part, index: number, state: ViewState, facts: FlowFacts 
   return [...part.methods.filter((method) => touched.has(method)), ...extra];
 }
 
-export function drawing(sheet: Sheet, state: ViewState, functions: readonly FunctionRef[], comparison: SheetComparison | null = null): Drawing {
+export function drawing(
+  sheet: Sheet,
+  state: ViewState,
+  functions: readonly FunctionRef[],
+  comparison: SheetComparison | null = null,
+  layers: ReadonlyMap<string, number> = new Map(),
+): Drawing {
   const facts = state.flow === null ? null : FlowFacts.of(state.flow, functions, sheet);
+  const layerOf = sheet.parts.map((part) => (part.kind === "package" ? (layers.get(part.id) ?? null) : null));
   const base = sheet.parts.map((part, index) => baseRows(part, index, state, facts));
   const usesOther = sheet.parts.map(() => false);
   const sides: Sides[] = sheet.parts.map(() => ({ west: new Map(), east: new Map() }));
@@ -199,7 +215,10 @@ export function drawing(sheet: Sheet, state: ViewState, functions: readonly Func
     port(source, "e", sourcePort);
     port(target, "w", targetPort);
     const key = wireKey({ sourcePort, targetPort });
-    const found = wires.get(key) ?? { id: `w${wires.size}`, source, target, sourcePort, targetPort, count: 0, lit: 0, methods: new Set<string>(), calls: [], statuses: [] };
+    const from = at(layerOf, source);
+    const to = at(layerOf, target);
+    const rises = from !== null && to !== null && from > to;
+    const found = wires.get(key) ?? { id: `w${wires.size}`, source, target, sourcePort, targetPort, count: 0, lit: 0, methods: new Set<string>(), calls: [], statuses: [], rises };
     found.count += count;
     found.lit += lit;
     found.methods.add(targetMethod);
@@ -245,7 +264,7 @@ export function drawing(sheet: Sheet, state: ViewState, functions: readonly Func
     port(Number(part), "w", `${part}|w|${method}`);
   }
   const rows = base.map((found, index) => (found === null ? null : at(usesOther, index) ? [...found, OTHER] : found));
-  return { sheet, comparison, facts, rows, sides, wires: [...wires.values()] };
+  return { sheet, comparison, facts, layers: layerOf, rows, sides, wires: [...wires.values()] };
 }
 
 export interface Group {
@@ -362,6 +381,17 @@ export function elkGraph(d: Drawing, state: ViewState, placed: ReadonlyMap<strin
     options["elk.direction"] = "DOWN";
     options["elk.layered.spacing.nodeNodeBetweenLayers"] = "46";
     options["elk.spacing.nodeNode"] = "34";
+  }
+  if (d.layers.some((layer) => layer !== null)) {
+    // Each layer of sheets is a partition, so the overview stacks the layers as bands, the top layer first.
+    options["elk.partitioning.activate"] = "true";
+    options["elk.layered.spacing.nodeNodeBetweenLayers"] = "64";
+    for (const [index, node] of shapes) {
+      const layer = at(d.layers, index);
+      if (layer !== null) {
+        node.layoutOptions = { ...node.layoutOptions, "elk.partitioning.partition": String(layer) };
+      }
+    }
   }
   const edges = d.wires
     .filter((w) => shapes.has(w.source) && shapes.has(w.target))

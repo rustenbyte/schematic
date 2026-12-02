@@ -151,12 +151,28 @@ class SheetSummary(BaseModel):
     parts: int
 
 
+class Layer(BaseModel):
+    """One layer of sheets, the top layer first.
+
+    A sheet's code names only sheets in lower layers, or sheets of its own layer that name it back. A call
+    through a Protocol counts for the Protocol, so the class bound to it at run time can stand higher.
+    """
+
+    model_config = FROZEN
+
+    number: int
+    sheets: tuple[str, ...]
+
+
 class SheetIndex(BaseModel):
+    """The sheets of a package in the order of their layers, and the layers."""
+
     model_config = FROZEN
 
     project: str
     root: str
     overview: str
+    layers: tuple[Layer, ...]
     sheets: tuple[SheetSummary, ...]
 
 
@@ -267,7 +283,9 @@ class Sheets:
         self._callers = (*(function.fullname for function in scan.functions), *sorted(self._modules))
         self._targets = {caller: tuple(self._resolve(caller)) for caller in self._callers}
         self._libraries = {caller: tuple(self._libraries_of(caller)) for caller in self._callers}
-        self._ids = tuple(sorted({self.sheet_of(function.fullname) for function in scan.functions}))
+        ids = sorted({self.sheet_of(function.fullname) for function in scan.functions})
+        self._layers = layered(ids, self._dependencies(ids))
+        self._ids = tuple(sheet for layer in self._layers for sheet in layer.sheets)
 
     @property
     def overview(self) -> str:
@@ -276,7 +294,13 @@ class Sheets:
     def index(self) -> SheetIndex:
         summaries = [SheetSummary(id=self.overview, title=self.overview, parts=len(self._ids))]
         summaries.extend(SheetSummary(id=found, title=found, parts=len(self.sheet(found).parts)) for found in self._ids)
-        return SheetIndex(project=self.overview, root=self._root(), overview=self.overview, sheets=tuple(summaries))
+        return SheetIndex(
+            project=self.overview,
+            root=self._root(),
+            overview=self.overview,
+            layers=self._layers,
+            sheets=tuple(summaries),
+        )
 
     def sheet(self, sheet_id: str) -> Sheet:
         if sheet_id == self.overview:
@@ -594,6 +618,21 @@ class Sheets:
             doc=found.doc,
         )
 
+    def _dependencies(self, ids: list[str]) -> set[tuple[str, str]]:
+        edges = {
+            (self.sheet_of(caller), self.sheet_of(name)) for caller in self._callers for name in self._named(caller)
+        }
+        return {(a, b) for a, b in edges if a != b and a in ids and b in ids}
+
+    def _named(self, caller: str) -> Iterator[str]:
+        """What the caller's code names in the package: a dispatch names its Protocol method, not the bound class."""
+        for link in self._board.links(caller):
+            if link.kind in (LinkKind.VALUE, LinkKind.TERMINAL):
+                continue
+            named = link.via if link.kind in (LinkKind.DISPATCH, LinkKind.CONSTRUCT, LinkKind.RAISE) else link.target
+            if named and self.module_of(named):
+                yield named
+
     def _known(self, refs: Iterable[str]) -> tuple[str, ...]:
         return tuple(dict.fromkeys(ref for ref in refs if ref in self._classes))
 
@@ -632,6 +671,44 @@ class Sheets:
             else:
                 groups[part] = SHARED if owners else DIRECT
         return groups
+
+
+def layered(ids: list[str], edges: set[tuple[str, str]]) -> tuple[Layer, ...]:
+    """Layer sheets by what they name: a sheet stands above the sheets it names; sheets naming each other share one."""
+    group = {sheet: sheet for sheet in ids}
+    reach = {sheet: reachable(sheet, edges) for sheet in ids}
+    for sheet in ids:
+        for other in ids:
+            if other in reach[sheet] and sheet in reach[other]:
+                group[other] = min(group[other], group[sheet])
+    rank: dict[str, int] = {}
+
+    def depth(sheet: str) -> int:
+        key = group[sheet]
+        if key not in rank:
+            rank[key] = 0
+            callers = {group[a] for a, b in edges if group[b] == key and group[a] != key}
+            rank[key] = max((depth(caller) + 1 for caller in callers), default=0)
+        return rank[key]
+
+    levels: dict[int, list[str]] = defaultdict(list)
+    for sheet in ids:
+        levels[depth(sheet)].append(sheet)
+    return tuple(
+        Layer(number=number, sheets=tuple(sorted(levels[level])))
+        for number, level in enumerate(sorted(levels), start=1)
+    )
+
+
+def reachable(start: str, edges: set[tuple[str, str]]) -> set[str]:
+    seen, pending = {start}, [start]
+    while pending:
+        current = pending.pop()
+        for a, b in edges:
+            if a == current and b not in seen:
+                seen.add(b)
+                pending.append(b)
+    return seen
 
 
 class FunctionTable:

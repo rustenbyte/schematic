@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { FlowPath, FunctionRef, Sheet, SheetComparison } from "../src/api.ts";
-import { OTHER, ROWS_TOP, ROW, at, combine, drawing, elkGraph } from "../src/model.ts";
+import { OTHER, ROWS_TOP, ROW, at, combine, drawing, elkGraph, layerNumbers } from "../src/model.ts";
 import type { Drawing, ViewState } from "../src/model.ts";
 
 const SHEET: Sheet = {
@@ -112,4 +112,31 @@ test("a flow finds its parts by id, so it also fits a sheet merged from two stat
   const merged: Sheet = { ...SHEET, parts: [{ ...at(SHEET.parts, 2), id: "shop.store.gone" }, ...SHEET.parts] };
   const d = drawing(merged, state({ flow: FLOW }), FUNCTIONS);
   assert.deepEqual([...(d.facts?.rows.keys() ?? [])], [1, 2, 3]);
+});
+
+test("on the overview each sheet is a band of its layer, and a wire up a layer says so", () => {
+  const overview: Sheet = {
+    id: "shop",
+    title: "shop",
+    parts: ["app", "store", "ports"].map((id) => ({ id, title: id, kind: "package", role: "package", file: "", path: "", service: "", methods: [] })),
+    calls: [
+      { source: 0, source_method: "", target: 1, target_method: "", count: 3, lines: [] },
+      { source: 2, source_method: "", target: 1, target_method: "", count: 1, lines: [] },
+    ],
+    inbound: [],
+    outbound: [],
+  };
+  const layers = layerNumbers([{ number: 1, sheets: ["app"] }, { number: 2, sheets: ["store"] }, { number: 3, sheets: ["ports"] }]);
+  const d = drawing(overview, state(), [], null, layers);
+  assert.deepEqual(d.layers, [1, 2, 3]);
+  assert.deepEqual(d.wires.map((w) => w.rises), [false, true]);
+  const graph = elkGraph(d, state(), new Map());
+  assert.equal(graph.root.layoutOptions?.["elk.partitioning.activate"], "true");
+  assert.deepEqual(graph.root.children?.map((node) => node.layoutOptions?.["elk.partitioning.partition"]), ["1", "2", "3"]);
+});
+
+test("parts of a package sheet stand in no layer", () => {
+  const d = drawing(SHEET, state(), FUNCTIONS, null, layerNumbers([{ number: 1, sheets: ["shop.store.Orders"] }]));
+  assert.deepEqual(d.layers, [null, null, null]);
+  assert.equal(d.wires.some((w) => w.rises), false);
 });

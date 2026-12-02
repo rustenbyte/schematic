@@ -48,7 +48,7 @@ def test_the_page_is_served_at_the_root(server: SheetServer) -> None:
 def test_the_index_of_sheets_is_served_as_json(server: SheetServer) -> None:
     status, content_type, body = get(server, "api/states/working/sheets")
     assert (status, content_type) == (200, "application/json")
-    assert [sheet["id"] for sheet in json.loads(body)["sheets"]] == ["shop", "app", "errors", "ports", "store"]
+    assert [sheet["id"] for sheet in json.loads(body)["sheets"]] == ["shop", "app", "store", "errors", "ports"]
 
 
 def test_a_sheet_and_its_flows_are_served(server: SheetServer) -> None:

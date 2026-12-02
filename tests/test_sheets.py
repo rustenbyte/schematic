@@ -11,6 +11,7 @@ from schematic.sheets import (
     Field,
     FunctionRef,
     Inbound,
+    Layer,
     Member,
     Outbound,
     Parameter,
@@ -35,8 +36,8 @@ def store_path(scan: StaticScan) -> str:
 
 def test_the_overview_has_a_part_per_top_level_module_and_a_wire_per_pair(sheets: Sheets) -> None:
     overview = sheets.sheet("shop")
-    assert [part.id for part in overview.parts] == ["app", "errors", "ports", "store"]
-    assert overview.calls == (Call(source=0, source_method="", target=3, target_method="", count=3, lines=()),)
+    assert [part.id for part in overview.parts] == ["app", "store", "errors", "ports"]
+    assert overview.calls == (Call(source=0, source_method="", target=1, target_method="", count=3, lines=()),)
     assert {call.target for call in overview.outbound} == {"library:fastapi"}
 
 
@@ -83,9 +84,9 @@ def test_the_index_lists_the_overview_first(sheets: Sheets) -> None:
     assert sheets.index().sheets == (
         SheetSummary(id="shop", title="shop", parts=4),
         SheetSummary(id="app", title="app", parts=1),
+        SheetSummary(id="store", title="store", parts=2),
         SheetSummary(id="errors", title="errors", parts=2),
         SheetSummary(id="ports", title="ports", parts=0),
-        SheetSummary(id="store", title="store", parts=2),
     )
 
 
@@ -197,3 +198,13 @@ def test_a_construction_of_a_dataclass_takes_its_generated_constructor(sheets: S
 def test_data_for_an_unknown_function_is_refused(sheets: Sheets) -> None:
     with pytest.raises(UnknownNameError, match=r"no method 'fill' on 'shop\.store\.MemoryOrders'"):
         sheets.data(["shop.store.MemoryOrders|fill"])
+
+
+def test_a_sheet_stands_above_the_sheets_its_code_names(sheets: Sheets) -> None:
+    index = sheets.index()
+    assert index.layers == (
+        Layer(number=1, sheets=("app",)),
+        Layer(number=2, sheets=("store",)),
+        Layer(number=3, sheets=("errors", "ports")),
+    )
+    assert [summary.id for summary in index.sheets] == ["shop", "app", "store", "errors", "ports"]

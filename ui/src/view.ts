@@ -7,6 +7,8 @@ import { cloud, element, path, text } from "./svg.ts";
 const FLAG_CHAR = 6.2;
 const ZONE = 260;
 const REF_CHAR = 5.6;
+const OUTER = 6;
+const INNER = 18;
 
 function letter(index: number): string {
   return String.fromCharCode(65 + (index % 26));
@@ -64,6 +66,7 @@ export class SheetView {
       element("rect", { x: group.x, y: group.y, width: group.w, height: group.h, rx: 6, class: "group" }, groups);
       text(groups, group.x + 14, group.y + 23, group.title, "group-title");
     }
+    this.layers(groups, marks, d, layout);
     const flowing = d.facts !== null;
     this.svg.classList.toggle("flowing", flowing);
     this.svg.classList.toggle("comparing", d.comparison !== null);
@@ -83,7 +86,7 @@ export class SheetView {
       if (lit) {
         element("path", { d: line, class: "halo" }, wires);
       }
-      element("path", { d: line, class: `wire ${status}${lit ? " lit" : ""}`, "data-wire": wire.id }, wires);
+      element("path", { d: line, class: `wire ${status}${lit ? " lit" : ""}${wire.rises ? " rises" : ""}`, "data-wire": wire.id }, wires);
       const hit = element("path", { d: line, class: "hit" }, wires);
       hit.addEventListener("mouseenter", () => this.focus({ wire }));
       hit.addEventListener("mouseleave", () => this.focus(null));
@@ -215,8 +218,8 @@ export class SheetView {
 
   /** The sheet's border, with zones lettered down the side and numbered along the top, as a drawing has them. */
   private frame(parent: SVGGElement, width: number, height: number): void {
-    const outer = 6;
-    const inner = 18;
+    const outer = OUTER;
+    const inner = INNER;
     element("rect", { x: outer, y: outer, width: width - 2 * outer, height: height - 2 * outer, class: "frame" }, parent);
     element("rect", { x: inner, y: inner, width: width - 2 * inner, height: height - 2 * inner, class: "frame-inner" }, parent);
     const columns = Math.max(1, Math.round((width - 2 * inner) / ZONE));
@@ -241,6 +244,32 @@ export class SheetView {
       text(parent, 12, y + down / 2 + 4, letter(r), "zone");
       text(parent, width - 12, y + down / 2 + 4, letter(r), "zone");
     }
+  }
+
+  /**
+   * The layers of the overview as bands across the sheet: a level line above each band, marked with a
+   * datum symbol and the layer's number, as a section drawing marks the levels of a building.
+   */
+  private layers(lines: SVGGElement, labels: SVGGElement, d: Drawing, layout: Layout): void {
+    const bands = new Map<number, { top: number; bottom: number }>();
+    for (const [index, placed] of layout.parts) {
+      const layer = at(d.layers, index);
+      if (layer === null) {
+        continue;
+      }
+      const band = bands.get(layer) ?? { top: placed.y, bottom: placed.y + placed.h };
+      bands.set(layer, { top: Math.min(band.top, placed.y), bottom: Math.max(band.bottom, placed.y + placed.h) });
+    }
+    const ordered = [...bands].sort(([a], [b]) => a - b);
+    ordered.forEach(([layer, band], position) => {
+      const above = ordered[position - 1]?.[1];
+      const y = above === undefined ? Math.max(INNER + 10, band.top - 32) : (above.bottom + band.top) / 2;
+      element("line", { x1: INNER, y1: y, x2: layout.width - INNER, y2: y, class: "level-line" }, lines);
+      const x = INNER + 12;
+      element("circle", { cx: x, cy: y, r: 4.5, class: "datum" }, labels);
+      element("path", { d: `M${x} ${y}H${x + 4.5}A4.5 4.5 0 0 1 ${x} ${y + 4.5}ZM${x} ${y}H${x - 4.5}A4.5 4.5 0 0 1 ${x} ${y - 4.5}Z`, class: "datum-fill" }, labels);
+      text(labels, x + 9, y + 15, `Layer ${layer}`, "level-label");
+    });
   }
 
   private westPin(g: SVGGElement, index: number, id: string, y: number, info: PortInfo | undefined, d: Drawing): void {

@@ -36,7 +36,10 @@ npm ci --prefix ui && npm run build --prefix ui   # once, and after a change in 
 schematic serve                                   # the sheets in the browser, on 127.0.0.1
 ```
 
-The overview has a part per top-level module or package; click one to open its sheet. On a sheet, a part is a
+The overview has a part per top-level module or package; click one to open its sheet. The sheets stand in layers,
+drawn as bands on the overview and listed by layer: a sheet stands above every sheet its code names, and sheets
+that name each other share a layer. A call through a Protocol counts for the Protocol, so a wire to the class
+bound at run time can go up a layer; it is dotted. On a sheet, a part is a
 class with behaviour or a module, with one wire to each part it calls. Click a part to show its methods as rows,
 with each call at the method that makes it and the method it reaches. Select a flow to see the methods and calls
 that test ran; calls to other sheets and libraries are flags at the pins. The address keeps the sheet, the grouping,
