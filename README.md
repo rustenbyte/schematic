@@ -48,7 +48,13 @@ four C4 levels:
 | Code | the components, with their methods as rows |
 
 Above Context the folder is a boundary round what is inside it. Outside it stand the nearest folders or files out
-there that its calls reach or come from, and the libraries it calls.
+there that its calls reach or come from.
+
+The libraries it calls stand on a rail along the top of the sheet, each with the distribution and version that own
+it. A library is not where a flow ends: a call into it runs there and comes back to the part that made it. So a part
+that calls a library has a detour on its top edge, a short loop tagged with the library, and its full wire up to the
+rail shows when the part, the library or the detour is in focus. A selected detour lists the library functions it
+calls, what each sends, and what it returns for that caller: `Order.model_validate(raw)` returns `Order`.
 
 A click selects a part or a wire and shows its details; it never opens anything. A right-click offers what can be
 done with a part: **Go there** opens the sheet it stands for (a folder its own, a file or a component the folder that
@@ -70,7 +76,12 @@ A flow is a test. Mark it with the use case it plays, and give it the input data
 def test_an_order_is_placed() -> None: ...
 ```
 
-An unmarked test records under its test id. Only the call phase of a test is recorded, not its fixtures. A test that
+An unmarked test records under its test id. Only the call phase of a test is recorded, not its fixtures.
+
+A flow also measures each call from the packages into a library: how often, how long until it came back (with any
+callbacks into the packages), the types of what came back, and any exception that came out instead. A library is a
+module of an installed distribution outside the project; the standard library is not one. A flow lights the detours
+it took, with their count and time, and lists its library calls slowest first. A test that
 stands in fakes for services records only up to the fake: a flow shows the real path only when the test runs the real
 composition.
 

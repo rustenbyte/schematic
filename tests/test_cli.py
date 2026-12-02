@@ -34,6 +34,7 @@ def test_chip_shows_wires_pins_holders_and_callers(
         "wire         clock: ports.Clock  → ports.Clock",
         "pins         place",
         "called from  app  ×2",
+        "called from  receipts  ×1",
     ]
 
 

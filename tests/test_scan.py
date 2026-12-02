@@ -92,3 +92,27 @@ def test_a_namespace_package_is_scanned(tmp_path: Path) -> None:
     assert calls_from(scan, "ns.services.store.label") == {(CallKind.FUNCTION, "ns.vocabulary.word")}
     sheets = Sheets(board=Board(scan=scan, routes=FastApiRoutes(scan=scan)), recording=None)
     assert Path(sheets.index().root) == tmp_path / "src"
+
+
+def test_a_call_into_a_library_keeps_its_module_parameters_and_what_it_returns_here(scan: StaticScan) -> None:
+    call = next(call for call in scan.calls if call.caller == "shop.receipts.receipt" and call.external is not None)
+    assert call.target == "pydantic.main.BaseModel.model_validate"
+    assert call.external is not None
+    assert (call.external.module, call.external.params[0].name) == ("pydantic.main", "obj")
+    assert (call.external.returns.text, call.external.returns.refs) == (
+        "shop.receipts.Receipt",
+        ("shop.receipts.Receipt",),
+    )
+
+
+def test_a_call_into_the_standard_library_or_the_packages_is_not_external(scan: StaticScan) -> None:
+    assert not any(call.external for call in scan.calls if call.target.startswith(("datetime.", "shop.")))
+
+
+def test_each_library_called_is_owned_by_an_installed_distribution(scan: StaticScan) -> None:
+    assert [(found.name, found.distribution) for found in scan.libraries] == [
+        ("fastapi", "fastapi"),
+        ("pydantic", "pydantic"),
+        ("pydantic_core", "pydantic_core"),
+    ]
+    assert all(found.version for found in scan.libraries)

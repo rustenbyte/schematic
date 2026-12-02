@@ -1,6 +1,7 @@
 import ELK from "elkjs/lib/elk.bundled.js";
 import type { ElkNode } from "elkjs/lib/elk-api.js";
 import type { Graph, Point } from "./model.ts";
+import { railLayout } from "./rail.ts";
 
 export interface Box {
   readonly x: number;
@@ -22,15 +23,30 @@ export interface Route {
   readonly junctions: readonly Point[];
 }
 
+/** A detour's stub: from the top of its part (`anchor`) up to where its loop turns back (`knee`). */
+export interface Stub {
+  readonly anchor: Point;
+  readonly knee: Point;
+}
+
+/** The line of the rail, under the libraries along the top of the sheet. */
+export interface RailLine {
+  readonly y: number;
+  readonly x1: number;
+  readonly x2: number;
+}
+
 export interface Layout {
   readonly width: number;
   readonly height: number;
   readonly parts: ReadonlyMap<number, PlacedPart>;
   readonly groups: ReadonlyMap<string, PlacedGroup>;
   readonly routes: ReadonlyMap<string, Route>;
+  readonly stubs: ReadonlyMap<string, Stub>;
+  readonly rail: RailLine | null;
 }
 
-/** Runs ELK on a graph and turns its nested, relative result into absolute positions. */
+/** Runs ELK on a graph, turns its nested, relative result into absolute positions, and puts the libraries on the rail. */
 export class LayoutEngine {
   private readonly elk = new ELK();
 
@@ -60,6 +76,6 @@ export class LayoutEngine {
         junctions: edge.junctionPoints ?? [],
       });
     }
-    return { width: laid.width ?? 0, height: laid.height ?? 0, parts, groups, routes };
+    return railLayout({ width: laid.width ?? 0, height: laid.height ?? 0, parts, groups, routes, stubs: new Map(), rail: null }, graph.rail);
   }
 }

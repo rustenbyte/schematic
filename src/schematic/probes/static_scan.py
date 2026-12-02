@@ -9,8 +9,9 @@ import ast
 import json
 import os
 import sys
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from importlib.machinery import ModuleSpec
+from importlib.metadata import packages_distributions, version
 from importlib.util import spec_from_file_location
 from pathlib import Path
 from types import ModuleType
@@ -91,10 +92,17 @@ FUNCTION_NODES = (FuncDef, Decorator, OverloadedFuncDef)
 
 
 def type_refs(root: Type | None) -> list[str]:
+    """The classes a type names; a recursive alias, as libraries use for JSON, is followed once."""
     found: list[str] = []
     pending: list[Type | None] = [root]
+    seen: set[str] = set()
     while pending:
-        proper = get_proper_type(pending.pop())
+        current = pending.pop()
+        text = str(current)
+        if text in seen:
+            continue
+        seen.add(text)
+        proper = get_proper_type(current)
         if isinstance(proper, Instance):
             found.append(proper.type.fullname)
             pending.extend(proper.args)
@@ -443,6 +451,25 @@ def class_kinds(info: TypeInfo) -> list[str]:
     return [kind for kind, applies in kinds.items() if applies]
 
 
+def module_of(name: str, modules: frozenset[str]) -> str:
+    """The longest leading part of a dotted name that is a module mypy knows, or the top-level name."""
+    found = name
+    while found and found not in modules:
+        found = found.rpartition(".")[0]
+    return found or name.partition(".")[0]
+
+
+def libraries(names: Iterable[str]) -> list[Json]:
+    """The installed distribution, and its version, that provides each top-level module of a library."""
+    owners = packages_distributions()
+    rows: list[Json] = []
+    for name in sorted(set(names)):
+        distributions = owners.get(name)
+        if distributions:
+            rows.append({"name": name, "distribution": distributions[0], "version": version(distributions[0])})
+    return rows
+
+
 def constructor_params(info: TypeInfo) -> list[Json]:
     for base in info.mro:
         found = base.names.get("__init__")
@@ -456,11 +483,22 @@ def constructor_params(info: TypeInfo) -> list[Json]:
 
 
 class Scan(TraverserVisitor):
-    def __init__(self, *, resolver: Resolver, annotations: AnnotationCalls, docstrings: Docstrings) -> None:
+    def __init__(
+        self,
+        *,
+        resolver: Resolver,
+        annotations: AnnotationCalls,
+        docstrings: Docstrings,
+        packages: Sequence[str],
+        modules: frozenset[str],
+    ) -> None:
         super().__init__()
         self._resolver = resolver
         self._annotations = annotations
         self._docstrings = docstrings
+        self._packages = frozenset(packages)
+        self._modules = modules
+        self.libraries: set[str] = set()
         self._module = ""
         self._functions_open: list[FuncDef] = []
         self.classes: list[Json] = []
@@ -530,17 +568,19 @@ class Scan(TraverserVisitor):
 
     def visit_call_expr(self, o: CallExpr) -> None:
         kind, target = self._resolver.target(o)
-        self.calls.append(
-            {
-                "caller": self._scope,
-                "line": o.line,
-                "kind": kind,
-                "target": target,
-                "receiver": self._resolver.receiver(o),
-                "arguments": self._arguments(o),
-                "raised": o in self._raised,
-            }
-        )
+        row: Json = {
+            "caller": self._scope,
+            "line": o.line,
+            "kind": kind,
+            "target": target,
+            "receiver": self._resolver.receiver(o),
+            "arguments": self._arguments(o),
+            "raised": o in self._raised,
+        }
+        external = self._external(o, kind, target)
+        if external is not None:
+            row["external"] = external
+        self.calls.append(row)
         for argument in o.args:
             referenced = self._resolver.reference(argument)
             if referenced is not None:
@@ -576,6 +616,19 @@ class Scan(TraverserVisitor):
                         }
                     )
         super().visit_assignment_stmt(o)
+
+    def _external(self, call: CallExpr, kind: str, target: str) -> Json | None:
+        """Where a call into a library is defined, what it sends, and what it returns where it stands."""
+        library = target.partition(".")[0]
+        if kind in ("value", "unresolved") or library in self._packages or library in sys.stdlib_module_names:
+            return None
+        self.libraries.add(library)
+        signature = self._resolver.signature(call)
+        return {
+            "module": module_of(target, self._modules),
+            "params": signature_params(signature, bound=False) if signature is not None else [],
+            "returns": type_json(self._resolver.type_of(call)),
+        }
 
     def _decorator(self, expression: Expression) -> Json:
         if not isinstance(expression, CallExpr):
@@ -689,6 +742,8 @@ def main() -> None:
         resolver=Resolver(types=result.types),
         annotations=AnnotationCalls(trees=trees, sources=sources),
         docstrings=docstrings,
+        packages=packages,
+        modules=frozenset(result.files),
     )
     for tree in trees.values():
         scan.scan(tree)
@@ -707,6 +762,7 @@ def main() -> None:
                 "references": scan.references,
                 "bindings": scan.bindings,
                 "constructions": scan.constructions,
+                "libraries": libraries(scan.libraries),
                 "type_errors": len(result.errors),
             }
         ),

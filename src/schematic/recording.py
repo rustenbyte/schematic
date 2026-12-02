@@ -34,6 +34,29 @@ class Handling(BaseModel):
     count: int
 
 
+class LibraryCall(BaseModel):
+    """Calls from one function of the packages to one function of a library, and how they came back.
+
+    `function` is the target's qualified name within `module`. `seconds` adds up the calls whose return was seen,
+    callbacks into the packages included; it is None when none was, as for a coroutine that was never awaited.
+    `returns` are the types of the values that came back, `raises` the exceptions that came out instead.
+    """
+
+    model_config = FROZEN
+
+    caller: str
+    module: str
+    function: str
+    count: int
+    seconds: float | None
+    returns: tuple[str, ...]
+    raises: tuple[str, ...]
+
+    @property
+    def library(self) -> str:
+        return self.module.partition(".")[0]
+
+
 class Flow(BaseModel):
     model_config = FROZEN
 
@@ -44,6 +67,7 @@ class Flow(BaseModel):
     edges: tuple[FlowEdge, ...]
     raises: tuple[RaiseStep, ...]
     handled: tuple[Handling, ...]
+    library_calls: tuple[LibraryCall, ...] = ()
 
     def functions(self) -> frozenset[str]:
         return frozenset(edge.callee for edge in self.edges)

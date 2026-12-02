@@ -58,11 +58,14 @@ def test_a_sheet_and_its_flows_are_served(server: SheetServer) -> None:
         "app",
         "errors",
         "Refusal",
+        "receipts",
         "MemoryOrders",
         "SystemClock",
         "fastapi",
+        "pydantic",
+        "pydantic_core",
     ]
-    assert len(flows["flows"]) == 4
+    assert len(flows["flows"]) == 6
 
 
 def test_the_details_of_a_part_are_served(server: SheetServer) -> None:
@@ -102,7 +105,10 @@ def test_a_server_without_the_built_page_refuses_to_start(results: Results, tmp_
 def test_a_sheet_is_served_at_the_container_level_unless_another_is_asked_for(server: SheetServer) -> None:
     sheet = json.loads(get(server, "api/states/working/sheets/shop")[2])
     context = json.loads(get(server, "api/states/working/sheets/shop?level=context")[2])
-    assert (sheet["level"], [part["title"] for part in context["parts"]]) == ("container", ["shop", "fastapi"])
+    assert (sheet["level"], [part["title"] for part in context["parts"]]) == (
+        "container",
+        ["shop", "fastapi", "pydantic", "pydantic_core"],
+    )
 
 
 def test_an_unknown_level_answers_404(server: SheetServer) -> None:

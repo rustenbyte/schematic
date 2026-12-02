@@ -1,11 +1,12 @@
 import type { ElkNode, ElkPort, LayoutOptions } from "elkjs/lib/elk-api.js";
-import type { Call, FlowPath, FunctionRef, Part, Sheet, SheetComparison, Status } from "./api.ts";
+import type { Call, Detour, FlowPath, FunctionRef, Part, Sheet, SheetComparison, Status } from "./api.ts";
 
 export const ROW = 14;
 export const ROWS_TOP = 34;
 export const OTHER = "…";
 export const BOUNDARY = "g:@boundary";
 const CHAR = 5.4;
+const LIBRARY = "library:";
 
 export type Grouping = "none" | "role" | "file" | "service";
 
@@ -45,17 +46,37 @@ export function combine(statuses: Iterable<Status>): Status {
   return [...seen][0] ?? "same";
 }
 
-/** What one flow did on one sheet: the methods it ran, the calls it made, where it entered and what it raised. */
+export function detourKey(source: number, library: number): string {
+  return `${source}|${library}`;
+}
+
+/**
+ * What one flow did on one sheet: the methods it ran, the calls it made, where it entered and what it raised, and
+ * its detours into libraries, by the part that made them and the library.
+ */
 export class FlowFacts {
   readonly rows = new Map<number, Set<string>>();
   readonly calls = new Map<string, number>();
   readonly entries = new Set<string>();
   readonly raises = new Map<number, Set<string>>();
+  readonly detours = new Map<string, Detour[]>();
 
   static of(flow: FlowPath, functions: readonly FunctionRef[], sheet: Sheet): FlowFacts {
     const facts = new FlowFacts();
     const positions = new Map(sheet.parts.map((part, index) => [part.id, index]));
     const partOf = (ref: FunctionRef | undefined): number => (ref?.part ? (positions.get(ref.part) ?? -1) : -1);
+    for (const detour of flow.detours) {
+      const caller = functions[detour.caller];
+      const source = partOf(caller);
+      const library = positions.get(`${LIBRARY}${detour.library}`) ?? -1;
+      if (caller === undefined || source < 0 || library < 0) {
+        continue;
+      }
+      facts.touch(source, caller.method);
+      facts.touch(library, detour.function);
+      const key = detourKey(source, library);
+      facts.detours.set(key, [...(facts.detours.get(key) ?? []), detour]);
+    }
     for (const [callerIndex, calleeIndex, count] of flow.edges) {
       const callee = functions[calleeIndex];
       const target = partOf(callee);
@@ -104,12 +125,17 @@ export interface Sides {
   readonly east: Set<string>;
 }
 
+/**
+ * A wire between two parts, or a detour: calls from a part into a library, which come back to that part. A detour
+ * leaves from the top of its part and is drawn to the libraries along the top of the sheet, outside the layout.
+ */
 export interface Wire {
   readonly id: string;
   readonly source: number;
   readonly target: number;
   readonly sourcePort: string;
   readonly targetPort: string;
+  readonly detour: boolean;
   count: number;
   lit: number;
   readonly methods: Set<string>;
@@ -132,7 +158,7 @@ export interface Drawing {
 }
 
 function baseRows(part: Part, index: number, state: ViewState, facts: FlowFacts | null): string[] | null {
-  if (part.methods.length === 0) {
+  if (part.methods.length === 0 || part.kind === "library") {
     return null;
   }
   if (state.expanded.has(index)) {
@@ -165,13 +191,7 @@ export function drawing(sheet: Sheet, state: ViewState, functions: readonly Func
     }
     return `${part}|${side}|${neighbour}`;
   };
-  const wire = (source: number, sourceMethod: string, target: number, targetMethod: string, count: number, lit: number, call: Call | null, status: Status): void => {
-    const sourcePort = end(source, "e", sourceMethod, `c${target}`, lit);
-    const targetPort = end(target, "w", targetMethod, `c${source}`, lit);
-    at(sides, source).east.add(sourcePort);
-    at(sides, target).west.add(targetPort);
-    const key = wireKey({ sourcePort, targetPort });
-    const found = wires.get(key) ?? { id: `w${wires.size}`, source, target, sourcePort, targetPort, count: 0, lit: 0, methods: new Set<string>(), calls: [], statuses: [] };
+  const add = (found: Wire, targetMethod: string, count: number, lit: number, call: Call | null, status: Status): void => {
     found.count += count;
     found.lit += lit;
     found.methods.add(targetMethod);
@@ -179,15 +199,46 @@ export function drawing(sheet: Sheet, state: ViewState, functions: readonly Func
       found.calls.push(call);
       found.statuses.push(status);
     }
-    wires.set(key, found);
+    wires.set(wireKey(found), found);
   };
+  const wire = (source: number, sourceMethod: string, target: number, targetMethod: string, count: number, lit: number, call: Call | null, status: Status): void => {
+    const sourcePort = end(source, "e", sourceMethod, `c${target}`, lit);
+    const targetPort = end(target, "w", targetMethod, `c${source}`, lit);
+    at(sides, source).east.add(sourcePort);
+    at(sides, target).west.add(targetPort);
+    const found = wires.get(wireKey({ sourcePort, targetPort })) ?? { id: `w${wires.size}`, source, target, sourcePort, targetPort, detour: false, count: 0, lit: 0, methods: new Set<string>(), calls: [], statuses: [] };
+    add(found, targetMethod, count, lit, call, status);
+  };
+  // One detour per part and library: it leaves from the top of the part, not from a row.
+  const detour = (source: number, target: number, targetMethod: string, count: number, call: Call | null, status: Status): void => {
+    const ends = { sourcePort: `${source}|n|${target}`, targetPort: `${target}|s|${source}` };
+    const found = wires.get(wireKey(ends)) ?? { id: `w${wires.size}`, source, target, ...ends, detour: true, count: 0, lit: 0, methods: new Set<string>(), calls: [], statuses: [] };
+    add(found, targetMethod, count, 0, call, status);
+  };
+  const library = (part: number): boolean => at(sheet.parts, part).kind === "library";
 
   const seen = new Set<string>();
   sheet.calls.forEach((call, index) => {
+    const status = comparison?.calls[index] ?? "same";
+    if (library(call.target)) {
+      detour(call.source, call.target, call.target_method, call.count, call, status);
+      return;
+    }
     const key = callKey(call.source, call.source_method, call.target, call.target_method);
     seen.add(key);
-    wire(call.source, call.source_method, call.target, call.target_method, call.count, facts?.calls.get(key) ?? 0, call, comparison?.calls[index] ?? "same");
+    wire(call.source, call.source_method, call.target, call.target_method, call.count, facts?.calls.get(key) ?? 0, call, status);
   });
+  for (const [key, detours] of facts?.detours ?? []) {
+    const [source = "", target = ""] = key.split("|");
+    for (const found of detours) {
+      detour(Number(source), Number(target), found.function, 0, null, "same");
+    }
+  }
+  for (const found of wires.values()) {
+    if (found.detour) {
+      found.lit = (facts?.detours.get(detourKey(found.source, found.target)) ?? []).reduce((sum, d) => sum + d.count, 0);
+    }
+  }
   for (const [key, lit] of facts?.calls ?? []) {
     if (seen.has(key)) {
       continue;
@@ -237,16 +288,37 @@ export function reference(part: Part, index: number): string {
   return `${letter}${index + 1}`;
 }
 
+/** A library on the rail along the top of the sheet, by its index among the sheet's parts, and its size. */
+export interface RailPart {
+  readonly index: number;
+  readonly w: number;
+  readonly h: number;
+}
+
+/** What is drawn outside the layout: the libraries on the rail, and the detours that reach them. */
+export interface Rail {
+  readonly parts: readonly RailPart[];
+  readonly detours: readonly Wire[];
+}
+
 export interface Graph {
   readonly root: ElkNode;
   readonly titles: ReadonlyMap<string, string>;
+  readonly rail: Rail;
+}
+
+/** The size of a library's card: its title, and the distribution and version that own it below. */
+export function librarySize(part: Part, index: number): { readonly w: number; readonly h: number } {
+  const title = part.title.length * 7.2 + reference(part, index).length * 5.5 + 46;
+  return { w: Math.round(Math.max(96, title, part.owner.length * 5.6 + 24)), h: part.owner ? 42 : 30 };
 }
 
 /**
  * The ELK input for a drawing; parts placed before keep their order, so a change moves as little as it can.
  *
  * Above the Context level the folder is a boundary that holds the parts inside it; what is outside it stands
- * around the boundary. At the Context level the folder is a part of its own, so there is no boundary.
+ * around the boundary. At the Context level the folder is a part of its own, so there is no boundary. The libraries
+ * and the detours to them are left out: they go on the rail along the top, once the rest is laid out.
  */
 export function elkGraph(d: Drawing, state: ViewState, placed: ReadonlyMap<string, Point>): Graph {
   const parts = d.sheet.parts;
@@ -266,8 +338,13 @@ export function elkGraph(d: Drawing, state: ViewState, placed: ReadonlyMap<strin
     }
   }
   const groups = new Map<string, ElkNode>();
+  const rail: RailPart[] = [];
   for (const index of order) {
     const part = at(parts, index);
+    if (part.kind === "library") {
+      rail.push({ index, ...librarySize(part, index) });
+      continue;
+    }
     const node = shape(part, index, at(d.sides, index), at(d.rows, index));
     if (boundary === null || part.outside) {
       children.push(node);
@@ -306,8 +383,9 @@ export function elkGraph(d: Drawing, state: ViewState, placed: ReadonlyMap<strin
     "elk.layered.nodePlacement.strategy": "NETWORK_SIMPLEX",
     "elk.padding": "[top=50,left=50,bottom=50,right=50]",
   };
-  const edges = d.wires.map((w) => ({ id: w.id, sources: [w.sourcePort], targets: [w.targetPort] }));
-  return { root: { id: "root", layoutOptions: options, children, edges }, titles };
+  const edges = d.wires.filter((w) => !w.detour).map((w) => ({ id: w.id, sources: [w.sourcePort], targets: [w.targetPort] }));
+  rail.sort((a, b) => a.index - b.index);
+  return { root: { id: "root", layoutOptions: options, children, edges }, titles, rail: { parts: rail, detours: d.wires.filter((w) => w.detour) } };
 }
 
 function shape(part: Part, index: number, sides: Sides, rows: readonly string[] | null): ElkNode {
@@ -355,8 +433,6 @@ export interface Highlight {
   readonly parts: readonly number[];
   readonly wires: readonly string[];
 }
-
-const LIBRARY = "library:";
 
 /** Whether the element `holder` is or holds the element `id`; the top folder's own box, `*`, holds all but libraries. */
 function holds(holder: string, id: string): boolean {

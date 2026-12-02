@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from schematic.board import Board, LinkKind
 from schematic.errors import UnknownNameError
 from schematic.recording import Recording
-from schematic.scan import FROZEN, ClassKind, ClassScan, ParamKind
+from schematic.scan import FROZEN, CallKind, CallSite, ClassKind, ClassScan, ParamKind
 
 VALUE_KINDS = frozenset(
     {ClassKind.PYDANTIC, ClassKind.ENUM, ClassKind.EXCEPTION, ClassKind.NAMEDTUPLE, ClassKind.PROTOCOL}
@@ -64,8 +64,9 @@ class Part(BaseModel):
 
     `outside` marks an element out of the sheet's folder: the nearest folder or file out there that holds what a
     call reaches, or a library. `methods` are those that take part in a call, in the order of the source file; a
-    folder, a file at the Container level and anything outside are boxes without them. `service` names the service
-    whose calls alone reach the part, or says that several do.
+    folder, a file at the Container level and anything outside are boxes without them, but for a library, whose
+    methods are its functions that the folder calls. `service` names the service whose calls alone reach the part,
+    or says that several do. `owner` names the installed distribution, and its version, that provides a library.
     """
 
     model_config = FROZEN
@@ -79,6 +80,7 @@ class Part(BaseModel):
     path: str
     service: str
     methods: tuple[str, ...]
+    owner: str = ""
 
 
 class Collaborator(BaseModel):
@@ -176,8 +178,29 @@ class FunctionRef(BaseModel):
     method: str
 
 
+class Detour(BaseModel):
+    """The calls a flow made from one function into one library function, which came back to that function.
+
+    `caller` is in the function table. `seconds` is the time until they came back, None when no return was seen;
+    `returns` are the types that came back, `raises` the exceptions that came out instead.
+    """
+
+    model_config = FROZEN
+
+    caller: int
+    library: str
+    function: str
+    count: int
+    seconds: float | None
+    returns: tuple[str, ...]
+    raises: tuple[str, ...]
+
+
 class FlowPath(BaseModel):
-    """One recorded flow; `edges` are (caller, callee, count) into the function table, a caller of -1 is the test."""
+    """One recorded flow; `edges` are (caller, callee, count) into the function table, a caller of -1 is the test.
+
+    `detours` are its calls into libraries from functions inside the sheet's folder.
+    """
 
     model_config = FROZEN
 
@@ -186,6 +209,7 @@ class FlowPath(BaseModel):
     outcome: str
     edges: tuple[tuple[int, int, int], ...]
     raises: tuple[tuple[int, str, bool], ...]
+    detours: tuple[Detour, ...] = ()
 
 
 class SheetFlows(BaseModel):
@@ -257,6 +281,23 @@ def outer(name: str) -> str:
     return name.partition(".<locals>.")[0]
 
 
+def library_of(target: str) -> str:
+    return target.partition(".")[0]
+
+
+def library_function(call: CallSite) -> str:
+    """The name of a library function within its module, such as `BaseModel.model_validate`.
+
+    Without the module the scan found for it, the name runs from the first part that names a class, else it is the
+    last part.
+    """
+    if call.external is not None and call.target.startswith(f"{call.external.module}."):
+        return call.target[len(call.external.module) + 1 :]
+    parts = call.target.split(".")
+    first = next((n for n, part in enumerate(parts) if n and part[:1].isupper()), len(parts) - 1)
+    return ".".join(parts[first:])
+
+
 def parent_of(name: str) -> str:
     return name.rpartition(".")[0]
 
@@ -308,7 +349,15 @@ class Sheets:
         self._defining = frozenset(found.module for found in scan.functions) | {found.module for found in scan.classes}
         self._callers = (*(function.fullname for function in scan.functions), *sorted(self._modules))
         self._targets = {caller: tuple(self._resolve(caller)) for caller in self._callers}
-        self._libraries = {caller: tuple(self._libraries_of(caller)) for caller in self._callers}
+        self._outbound: dict[str, list[CallSite]] = defaultdict(list)
+        for call in scan.calls:
+            if (
+                call.kind not in (CallKind.VALUE, CallKind.UNRESOLVED)
+                and not board.internal(call.target)
+                and library_of(call.target) not in STANDARD_LIBRARY
+            ):
+                self._outbound[call.caller].append(call)
+        self._owners = {found.name: f"{found.distribution} {found.version}" for found in scan.libraries}
         self._top = "" if len(board.packages) > 1 else board.packages[0]
         self._folders, self._children, self._files, self._folder_paths = self._tree()
         self._order = tuple(sorted(self._folders, key=lambda folder: (folder != self._top, folder.split("."))))
@@ -359,6 +408,19 @@ class Sheets:
                     for edge in flow.ordered_edges()
                 ),
                 raises=tuple((table.ref(step.function), step.exception, step.origin) for step in flow.raises),
+                detours=tuple(
+                    Detour(
+                        caller=table.ref(call.caller),
+                        library=call.library,
+                        function=call.function,
+                        count=call.count,
+                        seconds=call.seconds,
+                        returns=call.returns,
+                        raises=call.raises,
+                    )
+                    for call in flow.library_calls
+                    if call.library not in STANDARD_LIBRARY and self.place(folder, level, call.caller).inside
+                ),
             )
             for flow in self._recording.flows
             if any(self.place(folder, level, edge.callee).inside for edge in flow.edges)
@@ -439,9 +501,10 @@ class Sheets:
         """The data that calls move, each named `<part>|<method>`, with every class of the packages it is made of.
 
         A construction (`new`) sends the class's constructor parameters, also generated or inherited ones, and
-        returns the class.
+        returns the class. A call into a library may name its caller too, `<part>|<function>|<part>|<method>`, as
+        what it returns can depend on the caller: `model_validate` returns the model it is called on.
         """
-        signatures = [self._signature(*call.partition("|")[::2]) for call in calls]
+        signatures = [self._signature(*call.split("|")) for call in calls]
         pending = [ref for signature in signatures for ref in self._sent(signature)]
         types: dict[str, DataType] = {}
         while pending:
@@ -518,12 +581,6 @@ class Sheets:
             part = self.part_of(link.target)
             yield part, self.member(part, link.target), link.line
 
-    def _libraries_of(self, caller: str) -> Iterator[str]:
-        for link in self._board.links(caller):
-            library = link.target.split(".")[0]
-            if link.kind is LinkKind.TERMINAL and library not in STANDARD_LIBRARY:
-                yield library
-
     def _wiring(self, folder: str, level: Level) -> dict[tuple[str, str, str, str], list[int | None]]:
         """Every call with an end inside the folder, between the elements its ends stand at, with its lines."""
         calls: dict[tuple[str, str, str, str], list[int | None]] = defaultdict(list)
@@ -541,8 +598,11 @@ class Sheets:
                 continue
             source_method = "" if source.box else self.member(source.id, caller)
             if source.inside:
-                for library in self._libraries[caller]:
-                    calls[(source.id, source_method, f"{LIBRARY}{library}", "")].append(None)
+                for call in self._outbound.get(caller, ()):
+                    library = f"{LIBRARY}{library_of(call.target)}"
+                    calls[(source.id, source_method, library, library_function(call))].append(
+                        None if source.box else call.line
+                    )
             for target_part, target_method, line in self._targets[caller]:
                 target = place(target_part)
                 if not target.id or source.id == target.id or not (source.inside or target.inside):
@@ -604,7 +664,18 @@ class Sheets:
         """The part for an element of the folder's sheet at a level."""
         if element.startswith(LIBRARY):
             name = element.removeprefix(LIBRARY)
-            return self._box(element, name, PartKind.LIBRARY, outside=True)
+            return Part(
+                id=element,
+                title=name,
+                kind=PartKind.LIBRARY,
+                role=Role.LIBRARY,
+                outside=True,
+                file="",
+                path="",
+                service="",
+                methods=tuple(sorted(methods)),
+                owner=self._owners.get(name, ""),
+            )
         inside = self._inside(folder, element)
         if element == self._public(folder) and level is Level.CONTEXT:
             return self._box(element, self._title(folder), PartKind.PACKAGE, outside=False)
@@ -627,19 +698,7 @@ class Sheets:
         )
 
     def _box(self, element: str, title: str, kind: PartKind, *, outside: bool) -> Part:
-        """A folder, a file or a library drawn whole, without methods."""
-        if kind is PartKind.LIBRARY:
-            return Part(
-                id=element,
-                title=title,
-                kind=kind,
-                role=Role.LIBRARY,
-                outside=outside,
-                file="",
-                path="",
-                service="",
-                methods=(),
-            )
+        """A folder or a file drawn whole, without methods."""
         name = "" if element == ROOT else element
         folder = kind is PartKind.PACKAGE
         return Part(
@@ -712,7 +771,9 @@ class Sheets:
         name = f"{part}.__init__" if method == BUILD else f"{part}.{method}"
         return self._lines.get(name, sys.maxsize)
 
-    def _signature(self, part: str, method: str) -> Signature:
+    def _signature(self, part: str, method: str = "", *caller: str) -> Signature:
+        if part.startswith(LIBRARY):
+            return self._library_signature(part.removeprefix(LIBRARY), method, caller)
         label = f"{part}.{method}"
         built = self._classes.get(part)
         if method == BUILD and built is not None:
@@ -739,6 +800,35 @@ class Sheets:
             returns=found.returns.text,
             return_types=self._known(found.returns.refs),
             doc=found.doc,
+        )
+
+    def _library_signature(self, library: str, function: str, caller: Sequence[str]) -> Signature:
+        """What calls into a library function send and return, from the caller that a part and method name, if any.
+
+        The parameters are those of the first call the scan typed; the return is each type the calls return.
+        """
+        source, source_method = (*caller, "", "")[:2]
+        sites = [
+            call
+            for name, found in self._outbound.items()
+            if not source_method or (self.part_of(name) == source and self.member(source, name) == source_method)
+            for call in found
+            if library_of(call.target) == library and library_function(call) == function
+        ]
+        if not sites:
+            raise UnknownNameError(f"no call to {function!r} in {library!r}")
+        typed = [call.external for call in sites if call.external is not None]
+        if not typed:
+            return Signature(function=f"{library}.{function}", parameters=(), returns="", return_types=(), doc=None)
+        return Signature(
+            function=f"{typed[0].module}.{function}",
+            parameters=tuple(
+                Parameter(name=p.name, kind=p.kind, type=p.type.text, types=self._known(p.type.refs))
+                for p in typed[0].params
+            ),
+            returns=" | ".join(dict.fromkeys(found.returns.text for found in typed)),
+            return_types=self._known(ref for found in typed for ref in found.returns.refs),
+            doc=None,
         )
 
     def _known(self, refs: Iterable[str]) -> tuple[str, ...]:

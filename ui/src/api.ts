@@ -15,7 +15,10 @@ export interface Part {
   readonly file: string;
   readonly path: string;
   readonly service: string;
+  /** The functions of a library that the folder calls; of any other part, the methods that take part in a call. */
   readonly methods: readonly string[];
+  /** The installed distribution, and its version, that provides a library; "" for any other part. */
+  readonly owner: string;
 }
 
 export interface Call {
@@ -130,12 +133,27 @@ export interface ComparisonIndex {
   readonly sheets: readonly SheetChanges[];
 }
 
+/**
+ * The calls a flow made from one function into one library function, which came back to that function: `caller` is
+ * in the function table, `seconds` is null when no return was seen.
+ */
+export interface Detour {
+  readonly caller: number;
+  readonly library: string;
+  readonly function: string;
+  readonly count: number;
+  readonly seconds: number | null;
+  readonly returns: readonly string[];
+  readonly raises: readonly string[];
+}
+
 export interface FlowPath {
   readonly test: string;
   readonly name: string;
   readonly outcome: string;
   readonly edges: readonly (readonly [number, number, number])[];
   readonly raises: readonly (readonly [number, string, boolean])[];
+  readonly detours: readonly Detour[];
 }
 
 export interface SheetFlows {

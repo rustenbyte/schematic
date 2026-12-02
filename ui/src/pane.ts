@@ -1,4 +1,4 @@
-import type { FlowPath, Level, Sheet, SheetComparison, SheetFlows } from "./api.ts";
+import type { FlowPath, FunctionRef, Level, Sheet, SheetComparison, SheetFlows } from "./api.ts";
 import { LEVELS, fetchJson } from "./api.ts";
 import { LayoutEngine } from "./layout.ts";
 import type { Drawing, Grouping, Highlight, Choice, Point } from "./model.ts";
@@ -71,6 +71,8 @@ export interface Drawn {
   readonly sheet: Sheet;
   readonly drawing: Drawing;
   readonly comparison: SheetComparison | null;
+  /** The function table of the sheet's flows. */
+  readonly functions: readonly FunctionRef[];
   readonly flows: number;
   readonly flow: FlowPath | null;
   readonly expanded: ReadonlySet<number>;
@@ -175,6 +177,7 @@ export class SidePane {
       sheet: this.sheet,
       drawing: this.current,
       comparison: this.comparison,
+      functions: this.flows.functions,
       flows: this.flows.flows.length,
       flow: this.lit(),
       expanded: this.expanded,
@@ -219,7 +222,7 @@ export class SidePane {
     this.expanded.clear();
     if (target.level === "code") {
       this.sheet.parts.forEach((found, index) => {
-        if (found.methods.length > 0) {
+        if (found.methods.length > 0 && found.kind !== "library") {
           this.expanded.add(index);
         }
       });
@@ -287,7 +290,7 @@ export class SidePane {
 
   /** Show or hide the methods of a part as rows. */
   async toggle(index: number): Promise<void> {
-    if (at(this.parts, index).methods.length === 0) {
+    if (at(this.parts, index).methods.length === 0 || at(this.parts, index).kind === "library") {
       return;
     }
     if (!this.expanded.delete(index)) {

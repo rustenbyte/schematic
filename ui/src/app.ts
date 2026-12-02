@@ -299,7 +299,7 @@ class App {
     this.expanded.clear();
     if (this.level === "code") {
       sheet.parts.forEach((found, index) => {
-        if (found.methods.length > 0) {
+        if (found.methods.length > 0 && found.kind !== "library") {
           this.expanded.add(index);
         }
       });
@@ -411,6 +411,7 @@ class App {
       sheet,
       drawing: d,
       comparison: this.comparison,
+      functions: this.flows.functions,
       flows: this.flows.flows.length,
       flow: this.flow,
       expanded: this.expanded,
@@ -430,6 +431,7 @@ class App {
       index,
       sheet: drawn.sheet,
       drawing: drawn.drawing,
+      functions: drawn.functions,
       flow: drawn.flow,
       flows: drawn.flows,
       expanded: drawn.expanded,
@@ -486,9 +488,12 @@ class App {
   /** What each call on a wire carries, read from the state that has the call: the base state for a removed one. */
   private async carried(drawn: Drawn, wire: Wire): Promise<WireData> {
     const parts = drawn.sheet.parts;
+    // A call into a library names its caller too, as what it returns can depend on the caller.
     const requests = wire.calls.map((call, i) => ({
       index: i,
-      call: call.target_method ? `${at(parts, call.target).id}|${call.target_method}` : null,
+      call: !call.target_method ? null : wire.detour
+        ? [at(parts, call.target).id, call.target_method, at(parts, call.source).id, call.source_method].join("|")
+        : `${at(parts, call.target).id}|${call.target_method}`,
       state: wire.statuses[i] === "removed" && this.base !== null ? this.base : this.head,
     }));
     const signatures: WireData["signatures"][number][] = wire.calls.map(() => null);
@@ -553,7 +558,7 @@ class App {
       items.push({ label: "Go there", run: () => this.go(this.goThere(pane, index)) });
       items.push({ label: "Open beside", run: () => this.go(this.openBeside(pane, index)) });
     }
-    if (found.methods.length > 0) {
+    if (found.methods.length > 0 && found.kind !== "library") {
       items.push({ label: drawn.expanded.has(index) ? "Hide methods" : "Show methods", run: () => this.go(this.toggle(pane, index)) });
     }
     this.menu.show(items, x, y);

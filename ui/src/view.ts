@@ -1,11 +1,29 @@
-import type { Status } from "./api.ts";
-import type { Layout, PlacedPart } from "./layout.ts";
+import type { Detour, Part, Status } from "./api.ts";
+import type { Layout, PlacedPart, Stub } from "./layout.ts";
 import type { Drawing, Highlight, Point, Wire } from "./model.ts";
-import { OTHER, ROW, ROWS_TOP, at, combine, reference, wireKey } from "./model.ts";
+import { OTHER, ROW, ROWS_TOP, at, combine, detourKey, reference, wireKey } from "./model.ts";
 import { cloud, element, path, text } from "./svg.ts";
 
 const ZONE = 260;
 const REF_CHAR = 5.6;
+const TAG_CHAR = 5.2;
+
+/** A time as a drawing gives it: in milliseconds below a second. */
+export function duration(seconds: number): string {
+  if (seconds >= 1) {
+    return `${seconds.toFixed(2)} s`;
+  }
+  const ms = seconds * 1000;
+  return `${ms < 10 ? ms.toFixed(2) : ms.toFixed(1)} ms`;
+}
+
+/** What a flow's detours from one part into one library add up to: how many calls, and how long they took. */
+export function detourTotal(detours: readonly Detour[]): string {
+  const count = detours.reduce((sum, d) => sum + d.count, 0);
+  const timed = detours.filter((d) => d.seconds !== null);
+  const seconds = timed.reduce((sum, d) => sum + (d.seconds ?? 0), 0);
+  return timed.length ? `×${count} · ${duration(seconds)}` : `×${count}`;
+}
 
 function letter(index: number): string {
   return String.fromCharCode(65 + (index % 26));
@@ -64,6 +82,11 @@ export class SheetView {
       element("rect", { x: group.x, y: group.y, width: group.w, height: group.h, rx: 6, class: "group" }, groups);
       text(groups, group.x + 14, group.y + 23, group.title, "group-title");
     }
+    if (layout.rail !== null) {
+      const { y, x1, x2 } = layout.rail;
+      element("line", { x1, y1: y, x2, y2: y, class: "rail-line" }, groups);
+      text(groups, x2, y + 13, "LIBRARIES · calls go out and come back", "rail-title", { "text-anchor": "end" });
+    }
     const flowing = d.facts !== null;
     this.svg.classList.toggle("flowing", flowing);
     this.svg.classList.toggle("comparing", d.comparison !== null);
@@ -76,6 +99,13 @@ export class SheetView {
       }
       for (const end of [wire.source, wire.target]) {
         this.adjacency.set(end, [...(this.adjacency.get(end) ?? []), wire]);
+      }
+      const stub = layout.stubs.get(wire.id);
+      if (wire.detour) {
+        if (stub !== undefined) {
+          this.detour(wires, marks, wire, path(route.sections), stub, d);
+        }
+        continue;
       }
       const lit = flowing && wire.lit > 0;
       const status = combine(wire.statuses);
@@ -133,6 +163,50 @@ export class SheetView {
     this.focus(null);
   }
 
+  /**
+   * A detour: a stub up from the top of its part that loops back into it, tagged with the library. Its full wire up
+   * to the library on the rail shows when the part, the library or the detour is in focus, or when a flow took it.
+   */
+  private detour(layer: SVGGElement, marks: SVGGElement, wire: Wire, line: string, stub: Stub, d: Drawing): void {
+    const lit = d.facts !== null && wire.lit > 0;
+    const look = `${combine(wire.statuses)}${lit ? " lit" : ""}`;
+    element("path", { d: line, class: `detour ${look}`, "data-wire": wire.id }, layer);
+    const g = element("g", { class: `stub ${look}`, "data-wire": wire.id }, layer);
+    const { anchor: a, knee: k } = stub;
+    // Out on the left, round the top, and back down on the right into the part, arrow first.
+    element("path", { d: `M${a.x - 2.5} ${a.y}V${k.y}a2.5 2.5 0 0 1 5 0V${a.y - 4}`, class: "stub-line" }, g);
+    element("path", { d: `M${a.x + 2.5} ${a.y}l-2.4 -4.4h4.8z`, class: "stub-arrow" }, g);
+    const title = at(d.sheet.parts, wire.target).title;
+    text(g, k.x, k.y - 6, title, "stub-tag", { "text-anchor": "middle" });
+    const half = Math.max(9, (title.length * TAG_CHAR) / 2 + 3);
+    const hit = element("rect", { x: k.x - half, y: k.y - 16, width: 2 * half, height: a.y - k.y + 16, class: "hit-box" }, g);
+    hit.addEventListener("mouseenter", () => this.focus({ wire }));
+    hit.addEventListener("mouseleave", () => this.focus(null));
+    hit.addEventListener("click", (event) => {
+      event.stopPropagation();
+      if (!this.events.dragging()) {
+        this.events.wire(wire);
+      }
+    });
+    const taken = d.facts?.detours.get(detourKey(wire.source, wire.target));
+    if (lit && taken !== undefined) {
+      text(marks, k.x, k.y - 18, detourTotal(taken), "count", { "text-anchor": "middle" });
+    }
+  }
+
+  /** A library: a card with rounded corners and a dashed edge, as it is not the project's own, with who owns it. */
+  private library(g: SVGGElement, part: Part, index: number, w: number, h: number): void {
+    element("rect", { x: 0, y: 0, width: w, height: h, rx: 7, class: "body" }, g);
+    const ref = reference(part, index);
+    const titleX = 9 + ref.length * REF_CHAR + 6;
+    const y = part.owner ? 17.5 : h / 2 + 4.3;
+    text(g, 9, y - 0.2, ref, "ref");
+    text(g, titleX, y, part.title, "title");
+    if (part.owner) {
+      text(g, titleX, 32, part.owner, "owner");
+    }
+  }
+
   private part(parent: SVGGElement, index: number, placed: PlacedPart, d: Drawing): SVGGElement {
     const part = at(d.sheet.parts, index);
     const rows = at(d.rows, index);
@@ -175,6 +249,10 @@ export class SheetView {
     if (status === "changed") {
       element("path", { d: cloud(-10, -10, w + 20, h + 20, 7), class: "cloud" }, g);
       text(g, -16, -12, "Δ", "delta");
+    }
+    if (part.kind === "library") {
+      this.library(g, part, index, w, h);
+      return g;
     }
     if (part.kind === "module") {
       element("path", { d: `M0 0H${w - 8}L${w} 8V${h}H0Z`, class: "body" }, g);

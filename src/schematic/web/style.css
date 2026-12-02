@@ -311,6 +311,22 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .title { fill: var(--ink); font-size: 12.5px; font-weight: 640; }
 .module .title { font-weight: 560; }
 .package .title { font-size: 15px; font-stretch: expanded; font-weight: 720; letter-spacing: -0.01em; }
+/* libraries: not the project's own, so drawn lighter, with a dashed edge, on the rail along the top */
+.library .body { fill: var(--film); stroke: var(--ink-2); stroke-width: 1.1; stroke-dasharray: 5 3; }
+.library .title { fill: var(--ink-2); font-weight: 600; }
+.owner { fill: var(--ink-3); font-size: 10px; font-stretch: condensed; font-variant-numeric: tabular-nums; }
+.rail-line { stroke: var(--ink-3); stroke-width: 1; stroke-dasharray: 1 4; stroke-linecap: round; }
+.rail-title { fill: var(--ink-3); font-size: 9.5px; letter-spacing: 0.06em; }
+.detour { fill: none; stroke: var(--ink-2); stroke-width: 1.1; stroke-dasharray: 4 3; stroke-linejoin: round; opacity: 0; pointer-events: none; transition: opacity 160ms ease; }
+.detour.near, .detour.selected { opacity: 1; }
+.stub-line { fill: none; stroke: var(--ink-2); stroke-width: 1.1; }
+.stub-arrow { fill: var(--ink-2); }
+.stub-tag { fill: var(--ink-2); font-size: 9.5px; font-stretch: condensed; }
+.hit-box { fill: transparent; cursor: pointer; }
+.stub.selected .stub-line { stroke-width: 2; }
+.stub.added .stub-line { stroke: var(--added); }
+.stub.removed .stub-line { stroke: var(--removed); stroke-dasharray: 3 2; }
+.stub.changed .stub-line { stroke: var(--changed); }
 .pin { stroke: var(--ink); stroke-width: 1.1; }
 .dot { fill: var(--ink); }
 .row { fill: var(--ink); font-size: 10.5px; font-stretch: condensed; }
@@ -326,6 +342,13 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .flowing .wire.lit { opacity: 1; stroke: var(--current); stroke-width: 1.6; }
 .flowing .junction.lit { opacity: 1; fill: var(--current); }
 .flowing .row.lit { fill: var(--current); font-weight: 700; }
+.flowing .stub { opacity: 0.35; }
+.flowing .stub.lit { opacity: 1; }
+.flowing .stub.lit .stub-line, .flowing .detour.lit { stroke: var(--current); stroke-width: 1.5; }
+.flowing .stub.lit .stub-arrow { fill: var(--current); }
+.flowing .stub.lit .stub-tag { fill: var(--current); font-weight: 650; }
+.flowing .detour.lit { opacity: 1; }
+.focusing .stub { opacity: 0.3; }
 .focusing .near { opacity: 1; }
 .focusing .wire.near { stroke-width: 2; }
 .part.selected .body { stroke-width: 2.6; }

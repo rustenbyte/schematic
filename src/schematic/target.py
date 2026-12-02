@@ -26,7 +26,8 @@ class Target:
     @classmethod
     def at(cls, root: Path, *, packages: Sequence[str] = ()) -> Target:
         """The project at `root`, with the packages named, each as `name` or as a folder such as `server/api`."""
-        root = root.resolve()
+        # Not resolve(): that turns a mapped drive into its UNC share, and Python names the files it runs by the drive.
+        root = Path(os.path.abspath(root))  # noqa: PTH100
         package_dirs = tuple(package_dir(root, name) for name in packages or (project_package(root),))
         names = [found.name for found in package_dirs]
         if len(set(names)) < len(names):

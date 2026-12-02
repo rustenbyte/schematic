@@ -87,6 +87,29 @@ class MemoryOrders:
         \"\"\"Count every order placed so far.\"\"\"
         return len(self._placed)
 """,
+    "src/shop/receipts.py": """
+\"\"\"Receipts for placed orders.\"\"\"
+
+from pydantic import BaseModel
+from pydantic_core import to_json
+
+from shop.ports import Orders
+
+
+class Receipt(BaseModel):
+    \"\"\"What an order came to.\"\"\"
+
+    item: str
+    count: int
+
+
+def receipt(orders: Orders, item: str) -> Receipt:
+    return Receipt.model_validate({"item": item, "count": orders.place(item)})
+
+
+def receipt_json(found: Receipt) -> bytes:
+    return to_json(found)
+""",
     "src/shop/app.py": """
 from typing import Annotated
 
@@ -131,9 +154,11 @@ app.include_router(router)
 from datetime import UTC, datetime
 
 import pytest
+from pydantic import ValidationError
 
 from shop.app import orders, place
 from shop.errors import EmptyItemError
+from shop.receipts import receipt, receipt_json
 from shop.store import MemoryOrders
 
 
@@ -160,6 +185,18 @@ def test_the_route_places_an_order() -> None:
 
 def test_without_a_flow_name() -> None:
     assert MemoryOrders(clock=FixedClock()).place("coffee") == 1
+
+
+@pytest.mark.flow("print a receipt")
+def test_a_receipt_shows_the_order() -> None:
+    found = receipt(MemoryOrders(clock=FixedClock()), "tea")
+    assert receipt_json(found) == b'{"item":"tea","count":1}'
+
+
+@pytest.mark.flow("refuse a receipt")
+def test_a_receipt_needs_an_item_name() -> None:
+    with pytest.raises(ValidationError):
+        receipt(MemoryOrders(clock=FixedClock()), 5)  # type: ignore[arg-type]
 """,
 }
 
