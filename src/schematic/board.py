@@ -54,7 +54,7 @@ class Holder(BaseModel):
 
 
 class Board:
-    """The architecture of one package: its components, their wiring, and every resolved step between functions."""
+    """The architecture of the packages: their components, wiring, and every resolved step between functions."""
 
     def __init__(self, *, scan: StaticScan, routes: FastApiRoutes) -> None:
         self.scan = scan
@@ -81,11 +81,11 @@ class Board:
                 self._protocols_of[implementation].append(protocol)
 
     @property
-    def package(self) -> str:
-        return self.scan.package
+    def packages(self) -> tuple[str, ...]:
+        return self.scan.packages
 
     def internal(self, name: str) -> bool:
-        return name == self.package or name.startswith(f"{self.package}.")
+        return any(name == package or name.startswith(f"{package}.") for package in self.packages)
 
     def components(self) -> tuple[ClassScan, ...]:
         return tuple(self._classes.values())

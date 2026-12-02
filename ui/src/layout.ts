@@ -1,6 +1,8 @@
 import ELK from "elkjs/lib/elk.bundled.js";
 import type { ElkNode } from "elkjs/lib/elk-api.js";
 import type { Graph, Point } from "./model.ts";
+import { BOUNDARY, BOUNDARY_PADDING } from "./model.ts";
+import { railLayout } from "./rail.ts";
 
 export interface Box {
   readonly x: number;
@@ -22,15 +24,33 @@ export interface Route {
   readonly junctions: readonly Point[];
 }
 
+/** A detour's stub: from the top of its part (`anchor`) up to where its loop turns back (`knee`). */
+export interface Stub {
+  readonly anchor: Point;
+  readonly knee: Point;
+}
+
+/** The line of the rail, under the libraries along the top of the sheet. */
+export interface RailLine {
+  readonly y: number;
+  readonly x1: number;
+  readonly x2: number;
+}
+
 export interface Layout {
   readonly width: number;
   readonly height: number;
   readonly parts: ReadonlyMap<number, PlacedPart>;
   readonly groups: ReadonlyMap<string, PlacedGroup>;
   readonly routes: ReadonlyMap<string, Route>;
+  readonly stubs: ReadonlyMap<string, Stub>;
+  readonly rail: RailLine | null;
 }
 
-/** Runs ELK on a graph and turns its nested, relative result into absolute positions. */
+/**
+ * Runs ELK on a graph, turns its nested, relative result into absolute positions, and puts the libraries on the rail.
+ * A graph with a frame gets its boundary here, round the parts inside it.
+ */
 export class LayoutEngine {
   private readonly elk = new ELK();
 
@@ -53,6 +73,14 @@ export class LayoutEngine {
       }
     };
     place(laid, 0, 0);
+    const inside = (graph.frame?.members ?? []).flatMap((index) => parts.get(index) ?? []);
+    if (inside.length > 0) {
+      const left = Math.min(...inside.map((p) => p.x)) - BOUNDARY_PADDING.left;
+      const top = Math.min(...inside.map((p) => p.y)) - BOUNDARY_PADDING.top;
+      const right = Math.max(...inside.map((p) => p.x + p.w)) + BOUNDARY_PADDING.right;
+      const bottom = Math.max(...inside.map((p) => p.y + p.h)) + BOUNDARY_PADDING.bottom;
+      groups.set(BOUNDARY, { x: left, y: top, w: right - left, h: bottom - top, title: graph.titles.get(BOUNDARY) ?? "" });
+    }
     const routes = new Map<string, Route>();
     for (const edge of laid.edges ?? []) {
       routes.set(edge.id, {
@@ -60,6 +88,6 @@ export class LayoutEngine {
         junctions: edge.junctionPoints ?? [],
       });
     }
-    return { width: laid.width ?? 0, height: laid.height ?? 0, parts, groups, routes };
+    return railLayout({ width: laid.width ?? 0, height: laid.height ?? 0, parts, groups, routes, stubs: new Map(), rail: null }, graph.rail);
   }
 }

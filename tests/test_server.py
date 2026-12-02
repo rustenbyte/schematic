@@ -48,14 +48,24 @@ def test_the_page_is_served_at_the_root(server: SheetServer) -> None:
 def test_the_index_of_sheets_is_served_as_json(server: SheetServer) -> None:
     status, content_type, body = get(server, "api/states/working/sheets")
     assert (status, content_type) == (200, "application/json")
-    assert [sheet["id"] for sheet in json.loads(body)["sheets"]] == ["shop", "app", "store", "errors", "ports"]
+    assert [sheet["id"] for sheet in json.loads(body)["sheets"]] == ["shop"]
 
 
 def test_a_sheet_and_its_flows_are_served(server: SheetServer) -> None:
-    sheet = json.loads(get(server, "api/states/working/sheets/store")[2])
-    flows = json.loads(get(server, "api/states/working/sheets/store/flows")[2])
-    assert [part["title"] for part in sheet["parts"]] == ["MemoryOrders", "SystemClock"]
-    assert len(flows["flows"]) == 4
+    sheet = json.loads(get(server, "api/states/working/sheets/shop?level=component")[2])
+    flows = json.loads(get(server, "api/states/working/sheets/shop/flows?level=component")[2])
+    assert [part["title"] for part in sheet["parts"]] == [
+        "app",
+        "errors",
+        "Refusal",
+        "receipts",
+        "MemoryOrders",
+        "SystemClock",
+        "fastapi",
+        "pydantic",
+        "pydantic_core",
+    ]
+    assert len(flows["flows"]) == 6
 
 
 def test_the_details_of_a_part_are_served(server: SheetServer) -> None:
@@ -90,3 +100,22 @@ def test_a_server_without_the_built_page_refuses_to_start(results: Results, tmp_
     (tmp_path / "index.html").write_text("", encoding="utf-8")
     with pytest.raises(UiMissingError, match=r"app\.js, style\.css missing"):
         SheetServer(states=States(results=results), web=tmp_path, port=0)
+
+
+def test_a_sheet_is_served_at_the_container_level_unless_another_is_asked_for(server: SheetServer) -> None:
+    sheet = json.loads(get(server, "api/states/working/sheets/shop")[2])
+    context = json.loads(get(server, "api/states/working/sheets/shop?level=context")[2])
+    assert (sheet["level"], [part["title"] for part in context["parts"]]) == (
+        "container",
+        ["shop", "fastapi", "pydantic", "pydantic_core"],
+    )
+
+
+def test_an_unknown_level_answers_404(server: SheetServer) -> None:
+    status, _, body = get(server, "api/states/working/sheets/shop?level=deployment")
+    assert (status, json.loads(body)) == (404, {"detail": "no level 'deployment'"})
+
+
+def test_a_folder_box_is_detailed_as_a_folder_when_asked(server: SheetServer) -> None:
+    detail = json.loads(get(server, "api/states/working/parts/shop?kind=package")[2])
+    assert (detail["kind"], detail["title"]) == ("package", "shop")

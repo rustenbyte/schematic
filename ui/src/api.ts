@@ -1,15 +1,29 @@
-export type PartKind = "class" | "module" | "package";
-export type Role = "service" | "internal" | "module" | "package";
+export type PartKind = "class" | "module" | "package" | "library";
+export type Role = "service" | "internal" | "module" | "package" | "library";
+
+/** The C4 levels every folder is drawn at; Code is the Component level with every method shown. */
+export type Level = "context" | "container" | "component" | "code";
+export const LEVELS: readonly Level[] = ["context", "container", "component", "code"];
 
 export interface Part {
   readonly id: string;
   readonly title: string;
   readonly kind: PartKind;
   readonly role: Role;
+  /** Out of the sheet's folder: the nearest folder or file out there, or a library. */
+  readonly outside: boolean;
   readonly file: string;
   readonly path: string;
   readonly service: string;
+  /** The functions of a library that the folder calls; of any other part, the methods that take part in a call. */
   readonly methods: readonly string[];
+  /** The installed distribution, and its version, that provides a library; "" for any other part. */
+  readonly owner: string;
+  /**
+   * The layer of an element inside the folder at the Container level, else null: an element stands above the
+   * elements its code names, and shares a layer with those that name it back.
+   */
+  readonly layer: number | null;
 }
 
 export interface Call {
@@ -21,46 +35,31 @@ export interface Call {
   readonly lines: readonly number[];
 }
 
-export interface Inbound {
-  readonly sheet: string;
-  readonly target: number;
-  readonly target_method: string;
-  readonly count: number;
-}
-
-export interface Outbound {
-  readonly source: number;
-  readonly source_method: string;
-  readonly target: string;
-  readonly count: number;
-}
-
+/** One folder at one C4 level: the elements inside it and outside it, and the calls between them. */
 export interface Sheet {
   readonly id: string;
   readonly title: string;
+  readonly level: Level;
   readonly parts: readonly Part[];
   readonly calls: readonly Call[];
-  readonly inbound: readonly Inbound[];
-  readonly outbound: readonly Outbound[];
 }
 
+/**
+ * A folder's sheet: `parent` is the sheet of the folder that holds it, `files` the modules in and below it, and
+ * `layer` its layer in the folder that holds it.
+ */
 export interface SheetSummary {
   readonly id: string;
   readonly title: string;
-  readonly parts: number;
-}
-
-/** One layer of sheets, the top layer first: a sheet's code names only sheets in lower layers, or in its own. */
-export interface Layer {
-  readonly number: number;
-  readonly sheets: readonly string[];
+  readonly parent: string | null;
+  readonly files: number;
+  readonly layer: number | null;
 }
 
 export interface SheetIndex {
   readonly project: string;
   readonly root: string;
-  readonly overview: string;
-  readonly layers: readonly Layer[];
+  readonly top: string;
   readonly sheets: readonly SheetSummary[];
 }
 
@@ -94,7 +93,6 @@ export interface PartDetail {
 }
 
 export interface FunctionRef {
-  readonly sheet: string;
   readonly part: string;
   readonly method: string;
 }
@@ -127,13 +125,12 @@ export interface SheetComparison {
   readonly sheet: Sheet;
   readonly parts: readonly PartChange[];
   readonly calls: readonly Status[];
-  readonly inbound: readonly Status[];
-  readonly outbound: readonly Status[];
 }
 
 export interface SheetChanges {
   readonly id: string;
   readonly title: string;
+  readonly parent: string | null;
   readonly status: Status;
   readonly changes: number;
 }
@@ -141,8 +138,22 @@ export interface SheetChanges {
 export interface ComparisonIndex {
   readonly base: string;
   readonly head: string;
-  readonly overview: string;
+  readonly top: string;
   readonly sheets: readonly SheetChanges[];
+}
+
+/**
+ * The calls a flow made from one function into one library function, which came back to that function: `caller` is
+ * in the function table, `seconds` is null when no return was seen.
+ */
+export interface Detour {
+  readonly caller: number;
+  readonly library: string;
+  readonly function: string;
+  readonly count: number;
+  readonly seconds: number | null;
+  readonly returns: readonly string[];
+  readonly raises: readonly string[];
 }
 
 export interface FlowPath {
@@ -151,6 +162,7 @@ export interface FlowPath {
   readonly outcome: string;
   readonly edges: readonly (readonly [number, number, number])[];
   readonly raises: readonly (readonly [number, string, boolean])[];
+  readonly detours: readonly Detour[];
 }
 
 export interface SheetFlows {

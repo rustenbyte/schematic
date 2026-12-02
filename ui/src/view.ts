@@ -1,27 +1,43 @@
-import type { Status } from "./api.ts";
-import type { Layout, PlacedPart } from "./layout.ts";
-import type { Drawing, Point, PortInfo, Wire } from "./model.ts";
-import { OTHER, ROW, ROWS_TOP, at, combine, flagLabel, reference, wireKey } from "./model.ts";
+import type { Detour, Part, Status } from "./api.ts";
+import type { Layout, PlacedPart, Stub } from "./layout.ts";
+import type { Drawing, Highlight, Point, Wire } from "./model.ts";
+import { BOUNDARY, OTHER, ROW, ROWS_TOP, at, combine, detourKey, reference, wireKey } from "./model.ts";
 import { cloud, element, path, text } from "./svg.ts";
 
-const FLAG_CHAR = 6.2;
 const ZONE = 260;
 const REF_CHAR = 5.6;
-const OUTER = 6;
-const INNER = 18;
+const TAG_CHAR = 5.2;
+
+/** A time as a drawing gives it: in milliseconds below a second. */
+export function duration(seconds: number): string {
+  if (seconds >= 1) {
+    return `${seconds.toFixed(2)} s`;
+  }
+  const ms = seconds * 1000;
+  return `${ms < 10 ? ms.toFixed(2) : ms.toFixed(1)} ms`;
+}
+
+/** What a flow's detours from one part into one library add up to: how many calls, and how long they took. */
+export function detourTotal(detours: readonly Detour[]): string {
+  const count = detours.reduce((sum, d) => sum + d.count, 0);
+  const timed = detours.filter((d) => d.seconds !== null);
+  const seconds = timed.reduce((sum, d) => sum + (d.seconds ?? 0), 0);
+  return timed.length ? `×${count} · ${duration(seconds)}` : `×${count}`;
+}
 
 function letter(index: number): string {
   return String.fromCharCode(65 + (index % 26));
 }
 
 export interface SheetEvents {
+  /** A part was clicked: show its details. */
   readonly part: (index: number) => void;
+  /** A part was right-clicked, at a point of the window: offer what can be done with it. */
+  readonly menu: (index: number, x: number, y: number) => void;
   readonly wire: (wire: Wire) => void;
   readonly clear: () => void;
   readonly dragging: () => boolean;
 }
-
-export type Selection = { readonly part: number } | { readonly wire: string } | null;
 
 type Focus = { readonly part: number } | { readonly wire: Wire } | null;
 
@@ -31,7 +47,7 @@ export class SheetView {
   private readonly events: SheetEvents;
   private adjacency = new Map<number, Wire[]>();
   private wires = new Map<string, Wire>();
-  private selection: Selection = null;
+  private selection: Highlight | null = null;
 
   constructor(svg: SVGSVGElement, events: SheetEvents) {
     this.svg = svg;
@@ -67,6 +83,11 @@ export class SheetView {
       text(groups, group.x + 14, group.y + 23, group.title, "group-title");
     }
     this.layers(groups, marks, d, layout);
+    if (layout.rail !== null) {
+      const { y, x1, x2 } = layout.rail;
+      element("line", { x1, y1: y, x2, y2: y, class: "rail-line" }, groups);
+      text(groups, x2, y + 13, "LIBRARIES · calls go out and come back", "rail-title", { "text-anchor": "end" });
+    }
     const flowing = d.facts !== null;
     this.svg.classList.toggle("flowing", flowing);
     this.svg.classList.toggle("comparing", d.comparison !== null);
@@ -79,6 +100,13 @@ export class SheetView {
       }
       for (const end of [wire.source, wire.target]) {
         this.adjacency.set(end, [...(this.adjacency.get(end) ?? []), wire]);
+      }
+      const stub = layout.stubs.get(wire.id);
+      if (wire.detour) {
+        if (stub !== undefined) {
+          this.detour(wires, marks, wire, path(route.sections), stub, d);
+        }
+        continue;
       }
       const lit = flowing && wire.lit > 0;
       const status = combine(wire.statuses);
@@ -130,9 +158,54 @@ export class SheetView {
     return view;
   }
 
-  select(selection: Selection): void {
+  /** Light the selected parts and wires, with the parts and wires next to them. */
+  select(selection: Highlight | null): void {
     this.selection = selection;
     this.focus(null);
+  }
+
+  /**
+   * A detour: a stub up from the top of its part that loops back into it, tagged with the library. Its full wire up
+   * to the library on the rail shows when the part, the library or the detour is in focus, or when a flow took it.
+   */
+  private detour(layer: SVGGElement, marks: SVGGElement, wire: Wire, line: string, stub: Stub, d: Drawing): void {
+    const lit = d.facts !== null && wire.lit > 0;
+    const look = `${combine(wire.statuses)}${lit ? " lit" : ""}`;
+    element("path", { d: line, class: `detour ${look}`, "data-wire": wire.id }, layer);
+    const g = element("g", { class: `stub ${look}`, "data-wire": wire.id }, layer);
+    const { anchor: a, knee: k } = stub;
+    // Out on the left, round the top, and back down on the right into the part, arrow first.
+    element("path", { d: `M${a.x - 2.5} ${a.y}V${k.y}a2.5 2.5 0 0 1 5 0V${a.y - 4}`, class: "stub-line" }, g);
+    element("path", { d: `M${a.x + 2.5} ${a.y}l-2.4 -4.4h4.8z`, class: "stub-arrow" }, g);
+    const title = at(d.sheet.parts, wire.target).title;
+    text(g, k.x, k.y - 6, title, "stub-tag", { "text-anchor": "middle" });
+    const half = Math.max(9, (title.length * TAG_CHAR) / 2 + 3);
+    const hit = element("rect", { x: k.x - half, y: k.y - 16, width: 2 * half, height: a.y - k.y + 16, class: "hit-box" }, g);
+    hit.addEventListener("mouseenter", () => this.focus({ wire }));
+    hit.addEventListener("mouseleave", () => this.focus(null));
+    hit.addEventListener("click", (event) => {
+      event.stopPropagation();
+      if (!this.events.dragging()) {
+        this.events.wire(wire);
+      }
+    });
+    const taken = d.facts?.detours.get(detourKey(wire.source, wire.target));
+    if (lit && taken !== undefined) {
+      text(marks, k.x, k.y - 18, detourTotal(taken), "count", { "text-anchor": "middle" });
+    }
+  }
+
+  /** A library: a card with rounded corners and a dashed edge, as it is not the project's own, with who owns it. */
+  private library(g: SVGGElement, part: Part, index: number, w: number, h: number): void {
+    element("rect", { x: 0, y: 0, width: w, height: h, rx: 7, class: "body" }, g);
+    const ref = reference(part, index);
+    const titleX = 9 + ref.length * REF_CHAR + 6;
+    const y = part.owner ? 17.5 : h / 2 + 4.3;
+    text(g, 9, y - 0.2, ref, "ref");
+    text(g, titleX, y, part.title, "title");
+    if (part.owner) {
+      text(g, titleX, 32, part.owner, "owner");
+    }
   }
 
   private part(parent: SVGGElement, index: number, placed: PlacedPart, d: Drawing): SVGGElement {
@@ -140,7 +213,6 @@ export class SheetView {
     const rows = at(d.rows, index);
     const facts = d.facts;
     const warm = facts?.touched(index) ?? false;
-    const opens = part.kind === "package";
     const change = d.comparison?.parts[index];
     const status = change?.status ?? "same";
     const g = element("g", {
@@ -148,7 +220,7 @@ export class SheetView {
       "data-part": index,
       tabindex: 0,
       role: "button",
-      "aria-label": opens ? `Open sheet ${part.title}` : `${rows === null ? "Expand" : "Collapse"} ${part.title}`,
+      "aria-label": `${part.title}: details, or the context menu key for more`,
     }, parent);
     g.addEventListener("click", (event) => {
       event.stopPropagation();
@@ -161,6 +233,16 @@ export class SheetView {
         event.preventDefault();
         this.events.part(index);
       }
+      if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) {
+        event.preventDefault();
+        const box = g.getBoundingClientRect();
+        this.events.menu(index, box.left + box.width / 2, box.top + box.height / 2);
+      }
+    });
+    g.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      this.events.menu(index, event.clientX, event.clientY);
     });
     g.addEventListener("mouseenter", () => this.focus({ part: index }));
     g.addEventListener("mouseleave", () => this.focus(null));
@@ -168,6 +250,10 @@ export class SheetView {
     if (status === "changed") {
       element("path", { d: cloud(-10, -10, w + 20, h + 20, 7), class: "cloud" }, g);
       text(g, -16, -12, "Δ", "delta");
+    }
+    if (part.kind === "library") {
+      this.library(g, part, index, w, h);
+      return g;
     }
     if (part.kind === "module") {
       element("path", { d: `M0 0H${w - 8}L${w} 8V${h}H0Z`, class: "body" }, g);
@@ -183,12 +269,10 @@ export class SheetView {
     if (rows === null) {
       text(g, 9, h / 2 + 4, ref, "ref");
       text(g, titleX, h / 2 + 4.3, part.title, "title");
-      text(g, w - 10, h / 2 + 4, opens ? "›" : "+", "toggle", { "text-anchor": "end" });
     } else {
       element("line", { x1: 0, y1: 26, x2: w, y2: 26, class: "rule" }, g);
       text(g, 9, 17.3, ref, "ref");
       text(g, titleX, 17.5, part.title, "title");
-      text(g, w - 10, 17.5, "−", "toggle", { "text-anchor": "end" });
       rows.forEach((row, r) => {
         const lit = facts?.rows.get(index)?.has(row) ?? false;
         const other = row === OTHER;
@@ -197,20 +281,11 @@ export class SheetView {
         text(g, 8, ROWS_TOP + r * ROW + 3.6, other ? "other methods" : `${mark}${row}`, `row ${method}${other ? " other" : ""}${lit ? " lit" : ""}`);
       });
     }
-    const sides = at(d.sides, index);
     for (const [id, port] of placed.ports) {
-      const west = id.includes("|w|");
-      const info = (west ? sides.west : sides.east).get(id);
-      if (port.y < 0.5 || port.y > h - 0.5) {
-        const down = port.y > h - 0.5;
-        element("line", { x1: port.x, y1: down ? h : -6, x2: port.x, y2: down ? h + 6 : 0, class: "pin" }, g);
-        element("circle", { cx: port.x, cy: down ? h + 6 : -6, r: 1.8, class: "dot" }, g);
-        continue;
-      }
-      if (west) {
-        this.westPin(g, index, id, port.y, info, d);
+      if (id.includes("|w|")) {
+        this.westPin(g, index, id, port.y, d);
       } else {
-        this.eastPin(g, w, port.y, info);
+        this.eastPin(g, w, port.y);
       }
     }
     return g;
@@ -218,8 +293,8 @@ export class SheetView {
 
   /** The sheet's border, with zones lettered down the side and numbered along the top, as a drawing has them. */
   private frame(parent: SVGGElement, width: number, height: number): void {
-    const outer = OUTER;
-    const inner = INNER;
+    const outer = 6;
+    const inner = 18;
     element("rect", { x: outer, y: outer, width: width - 2 * outer, height: height - 2 * outer, class: "frame" }, parent);
     element("rect", { x: inner, y: inner, width: width - 2 * inner, height: height - 2 * inner, class: "frame-inner" }, parent);
     const columns = Math.max(1, Math.round((width - 2 * inner) / ZONE));
@@ -247,32 +322,39 @@ export class SheetView {
   }
 
   /**
-   * The layers of the overview as bands across the sheet: a level line above each band, marked with a
-   * datum symbol and the layer's number, as a section drawing marks the levels of a building.
+   * The layers of the folder's elements as columns inside its boundary, the top layer at the left: a level line
+   * between each two columns, and each column marked at its foot with a datum symbol and its number.
    */
   private layers(lines: SVGGElement, labels: SVGGElement, d: Drawing, layout: Layout): void {
-    const bands = new Map<number, { top: number; bottom: number }>();
+    const boundary = layout.groups.get(BOUNDARY);
+    if (boundary === undefined) {
+      return;
+    }
+    const columns = new Map<number, { left: number; right: number }>();
     for (const [index, placed] of layout.parts) {
       const layer = at(d.layers, index);
       if (layer === null) {
         continue;
       }
-      const band = bands.get(layer) ?? { top: placed.y, bottom: placed.y + placed.h };
-      bands.set(layer, { top: Math.min(band.top, placed.y), bottom: Math.max(band.bottom, placed.y + placed.h) });
+      const column = columns.get(layer) ?? { left: placed.x, right: placed.x + placed.w };
+      columns.set(layer, { left: Math.min(column.left, placed.x), right: Math.max(column.right, placed.x + placed.w) });
     }
-    const ordered = [...bands].sort(([a], [b]) => a - b);
-    ordered.forEach(([layer, band], position) => {
-      const above = ordered[position - 1]?.[1];
-      const y = above === undefined ? Math.max(INNER + 10, band.top - 32) : (above.bottom + band.top) / 2;
-      element("line", { x1: INNER, y1: y, x2: layout.width - INNER, y2: y, class: "level-line" }, lines);
-      const x = INNER + 12;
-      element("circle", { cx: x, cy: y, r: 4.5, class: "datum" }, labels);
-      element("path", { d: `M${x} ${y}H${x + 4.5}A4.5 4.5 0 0 1 ${x} ${y + 4.5}ZM${x} ${y}H${x - 4.5}A4.5 4.5 0 0 1 ${x} ${y - 4.5}Z`, class: "datum-fill" }, labels);
-      text(labels, x + 9, y + 15, `Layer ${layer}`, "level-label");
+    const ordered = [...columns].sort(([a], [b]) => a - b);
+    const foot = boundary.y + boundary.h - 9;
+    ordered.forEach(([layer, column], position) => {
+      const before = ordered[position - 1]?.[1];
+      if (before !== undefined) {
+        const x = (before.right + column.left) / 2;
+        element("line", { x1: x, y1: boundary.y + 34, x2: x, y2: boundary.y + boundary.h - 4, class: "level-line" }, lines);
+      }
+      const x = column.left + 5;
+      element("circle", { cx: x, cy: foot - 4, r: 4.5, class: "datum" }, labels);
+      element("path", { d: `M${x} ${foot - 4}H${x + 4.5}A4.5 4.5 0 0 1 ${x} ${foot + 0.5}ZM${x} ${foot - 4}H${x - 4.5}A4.5 4.5 0 0 1 ${x} ${foot - 8.5}Z`, class: "datum-fill" }, labels);
+      text(labels, x + 9, foot, `Layer ${layer}`, "level-label");
     });
   }
 
-  private westPin(g: SVGGElement, index: number, id: string, y: number, info: PortInfo | undefined, d: Drawing): void {
+  private westPin(g: SVGGElement, index: number, id: string, y: number, d: Drawing): void {
     element("line", { x1: -6, y1: y, x2: 0, y2: y, class: "pin" }, g);
     element("circle", { cx: -6, cy: y, r: 1.8, class: "dot" }, g);
     if (d.facts?.entries.has(`${index}|${id.slice(id.lastIndexOf("|") + 1)}`)) {
@@ -280,83 +362,57 @@ export class SheetView {
       element("path", { d: `M-23.5 ${y}q1.75 -4 3.5 0t3.5 0`, class: "entry" }, g);
       element("line", { x1: -14, y1: y, x2: -6, y2: y, class: "entry" }, g);
     }
-    if (info === undefined || info.flags.size === 0) {
-      return;
-    }
-    let x = -10;
-    element("line", { x1: x, y1: y, x2: -6, y2: y, class: "stub" }, g);
-    for (const [key, flag] of [...info.flags].reverse()) {
-      const width = key.length * FLAG_CHAR + 20;
-      x -= width + 4;
-      this.flag(g, x, y, width, key, flag.lit, "sheet", combine(flag.statuses));
-    }
   }
 
-  private eastPin(g: SVGGElement, w: number, y: number, info: PortInfo | undefined): void {
+  private eastPin(g: SVGGElement, w: number, y: number): void {
     element("line", { x1: w, y1: y, x2: w + 6, y2: y, class: "pin" }, g);
     element("circle", { cx: w + 6, cy: y, r: 1.8, class: "dot" }, g);
-    if (info === undefined || info.flags.size === 0) {
-      return;
-    }
-    let x = w + 10;
-    element("line", { x1: w + 6, y1: y, x2: x, y2: y, class: "stub" }, g);
-    for (const [key, flag] of info.flags) {
-      const label = flagLabel(key);
-      const width = label.length * FLAG_CHAR + 20;
-      this.flag(g, x, y, width, label, flag.lit, key.startsWith("library:") ? "library" : "sheet", combine(flag.statuses));
-      x += width + 4;
-    }
-  }
-
-  private flag(g: SVGGElement, x: number, y: number, width: number, label: string, lit: boolean, kind: "sheet" | "library", status: Status): void {
-    const shape = kind === "library"
-      ? `M${x + 6.5} ${y - 6.5}H${x + width - 6.5}A6.5 6.5 0 0 1 ${x + width - 6.5} ${y + 6.5}H${x + 6.5}A6.5 6.5 0 0 1 ${x + 6.5} ${y - 6.5}Z`
-      : `M${x} ${y - 6.5}H${x + width - 7}L${x + width} ${y}L${x + width - 7} ${y + 6.5}H${x}Z`;
-    element("path", { d: shape, class: `flag ${status}${lit ? " lit" : ""}` }, g);
-    text(g, x + 6, y + 3.4, label, `flag-text ${status}${lit ? " lit" : ""}`);
   }
 
   private focus(hovered: Focus): void {
-    const target = hovered ?? this.pinned();
-    this.svg.classList.toggle("focusing", target !== null);
+    const selected = this.selection;
+    const selectedParts = new Set(selected?.parts ?? []);
+    const selectedWires = new Set((selected?.wires ?? []).flatMap((key) => this.wires.get(key)?.id ?? []));
     const parts = new Set<number>();
     const wires = new Set<string>();
-    if (target !== null && "part" in target) {
-      parts.add(target.part);
-      for (const wire of this.adjacency.get(target.part) ?? []) {
+    const nearPart = (part: number): void => {
+      parts.add(part);
+      for (const wire of this.adjacency.get(part) ?? []) {
         wires.add(wire.id);
         parts.add(wire.source);
         parts.add(wire.target);
       }
+    };
+    const nearWire = (wire: Wire): void => {
+      wires.add(wire.id);
+      parts.add(wire.source);
+      parts.add(wire.target);
+    };
+    if (hovered !== null) {
+      if ("part" in hovered) {
+        nearPart(hovered.part);
+      } else {
+        nearWire(hovered.wire);
+      }
+    } else {
+      selectedParts.forEach(nearPart);
+      for (const key of selected?.wires ?? []) {
+        const wire = this.wires.get(key);
+        if (wire !== undefined) {
+          nearWire(wire);
+        }
+      }
     }
-    if (target !== null && "wire" in target) {
-      wires.add(target.wire.id);
-      parts.add(target.wire.source);
-      parts.add(target.wire.target);
-    }
-    const selected = this.selection;
-    const selectedWire = selected !== null && "wire" in selected ? this.wires.get(selected.wire)?.id : undefined;
+    this.svg.classList.toggle("focusing", parts.size > 0 || wires.size > 0);
     for (const node of this.svg.querySelectorAll("[data-part]")) {
       const index = Number(node.getAttribute("data-part"));
       node.classList.toggle("near", parts.has(index));
-      node.classList.toggle("selected", selected !== null && "part" in selected && selected.part === index);
+      node.classList.toggle("selected", selectedParts.has(index));
     }
     for (const node of this.svg.querySelectorAll("[data-wire]")) {
       const id = node.getAttribute("data-wire") ?? "";
       node.classList.toggle("near", wires.has(id));
-      node.classList.toggle("selected", id === selectedWire);
+      node.classList.toggle("selected", selectedWires.has(id));
     }
-  }
-
-  private pinned(): Focus {
-    const selected = this.selection;
-    if (selected === null) {
-      return null;
-    }
-    if ("part" in selected) {
-      return { part: selected.part };
-    }
-    const wire = this.wires.get(selected.wire);
-    return wire === undefined ? null : { wire };
   }
 }

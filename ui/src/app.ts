@@ -1,5 +1,6 @@
 import type {
   CallData,
+  Level,
   ComparisonIndex,
   FlowPath,
   PartDetail,
@@ -10,21 +11,25 @@ import type {
   State,
   StateList,
 } from "./api.ts";
-import { fetchJson } from "./api.ts";
+import { LEVELS, fetchJson } from "./api.ts";
 import { Inspector } from "./inspector.ts";
 import type { PanelContext, WireData } from "./inspector.ts";
 import { LayoutEngine } from "./layout.ts";
 import { Panels } from "./panels.ts";
-import type { Drawing, Grouping, Point, ViewState, Wire } from "./model.ts";
-import { at, combine, drawing, elkGraph, layerNumbers, wireKey } from "./model.ts";
+import { Menu } from "./menu.ts";
+import type { MenuItem } from "./menu.ts";
+import type { Drawing, Grouping, Choice, Point, ViewState, Wire } from "./model.ts";
+import { at, drawing, elkGraph, highlight, pickPart, pickWire, wireKey } from "./model.ts";
 import { readableTest } from "./names.ts";
+import { NO_FLOWS, SidePane, fillTitleBlock, sheetTitle } from "./pane.ts";
+import type { Drawn } from "./pane.ts";
 import { Theme } from "./theme.ts";
+import type { Node, SheetAt } from "./tree.ts";
+import { besideOf, childrenOf, nearestSheet, parentOf, pathTo } from "./tree.ts";
 import { SheetView } from "./view.ts";
-import type { Selection } from "./view.ts";
 import { Viewport } from "./viewport.ts";
 
 const GROUPINGS: readonly Grouping[] = ["none", "role", "file", "service"];
-const NO_FLOWS: SheetFlows = { functions: [], flows: [] };
 
 function byId<T extends Element>(id: string, kind: { new (): T; prototype: T }): T {
   const found = document.getElementById(id);
@@ -47,7 +52,24 @@ function part(value: string): string {
   return encodeURIComponent(value);
 }
 
-/** The page: picks the states, the sheet, the flow, the grouping and the expanded parts, and has the sheet drawn. */
+/** The open sheet's pane, or the pane beside it. */
+type PaneName = "main" | "side";
+
+/** A row of the folder tree in the rail. */
+interface TreeRow extends Node {
+  readonly title: string;
+  readonly count: string;
+  readonly status: string;
+}
+
+/**
+ * The page: picks the states, the sheet, the flow, the grouping and the expanded parts, and has the sheet drawn.
+ *
+ * Opening another sheet adds a step to the browser's history, so Back and Forward walk the sheets seen; Backspace
+ * opens the sheet of the folder above. A click selects a part or a wire and shows its details, and never opens
+ * anything; a right-click offers to open the sheet a part stands for in its pane or beside it. The sheet beside is
+ * drawn as the open one is. A selection is kept by what it is, so it stays lit when its pane changes level.
+ */
 class App {
   private readonly svg = byId("drawing", SVGSVGElement);
   private readonly stage = byId("stage", HTMLElement);
@@ -62,17 +84,20 @@ class App {
   private readonly headSelect = byId("head", HTMLSelectElement);
   private readonly baseSelect = byId("base", HTMLSelectElement);
   private readonly engine = new LayoutEngine();
-  private readonly viewport = new Viewport(this.svg, this.stage);
+  private readonly viewport = new Viewport(this.svg, this.svg);
   private readonly view = new SheetView(this.svg, {
-    part: (index) => this.onPart(index),
-    wire: (wire) => this.select({ wire: wireKey(wire) }),
-    clear: () => this.select(null),
+    part: (index) => this.select("main", this.current === null ? null : pickPart(this.current, index)),
+    menu: (index, x, y) => this.showMenu("main", index, x, y),
+    wire: (wire) => this.select("main", this.current === null ? null : pickWire(this.current, wire)),
+    clear: () => this.select("main", null),
     dragging: () => this.viewport.dragging,
   });
+  private readonly menu = new Menu(document.body);
   private readonly inspector = new Inspector(byId("inspector", HTMLDivElement), {
-    open: (sheetId) => this.go(this.open(sheetId)),
-    selectPart: (index) => this.select({ part: index }),
-    toggle: (index) => this.toggle(index),
+    go: (index) => this.go(this.goThere(this.focused, index)),
+    beside: (index) => this.go(this.openBeside(this.focused, index)),
+    selectPart: (index) => this.selectPart(this.focused, index),
+    toggle: (index) => this.go(this.toggle(this.focused, index)),
     clearFlow: () => this.chooseFlow(null),
   });
   private readonly panels = new Panels(
@@ -90,6 +115,24 @@ class App {
       },
     },
   );
+  private readonly side = new SidePane(this.stage, () => ({
+    head: this.head,
+    headLabel: this.state(this.head)?.label ?? this.head,
+    base: this.base,
+    baseLabel: this.state(this.base)?.label ?? null,
+    recorded: this.state(this.head)?.flows ?? false,
+    grouping: this.grouping,
+    flow: this.flow?.test ?? null,
+    project: this.index?.project ?? "",
+    nodes: this.nodes,
+  }), {
+    select: (pick) => this.select("side", pick),
+    menu: (index, x, y) => this.showMenu("side", index, x, y),
+    close: () => this.closeBeside(),
+    level: (level) => this.go(this.besideAt(level)),
+    fail: (error) => this.fail(error),
+  });
+  private size = { width: 0, height: 0 };
   private readonly theme = new Theme(document.documentElement, [...document.querySelectorAll<HTMLButtonElement>("[data-theme-choice]")]);
   private readonly expanded = new Set<number>();
   private states: StateList = { current: "", states: [] };
@@ -101,11 +144,14 @@ class App {
   private comparison: SheetComparison | null = null;
   private flows: SheetFlows = NO_FLOWS;
   private grouping: Grouping = "none";
+  private level: Level = "container";
   private flow: FlowPath | null = null;
   private placed = new Map<string, Point>();
   private run = 0;
   private current: Drawing | null = null;
-  private selection: Selection = null;
+  /** What is selected on the open sheet, and the pane whose selection the details panel shows. */
+  private pick: Choice | null = null;
+  private focused: PaneName = "main";
   private asked = 0;
 
   constructor() {
@@ -114,6 +160,13 @@ class App {
         this.grouping = GROUPINGS.find((grouping) => grouping === button.dataset["grouping"]) ?? "none";
         this.renderControls();
         void this.relayout(true);
+        this.go(this.side.redraw(true));
+      });
+    }
+    for (const button of document.querySelectorAll<HTMLButtonElement>("[data-level]")) {
+      button.addEventListener("click", () => {
+        const level = LEVELS.find((found) => found === button.dataset["level"]) ?? this.level;
+        this.go(this.zoom(level));
       });
     }
     byId("expand-all", HTMLButtonElement).addEventListener("click", () => {
@@ -126,7 +179,7 @@ class App {
     });
     byId("zoom-in", HTMLButtonElement).addEventListener("click", () => this.viewport.zoomBy(1.25));
     byId("zoom-out", HTMLButtonElement).addEventListener("click", () => this.viewport.zoomBy(0.8));
-    byId("zoom-fit", HTMLButtonElement).addEventListener("click", () => void this.relayout(true));
+    byId("zoom-fit", HTMLButtonElement).addEventListener("click", () => this.viewport.fit(this.size.width, this.size.height));
     this.clearFlow.addEventListener("click", () => this.chooseFlow(null));
     this.filter.addEventListener("input", () => this.renderFlows());
     this.headSelect.addEventListener("change", () => {
@@ -144,7 +197,7 @@ class App {
         return;
       }
       if (event.key === "Escape") {
-        this.select(null);
+        this.select(this.focused, null);
       }
       if (event.key === "[") {
         this.panels.toggle("rail");
@@ -152,6 +205,17 @@ class App {
       if (event.key === "]") {
         this.panels.toggle("side");
       }
+      if (event.key === "Backspace") {
+        const up = this.sheet === null ? null : parentOf(this.nodes, this.sheet.id);
+        if (up !== null) {
+          event.preventDefault();
+          this.go(this.navigate(up));
+        }
+      }
+    });
+    window.addEventListener("popstate", () => {
+      const hash = new URLSearchParams(location.hash.slice(1));
+      this.go(this.open(nearestSheet(this.nodes, hash.get("sheet") ?? this.index?.top ?? ""), hash));
     });
   }
 
@@ -163,7 +227,7 @@ class App {
     this.base = known(hash.get("base"));
     this.renderStates();
     await this.loadIndex();
-    await this.open(hash.get("sheet") ?? this.index?.overview ?? "", hash);
+    await this.open(nearestSheet(this.nodes, hash.get("sheet") ?? this.index?.top ?? ""), hash);
   }
 
   fail(error: unknown): void {
@@ -175,8 +239,19 @@ class App {
     work.catch((error: unknown) => this.fail(error));
   }
 
-  private get overview(): boolean {
-    return this.sheet !== null && this.sheet.id === this.index?.overview;
+  /** The folder tree: of both states when comparing, as a folder may be in one only. */
+  private get nodes(): readonly Node[] {
+    return this.changes?.sheets ?? this.index?.sheets ?? [];
+  }
+
+  /** Open a sheet as a new step in the browser's history; a flag naming a file opens the folder that holds it. */
+  private async navigate(sheetId: string): Promise<void> {
+    const target = nearestSheet(this.nodes, sheetId);
+    if (target === this.sheet?.id) {
+      return;
+    }
+    history.pushState(null, "", location.href);
+    await this.open(target);
   }
 
   private state(id: string | null): State | null {
@@ -188,7 +263,13 @@ class App {
     const shown = this.sheet?.id;
     await this.loadIndex();
     const sheets = this.changes?.sheets ?? this.index?.sheets ?? [];
-    await this.open(shown !== undefined && sheets.some((found) => found.id === shown) ? shown : (this.index?.overview ?? ""));
+    await this.open(shown !== undefined && sheets.some((found) => found.id === shown) ? shown : (this.index?.top ?? ""));
+    const beside = this.side.shown;
+    if (beside !== null && sheets.some((found) => found.id === beside.sheet)) {
+      await this.side.show(beside);
+    } else {
+      this.closeBeside();
+    }
   }
 
   private async loadIndex(): Promise<void> {
@@ -197,24 +278,37 @@ class App {
     this.changes = this.base === null ? null : await fetchJson<ComparisonIndex>(`/api/compare/${part(this.base)}/${head}`);
   }
 
+  /** Open a folder's sheet at the current level; at the Code level every part shows its methods. */
   private async open(sheetId: string, hash: URLSearchParams | null = null): Promise<void> {
+    if (hash !== null) {
+      this.level = LEVELS.find((level) => level === hash.get("level")) ?? this.level;
+    }
     const head = part(this.head);
+    const level = `?level=${this.level}`;
     const inHead = this.index?.sheets.some((found) => found.id === sheetId) ?? false;
     if (this.base === null) {
       this.comparison = null;
-      this.sheet = await fetchJson<Sheet>(`/api/states/${head}/sheets/${part(sheetId)}`);
+      this.sheet = await fetchJson<Sheet>(`/api/states/${head}/sheets/${part(sheetId)}${level}`);
     } else {
-      this.comparison = await fetchJson<SheetComparison>(`/api/compare/${part(this.base)}/${head}/sheets/${part(sheetId)}`);
+      this.comparison = await fetchJson<SheetComparison>(`/api/compare/${part(this.base)}/${head}/sheets/${part(sheetId)}${level}`);
       this.sheet = this.comparison.sheet;
     }
     const recorded = this.state(this.head)?.flows ?? false;
-    this.flows = recorded && inHead ? await fetchJson<SheetFlows>(`/api/states/${head}/sheets/${part(sheetId)}/flows`) : NO_FLOWS;
+    this.flows = recorded && inHead ? await fetchJson<SheetFlows>(`/api/states/${head}/sheets/${part(sheetId)}/flows${level}`) : NO_FLOWS;
     const sheet = this.sheet;
     this.expanded.clear();
+    if (this.level === "code") {
+      sheet.parts.forEach((found, index) => {
+        if (found.methods.length > 0 && found.kind !== "library") {
+          this.expanded.add(index);
+        }
+      });
+    }
     this.flow = null;
     this.placed = new Map();
-    this.selection = null;
-    this.view.select(null);
+    if (sheet.id !== this.current?.sheet.id) {
+      this.pick = null;
+    }
     if (hash !== null) {
       this.grouping = GROUPINGS.find((grouping) => grouping === hash.get("group")) ?? this.grouping;
       for (const title of (hash.get("expand") ?? "").split(",").filter(Boolean)) {
@@ -230,7 +324,18 @@ class App {
     this.renderCrumbs();
     this.renderControls();
     this.renderFlows();
+    if (hash !== null) {
+      const beside = hash.get("beside");
+      const level = LEVELS.find((found) => found === hash.get("besideLevel")) ?? this.level;
+      if (beside === null) {
+        this.closeBeside();
+      } else {
+        await this.side.show({ sheet: nearestSheet(this.nodes, beside), level });
+        this.split(true);
+      }
+    }
     await this.relayout(true);
+    await this.side.redraw(false);
   }
 
   private async relayout(fit: boolean): Promise<void> {
@@ -240,15 +345,16 @@ class App {
     }
     const run = ++this.run;
     this.stage.classList.add("busy");
-    const state: ViewState = { grouping: this.overview ? "none" : this.grouping, expanded: this.expanded, flow: this.flow };
-    const layers = this.overview ? layerNumbers(this.index?.layers ?? []) : new Map<string, number>();
-    const d = drawing(sheet, state, this.flows.functions, this.comparison, layers);
+    const state: ViewState = { grouping: this.grouping, expanded: this.expanded, flow: this.flow };
+    const d = drawing(sheet, state, this.flows.functions, this.comparison);
     const layout = await this.engine.arrange(elkGraph(d, state, this.placed));
     if (run !== this.run) {
       return;
     }
     this.stage.classList.remove("busy");
     this.viewport.attach(this.view.draw(d, layout, this.placed));
+    this.view.select(highlight(this.pick, d));
+    this.size = { width: layout.width, height: layout.height };
     if (fit) {
       this.viewport.fit(layout.width, layout.height);
     }
@@ -259,70 +365,120 @@ class App {
     this.writeHash();
   }
 
-  private select(selection: Selection): void {
-    this.selection = selection;
-    this.view.select(selection);
+  /** Select a part or a wire of a pane, or nothing, and show its details. */
+  private select(pane: PaneName, pick: Choice | null): void {
+    this.focused = pane;
+    if (pane === "side") {
+      this.side.select(pick);
+    } else {
+      this.pick = pick;
+      this.view.select(this.current === null ? null : highlight(pick, this.current));
+    }
     this.renderPanel();
   }
 
-  private toggle(index: number): void {
+  private selectPart(pane: PaneName, index: number): void {
+    const drawn = this.drawn(pane);
+    if (drawn !== null) {
+      this.select(pane, pickPart(drawn.drawing, index));
+    }
+  }
+
+  /** Show or hide the methods of a part as rows. */
+  private async toggle(pane: PaneName, index: number): Promise<void> {
+    if (pane === "side") {
+      await this.side.toggle(index);
+      this.renderPanel();
+      return;
+    }
     if (!this.expanded.delete(index)) {
       this.expanded.add(index);
     }
-    void this.relayout(false);
+    await this.relayout(false);
   }
 
-  private renderPanel(): void {
-    const index = this.index;
+  /** A pane's sheet as it is drawn now; null for the pane beside when none is open. */
+  private drawn(pane: PaneName): Drawn | null {
+    if (pane === "side") {
+      return this.side.drawn;
+    }
     const sheet = this.sheet;
     const d = this.current;
+    if (sheet === null || d === null) {
+      return null;
+    }
+    return {
+      sheet,
+      drawing: d,
+      comparison: this.comparison,
+      functions: this.flows.functions,
+      flows: this.flows.flows.length,
+      flow: this.flow,
+      expanded: this.expanded,
+      highlight: highlight(this.pick, d),
+    };
+  }
+
+  /** The details panel: the one part or wire selected in the focused pane, else its flow, else its sheet. */
+  private renderPanel(): void {
+    const index = this.index;
     const head = this.state(this.head);
-    if (index === null || sheet === null || d === null || head === null) {
+    const drawn = this.drawn(this.focused) ?? this.drawn("main");
+    if (index === null || head === null || drawn === null) {
       return;
     }
     const context: PanelContext = {
       index,
-      sheet,
-      drawing: d,
-      flow: this.flow,
-      flows: this.flows.flows.length,
-      expanded: this.expanded,
-      comparison: this.comparison,
+      sheet: drawn.sheet,
+      drawing: drawn.drawing,
+      functions: drawn.functions,
+      flow: drawn.flow,
+      flows: drawn.flows,
+      expanded: drawn.expanded,
+      comparison: drawn.comparison,
       base: this.state(this.base),
       head,
     };
-    const selection = this.selection;
+    const lit = drawn.highlight;
     const asked = ++this.asked;
-    if (selection !== null && "part" in selection) {
-      this.inspector.showPart(context, selection.part, null, null);
-      this.go(this.details(selection.part).then(([detail, before]) => {
+    const one = lit !== null && lit.parts.length === 1 && lit.wires.length === 0 ? lit.parts[0] : undefined;
+    if (one !== undefined) {
+      this.inspector.showPart(context, one, null, null);
+      this.go(this.details(drawn, one).then(([detail, before]) => {
         if (asked === this.asked) {
-          this.inspector.showPart(context, selection.part, detail, before);
+          this.inspector.showPart(context, one, detail, before);
         }
       }));
       return;
     }
-    const wire: Wire | undefined = selection !== null && "wire" in selection ? d.wires.find((w) => wireKey(w) === selection.wire) : undefined;
+    const key = lit !== null && lit.wires.length === 1 && lit.parts.length === 0 ? lit.wires[0] : undefined;
+    const wire: Wire | undefined = drawn.drawing.wires.find((found) => wireKey(found) === key);
     if (wire !== undefined) {
       this.inspector.showWire(context, wire, null);
-      this.go(this.carried(wire).then((data) => {
+      this.go(this.carried(drawn, wire).then((data) => {
         if (asked === this.asked) {
           this.inspector.showWire(context, wire, data);
         }
       }));
       return;
     }
-    if (this.flow !== null) {
-      this.inspector.showFlow(context, this.flow);
+    if (drawn.flow !== null) {
+      this.inspector.showFlow(context, drawn.flow);
       return;
     }
     this.inspector.showSheet(context);
   }
 
   /** The details of a part from the state that has it, and from the base state when it changed there. */
-  private async details(index: number): Promise<[PartDetail, PartDetail | null]> {
-    const id = part(at(this.sheet?.parts ?? [], index).id);
-    const status = this.comparison?.parts[index]?.status ?? "same";
+  private async details(drawn: Drawn, index: number): Promise<[PartDetail, PartDetail | null]> {
+    const found = at(drawn.sheet.parts, index);
+    if (found.kind === "library") {
+      const library: PartDetail = { id: found.id, title: found.title, kind: "library", role: "library", path: "", line: null, doc: null, kinds: [], implements: [], built_with: [], held_by: [], members: [], raises: [], types: [] };
+      return [library, null];
+    }
+    // A package's own module and its folder's box share a name; the kind says which one is asked for.
+    const id = `${part(found.id)}${found.kind === "package" ? "?kind=package" : ""}`;
+    const status = drawn.comparison?.parts[index]?.status ?? "same";
     const shownIn = status === "removed" && this.base !== null ? this.base : this.head;
     const detail = fetchJson<PartDetail>(`/api/states/${part(shownIn)}/parts/${id}`);
     const before = status === "changed" && this.base !== null ? fetchJson<PartDetail>(`/api/states/${part(this.base)}/parts/${id}`) : Promise.resolve(null);
@@ -330,11 +486,14 @@ class App {
   }
 
   /** What each call on a wire carries, read from the state that has the call: the base state for a removed one. */
-  private async carried(wire: Wire): Promise<WireData> {
-    const parts = this.sheet?.parts ?? [];
+  private async carried(drawn: Drawn, wire: Wire): Promise<WireData> {
+    const parts = drawn.sheet.parts;
+    // A call into a library names its caller too, as what it returns can depend on the caller.
     const requests = wire.calls.map((call, i) => ({
       index: i,
-      call: call.target_method ? `${at(parts, call.target).id}|${call.target_method}` : null,
+      call: !call.target_method ? null : wire.detour
+        ? [at(parts, call.target).id, call.target_method, at(parts, call.source).id, call.source_method].join("|")
+        : `${at(parts, call.target).id}|${call.target_method}`,
       state: wire.statuses[i] === "removed" && this.base !== null ? this.base : this.head,
     }));
     const signatures: WireData["signatures"][number][] = wire.calls.map(() => null);
@@ -354,24 +513,124 @@ class App {
     return { signatures, types: [...types.values()] };
   }
 
-  private onPart(index: number): void {
-    const found = this.sheet?.parts[index];
-    if (found === undefined) {
+  /** Draw the open folder at another C4 level, as a new step in the browser's history. */
+  private async zoom(level: Level): Promise<void> {
+    if (this.sheet === null || level === this.level) {
       return;
     }
-    if (found.kind === "package") {
-      this.go(this.open(found.id));
-      return;
-    }
-    this.selection = { part: index };
-    this.view.select(this.selection);
-    this.toggle(index);
+    history.pushState(null, "", location.href);
+    this.level = level;
+    await this.open(this.sheet.id);
   }
 
   private chooseFlow(flow: FlowPath | null): void {
     this.flow = flow;
     this.renderFlows();
     void this.relayout(false);
+    this.go(this.side.redraw(false));
+  }
+
+  /** Where a pane stands: its sheet and level; null for the pane beside when none is open. */
+  private at(pane: PaneName): SheetAt | null {
+    if (pane === "side") {
+      return this.side.shown;
+    }
+    return this.sheet === null ? null : { sheet: this.sheet.id, level: this.level };
+  }
+
+  /** The sheet a part of a pane stands for, as its menu and its details offer to open it. */
+  private target(pane: PaneName, index: number): SheetAt | null {
+    const drawn = this.drawn(pane);
+    const where = this.at(pane);
+    return drawn === null || where === null ? null : besideOf(at(drawn.sheet.parts, index), where, this.nodes);
+  }
+
+  /** Select a right-clicked part, and offer what can be done with it. */
+  private showMenu(pane: PaneName, index: number, x: number, y: number): void {
+    const drawn = this.drawn(pane);
+    if (drawn === null) {
+      return;
+    }
+    this.select(pane, pickPart(drawn.drawing, index));
+    const found = at(drawn.sheet.parts, index);
+    const items: MenuItem[] = [];
+    if (this.target(pane, index) !== null) {
+      items.push({ label: "Go there", run: () => this.go(this.goThere(pane, index)) });
+      items.push({ label: "Open beside", run: () => this.go(this.openBeside(pane, index)) });
+    }
+    if (found.methods.length > 0 && found.kind !== "library") {
+      items.push({ label: drawn.expanded.has(index) ? "Hide methods" : "Show methods", run: () => this.go(this.toggle(pane, index)) });
+    }
+    this.menu.show(items, x, y);
+  }
+
+  /** Open the sheet a part stands for in the part's own pane: the open sheet as a step in the history, or the one beside. */
+  private async goThere(pane: PaneName, index: number): Promise<void> {
+    const target = this.target(pane, index);
+    if (target === null) {
+      return;
+    }
+    if (pane === "side") {
+      await this.side.show(target);
+      this.writeHash();
+      return;
+    }
+    history.pushState(null, "", location.href);
+    this.level = target.level;
+    await this.open(target.sheet);
+  }
+
+  /**
+   * Open the sheet a part stands for beside the part's pane. From the open sheet it opens in the pane beside; from
+   * the sheet beside it walks on: that sheet becomes the open one, as a step in the history, with its selection kept.
+   */
+  private async openBeside(pane: PaneName, index: number): Promise<void> {
+    const target = this.target(pane, index);
+    const from = this.at(pane);
+    if (target === null || from === null) {
+      return;
+    }
+    if (pane === "side") {
+      const pick = this.side.drawn === null ? null : pickPart(this.side.drawn.drawing, index);
+      history.pushState(null, "", location.href);
+      this.level = from.level;
+      await this.open(from.sheet);
+      this.select("main", pick);
+    }
+    await this.side.show(target);
+    this.split(true);
+    this.writeHash();
+  }
+
+  private async besideAt(level: Level): Promise<void> {
+    const shown = this.side.shown;
+    if (shown !== null && shown.level !== level) {
+      await this.side.show({ sheet: shown.sheet, level });
+      this.writeHash();
+    }
+  }
+
+  private closeBeside(): void {
+    const open = this.side.shown !== null;
+    this.side.hide();
+    if (this.focused === "side") {
+      this.focused = "main";
+      this.renderPanel();
+    }
+    if (open) {
+      this.split(false);
+      this.writeHash();
+    }
+  }
+
+  /** Show the sheet beside next to the open one, or the open one alone, and fit the open one to its room. */
+  private split(on: boolean): void {
+    if (this.stage.classList.contains("split") === on) {
+      return;
+    }
+    this.stage.classList.toggle("split", on);
+    this.viewport.fit(this.size.width, this.size.height);
+    this.side.fit();
   }
 
   private renderStates(): void {
@@ -390,61 +649,63 @@ class App {
     this.baseSelect.value = this.base ?? "";
   }
 
-  /** The sheets by layer, the top layer first: the overview, then one group per layer, then sheets only the base state has. */
+  /**
+   * The folder tree as far as it leads to the open sheet: the folders beside each step down to it, and its own
+   * subfolders. Each row keeps its sheet's number, as the title block gives it. The folders in a folder come by
+   * layer, the top layer first, and a rule stands above the first folder of each lower layer.
+   */
   private renderSheets(): void {
-    this.sheetList.textContent = "";
-    const index = this.index;
-    const rows = this.changes?.sheets.map((found) => ({ id: found.id, title: found.title, count: found.changes ? String(found.changes) : "", status: found.status }))
-      ?? (index?.sheets ?? []).map((found) => ({ id: found.id, title: found.title, count: String(found.parts), status: "same" }));
-    const byId = new Map(rows.map((row) => [row.id, row]));
-    const layers = index?.layers ?? [];
-    const placed = new Set([index?.overview ?? "", ...layers.flatMap((layer) => layer.sheets)]);
-    const groups = [
-      { layer: null, ids: [index?.overview ?? ""] },
-      ...layers.map((layer) => ({ layer: layer.number, ids: layer.sheets })),
-      { layer: null, ids: rows.map((row) => row.id).filter((id) => !placed.has(id)) },
-    ];
-    for (const group of groups) {
-      const found = group.ids.flatMap((id) => byId.get(id) ?? []);
-      if (found.length === 0) {
-        continue;
-      }
-      const list = html("ol");
-      for (const row of found) {
+    const rows: TreeRow[] = this.changes?.sheets.map((found) => ({ id: found.id, parent: found.parent, title: found.title, count: found.changes ? String(found.changes) : "", status: found.status }))
+      ?? (this.index?.sheets ?? []).map((found) => ({ id: found.id, parent: found.parent, title: found.title, count: String(found.files), status: "same" }));
+    const numbers = new Map(rows.map((row, n) => [row.id, n + 1]));
+    const layers = new Map((this.index?.sheets ?? []).map((found) => [found.id, found.layer]));
+    const children = childrenOf(rows);
+    const shown = new Set(this.sheet === null ? [] : pathTo(rows, this.sheet.id).map((step) => step.id));
+    const branch = (parent: string | null): HTMLLIElement[] =>
+      (children.get(parent) ?? []).map((row, n, siblings) => {
+        const layer = layers.get(row.id) ?? null;
+        const above = n === 0 ? null : (layers.get(at(siblings, n - 1).id) ?? null);
         const button = html("button");
         button.setAttribute("aria-current", String(row.id === this.sheet?.id));
+        button.style.setProperty("counter-set", `sheet ${(numbers.get(row.id) ?? 1) - 1}`);
+        button.title = layer === null ? row.id : `${row.id}, layer ${layer}`;
         button.append(html("span", row.title, `name ${row.status}`), html("span", row.count, `count ${row.status}`));
-        button.addEventListener("click", () => this.go(this.open(row.id)));
-        const item = html("li");
+        button.addEventListener("click", () => this.go(this.navigate(row.id)));
+        const item = html("li", "", layer !== null && above !== null && layer > above ? "layer-start" : "");
         item.append(button);
-        list.append(item);
-      }
-      const level = html("span", group.layer === null ? "" : `L${group.layer}`, `level${group.layer !== null && found.length > 1 ? " span" : ""}`);
-      level.setAttribute("aria-hidden", "true");
-      const item = html("li", "", group.layer === null ? "" : "layer");
-      if (group.layer !== null) {
-        item.setAttribute("aria-label", `Layer ${group.layer} of ${layers.length}`);
-        item.title = `Layer ${group.layer} of ${layers.length}`;
-        item.classList.toggle("here", found.some((row) => row.id === this.sheet?.id));
-      }
-      item.append(level, list);
-      this.sheetList.append(item);
-    }
+        if (shown.has(row.id) && children.has(row.id)) {
+          const list = html("ol");
+          list.append(...branch(row.id));
+          item.append(list);
+        }
+        return item;
+      });
+    this.sheetList.replaceChildren(...branch(null));
   }
 
+  /** The path from the top sheet to the open one, each step a way back up. */
   private renderCrumbs(): void {
     this.crumbs.textContent = "";
-    const project = this.index?.project ?? "";
-    const home = html("button", project, this.overview ? "here" : "");
-    home.addEventListener("click", () => this.go(this.open(this.index?.overview ?? project)));
-    this.crumbs.append(home);
-    if (!this.overview && this.sheet !== null) {
-      this.crumbs.append(html("span", "/", "sep"), html("span", this.sheet.title, "here"));
-    }
+    const path = this.sheet === null ? [] : pathTo(this.nodes, this.sheet.id);
+    path.forEach((step, n) => {
+      if (n > 0) {
+        this.crumbs.append(html("span", "/", "sep"));
+      }
+      const title = n === 0 ? (this.index?.project ?? step.id) : step.id.slice(step.id.lastIndexOf(".") + 1);
+      if (n === path.length - 1) {
+        this.crumbs.append(html("span", title, "here"));
+        return;
+      }
+      const button = html("button", title);
+      button.addEventListener("click", () => this.go(this.navigate(step.id)));
+      this.crumbs.append(button);
+    });
   }
 
   private renderControls(): void {
-    this.sheetControls.hidden = this.overview;
+    for (const button of document.querySelectorAll<HTMLButtonElement>("[data-level]")) {
+      button.setAttribute("aria-pressed", String(button.dataset["level"] === this.level));
+    }
     for (const button of document.querySelectorAll<HTMLButtonElement>("[data-grouping]")) {
       button.setAttribute("aria-pressed", String(button.dataset["grouping"] === this.grouping));
     }
@@ -501,33 +762,21 @@ class App {
     if (sheet === null || head === null) {
       return;
     }
-    const base = this.state(this.base);
     const sheets = this.index?.sheets ?? [];
-    const number = Math.max(1, sheets.findIndex((found) => found.id === sheet.id) + 1);
-    const changed = this.comparison === null ? 0 : [...this.comparison.parts.map((p) => p.status), ...this.comparison.calls].filter((s) => s !== "same").length;
-    const flow = this.flow;
-    const cell = (key: string, value: string, className = "", valueClass = ""): HTMLDivElement => {
-      const found = html("div", "", `cell ${className}`);
-      found.append(html("span", key, "key"), html("span", value, `value ${valueClass}`));
-      return found;
-    };
-    const title = this.overview ? (this.index?.project ?? sheet.title) : `${this.index?.project ?? ""} / ${sheet.title}`;
-    const rows: HTMLDivElement[][] = [
-      [cell("Sheet", title, "double", "title"), cell("Sheet", `${number} of ${sheets.length}`)],
-      base === null
-        ? [cell("State", head.label), cell("Parts", String(parts)), cell("Wires", String(d.wires.length))]
-        : [cell("State", head.label), cell("Compared with", base.label), cell("Changes", String(changed), "", changed ? "changed" : "")],
-    ];
-    if (flow !== null) {
-      rows.push([cell("Flow", readableTest(flow.test).name, "double", "current"), cell("Calls", String(d.wires.reduce((sum, w) => sum + w.lit, 0)), "", "current")]);
-    }
-    rows.forEach((row, r) => {
-      row.at(-1)?.classList.add("end");
-      for (const found of row) {
-        found.classList.toggle("last-row", r === rows.length - 1);
-      }
+    const comparison = this.comparison;
+    fillTitleBlock(this.titleBlock, {
+      level: this.level,
+      title: sheetTitle(this.index?.project ?? sheet.title, this.nodes, sheet.id),
+      number: Math.max(1, sheets.findIndex((found) => found.id === sheet.id) + 1),
+      count: sheets.length,
+      head: head.label,
+      base: this.state(this.base)?.label ?? null,
+      changed: comparison === null ? 0 : [...comparison.parts.map((p) => p.status), ...comparison.calls].filter((status) => status !== "same").length,
+      parts,
+      wires: d.wires.length,
+      flow: this.flow?.test ?? null,
+      lit: d.wires.reduce((sum, w) => sum + w.lit, 0),
     });
-    this.titleBlock.replaceChildren(...rows.flat());
   }
 
   private writeHash(): void {
@@ -535,7 +784,7 @@ class App {
     if (sheet === null) {
       return;
     }
-    const params = new URLSearchParams({ sheet: sheet.id });
+    const params = new URLSearchParams({ sheet: sheet.id, level: this.level });
     if (this.head !== this.states.current) {
       params.set("head", this.head);
     }
@@ -550,6 +799,11 @@ class App {
     }
     if (this.flow !== null) {
       params.set("flow", this.flow.test);
+    }
+    const beside: SheetAt | null = this.side.shown;
+    if (beside !== null) {
+      params.set("beside", beside.sheet);
+      params.set("besideLevel", beside.level);
     }
     history.replaceState(null, "", `#${params.toString()}`);
   }

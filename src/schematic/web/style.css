@@ -159,22 +159,9 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .text-button { border: 0; background: none; padding: 0; color: var(--ink-2); font-size: var(--t-sm); text-decoration: underline; text-underline-offset: 3px; }
 .text-button:hover { color: var(--ink); }
 .sheet-list { list-style: none; margin: 0; padding: 0; counter-reset: sheet; }
-.sheet-list ol { list-style: none; margin: 0; padding: 0; min-width: 0; }
-.sheet-list > li { display: grid; grid-template-columns: 24px 1fr; }
-.sheet-list > li + li { border-top: 1px solid var(--rule); padding-top: 2px; margin-top: 2px; }
-.sheet-list .level {
-  /* The layer's number stands in the margin once, and a rule carries it down past the layer's other sheets. */
-  position: relative;
-  padding: 6px 0 0 1px;
-  color: var(--ink-2);
-  font-size: var(--t-xs);
-  font-weight: 560;
-  font-stretch: condensed;
-  font-variant-numeric: tabular-nums;
-}
-.sheet-list .level.span::after { content: ""; position: absolute; left: 7px; top: 22px; bottom: 7px; width: 1px; background: var(--rule-strong); }
-.sheet-list .layer.here .level { color: var(--ink); font-weight: 700; }
-.sheet-list .layer.here .level.span::after { background: var(--ink-2); }
+.sheet-list ol { list-style: none; margin: 0; padding: 0 0 0 14px; }
+/* The first folder of a lower layer among the folders of one folder. */
+.sheet-list li.layer-start { border-top: 1px dashed var(--rule-strong); margin-top: 3px; padding-top: 3px; }
 .sheet-list button {
   width: 100%;
   display: grid;
@@ -259,6 +246,16 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .sheet-tools { left: 14px; }
 .sheet-tools[hidden] { display: none; }
 .zoom { right: 14px; }
+/* The sheet beside: the open sheet keeps the left half of the stage, the one beside takes the right half. */
+.stage.split > #drawing { width: 50%; }
+.stage.split > .zoom, .stage.split > .title-block { right: calc(50% + 14px); }
+.pane { position: absolute; top: 0; right: 0; bottom: 0; width: 50%; border-left: 1px solid var(--rule-strong); }
+.pane[hidden] { display: none; }
+.pane-tools { right: 14px; }
+/* The menu a right-click opens, at the pointer. */
+.menu { position: fixed; z-index: 10; flex-direction: column; align-items: stretch; }
+.menu[hidden] { display: none; }
+.menu .tool { text-align: left; }
 .tool { border: 0; background: none; padding: 3px 10px; min-width: 30px; border-radius: 6px; color: var(--ink-2); white-space: nowrap; }
 .tool:hover { color: var(--ink); background: var(--current-soft); }
 .divider { width: 1px; align-self: stretch; margin: 3px 2px; background: var(--rule); }
@@ -316,14 +313,26 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .title { fill: var(--ink); font-size: 12.5px; font-weight: 640; }
 .module .title { font-weight: 560; }
 .package .title { font-size: 15px; font-stretch: expanded; font-weight: 720; letter-spacing: -0.01em; }
-.toggle { fill: var(--ink-3); font-size: 11px; font-weight: 650; }
+/* libraries: not the project's own, so drawn lighter, with a dashed edge, on the rail along the top */
+.library .body { fill: var(--film); stroke: var(--ink-2); stroke-width: 1.1; stroke-dasharray: 5 3; }
+.library .title { fill: var(--ink-2); font-weight: 600; }
+.owner { fill: var(--ink-3); font-size: 10px; font-stretch: condensed; font-variant-numeric: tabular-nums; }
+.rail-line { stroke: var(--ink-3); stroke-width: 1; stroke-dasharray: 1 4; stroke-linecap: round; }
+.rail-title { fill: var(--ink-3); font-size: 9.5px; letter-spacing: 0.06em; }
+.detour { fill: none; stroke: var(--ink-2); stroke-width: 1.1; stroke-dasharray: 4 3; stroke-linejoin: round; opacity: 0; pointer-events: none; transition: opacity 160ms ease; }
+.detour.near, .detour.selected { opacity: 1; }
+.stub-line { fill: none; stroke: var(--ink-2); stroke-width: 1.1; }
+.stub-arrow { fill: var(--ink-2); }
+.stub-tag { fill: var(--ink-2); font-size: 9.5px; font-stretch: condensed; }
+.hit-box { fill: transparent; cursor: pointer; }
+.stub.selected .stub-line { stroke-width: 2; }
+.stub.added .stub-line { stroke: var(--added); }
+.stub.removed .stub-line { stroke: var(--removed); stroke-dasharray: 3 2; }
+.stub.changed .stub-line { stroke: var(--changed); }
 .pin { stroke: var(--ink); stroke-width: 1.1; }
 .dot { fill: var(--ink); }
 .row { fill: var(--ink); font-size: 10.5px; font-stretch: condensed; }
 .row.other { fill: var(--ink-3); font-style: italic; }
-.flag { fill: var(--film); stroke: var(--ink-2); stroke-width: 0.9; }
-.flag-text { fill: var(--ink-2); font-size: 10px; font-weight: 600; font-stretch: condensed; }
-.stub { stroke: var(--ink-2); stroke-width: 0.9; }
 .entry { fill: none; stroke: var(--current); stroke-width: 1.4; }
 .fault { fill: var(--fault); font-size: 10.5px; font-weight: 650; paint-order: stroke; stroke: var(--film); stroke-width: 3px; }
 
@@ -335,8 +344,13 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .flowing .wire.lit { opacity: 1; stroke: var(--current); stroke-width: 1.6; }
 .flowing .junction.lit { opacity: 1; fill: var(--current); }
 .flowing .row.lit { fill: var(--current); font-weight: 700; }
-.flowing .flag.lit { stroke: var(--current); fill: var(--current-soft); }
-.flowing .flag-text.lit { fill: var(--current); }
+.flowing .stub { opacity: 0.35; }
+.flowing .stub.lit { opacity: 1; }
+.flowing .stub.lit .stub-line, .flowing .detour.lit { stroke: var(--current); stroke-width: 1.5; }
+.flowing .stub.lit .stub-arrow { fill: var(--current); }
+.flowing .stub.lit .stub-tag { fill: var(--current); font-weight: 650; }
+.flowing .detour.lit { opacity: 1; }
+.focusing .stub { opacity: 0.3; }
 .focusing .near { opacity: 1; }
 .focusing .wire.near { stroke-width: 2; }
 .part.selected .body { stroke-width: 2.6; }
@@ -361,10 +375,6 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .junction.added { fill: var(--added); }
 .junction.removed { fill: var(--removed); }
 .junction.changed { fill: var(--changed); }
-.flag.added { stroke: var(--added); fill: var(--added-soft); }
-.flag.removed { stroke: var(--removed); stroke-dasharray: 3 2; }
-.flag-text.added { fill: var(--added); }
-.flag-text.removed { fill: var(--removed); text-decoration: line-through; }
 .comparing .wire.same, .comparing .junction.same { opacity: 0.28; }
 .comparing .part.same { opacity: 0.5; }
 

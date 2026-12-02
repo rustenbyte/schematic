@@ -37,6 +37,8 @@ allowed-confusables = ["×", "–"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "PLR0915"]
+# mypy is imported after the hook that loads it from its sources.
+"src/schematic/probes/static_scan.py" = ["E402"]
 
 [tool.mypy]
 python_version = "3.15"

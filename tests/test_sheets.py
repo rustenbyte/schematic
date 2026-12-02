@@ -10,10 +10,9 @@ from schematic.sheets import (
     DataType,
     Field,
     FunctionRef,
-    Inbound,
     Layer,
+    Level,
     Member,
-    Outbound,
     Parameter,
     Part,
     PartDetail,
@@ -22,6 +21,7 @@ from schematic.sheets import (
     Sheets,
     SheetSummary,
     Signature,
+    layered,
 )
 
 
@@ -34,90 +34,210 @@ def store_path(scan: StaticScan) -> str:
     return next(module.path for module in scan.modules if module.name == "shop.store")
 
 
-def test_the_overview_has_a_part_per_top_level_module_and_a_wire_per_pair(sheets: Sheets) -> None:
-    overview = sheets.sheet("shop")
-    assert [part.id for part in overview.parts] == ["app", "store", "errors", "ports"]
-    assert overview.calls == (Call(source=0, source_method="", target=1, target_method="", count=3, lines=()),)
-    assert {call.target for call in overview.outbound} == {"library:fastapi"}
+def elements(sheets: Sheets, level: Level) -> list[tuple[str, PartKind, bool]]:
+    return [(part.title, part.kind, part.outside) for part in sheets.sheet("shop", level).parts]
 
 
-def test_a_sheet_has_its_parts_their_calls_and_the_calls_from_other_sheets(sheets: Sheets, scan: StaticScan) -> None:
-    store = sheets.sheet("store")
-    assert store.parts == (
-        Part(
-            id="shop.store.MemoryOrders",
-            title="MemoryOrders",
-            kind=PartKind.CLASS,
-            role=Role.SERVICE,
-            file="store.py",
-            path=store_path(scan),
-            service="MemoryOrders",
-            methods=("new", "place"),
+def test_at_the_context_level_the_folder_is_one_box_among_the_libraries_it_calls(sheets: Sheets) -> None:
+    assert elements(sheets, Level.CONTEXT) == [
+        ("shop", PartKind.PACKAGE, False),
+        ("fastapi", PartKind.LIBRARY, True),
+        ("pydantic", PartKind.LIBRARY, True),
+        ("pydantic_core", PartKind.LIBRARY, True),
+    ]
+    assert [(c.target, c.target_method, c.count) for c in sheets.sheet("shop", Level.CONTEXT).calls] == [
+        (1, "APIRouter", 1),
+        (1, "APIRouter.get", 1),
+        (1, "APIRouter.post", 1),
+        (1, "Depends", 2),
+        (1, "FastAPI", 1),
+        (1, "FastAPI.include_router", 1),
+        (2, "BaseModel.model_validate", 1),
+        (3, "to_json", 1),
+    ]
+
+
+def test_at_the_container_level_the_folder_holds_its_files_that_define_something(sheets: Sheets) -> None:
+    assert elements(sheets, Level.CONTAINER) == [
+        ("app", PartKind.MODULE, False),
+        ("errors", PartKind.MODULE, False),
+        ("ports", PartKind.MODULE, False),
+        ("receipts", PartKind.MODULE, False),
+        ("store", PartKind.MODULE, False),
+        ("fastapi", PartKind.LIBRARY, True),
+        ("pydantic", PartKind.LIBRARY, True),
+        ("pydantic_core", PartKind.LIBRARY, True),
+    ]
+    calls = sheets.sheet("shop", Level.CONTAINER).calls
+    assert [(c.source, c.target, c.target_method, c.count) for c in calls if c.target < 5] == [
+        (0, 4, "", 3),
+        (3, 4, "", 1),
+    ]
+    assert sum(c.count for c in calls if c.source == 0 and c.target == 5) == 7
+
+
+def test_a_file_stands_above_the_files_its_code_names_and_a_protocol_counts_for_itself(sheets: Sheets) -> None:
+    # The receipts reach the store at run time, but their code names only the Orders protocol in ports.
+    assert [(part.title, part.layer) for part in sheets.sheet("shop", Level.CONTAINER).parts] == [
+        ("app", 1),
+        ("errors", 3),
+        ("ports", 3),
+        ("receipts", 1),
+        ("store", 2),
+        ("fastapi", None),
+        ("pydantic", None),
+        ("pydantic_core", None),
+    ]
+
+
+def test_elements_that_name_each_other_share_a_layer() -> None:
+    edges = {("a", "b"), ("b", "c"), ("c", "b"), ("c", "d")}
+    assert layered(["a", "b", "c", "d", "e"], edges) == (
+        Layer(number=1, elements=("a", "e")),
+        Layer(number=2, elements=("b", "c")),
+        Layer(number=3, elements=("d",)),
+    )
+
+
+def test_at_the_component_level_the_folder_holds_the_parts_of_all_its_files(sheets: Sheets, scan: StaticScan) -> None:
+    sheet = sheets.sheet("shop", Level.COMPONENT)
+    assert [part.id for part in sheet.parts] == [
+        "shop.app",
+        "shop.errors",
+        "shop.errors.Refusal",
+        "shop.receipts",
+        "shop.store.MemoryOrders",
+        "shop.store.SystemClock",
+        "library:fastapi",
+        "library:pydantic",
+        "library:pydantic_core",
+    ]
+    assert sheet.parts[4] == Part(
+        id="shop.store.MemoryOrders",
+        title="MemoryOrders",
+        kind=PartKind.CLASS,
+        role=Role.SERVICE,
+        outside=False,
+        file="store.py",
+        path=store_path(scan),
+        service="MemoryOrders",
+        methods=("new", "place"),
+    )
+
+
+def test_a_component_call_is_a_wire_at_the_methods_it_joins(sheets: Sheets) -> None:
+    calls = sheets.sheet("shop", Level.COMPONENT).calls
+    assert [call for call in calls if call.target < 6] == [
+        Call(source=0, source_method="orders", target=4, target_method="new", count=1, lines=(10,)),
+        Call(source=0, source_method="orders", target=5, target_method="new", count=1, lines=(10,)),
+        Call(source=0, source_method="place", target=4, target_method="place", count=1, lines=(24,)),
+        Call(source=1, source_method="refusal", target=2, target_method="new", count=1, lines=(26,)),
+        Call(source=3, source_method="receipt", target=4, target_method="place", count=1, lines=(17,)),
+        Call(source=4, source_method="place", target=5, target_method="now", count=1, lines=(20,)),
+    ]
+
+
+def test_a_call_into_a_library_is_a_wire_to_the_function_it_calls(sheets: Sheets) -> None:
+    calls = sheets.sheet("shop", Level.COMPONENT).calls
+    assert [call for call in calls if call.target >= 6 and call.source == 3] == [
+        Call(
+            source=3, source_method="receipt", target=7, target_method="BaseModel.model_validate", count=1, lines=(17,)
         ),
-        Part(
-            id="shop.store.SystemClock",
-            title="SystemClock",
-            kind=PartKind.CLASS,
-            role=Role.SERVICE,
-            file="store.py",
-            path=store_path(scan),
-            service="SystemClock",
-            methods=("now", "new"),
+        Call(source=3, source_method="receipt_json", target=8, target_method="to_json", count=1, lines=(21,)),
+    ]
+    assert [call.target_method for call in calls if call.source_method == "<module>"] == [
+        "APIRouter",
+        "APIRouter.post",
+        "Depends",
+        "FastAPI",
+        "FastAPI.include_router",
+    ]
+
+
+def test_a_library_lists_the_functions_called_and_who_owns_it(sheets: Sheets) -> None:
+    pydantic = sheets.sheet("shop", Level.COMPONENT).parts[7]
+    assert (pydantic.id, pydantic.kind, pydantic.methods) == (
+        "library:pydantic",
+        PartKind.LIBRARY,
+        ("BaseModel.model_validate",),
+    )
+    assert pydantic.owner.startswith("pydantic 2.")
+
+
+def test_a_call_into_a_library_returns_what_it_returns_for_its_caller(sheets: Sheets) -> None:
+    data = sheets.data(["library:pydantic|BaseModel.model_validate|shop.receipts|receipt"])
+    (signature,) = data.signatures
+    assert (signature.function, signature.parameters[0].name) == ("pydantic.main.BaseModel.model_validate", "obj")
+    assert (signature.returns, signature.return_types) == ("shop.receipts.Receipt", ("shop.receipts.Receipt",))
+    assert [found.id for found in data.types] == ["shop.receipts.Receipt"]
+    assert sheets.data(["library:pydantic_core|to_json"]).signatures[0].returns == "bytes"
+
+
+def test_data_for_a_library_function_no_one_calls_is_refused(sheets: Sheets) -> None:
+    with pytest.raises(UnknownNameError, match="no call to 'dumps' in 'pydantic'"):
+        sheets.data(["library:pydantic|dumps"])
+
+
+def test_a_flow_measures_its_detours_into_libraries(sheets: Sheets) -> None:
+    flows = sheets.flows("shop", Level.COMPONENT)
+    printed = next(path for path in flows.flows if path.name == "print a receipt")
+    refused = next(path for path in flows.flows if path.name == "refuse a receipt")
+    assert [
+        (flows.functions[d.caller], d.library, d.function, d.count, d.returns, d.raises) for d in printed.detours
+    ] == [
+        (
+            FunctionRef(part="shop.receipts", method="receipt"),
+            "pydantic",
+            "BaseModel.model_validate",
+            1,
+            ("shop.receipts.Receipt",),
+            (),
         ),
+        (FunctionRef(part="shop.receipts", method="receipt_json"), "pydantic_core", "to_json", 1, (), ()),
+    ]
+    assert all(d.seconds is not None and d.seconds > 0 for d in printed.detours)
+    assert [(d.function, d.returns, d.raises) for d in refused.detours] == [
+        ("BaseModel.model_validate", (), ("pydantic_core._pydantic_core.ValidationError",)),
+    ]
+
+
+def test_the_code_level_has_the_components_the_page_shows_with_every_method(sheets: Sheets) -> None:
+    code = sheets.sheet("shop", Level.CODE)
+    assert code.level is Level.CODE
+    assert (code.parts, code.calls) == (
+        sheets.sheet("shop", Level.COMPONENT).parts,
+        sheets.sheet("shop", Level.COMPONENT).calls,
     )
-    assert store.calls == (Call(source=0, source_method="place", target=1, target_method="now", count=1, lines=(20,)),)
-    assert store.inbound == (
-        Inbound(sheet="app", target=0, target_method="new", count=1),
-        Inbound(sheet="app", target=0, target_method="place", count=1),
-        Inbound(sheet="app", target=1, target_method="new", count=1),
-    )
 
 
-def test_a_module_of_functions_is_one_part_that_calls_other_sheets_and_libraries(sheets: Sheets) -> None:
-    app = sheets.sheet("app")
-    assert [part.id for part in app.parts] == ["shop.app"]
-    assert Outbound(source=0, source_method="orders", target="sheet:store", count=2) in app.outbound
-    assert {call.target for call in app.outbound} == {"sheet:store", "library:fastapi"}
-
-
-def test_the_index_lists_the_overview_first(sheets: Sheets) -> None:
-    assert sheets.index().sheets == (
-        SheetSummary(id="shop", title="shop", parts=4),
-        SheetSummary(id="app", title="app", parts=1),
-        SheetSummary(id="store", title="store", parts=2),
-        SheetSummary(id="errors", title="errors", parts=2),
-        SheetSummary(id="ports", title="ports", parts=0),
-    )
+def test_the_index_of_one_package_without_folders_is_its_own_sheet(sheets: Sheets) -> None:
+    assert sheets.index().sheets == (SheetSummary(id="shop", title="shop", parent=None, files=6),)
+    assert sheets.index().top == "shop"
 
 
 def test_a_flow_is_numbered_against_the_parts_of_the_sheet(sheets: Sheets) -> None:
-    flows = sheets.flows("store")
+    flows = sheets.flows("shop", Level.COMPONENT)
     first = next(path for path in flows.flows if path.name == "place an order")
     assert first.edges == ((-1, 0, 1), (-1, 1, 1), (1, 2, 1))
     assert [flows.functions[i] for i in (0, 1, 2)] == [
-        FunctionRef(sheet="store", part="shop.store.MemoryOrders", method="new"),
-        FunctionRef(sheet="store", part="shop.store.MemoryOrders", method="place"),
-        FunctionRef(sheet="store", part="shop.store.MemoryOrders", method="_count"),
+        FunctionRef(part="shop.store.MemoryOrders", method="new"),
+        FunctionRef(part="shop.store.MemoryOrders", method="place"),
+        FunctionRef(part="shop.store.MemoryOrders", method="_count"),
     ]
 
 
-def test_a_sheet_lists_only_the_flows_that_run_on_it(sheets: Sheets) -> None:
-    assert [path.name for path in sheets.flows("store").flows] == [
-        "place an order",
-        "place an empty order",
-        "place an order through the route",
-        "tests/test_orders.py::test_without_a_flow_name",
-    ]
-    assert sheets.flows("ports").flows == ()
+def test_a_flow_on_the_context_level_runs_through_the_folder_box(sheets: Sheets) -> None:
+    flows = sheets.flows("shop", Level.CONTEXT)
+    assert set(flows.functions) == {FunctionRef(part="shop", method="")}
 
 
 def test_without_a_recording_a_sheet_has_no_flows(board: Board) -> None:
-    assert Sheets(board=board, recording=None).flows("store").flows == ()
+    assert Sheets(board=board, recording=None).flows("shop", Level.COMPONENT).flows == ()
 
 
 def test_an_unknown_sheet_is_refused(sheets: Sheets) -> None:
     with pytest.raises(UnknownNameError, match="no sheet 'basket'"):
-        sheets.sheet("basket")
+        sheets.sheet("basket", Level.CONTAINER)
 
 
 def test_a_class_has_its_place_wiring_members_docstrings_and_raises(sheets: Sheets, scan: StaticScan) -> None:
@@ -198,13 +318,3 @@ def test_a_construction_of_a_dataclass_takes_its_generated_constructor(sheets: S
 def test_data_for_an_unknown_function_is_refused(sheets: Sheets) -> None:
     with pytest.raises(UnknownNameError, match=r"no method 'fill' on 'shop\.store\.MemoryOrders'"):
         sheets.data(["shop.store.MemoryOrders|fill"])
-
-
-def test_a_sheet_stands_above_the_sheets_its_code_names(sheets: Sheets) -> None:
-    index = sheets.index()
-    assert index.layers == (
-        Layer(number=1, sheets=("app",)),
-        Layer(number=2, sheets=("store",)),
-        Layer(number=3, sheets=("errors", "ports")),
-    )
-    assert [summary.id for summary in index.sheets] == ["shop", "app", "store", "errors", "ports"]

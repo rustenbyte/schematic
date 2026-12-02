@@ -49,7 +49,7 @@ class FastApiRoutes:
     """
 
     def __init__(self, *, scan: StaticScan) -> None:
-        self._package_prefix = f"{scan.package}."
+        self._package_prefixes = tuple(f"{package}." for package in scan.packages)
         self._constructions = {construction.name: construction for construction in scan.constructions}
         self._calls_to: dict[str, list[CallSite]] = defaultdict(list)
         for call in scan.calls:
@@ -90,7 +90,7 @@ class FastApiRoutes:
         return self._dependencies.get(function, ())
 
     def _internal(self, name: str) -> bool:
-        return name.startswith(self._package_prefix)
+        return name.startswith(self._package_prefixes)
 
     def _instances(self, function: FunctionScan, decorator: DecoratorUse) -> list[Route]:
         factory = function.fullname.rpartition(".<locals>.")[0]

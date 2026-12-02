@@ -1,7 +1,7 @@
 /** Pan and zoom of the drawing: drag to move, wheel or pinch to zoom at the pointer. */
 export class Viewport {
   private readonly svg: SVGSVGElement;
-  private readonly stage: HTMLElement;
+  private readonly stage: Element;
   private target: SVGGElement | null = null;
   private x = 0;
   private y = 0;
@@ -9,7 +9,7 @@ export class Viewport {
   private drag: { x: number; y: number; vx: number; vy: number; moved: boolean } | null = null;
   private dragged = false;
 
-  constructor(svg: SVGSVGElement, stage: HTMLElement) {
+  constructor(svg: SVGSVGElement, stage: Element) {
     this.svg = svg;
     this.stage = stage;
     svg.addEventListener("pointerdown", (event) => {

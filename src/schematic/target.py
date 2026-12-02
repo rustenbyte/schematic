@@ -1,5 +1,8 @@
+import os
+import re
 import subprocess
 import tomllib
+from collections.abc import Sequence
 from importlib.resources import as_file, files
 from pathlib import Path
 
@@ -14,35 +17,50 @@ INTERPRETERS = (Path(".venv/bin/python"), Path(".venv/Scripts/python.exe"))
 class Target:
     """The project under analysis: the probes run in its own interpreter, so they see its types and its tests."""
 
-    def __init__(self, *, root: Path, package_dir: Path, interpreter: Path) -> None:
+    def __init__(self, *, root: Path, package_dirs: Sequence[Path], interpreter: Path, project: str = "") -> None:
         self.root = root
-        self.package_dir = package_dir
+        self.package_dirs = tuple(package_dirs)
         self.interpreter = interpreter
+        self.project = project or project_name(root)
 
     @classmethod
-    def at(cls, root: Path, *, package: str | None) -> Target:
-        root = root.resolve()
-        name = package or project_package(root)
-        candidates = (root / "src" / name, root / name)
-        package_dir = next((path for path in candidates if (path / "__init__.py").is_file()), None)
-        if package_dir is None:
-            raise TargetError(f"no package {name!r} in {root} or {root / 'src'}")
+    def at(cls, root: Path, *, packages: Sequence[str] = ()) -> Target:
+        """The project at `root`, with the packages named, each as `name` or as a folder such as `server/api`."""
+        # Not resolve(): that turns a mapped drive into its UNC share, and Python names the files it runs by the drive.
+        root = Path(os.path.abspath(root))  # noqa: PTH100
+        package_dirs = tuple(package_dir(root, name) for name in packages or (project_package(root),))
+        names = [found.name for found in package_dirs]
+        if len(set(names)) < len(names):
+            raise TargetError(f"two packages have one name: {', '.join(sorted(names))}")
         interpreter = next((root / path for path in INTERPRETERS if (root / path).is_file()), None)
         if interpreter is None:
             raise TargetError(f"no virtual environment in {root / '.venv'}")
-        return cls(root=root, package_dir=package_dir, interpreter=interpreter)
+        return cls(root=root, package_dirs=package_dirs, interpreter=interpreter)
+
+    @property
+    def sources(self) -> tuple[str, ...]:
+        """The package folders, relative to the project root."""
+        return tuple(found.relative_to(self.root).as_posix() for found in self.package_dirs)
 
     def scan(self, *, output: Path) -> StaticScan:
         self._run("static_scan.py", output)
-        return StaticScan.model_validate_json(output.read_bytes())
+        scan = StaticScan.model_validate_json(output.read_bytes()).model_copy(
+            update={"project": self.project, "sources": self.sources}
+        )
+        output.write_text(scan.model_dump_json(), encoding="utf-8")
+        return scan
 
     def scan_revision(self, revision: Revision, *, results: Results) -> StaticScan:
-        """Scan the package as it was at a revision, from an export of its files, with this target's interpreter."""
-        package = self.package_dir.relative_to(self.root)
+        """Scan the packages as they were at a revision, from an export of their files, with this interpreter."""
         tree = results.export_dir(revision)
         if not tree.is_dir():
-            Repository(root=self.root).export(revision, ("pyproject.toml", package.as_posix()), into=tree)
-        exported = Target(root=tree, package_dir=tree / package, interpreter=self.interpreter)
+            Repository(root=self.root).export(revision, ("pyproject.toml", *self.sources), into=tree)
+        exported = Target(
+            root=tree,
+            package_dirs=tuple(tree / source for source in self.sources),
+            interpreter=self.interpreter,
+            project=self.project,
+        )
         scan = exported.scan(output=results.revision_scan_file(revision.sha))
         results.revision_file(revision.sha).write_text(revision.model_dump_json(), encoding="utf-8")
         return scan
@@ -56,12 +74,45 @@ class Target:
         with as_file(files("schematic.probes") / probe) as script:
             # -I keeps the target's PYTHONPATH and user site out; -B keeps .pyc files out of its tree.
             finished = subprocess.run(
-                [str(self.interpreter), "-I", "-B", str(script), str(self.package_dir), str(output), *arguments],
+                [
+                    str(self.interpreter),
+                    "-I",
+                    "-B",
+                    str(script),
+                    os.pathsep.join(str(found) for found in self.package_dirs),
+                    str(output),
+                    *arguments,
+                ],
                 cwd=self.root,
                 check=False,
             )
         if finished.returncode != 0:
             raise ProbeFailedError(f"{probe} stopped with exit code {finished.returncode} in {self.root}")
+
+
+def is_package(path: Path) -> bool:
+    """A regular package, or a namespace package: a folder without `__init__.py` that holds Python modules."""
+    if (path / "__init__.py").is_file():
+        return True
+    return path.is_dir() and next(path.rglob("*.py"), None) is not None
+
+
+def package_dir(root: Path, name: str) -> Path:
+    candidates = (root / "src" / name, root / name)
+    found = next((path for path in candidates if is_package(path)), None)
+    if found is None:
+        raise TargetError(f"no package {name!r} in {root} or {root / 'src'}")
+    return found
+
+
+def project_name(root: Path) -> str:
+    """The project's name from its pyproject.toml, else its folder's name."""
+    pyproject = root / "pyproject.toml"
+    if pyproject.is_file():
+        name = tomllib.loads(pyproject.read_text(encoding="utf-8")).get("project", {}).get("name")
+        if isinstance(name, str):
+            return name
+    return root.name
 
 
 def project_package(root: Path) -> str:
@@ -82,7 +133,8 @@ class Results:
 
     @classmethod
     def of(cls, root: Path) -> Results:
-        slug = "-".join(part for part in root.resolve().parts if part not in ("/", "\\"))
+        # A Windows anchor (`C:\`, `\\server\share\`) is itself absolute: joined as is, it would replace the home.
+        slug = re.sub(r"[^\w.]+", "-", str(root.resolve())).strip("-")
         return cls(directory=Path.home() / ".cache" / "schematic" / slug)
 
     @property

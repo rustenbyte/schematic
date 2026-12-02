@@ -3,13 +3,14 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator, Sequence
 from enum import StrEnum
 from pathlib import Path
+from typing import NamedTuple
 
 from pydantic import BaseModel
 
 from schematic.board import Board, LinkKind
 from schematic.errors import UnknownNameError
 from schematic.recording import Recording
-from schematic.scan import FROZEN, ClassKind, ClassScan, ParamKind
+from schematic.scan import FROZEN, CallKind, CallSite, ClassKind, ClassScan, ParamKind
 
 VALUE_KINDS = frozenset(
     {ClassKind.PYDANTIC, ClassKind.ENUM, ClassKind.EXCEPTION, ClassKind.NAMEDTUPLE, ClassKind.PROTOCOL}
@@ -21,15 +22,33 @@ DATA_KINDS = frozenset(
 SHAPELESS_KINDS = frozenset({ClassKind.ENUM, ClassKind.PROTOCOL})
 MODULE_SCOPE = "<module>"
 BUILD = "new"
-ROOT_SHEET = "__init__"
+ROOT = "*"
+LIBRARY = "library:"
+INIT = "__init__"
 SHARED = "Shared by services"
-DIRECT = "Reached from other sheets only"
+DIRECT = "Reached from outside only"
+
+
+class Level(StrEnum):
+    """The C4 levels a folder is drawn at.
+
+    Context: the folder as one box among the folders, files and libraries it calls or is called by.
+    Container: the folder's subfolders and own files inside its boundary, and that world outside it.
+    Component: every class and module in the folder and below inside its boundary, and that world outside it.
+    Code: the components with their methods; the server sends them as for Component, the page shows every row.
+    """
+
+    CONTEXT = "context"
+    CONTAINER = "container"
+    COMPONENT = "component"
+    CODE = "code"
 
 
 class PartKind(StrEnum):
     CLASS = "class"
     MODULE = "module"
     PACKAGE = "package"
+    LIBRARY = "library"
 
 
 class Role(StrEnum):
@@ -37,13 +56,18 @@ class Role(StrEnum):
     INTERNAL = "internal"
     MODULE = "module"
     PACKAGE = "package"
+    LIBRARY = "library"
 
 
 class Part(BaseModel):
-    """A class with behaviour, a module of functions and data types, or on the overview a whole sheet.
+    """An element of a sheet: a folder, a file, a class with behaviour, a module of functions, or a library.
 
-    `methods` are those that take part in a call, in the order of the source file.
-    `service` names the service whose calls alone reach the part, or says that several do.
+    `outside` marks an element out of the sheet's folder: the nearest folder or file out there that holds what a
+    call reaches, or a library. `methods` are those that take part in a call, in the order of the source file; a
+    folder, a file at the Container level and anything outside are boxes without them, but for a library, whose
+    methods are its functions that the folder calls. `service` names the service whose calls alone reach the part,
+    or says that several do. `owner` names the installed distribution, and its version, that provides a library.
+    `layer` is the layer of an element inside the folder at the Container level (see `layered`), else None.
     """
 
     model_config = FROZEN
@@ -52,10 +76,13 @@ class Part(BaseModel):
     title: str
     kind: PartKind
     role: Role
+    outside: bool
     file: str
     path: str
     service: str
     methods: tuple[str, ...]
+    owner: str = ""
+    layer: int | None = None
 
 
 class Collaborator(BaseModel):
@@ -110,84 +137,92 @@ class Call(BaseModel):
     lines: tuple[int, ...]
 
 
-class Inbound(BaseModel):
-    """Calls from another sheet into a method of a part on this sheet."""
-
-    model_config = FROZEN
-
-    sheet: str
-    target: int
-    target_method: str
-    count: int
-
-
-class Outbound(BaseModel):
-    """Calls from a method of a part to another sheet (`sheet:<id>`) or to a library (`library:<name>`)."""
-
-    model_config = FROZEN
-
-    source: int
-    source_method: str
-    target: str
-    count: int
-
-
 class Sheet(BaseModel):
+    """One folder at one C4 level: its elements inside and the ones outside it, and the calls between them."""
+
     model_config = FROZEN
 
     id: str
     title: str
+    level: Level
     parts: tuple[Part, ...]
     calls: tuple[Call, ...]
-    inbound: tuple[Inbound, ...]
-    outbound: tuple[Outbound, ...]
 
 
 class SheetSummary(BaseModel):
+    """A folder's sheet: `parent` is the sheet of the folder above, `files` counts the modules in and below it.
+
+    `layer` is the folder's layer among the elements of the folder above, None for the top folder.
+    """
+
     model_config = FROZEN
 
     id: str
     title: str
-    parts: int
+    parent: str | None
+    files: int
+    layer: int | None = None
 
 
 class Layer(BaseModel):
-    """One layer of sheets, the top layer first.
+    """One layer of the elements inside a folder, the top layer first.
 
-    A sheet's code names only sheets in lower layers, or sheets of its own layer that name it back. A call
+    An element's code names only elements in lower layers, or elements of its own layer that name it back. A call
     through a Protocol counts for the Protocol, so the class bound to it at run time can stand higher.
     """
 
     model_config = FROZEN
 
     number: int
-    sheets: tuple[str, ...]
+    elements: tuple[str, ...]
 
 
 class SheetIndex(BaseModel):
-    """The sheets of a package in the order of their layers, and the layers."""
+    """The folders, `top` first, each after the folder that holds it and the subfolders of a folder by layer.
+
+    `root` is where the top folder is on disk.
+    """
 
     model_config = FROZEN
 
     project: str
     root: str
-    overview: str
-    layers: tuple[Layer, ...]
+    top: str
     sheets: tuple[SheetSummary, ...]
 
 
 class FunctionRef(BaseModel):
-    """A function a flow ran: its sheet, and its part and method when the part is on the sheet asked for (else "")."""
+    """A function a flow ran: the part of the sheet it stands at, and its method there ("" for a box or no part)."""
 
     model_config = FROZEN
 
-    sheet: str
     part: str
     method: str
 
 
+class Detour(BaseModel):
+    """The calls a flow made from one function into one library function, which came back to that function.
+
+    `caller` is in the function table. `seconds` is the time until they came back, None when no return was seen;
+    `returns` are the types that came back, `raises` the exceptions that came out instead.
+    """
+
+    model_config = FROZEN
+
+    caller: int
+    library: str
+    function: str
+    count: int
+    seconds: float | None
+    returns: tuple[str, ...]
+    raises: tuple[str, ...]
+
+
 class FlowPath(BaseModel):
-    """One recorded flow; `edges` are (caller, callee, count) into the function table, a caller of -1 is the test."""
+    """One recorded flow; `edges` are (caller, callee, count) into the function table, a caller of -1 is the test.
+
+    `detours` are its calls into libraries from functions inside the sheet's folder.
+    """
 
     model_config = FROZEN
 
@@ -196,6 +231,7 @@ class FlowPath(BaseModel):
     outcome: str
     edges: tuple[tuple[int, int, int], ...]
     raises: tuple[tuple[int, str, bool], ...]
+    detours: tuple[Detour, ...] = ()
 
 
 class SheetFlows(BaseModel):
@@ -213,7 +249,7 @@ class Field(BaseModel):
 
 
 class DataType(BaseModel):
-    """A class of the package that a call sends or returns.
+    """A class of the packages that a call sends or returns.
 
     `data` marks a value class (a model, dataclass, named tuple, enum or exception), whose fields are listed and
     followed; a part or a Protocol is named without its insides.
@@ -230,7 +266,7 @@ class DataType(BaseModel):
 
 
 class Parameter(BaseModel):
-    """One parameter of a call; `types` are the package's classes its type names."""
+    """One parameter of a call; `types` are the packages' classes its type names."""
 
     model_config = FROZEN
 
@@ -267,8 +303,59 @@ def outer(name: str) -> str:
     return name.partition(".<locals>.")[0]
 
 
+def library_of(target: str) -> str:
+    return target.partition(".")[0]
+
+
+def library_function(call: CallSite) -> str:
+    """The name of a library function within its module, such as `BaseModel.model_validate`.
+
+    Without the module the scan found for it, the name runs from the first part that names a class, else it is the
+    last part.
+    """
+    if call.external is not None and call.target.startswith(f"{call.external.module}."):
+        return call.target[len(call.external.module) + 1 :]
+    parts = call.target.split(".")
+    first = next((n for n, part in enumerate(parts) if n and part[:1].isupper()), len(parts) - 1)
+    return ".".join(parts[first:])
+
+
+def parent_of(name: str) -> str:
+    return name.rpartition(".")[0]
+
+
+def within(module: str, folder: str) -> bool:
+    """Whether a module is the folder's own or is in it or below it; every module is in the folder above all ("")."""
+    return not folder or module == folder or module.startswith(f"{folder}.")
+
+
+def child_of(folder: str, module: str) -> str:
+    """The folder's own subfolder or file that holds a module below it."""
+    rest = module[len(folder) + 1 :] if folder else module
+    first = rest.partition(".")[0]
+    return f"{folder}.{first}" if folder else first
+
+
+class Place(NamedTuple):
+    """Where a function stands on one folder's sheet at one level: at the element `id`, inside the folder or not.
+
+    A `box` is drawn without methods. A name of no scanned package has no place.
+    """
+
+    inside: bool
+    box: bool
+    id: str
+
+
+NOWHERE = Place(inside=False, box=False, id="")
+
+
 class Sheets:
-    """The drawings of a package: an overview of its top-level modules and packages, and a sheet for each of them."""
+    """The drawings of the scanned packages: every folder, from the one that holds them all down, at every C4 level.
+
+    Each folder is drawn alike: the elements of the level inside its boundary, and outside it the nearest folder or
+    file out there that its calls reach or come from, and the libraries it calls.
+    """
 
     def __init__(self, *, board: Board, recording: Recording | None) -> None:
         self._board = board
@@ -280,40 +367,94 @@ class Sheets:
         self._docs = {module.name: module.doc for module in scan.modules}
         self._lines = {function.fullname: function.line for function in scan.functions}
         self._functions = {function.fullname: function for function in scan.functions}
+        self._module_of: dict[str, str] = {}
+        self._defining = frozenset(found.module for found in scan.functions) | {found.module for found in scan.classes}
         self._callers = (*(function.fullname for function in scan.functions), *sorted(self._modules))
         self._targets = {caller: tuple(self._resolve(caller)) for caller in self._callers}
-        self._libraries = {caller: tuple(self._libraries_of(caller)) for caller in self._callers}
-        ids = sorted({self.sheet_of(function.fullname) for function in scan.functions})
-        self._layers = layered(ids, self._dependencies(ids))
-        self._ids = tuple(sheet for layer in self._layers for sheet in layer.sheets)
+        self._outbound: dict[str, list[CallSite]] = defaultdict(list)
+        for call in scan.calls:
+            if (
+                call.kind not in (CallKind.VALUE, CallKind.UNRESOLVED)
+                and not board.internal(call.target)
+                and library_of(call.target) not in STANDARD_LIBRARY
+            ):
+                self._outbound[call.caller].append(call)
+        self._owners = {found.name: f"{found.distribution} {found.version}" for found in scan.libraries}
+        self._top = "" if len(board.packages) > 1 else board.packages[0]
+        self._folders, self._children, self._files, self._folder_paths = self._tree()
+        # Which module's code names which other module, as the layers are made of.
+        self._names = frozenset(
+            (self.module_of(outer(caller)), self.module_of(outer(named)))
+            for caller in self._callers
+            for named in self._named(caller)
+        )
+        self._layers: dict[str, dict[str, int]] = {}
+        self._order = tuple(self._ordered(self._top))
+        self._sheets: dict[tuple[str, Level], Sheet] = {}
 
     @property
-    def overview(self) -> str:
-        return self._board.package
+    def top(self) -> str:
+        return self._public(self._top)
+
+    @property
+    def ids(self) -> tuple[str, ...]:
+        """Every folder's sheet, the top one first, each folder after the one that holds it."""
+        return tuple(self._public(folder) for folder in self._order)
 
     def index(self) -> SheetIndex:
-        summaries = [SheetSummary(id=self.overview, title=self.overview, parts=len(self._ids))]
-        summaries.extend(SheetSummary(id=found, title=found, parts=len(self.sheet(found).parts)) for found in self._ids)
         return SheetIndex(
-            project=self.overview,
+            project=self._title(self._top),
             root=self._root(),
-            overview=self.overview,
-            layers=self._layers,
-            sheets=tuple(summaries),
+            top=self.top,
+            sheets=tuple(self.summary(sheet_id) for sheet_id in self.ids),
         )
 
-    def sheet(self, sheet_id: str) -> Sheet:
-        if sheet_id == self.overview:
-            return self._overview()
-        if sheet_id not in self._ids:
-            raise UnknownNameError(f"no sheet {sheet_id!r}")
-        return self._package_sheet(sheet_id)
+    def summary(self, sheet_id: str) -> SheetSummary:
+        folder = self._folder(sheet_id)
+        if folder == self._top:
+            return SheetSummary(id=sheet_id, title=self._title(folder), parent=None, files=self._files[folder])
+        above = parent_of(folder)
+        return SheetSummary(
+            id=sheet_id,
+            title=self._title(folder),
+            parent=self._public(above),
+            files=self._files[folder],
+            layer=self.layers(above).get(folder),
+        )
 
-    def flows(self, sheet_id: str) -> SheetFlows:
-        sheet = self.sheet(sheet_id)
+    def layers(self, folder: str) -> dict[str, int]:
+        """The layer of each element inside the folder at the Container level: its subfolders and own files.
+
+        An element stands above every element its code calls, builds, raises or hands off, and elements that name
+        each other share a layer; see `layered`.
+        """
+        found = self._layers.get(folder)
+        if found is None:
+            edges = {
+                (self._container(folder, source), self._container(folder, target))
+                for source, target in self._names
+                if within(source, folder) and within(target, folder)
+            }
+            edges = {(source, target) for source, target in edges if source != target}
+            ids = sorted(self._contained(folder) | {end for edge in edges for end in edge})
+            found = self._layers[folder] = {
+                element: layer.number for layer in layered(ids, edges) for element in layer.elements
+            }
+        return found
+
+    def sheet(self, sheet_id: str, level: Level) -> Sheet:
+        folder = self._folder(sheet_id)
+        found = self._sheets.get((folder, level))
+        if found is None:
+            found = self._sheets[(folder, level)] = self._draw(folder, level)
+        return found
+
+    def flows(self, sheet_id: str, level: Level) -> SheetFlows:
+        folder = self._folder(sheet_id)
+        sheet = self.sheet(sheet_id, level)
         if self._recording is None:
             return SheetFlows(functions=(), flows=())
-        table = FunctionTable(sheets=self, sheet=sheet, overview=sheet_id == self.overview)
+        table = FunctionTable(sheets=self, sheet=sheet, folder=folder)
         paths = [
             FlowPath(
                 test=flow.test,
@@ -324,32 +465,45 @@ class Sheets:
                     for edge in flow.ordered_edges()
                 ),
                 raises=tuple((table.ref(step.function), step.exception, step.origin) for step in flow.raises),
+                detours=tuple(
+                    Detour(
+                        caller=table.ref(call.caller),
+                        library=call.library,
+                        function=call.function,
+                        count=call.count,
+                        seconds=call.seconds,
+                        returns=call.returns,
+                        raises=call.raises,
+                    )
+                    for call in flow.library_calls
+                    if call.library not in STANDARD_LIBRARY and self.place(folder, level, call.caller).inside
+                ),
             )
             for flow in self._recording.flows
-            if sheet_id == self.overview or any(self.sheet_of(edge.callee) == sheet_id for edge in flow.edges)
+            if any(self.place(folder, level, edge.callee).inside for edge in flow.edges)
         ]
         return SheetFlows(functions=table.functions(), flows=tuple(paths))
-
-    @property
-    def ids(self) -> tuple[str, ...]:
-        return self._ids
 
     def doc_of(self, part_id: str) -> str | None:
         found = self._classes.get(part_id)
         if found is not None:
             return found.doc
-        return self._docs.get(part_id) or self._docs.get(f"{self.overview}.{part_id}")
+        return self._docs.get(part_id)
 
-    def detail(self, part_id: str) -> PartDetail:
-        if part_id in self._ids:
+    def detail(self, part_id: str, *, folder: bool = False) -> PartDetail:
+        """A part's details; `folder` asks for a folder's box, as a package's own module shares its name."""
+        if folder or part_id == ROOT or (part_id in self._folders and part_id not in self._modules):
+            name = "" if part_id == ROOT else part_id
+            if not part_id or name not in self._folders:
+                raise UnknownNameError(f"no folder {part_id!r}")
             return PartDetail(
                 id=part_id,
-                title=part_id,
+                title=self._title(name),
                 kind=PartKind.PACKAGE,
                 role=Role.PACKAGE,
-                path=self._paths.get(f"{self.overview}.{part_id}", ""),
+                path=self._folder_paths[name],
                 line=None,
-                doc=self.doc_of(part_id),
+                doc=self.doc_of(name) if name else None,
                 kinds=(),
                 implements=(),
                 built_with=(),
@@ -401,12 +555,13 @@ class Sheets:
         )
 
     def data(self, calls: Sequence[str]) -> CallData:
-        """The data that calls move, each named `<part>|<method>`, with every class of the package it is made of.
+        """The data that calls move, each named `<part>|<method>`, with every class of the packages it is made of.
 
         A construction (`new`) sends the class's constructor parameters, also generated or inherited ones, and
-        returns the class.
+        returns the class. A call into a library may name its caller too, `<part>|<function>|<part>|<method>`, as
+        what it returns can depend on the caller: `model_validate` returns the model it is called on.
         """
-        signatures = [self._signature(*call.partition("|")[::2]) for call in calls]
+        signatures = [self._signature(*call.split("|")) for call in calls]
         pending = [ref for signature in signatures for ref in self._sent(signature)]
         types: dict[str, DataType] = {}
         while pending:
@@ -428,18 +583,38 @@ class Sheets:
                 pending.extend(ref for p in found_class.init for ref in self._known(p.type.refs))
         return CallData(signatures=tuple(signatures), types=tuple(types.values()))
 
-    def sheet_of(self, name: str) -> str:
-        parts = self.module_of(outer(name)).split(".")
-        return parts[1] if len(parts) > 1 else ROOT_SHEET
+    def place(self, folder: str, level: Level, name: str) -> Place:
+        """Where a function or part named `name` stands on the sheet of `folder` ("" for the folder above all)."""
+        module = self.module_of(outer(name))
+        if not module:
+            return NOWHERE
+        if within(module, folder):
+            if level is Level.CONTEXT:
+                return Place(inside=True, box=True, id=self._public(folder))
+            if level is Level.CONTAINER:
+                return Place(inside=True, box=True, id=module if module == folder else child_of(folder, module))
+            return Place(inside=True, box=False, id=self.part_of(name))
+        above = folder
+        while above != self._top:
+            above = parent_of(above)
+            if within(module, above):
+                # The own module of a folder above stands for itself: its folder holds the sheet's folder.
+                return Place(inside=False, box=True, id=module if module == above else child_of(above, module))
+        return NOWHERE
 
     def module_of(self, name: str) -> str:
-        while name and name not in self._modules:
-            name = name.rpartition(".")[0]
-        return name
+        found = self._module_of.get(name)
+        if found is None:
+            found = name
+            while found and found not in self._modules:
+                found = found.rpartition(".")[0]
+            self._module_of[name] = found
+        return found
 
     def part_of(self, name: str) -> str:
+        """The part a function belongs to; a part's own name, of a class or a module, is that part."""
         name = outer(name)
-        if name in self._modules:
+        if name in self._modules or behaves(self._classes.get(name)):
             return name
         owner = self._board.owner(name)
         return owner.fullname if owner is not None and behaves(owner) else self.module_of(name)
@@ -463,59 +638,59 @@ class Sheets:
             part = self.part_of(link.target)
             yield part, self.member(part, link.target), link.line
 
-    def _libraries_of(self, caller: str) -> Iterator[str]:
-        for link in self._board.links(caller):
-            library = link.target.split(".")[0]
-            if link.kind is LinkKind.TERMINAL and library not in STANDARD_LIBRARY:
-                yield library
-
-    def _package_sheet(self, sheet_id: str) -> Sheet:
+    def _wiring(self, folder: str, level: Level) -> dict[tuple[str, str, str, str], list[int | None]]:
+        """Every call with an end inside the folder, between the elements its ends stand at, with its lines."""
         calls: dict[tuple[str, str, str, str], list[int | None]] = defaultdict(list)
-        inbound: Counter[tuple[str, str, str]] = Counter()
-        outbound: Counter[tuple[str, str, str]] = Counter()
+        places: dict[str, Place] = {}
+
+        def place(name: str) -> Place:
+            found = places.get(name)
+            if found is None:
+                found = places[name] = self.place(folder, level, name)
+            return found
+
         for caller in self._callers:
-            source_sheet = self.sheet_of(caller)
-            source = self.part_of(caller)
-            source_method = self.member(source, caller)
-            if source_sheet == sheet_id:
-                for library in self._libraries[caller]:
-                    outbound[(source, source_method, f"library:{library}")] += 1
-            for target, target_method, line in self._targets[caller]:
-                target_sheet = self.sheet_of(target)
-                if source_sheet == sheet_id == target_sheet and target != source:
-                    calls[(source, source_method, target, target_method)].append(line)
-                elif source_sheet == sheet_id != target_sheet:
-                    outbound[(source, source_method, f"sheet:{target_sheet}")] += 1
-                elif target_sheet == sheet_id != source_sheet:
-                    inbound[(source_sheet, target, target_method)] += 1
-        methods: dict[str, set[str]] = defaultdict(set)
+            source = place(caller)
+            if not source.id:
+                continue
+            source_method = "" if source.box else self.member(source.id, caller)
+            if source.inside:
+                for call in self._outbound.get(caller, ()):
+                    library = f"{LIBRARY}{library_of(call.target)}"
+                    calls[(source.id, source_method, library, library_function(call))].append(
+                        None if source.box else call.line
+                    )
+            for target_part, target_method, line in self._targets[caller]:
+                target = place(target_part)
+                if not target.id or source.id == target.id or not (source.inside or target.inside):
+                    continue
+                method = "" if target.box else target_method
+                calls[(source.id, source_method, target.id, method)].append(None if source.box else line)
+        return calls
+
+    def _draw(self, folder: str, level: Level) -> Sheet:
+        calls = self._wiring(folder, level)
+        methods: dict[str, set[str]] = {}
+        if level is Level.CONTEXT:
+            methods[self._public(folder)] = set()
+        if level is Level.CONTAINER:
+            methods.update({element: set() for element in self._contained(folder)})
         for source, source_method, target, target_method in calls:
-            methods[source].add(source_method)
-            methods[target].add(target_method)
-        for _, target, target_method in inbound:
-            methods[target].add(target_method)
-        for source, source_method, _ in outbound:
-            methods[source].add(source_method)
-        ids = sorted(methods)
-        index = {part: position for position, part in enumerate(ids)}
-        services = self._services(ids, calls)
-        parts = tuple(
-            Part(
-                id=part,
-                title=part.rpartition(".")[2],
-                kind=PartKind.CLASS if part in self._classes else PartKind.MODULE,
-                role=self._role(part),
-                file=self._modules[self.module_of(part)],
-                path=self._paths[self.module_of(part)],
-                service=services[part],
-                methods=tuple(sorted(methods[part], key=lambda method: (self._line(part, method), method))),
-            )
-            for part in ids
+            methods.setdefault(source, set()).add(source_method)
+            methods.setdefault(target, set()).add(target_method)
+        inside = sorted(found for found in methods if self._inside(folder, found))
+        outside = sorted(
+            (found for found in methods if not self._inside(folder, found)),
+            key=lambda found: (found.startswith(LIBRARY), found),
         )
+        ids = [*inside, *outside]
+        index = {part: position for position, part in enumerate(ids)}
+        services = self._services([part for part in inside if level in (Level.COMPONENT, Level.CODE)], calls)
         return Sheet(
-            id=sheet_id,
-            title=sheet_id,
-            parts=parts,
+            id=self._public(folder),
+            title=self._title(folder),
+            level=level,
+            parts=tuple(self._element(folder, level, part, methods[part], services) for part in ids),
             calls=tuple(
                 Call(
                     source=index[s],
@@ -525,58 +700,155 @@ class Sheets:
                     count=len(lines),
                     lines=tuple(sorted({line for line in lines if line is not None})),
                 )
-                for (s, sm, t, tm), lines in sorted(calls.items())
-            ),
-            inbound=tuple(
-                Inbound(sheet=sheet, target=index[t], target_method=tm, count=n)
-                for (sheet, t, tm), n in sorted(inbound.items())
-            ),
-            outbound=tuple(
-                Outbound(source=index[s], source_method=sm, target=target, count=n)
-                for (s, sm, target), n in sorted(outbound.items())
+                for (s, sm, t, tm), lines in sorted(calls.items(), key=lambda item: (index[item[0][0]], item[0]))
             ),
         )
 
-    def _overview(self) -> Sheet:
-        index = {sheet_id: position for position, sheet_id in enumerate(self._ids)}
-        calls: Counter[tuple[int, int]] = Counter()
-        outbound: Counter[tuple[int, str]] = Counter()
-        for caller in self._callers:
-            source = index.get(self.sheet_of(caller))
-            if source is None:
-                continue
-            for library in self._libraries[caller]:
-                outbound[(source, f"library:{library}")] += 1
-            for target_part, _, _ in self._targets[caller]:
-                target = index.get(self.sheet_of(target_part))
-                if target is not None and target != source:
-                    calls[(source, target)] += 1
-        return Sheet(
-            id=self.overview,
-            title=self.overview,
-            parts=tuple(
-                Part(
-                    id=found,
-                    title=found,
-                    kind=PartKind.PACKAGE,
-                    role=Role.PACKAGE,
-                    file="",
-                    path=self._paths.get(f"{self.overview}.{found}", ""),
-                    service="",
-                    methods=(),
-                )
-                for found in self._ids
-            ),
-            calls=tuple(
-                Call(source=s, source_method="", target=t, target_method="", count=n, lines=())
-                for (s, t), n in sorted(calls.items())
-            ),
-            inbound=(),
-            outbound=tuple(
-                Outbound(source=s, source_method="", target=target, count=n)
-                for (s, target), n in sorted(outbound.items())
-            ),
+    def _inside(self, folder: str, element: str) -> bool:
+        if element.startswith(LIBRARY):
+            return False
+        if element == self._public(folder):
+            return True
+        named = element in self._folders or element in self._modules
+        return within(element if named else self.module_of(element), folder)
+
+    def _element(
+        self, folder: str, level: Level, element: str, methods: Iterable[str], services: dict[str, str]
+    ) -> Part:
+        """The part for an element of the folder's sheet at a level."""
+        if element.startswith(LIBRARY):
+            name = element.removeprefix(LIBRARY)
+            return Part(
+                id=element,
+                title=name,
+                kind=PartKind.LIBRARY,
+                role=Role.LIBRARY,
+                outside=True,
+                file="",
+                path="",
+                service="",
+                methods=tuple(sorted(methods)),
+                owner=self._owners.get(name, ""),
+            )
+        inside = self._inside(folder, element)
+        if element == self._public(folder) and level is Level.CONTEXT:
+            return self._box(element, self._title(folder), PartKind.PACKAGE, outside=False)
+        components = inside and level in (Level.COMPONENT, Level.CODE)
+        if not components:
+            title = element if not inside else (INIT if element == folder else element.rpartition(".")[2])
+            folder_box = element in self._folders and element != folder
+            return self._box(
+                element,
+                title,
+                PartKind.PACKAGE if folder_box else PartKind.MODULE,
+                outside=not inside,
+                layer=self.layers(folder).get(element) if inside and level is Level.CONTAINER else None,
+            )
+        module = self.module_of(element)
+        return Part(
+            id=element,
+            title=element.rpartition(".")[2],
+            kind=PartKind.CLASS if element in self._classes else PartKind.MODULE,
+            role=self._role(element),
+            outside=False,
+            file=self._modules[module],
+            path=self._paths[module],
+            service=services[element],
+            methods=tuple(sorted(methods, key=lambda method: (self._line(element, method), method))),
         )
+
+    def _box(self, element: str, title: str, kind: PartKind, *, outside: bool, layer: int | None = None) -> Part:
+        """A folder or a file drawn whole, without methods."""
+        name = "" if element == ROOT else element
+        folder = kind is PartKind.PACKAGE
+        return Part(
+            id=element,
+            title=title,
+            kind=kind,
+            role=Role.PACKAGE if folder else Role.MODULE,
+            outside=outside,
+            file="" if folder else self._modules[name],
+            path=self._folder_paths[name] if folder else self._paths[name],
+            service="",
+            methods=(),
+            layer=layer,
+        )
+
+    def _contained(self, folder: str) -> set[str]:
+        """The folder's elements at the Container level: its subfolders, and its own files that define something."""
+        own = (module for module in self._defining if module == folder or parent_of(module) == folder)
+        return {
+            *self._children.get(folder, ()),
+            *(module for module in own if module not in self._folders or module == folder),
+        }
+
+    @staticmethod
+    def _container(folder: str, module: str) -> str:
+        """The element that stands for a module in or below the folder at the Container level."""
+        return module if module == folder else child_of(folder, module)
+
+    def _named(self, caller: str) -> Iterator[str]:
+        """What the caller's code names in the packages: a dispatch names its Protocol method, not the bound class."""
+        for link in self._board.links(caller):
+            if link.kind in (LinkKind.VALUE, LinkKind.TERMINAL):
+                continue
+            named = link.via if link.kind in (LinkKind.DISPATCH, LinkKind.CONSTRUCT, LinkKind.RAISE) else link.target
+            if named and self.module_of(outer(named)):
+                yield named
+
+    def _ordered(self, folder: str) -> Iterator[str]:
+        """The folder and every folder below it, each after the folder that holds it, the subfolders by layer."""
+        yield folder
+        layers = self.layers(folder)
+        for child in sorted(self._children.get(folder, ()), key=lambda name: (layers.get(name, sys.maxsize), name)):
+            yield from self._ordered(child)
+
+    def _tree(self) -> tuple[frozenset[str], dict[str, tuple[str, ...]], Counter[str], dict[str, str]]:
+        """The folders from the one above all, the subfolders of each, the files each holds, and where each is."""
+        folders: set[str] = {self._top}
+        paths: dict[str, str] = {}
+        depths: dict[str, int] = {}
+        for module, path in self._paths.items():
+            source = Path(path)
+            names = module.split(".")
+            depth = len(names) if source.stem == INIT else len(names) - 1
+            depths[module] = depth
+            ancestors = (source.parent, *source.parent.parents)
+            for level in range(0 if self._top == "" else 1, depth + 1):
+                folder = ".".join(names[:level])
+                folders.add(folder)
+                paths.setdefault(folder, str(ancestors[depth - level]))
+        files: Counter[str] = Counter()
+        for module, depth in depths.items():
+            names = module.split(".")
+            for level in range(depth + 1):
+                if (folder := ".".join(names[:level])) in folders:
+                    files[folder] += 1
+        children: dict[str, list[str]] = defaultdict(list)
+        for folder in sorted(folders):
+            if folder != self._top:
+                children[parent_of(folder)].append(folder)
+        return (
+            frozenset(folders),
+            {parent: tuple(found) for parent, found in children.items()},
+            files,
+            paths,
+        )
+
+    def _folder(self, sheet_id: str) -> str:
+        folder = "" if sheet_id == ROOT else sheet_id
+        if not sheet_id or folder not in self._folders:
+            raise UnknownNameError(f"no sheet {sheet_id!r}")
+        return folder
+
+    @staticmethod
+    def _public(folder: str) -> str:
+        return folder or ROOT
+
+    def _title(self, folder: str) -> str:
+        if folder:
+            return folder.rpartition(".")[2]
+        return self._board.scan.project or ", ".join(self._board.packages)
 
     def _role(self, part: str) -> Role:
         if part not in self._classes:
@@ -589,7 +861,9 @@ class Sheets:
         name = f"{part}.__init__" if method == BUILD else f"{part}.{method}"
         return self._lines.get(name, sys.maxsize)
 
-    def _signature(self, part: str, method: str) -> Signature:
+    def _signature(self, part: str, method: str = "", *caller: str) -> Signature:
+        if part.startswith(LIBRARY):
+            return self._library_signature(part.removeprefix(LIBRARY), method, caller)
         label = f"{part}.{method}"
         built = self._classes.get(part)
         if method == BUILD and built is not None:
@@ -618,20 +892,34 @@ class Sheets:
             doc=found.doc,
         )
 
-    def _dependencies(self, ids: list[str]) -> set[tuple[str, str]]:
-        edges = {
-            (self.sheet_of(caller), self.sheet_of(name)) for caller in self._callers for name in self._named(caller)
-        }
-        return {(a, b) for a, b in edges if a != b and a in ids and b in ids}
+    def _library_signature(self, library: str, function: str, caller: Sequence[str]) -> Signature:
+        """What calls into a library function send and return, from the caller that a part and method name, if any.
 
-    def _named(self, caller: str) -> Iterator[str]:
-        """What the caller's code names in the package: a dispatch names its Protocol method, not the bound class."""
-        for link in self._board.links(caller):
-            if link.kind in (LinkKind.VALUE, LinkKind.TERMINAL):
-                continue
-            named = link.via if link.kind in (LinkKind.DISPATCH, LinkKind.CONSTRUCT, LinkKind.RAISE) else link.target
-            if named and self.module_of(named):
-                yield named
+        The parameters are those of the first call the scan typed; the return is each type the calls return.
+        """
+        source, source_method = (*caller, "", "")[:2]
+        sites = [
+            call
+            for name, found in self._outbound.items()
+            if not source_method or (self.part_of(name) == source and self.member(source, name) == source_method)
+            for call in found
+            if library_of(call.target) == library and library_function(call) == function
+        ]
+        if not sites:
+            raise UnknownNameError(f"no call to {function!r} in {library!r}")
+        typed = [call.external for call in sites if call.external is not None]
+        if not typed:
+            return Signature(function=f"{library}.{function}", parameters=(), returns="", return_types=(), doc=None)
+        return Signature(
+            function=f"{typed[0].module}.{function}",
+            parameters=tuple(
+                Parameter(name=p.name, kind=p.kind, type=p.type.text, types=self._known(p.type.refs))
+                for p in typed[0].params
+            ),
+            returns=" | ".join(dict.fromkeys(found.returns.text for found in typed)),
+            return_types=self._known(ref for found in typed for ref in found.returns.refs),
+            doc=None,
+        )
 
     def _known(self, refs: Iterable[str]) -> tuple[str, ...]:
         return tuple(dict.fromkeys(ref for ref in refs if ref in self._classes))
@@ -643,8 +931,8 @@ class Sheets:
         yield from signature.return_types
 
     def _root(self) -> str:
-        """The folder that holds the package: the parent of the package's own directory."""
-        return str(Path(self._paths[self.overview]).parent.parent)
+        """The folder that holds the top folder's packages: the parent of the top package's own directory."""
+        return self._folder_paths[""] if self._top == "" else str(Path(self._folder_paths[self._top]).parent)
 
     def _services(self, ids: list[str], calls: Iterable[tuple[str, str, str, str]]) -> dict[str, str]:
         """Group each part under the one service that reaches it, or mark it as shared or reached directly."""
@@ -674,17 +962,17 @@ class Sheets:
 
 
 def layered(ids: list[str], edges: set[tuple[str, str]]) -> tuple[Layer, ...]:
-    """Layer sheets by what they name: a sheet stands above the sheets it names; sheets naming each other share one."""
-    group = {sheet: sheet for sheet in ids}
-    reach = {sheet: reachable(sheet, edges) for sheet in ids}
-    for sheet in ids:
+    """Layer elements by what they name: one stands above those it names; elements naming each other share one."""
+    group = {element: element for element in ids}
+    reach = {element: reachable(element, edges) for element in ids}
+    for element in ids:
         for other in ids:
-            if other in reach[sheet] and sheet in reach[other]:
-                group[other] = min(group[other], group[sheet])
+            if other in reach[element] and element in reach[other]:
+                group[other] = min(group[other], group[element])
     rank: dict[str, int] = {}
 
-    def depth(sheet: str) -> int:
-        key = group[sheet]
+    def depth(element: str) -> int:
+        key = group[element]
         if key not in rank:
             rank[key] = 0
             callers = {group[a] for a, b in edges if group[b] == key and group[a] != key}
@@ -692,10 +980,10 @@ def layered(ids: list[str], edges: set[tuple[str, str]]) -> tuple[Layer, ...]:
         return rank[key]
 
     levels: dict[int, list[str]] = defaultdict(list)
-    for sheet in ids:
-        levels[depth(sheet)].append(sheet)
+    for element in ids:
+        levels[depth(element)].append(element)
     return tuple(
-        Layer(number=number, sheets=tuple(sorted(levels[level])))
+        Layer(number=number, elements=tuple(sorted(levels[level])))
         for number, level in enumerate(sorted(levels), start=1)
     )
 
@@ -712,12 +1000,13 @@ def reachable(start: str, edges: set[tuple[str, str]]) -> set[str]:
 
 
 class FunctionTable:
-    """Numbers the functions that flows ran, once each, as seen from one sheet."""
+    """Numbers the functions that flows ran, once each, as seen from one folder's sheet at its level."""
 
-    def __init__(self, *, sheets: Sheets, sheet: Sheet, overview: bool) -> None:
+    def __init__(self, *, sheets: Sheets, sheet: Sheet, folder: str) -> None:
         self._sheets = sheets
-        self._overview = overview
-        self._parts = {part.id: position for position, part in enumerate(sheet.parts)}
+        self._folder = folder
+        self._level = sheet.level
+        self._parts = {part.id for part in sheet.parts}
         self._refs: dict[str, int] = {}
         self._rows: list[FunctionRef] = []
 
@@ -725,15 +1014,11 @@ class FunctionTable:
         found = self._refs.get(name)
         if found is not None:
             return found
-        sheet = self._sheets.sheet_of(name)
-        if self._overview:
-            row = FunctionRef(sheet=sheet, part=sheet if sheet in self._parts else "", method="")
+        place = self._sheets.place(self._folder, self._level, name)
+        if place.id not in self._parts:
+            row = FunctionRef(part="", method="")
         else:
-            part = self._sheets.part_of(name)
-            on = part in self._parts
-            row = FunctionRef(
-                sheet=sheet, part=part if on else "", method=self._sheets.member(part, name) if on else ""
-            )
+            row = FunctionRef(part=place.id, method="" if place.box else self._sheets.member(place.id, name))
         self._refs[name] = len(self._rows)
         self._rows.append(row)
         return self._refs[name]

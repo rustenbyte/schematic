@@ -1,15 +1,46 @@
-"""Scan a package with the target's own mypy and write what it resolves as JSON.
+"""Scan packages with the target's own mypy and write what it resolves as JSON.
 
 Runs inside the target's interpreter, so it imports only the standard library and
-mypy: `python -I -B static_scan.py <package dir> <output file>`, from the target's root.
+mypy: `python -I -B static_scan.py <package dirs> <output file>`, from the target's root.
+The package folders are joined with `os.pathsep`.
 """
 
 import ast
 import json
 import os
 import sys
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator, Sequence
+from importlib.machinery import ModuleSpec
+from importlib.metadata import packages_distributions, version
+from importlib.util import spec_from_file_location
 from pathlib import Path
+from types import ModuleType
+
+
+class PureMypy:
+    """Load mypy from the .py sources its wheel ships next to the mypyc-compiled modules.
+
+    A compiled mypy refuses Python subclasses of its visitors ("interpreted classes cannot inherit from compiled
+    traits"), and this probe subclasses `TraverserVisitor`.
+    """
+
+    @classmethod
+    def find_spec(
+        cls, name: str, path: Sequence[str] | None = None, target: ModuleType | None = None
+    ) -> ModuleSpec | None:
+        if name != "mypy" and not name.startswith("mypy."):
+            return None
+        tail = name.rpartition(".")[2]
+        for entry in sys.path if path is None else path:
+            base = Path(entry or Path.cwd()) / tail
+            if (base / "__init__.py").is_file():
+                return spec_from_file_location(name, base / "__init__.py", submodule_search_locations=[str(base)])
+            if base.with_suffix(".py").is_file():
+                return spec_from_file_location(name, base.with_suffix(".py"))
+        return None
+
+
+sys.meta_path.insert(0, PureMypy)
 
 from mypy import build
 from mypy.argmap import map_actuals_to_formals
@@ -61,10 +92,17 @@ FUNCTION_NODES = (FuncDef, Decorator, OverloadedFuncDef)
 
 
 def type_refs(root: Type | None) -> list[str]:
+    """The classes a type names; a recursive alias, as libraries use for JSON, is followed once."""
     found: list[str] = []
     pending: list[Type | None] = [root]
+    seen: set[str] = set()
     while pending:
-        proper = get_proper_type(pending.pop())
+        current = pending.pop()
+        text = str(current)
+        if text in seen:
+            continue
+        seen.add(text)
+        proper = get_proper_type(current)
         if isinstance(proper, Instance):
             found.append(proper.type.fullname)
             pending.extend(proper.args)
@@ -413,6 +451,25 @@ def class_kinds(info: TypeInfo) -> list[str]:
     return [kind for kind, applies in kinds.items() if applies]
 
 
+def module_of(name: str, modules: frozenset[str]) -> str:
+    """The longest leading part of a dotted name that is a module mypy knows, or the top-level name."""
+    found = name
+    while found and found not in modules:
+        found = found.rpartition(".")[0]
+    return found or name.partition(".")[0]
+
+
+def libraries(names: Iterable[str]) -> list[Json]:
+    """The installed distribution, and its version, that provides each top-level module of a library."""
+    owners = packages_distributions()
+    rows: list[Json] = []
+    for name in sorted(set(names)):
+        distributions = owners.get(name)
+        if distributions:
+            rows.append({"name": name, "distribution": distributions[0], "version": version(distributions[0])})
+    return rows
+
+
 def constructor_params(info: TypeInfo) -> list[Json]:
     for base in info.mro:
         found = base.names.get("__init__")
@@ -426,11 +483,22 @@ def constructor_params(info: TypeInfo) -> list[Json]:
 
 
 class Scan(TraverserVisitor):
-    def __init__(self, *, resolver: Resolver, annotations: AnnotationCalls, docstrings: Docstrings) -> None:
+    def __init__(
+        self,
+        *,
+        resolver: Resolver,
+        annotations: AnnotationCalls,
+        docstrings: Docstrings,
+        packages: Sequence[str],
+        modules: frozenset[str],
+    ) -> None:
         super().__init__()
         self._resolver = resolver
         self._annotations = annotations
         self._docstrings = docstrings
+        self._packages = frozenset(packages)
+        self._modules = modules
+        self.libraries: set[str] = set()
         self._module = ""
         self._functions_open: list[FuncDef] = []
         self.classes: list[Json] = []
@@ -500,17 +568,19 @@ class Scan(TraverserVisitor):
 
     def visit_call_expr(self, o: CallExpr) -> None:
         kind, target = self._resolver.target(o)
-        self.calls.append(
-            {
-                "caller": self._scope,
-                "line": o.line,
-                "kind": kind,
-                "target": target,
-                "receiver": self._resolver.receiver(o),
-                "arguments": self._arguments(o),
-                "raised": o in self._raised,
-            }
-        )
+        row: Json = {
+            "caller": self._scope,
+            "line": o.line,
+            "kind": kind,
+            "target": target,
+            "receiver": self._resolver.receiver(o),
+            "arguments": self._arguments(o),
+            "raised": o in self._raised,
+        }
+        external = self._external(o, kind, target)
+        if external is not None:
+            row["external"] = external
+        self.calls.append(row)
         for argument in o.args:
             referenced = self._resolver.reference(argument)
             if referenced is not None:
@@ -546,6 +616,19 @@ class Scan(TraverserVisitor):
                         }
                     )
         super().visit_assignment_stmt(o)
+
+    def _external(self, call: CallExpr, kind: str, target: str) -> Json | None:
+        """Where a call into a library is defined, what it sends, and what it returns where it stands."""
+        library = target.partition(".")[0]
+        if kind in ("value", "unresolved") or library in self._packages or library in sys.stdlib_module_names:
+            return None
+        self.libraries.add(library)
+        signature = self._resolver.signature(call)
+        return {
+            "module": module_of(target, self._modules),
+            "params": signature_params(signature, bound=False) if signature is not None else [],
+            "returns": type_json(self._resolver.type_of(call)),
+        }
 
     def _decorator(self, expression: Expression) -> Json:
         if not isinstance(expression, CallExpr):
@@ -631,28 +714,36 @@ class Scan(TraverserVisitor):
         )
 
 
-def package_trees(result: build.BuildResult, package: str) -> Iterator[tuple[str, MypyFile]]:
+def package_trees(result: build.BuildResult, packages: Sequence[str]) -> Iterator[tuple[str, MypyFile]]:
+    """The modules of the packages; a namespace package's folder is a module of mypy's too, but has no source."""
     for module, state in sorted(result.graph.items()):
-        if (module == package or module.startswith(f"{package}.")) and state.tree is not None:
+        if (
+            any(module == package or module.startswith(f"{package}.") for package in packages)
+            and state.tree is not None
+            and Path(state.tree.path).is_file()
+        ):
             yield module, state.tree
 
 
 def main() -> None:
-    package_dir, output = Path(sys.argv[1]).resolve(), Path(sys.argv[2])
-    package = package_dir.name
-    targets, options = process_options([str(package_dir)])
+    package_dirs = [Path(found).resolve() for found in sys.argv[1].split(os.pathsep)]
+    output = Path(sys.argv[2])
+    packages = [package_dir.name for package_dir in package_dirs]
+    targets, options = process_options([str(package_dir) for package_dir in package_dirs])
     options.export_types = True
     options.preserve_asts = True
     options.incremental = False
     options.cache_dir = os.devnull
     result = build.build(targets, options)
-    trees = dict(package_trees(result, package))
+    trees = dict(package_trees(result, packages))
     sources = {module: ast.parse(Path(tree.path).read_text(encoding="utf-8")) for module, tree in trees.items()}
     docstrings = Docstrings(sources=sources)
     scan = Scan(
         resolver=Resolver(types=result.types),
         annotations=AnnotationCalls(trees=trees, sources=sources),
         docstrings=docstrings,
+        packages=packages,
+        modules=frozenset(result.files),
     )
     for tree in trees.values():
         scan.scan(tree)
@@ -660,7 +751,7 @@ def main() -> None:
     output.write_text(
         json.dumps(
             {
-                "package": package,
+                "packages": packages,
                 "modules": [
                     {"name": module, "path": tree.path, "doc": docstrings.module(module)}
                     for module, tree in trees.items()
@@ -671,6 +762,7 @@ def main() -> None:
                 "references": scan.references,
                 "bindings": scan.bindings,
                 "constructions": scan.constructions,
+                "libraries": libraries(scan.libraries),
                 "type_errors": len(result.errors),
             }
         ),

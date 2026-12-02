@@ -9,6 +9,7 @@ import pytest
 from schematic.changes import Comparison, SheetChanges, SheetComparison, Status
 from schematic.errors import TargetError
 from schematic.revision import Repository, Revision
+from schematic.sheets import Level
 from schematic.states import States
 from schematic.target import Results, Target
 
@@ -85,7 +86,7 @@ def repository(sample: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
 def releases(repository: Path, tmp_path_factory: pytest.TempPathFactory) -> tuple[Results, Revision, Revision]:
     root = repository
     results = Results(directory=tmp_path_factory.mktemp("results"))
-    target = Target(root=root, package_dir=root / "src" / "shop", interpreter=Path(sys.executable))
+    target = Target(root=root, package_dirs=(root / "src" / "shop",), interpreter=Path(sys.executable))
     named = Repository(root=root)
     one, two = named.resolve("v1"), named.resolve("v2")
     target.scan_revision(one, results=results)
@@ -108,10 +109,6 @@ def statuses(found: SheetComparison) -> dict[str, list[tuple[str, Status]]]:
             (f"{parts[c.source].title}.{c.source_method} > {parts[c.target].title}.{c.target_method}", status)
             for c, status in zip(found.sheet.calls, found.calls, strict=True)
         ],
-        "inbound": [
-            (f"{c.sheet} > {parts[c.target].title}.{c.target_method}", status)
-            for c, status in zip(found.sheet.inbound, found.inbound, strict=True)
-        ],
     }
 
 
@@ -127,30 +124,45 @@ def test_the_scanned_revisions_are_states_newest_first(releases: tuple[Results, 
 
 
 def test_a_sheet_shows_what_two_states_added_removed_and_changed(comparison: Comparison) -> None:
-    assert statuses(comparison.sheet("store")) == {
+    assert statuses(comparison.sheet("shop", Level.COMPONENT)) == {
         "parts": [
+            ("app", Status.SAME),
+            ("errors", Status.SAME),
+            ("Refusal", Status.SAME),
+            ("receipts", Status.SAME),
             ("AuditLog", Status.ADDED),
             ("MemoryOrders", Status.CHANGED),
             ("SystemClock", Status.REMOVED),
             ("UtcClock", Status.ADDED),
+            ("fastapi", Status.SAME),
+            ("pydantic", Status.SAME),
+            ("pydantic_core", Status.SAME),
         ],
         "calls": [
+            ("app.<module> > fastapi.APIRouter", Status.SAME),
+            ("app.<module> > fastapi.APIRouter.post", Status.SAME),
+            ("app.<module> > fastapi.Depends", Status.SAME),
+            ("app.<module> > fastapi.FastAPI", Status.SAME),
+            ("app.<module> > fastapi.FastAPI.include_router", Status.SAME),
+            ("app.add_health_routes > fastapi.APIRouter.get", Status.SAME),
+            ("app.orders > MemoryOrders.new", Status.SAME),
+            ("app.orders > SystemClock.new", Status.REMOVED),
+            ("app.orders > UtcClock.new", Status.ADDED),
+            ("app.place > MemoryOrders.place", Status.SAME),
+            ("errors.refusal > Refusal.new", Status.SAME),
+            ("receipts.receipt > pydantic.BaseModel.model_validate", Status.SAME),
+            ("receipts.receipt > MemoryOrders.place", Status.SAME),
+            ("receipts.receipt_json > pydantic_core.to_json", Status.SAME),
             ("MemoryOrders.place > AuditLog.new", Status.ADDED),
             ("MemoryOrders.place > AuditLog.note", Status.ADDED),
             ("MemoryOrders.place > SystemClock.now", Status.REMOVED),
             ("MemoryOrders.place > UtcClock.now", Status.ADDED),
         ],
-        "inbound": [
-            ("app > MemoryOrders.new", Status.SAME),
-            ("app > MemoryOrders.place", Status.SAME),
-            ("app > SystemClock.new", Status.REMOVED),
-            ("app > UtcClock.new", Status.ADDED),
-        ],
     }
 
 
 def test_a_part_whose_docstring_changed_is_changed(comparison: Comparison) -> None:
-    found = comparison.sheet("store")
+    found = comparison.sheet("shop", Level.COMPONENT)
     memory = next(
         change for part, change in zip(found.sheet.parts, found.parts, strict=True) if part.title == "MemoryOrders"
     )
@@ -159,11 +171,7 @@ def test_a_part_whose_docstring_changed_is_changed(comparison: Comparison) -> No
 
 def test_the_index_counts_the_changes_of_each_sheet(comparison: Comparison) -> None:
     assert comparison.index().sheets == (
-        SheetChanges(id="shop", title="shop", status=Status.CHANGED, changes=1),
-        SheetChanges(id="app", title="app", status=Status.SAME, changes=0),
-        SheetChanges(id="errors", title="errors", status=Status.SAME, changes=0),
-        SheetChanges(id="ports", title="ports", status=Status.SAME, changes=0),
-        SheetChanges(id="store", title="store", status=Status.CHANGED, changes=10),
+        SheetChanges(id="shop", title="shop", parent=None, status=Status.CHANGED, changes=10),
     )
 
 

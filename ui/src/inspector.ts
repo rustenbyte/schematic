@@ -1,12 +1,16 @@
-import type { DataType, FlowPath, Part, PartDetail, Sheet, SheetComparison, SheetIndex, Signature, State, Status } from "./api.ts";
+import type { Call, DataType, Detour, FlowPath, FunctionRef, Level, Part, PartDetail, Sheet, SheetComparison, SheetIndex, Signature, State, Status } from "./api.ts";
 import type { Drawing, Wire } from "./model.ts";
-import { at, combine, flagLabel, layerNumbers, reference } from "./model.ts";
+import { at, combine, detourKey, reference } from "./model.ts";
 import { QUALIFIED, lastName, readableTest, relativePath, shortName } from "./names.ts";
+import { besideOf } from "./tree.ts";
+import { duration } from "./view.ts";
 
 export interface PanelContext {
   readonly index: SheetIndex;
   readonly sheet: Sheet;
   readonly drawing: Drawing;
+  /** The function table of the sheet's flows, which a detour names its caller in. */
+  readonly functions: readonly FunctionRef[];
   readonly flow: FlowPath | null;
   readonly flows: number;
   readonly expanded: ReadonlySet<number>;
@@ -29,7 +33,10 @@ export interface WireData {
 }
 
 export interface PanelEvents {
-  readonly open: (sheetId: string) => void;
+  /** Open the sheet a part stands for in the pane it is in. */
+  readonly go: (index: number) => void;
+  /** Open the sheet a part stands for beside the pane it is in. */
+  readonly beside: (index: number) => void;
   readonly selectPart: (index: number) => void;
   readonly toggle: (index: number) => void;
   readonly clearFlow: () => void;
@@ -39,8 +46,11 @@ const ROLE_NAMES: Readonly<Record<string, string>> = {
   service: "Service",
   internal: "Internal class",
   module: "Module",
-  package: "Package",
+  package: "Folder",
+  library: "Library",
 };
+
+const LEVEL_NAMES: Readonly<Record<Level, string>> = { context: "Context", container: "Container", component: "Component", code: "Code" };
 
 type Content = Node | string | null;
 
@@ -101,41 +111,51 @@ export class Inspector {
 
   showSheet(c: PanelContext): void {
     const sheet = c.sheet;
-    const overview = sheet.id === c.index.overview;
-    const libraries = new Set(sheet.outbound.filter((o) => o.target.startsWith("library:")).map((o) => o.target));
-    const rows: [string, string][] = overview
-      ? [
-          ["Packages", String(sheet.parts.length)],
-          ["Layers", String(c.index.layers.length)],
-          ["Wires", String(sheet.calls.length)],
-          ["Libraries", String(libraries.size)],
-          ["Flows", String(c.flows)],
-        ]
-      : [
-          ["Layer", `${layerNumbers(c.index.layers).get(sheet.id) ?? "none"} of ${c.index.layers.length}`],
-          ["Services", String(sheet.parts.filter((p) => p.role === "service").length)],
-          ["Internal classes", String(sheet.parts.filter((p) => p.role === "internal").length)],
-          ["Modules", String(sheet.parts.filter((p) => p.role === "module").length)],
-          ["Calls inside", String(sheet.calls.reduce((sum, call) => sum + call.count, 0))],
-          ["From other sheets", String(new Set(sheet.inbound.map((i) => i.sheet)).size)],
-          ["To other sheets", String(new Set(sheet.outbound.filter((o) => o.target.startsWith("sheet:")).map((o) => o.target)).size)],
-          ["Libraries", String(libraries.size)],
-          ["Flows", String(c.flows)],
-        ];
+    const tally = (outside: boolean, role: string): number => sheet.parts.filter((p) => p.outside === outside && p.role === role).length;
+    const present = (rows: readonly (readonly [string, number])[]): [string, string][] =>
+      rows.filter(([, n]) => n > 0).map(([name, n]): [string, string] => [name, String(n)]);
+    const across = (call: Call): boolean => at(sheet.parts, call.source).outside !== at(sheet.parts, call.target).outside;
+    const sum = (calls: readonly Call[]): string => String(calls.reduce((total, call) => total + call.count, 0));
+    const inside = present([
+      ["Folders", tally(false, "package")],
+      ["Services", tally(false, "service")],
+      ["Internal classes", tally(false, "internal")],
+      ["Modules", tally(false, "module")],
+    ]);
+    const outside = present([
+      ["Folders", tally(true, "package")],
+      ["Files", tally(true, "module")],
+      ["Libraries", tally(true, "library")],
+    ]);
+    const own = c.index.sheets.find((found) => found.id === sheet.id);
+    const holder = c.index.sheets.find((found) => found.id === own?.parent);
+    const layers: [string, string][] = [
+      ...present([["Here", new Set(sheet.parts.flatMap((p) => (p.layer === null ? [] : [p.layer]))).size]]),
+      ...(own?.layer != null && holder !== undefined ? [["This folder", `${own.layer} in ${holder.title}`] as [string, string]] : []),
+    ];
+    const calls: [string, string][] = [
+      ["Inside", sum(sheet.calls.filter((call) => !across(call)))],
+      ["Across the boundary", sum(sheet.calls.filter(across))],
+      ["Flows", String(c.flows)],
+    ];
+    const level = LEVEL_NAMES[sheet.level];
     const comparison = c.comparison;
-    const title = overview ? c.index.project : sheet.title;
     if (comparison === null || c.base === null) {
-      this.replace(this.head([{ text: overview ? "Overview" : "Sheet" }, { text: c.head.label }], title, null), this.section("On this sheet", this.facts(rows)));
+      this.replace(
+        this.head([{ text: level }, { text: c.head.label }], sheet.title, null),
+        this.section("Inside", this.facts(inside)),
+        outside.length ? this.section("Outside", this.facts(outside)) : null,
+        layers.length ? this.section("Layers", this.facts(layers)) : null,
+        this.section("Calls", this.facts(calls)),
+      );
       return;
     }
     const parts = comparison.parts.map((part) => part.status);
-    const flags = [...comparison.inbound, ...comparison.outbound];
     const kinds: readonly Status[] = ["added", "removed", "changed"];
     this.replace(
-      this.head([{ text: overview ? "Overview" : "Sheet" }, { text: `${c.base.label} to ${c.head.label}`, kind: "changed" }], title, null),
+      this.head([{ text: level }, { text: `${c.base.label} to ${c.head.label}`, kind: "changed" }], sheet.title, null),
       this.section("Parts", this.facts(kinds.map((kind) => count(parts, kind)))),
-      this.section("Calls inside", this.facts(kinds.map((kind) => count(comparison.calls, kind)))),
-      this.section("Calls with other sheets and libraries", this.facts(kinds.map((kind) => count(flags, kind)))),
+      this.section("Calls", this.facts(kinds.map((kind) => count(comparison.calls, kind)))),
     );
   }
 
@@ -147,20 +167,63 @@ export class Inspector {
       const [part = "0", method = ""] = entry.split("|");
       return `${at(c.sheet.parts, Number(part)).title}${method ? `.${method}` : ""}`;
     });
+    const detours = [...(facts?.detours.values() ?? [])].flat();
     this.replace(
       this.head([{ text: "Flow" }, { text: flow.outcome, kind: flow.outcome === "passed" ? "current" : "failed" }], words.param ? `${words.name} (${words.param})` : words.name, node("code", [flow.test])),
       this.section("On this sheet", this.facts([
-        ["Parts it ran", String(facts?.rows.size ?? 0)],
+        ["Parts it ran", String([...(facts?.rows.keys() ?? [])].filter((index) => at(c.sheet.parts, index).kind !== "library").length)],
         ["Calls between them", String([...(facts?.calls.values() ?? [])].reduce((sum, n) => sum + n, 0))],
+        ["Calls into libraries", String(detours.reduce((sum, d) => sum + d.count, 0))],
       ])),
       entries.length ? this.section("Entered at", this.list(entries.map((entry) => [entry]))) : null,
       raised.length ? this.section("Raises", this.list(raised.map((name) => [name]), "fault-list")) : null,
+      detours.length ? this.section("Library calls, slowest first", this.measured(c, detours, true)) : null,
       node("div", [this.button("Clear flow", () => this.events.clearFlow(), "button")], "actions"),
     );
   }
 
+  /** A library: who owns it, which of its functions the sheet calls, from where, and what a flow measured. */
+  private showLibrary(c: PanelContext, index: number, part: Part): void {
+    const detours = [...(c.drawing.facts?.detours ?? [])].filter(([key]) => key.endsWith(`|${index}`)).flatMap(([, found]) => found);
+    this.replace(
+      this.head([{ text: reference(part, index), kind: "ref" }, { text: "Library" }], part.title, part.owner ? node("span", [`${part.owner}, an installed distribution`]) : null),
+      node("div", [node("p", [
+        "Not part of the project, and not where a flow ends: each call into it runs there and comes back to the part that made it, ",
+        "with a value or an exception. Select a detour on a part to see what it sends and returns.",
+      ])], "doc"),
+      part.methods.length ? this.section("Functions called from this sheet", this.list(part.methods.map((name) => [node("code", [name])]))) : null,
+      this.connections(c, index),
+      detours.length ? this.section("In this flow", this.measured(c, detours, false)) : null,
+    );
+  }
+
+  /** The detours of a flow, one row each: who called what, how often, how long, and what came back. */
+  private measured(c: PanelContext, detours: readonly Detour[], byTime: boolean): HTMLElement {
+    const project = c.index.project;
+    const rows = [...detours].sort((a, b) => (byTime ? (b.seconds ?? -1) - (a.seconds ?? -1) : 0));
+    return node("ul", rows.map((found) => {
+      const caller = c.functions[found.caller];
+      const from = caller === undefined ? "" : caller.method || lastName(caller.part);
+      const back = [
+        ...found.returns.map((name) => node("span", [`returns ${shortName(project, name)}`], "type")),
+        ...found.raises.map((name) => node("span", [`raises ${lastName(name)}`], "fault")),
+      ];
+      return node("li", [
+        node("div", [
+          node("code", [`${from} → ${found.library}.${found.function}`]),
+          node("span", [`×${found.count}${found.seconds === null ? "" : ` · ${duration(found.seconds)}`}`], "n"),
+        ], "call-head"),
+        back.length ? node("div", back, "came-back") : null,
+      ], "call");
+    }), "wire-calls");
+  }
+
   showPart(c: PanelContext, index: number, detail: PartDetail | null, before: PartDetail | null): void {
     const part = at(c.sheet.parts, index);
+    if (part.kind === "library") {
+      this.showLibrary(c, index, part);
+      return;
+    }
     const project = c.index.project;
     const where = detail?.line ?? null;
     const change = c.comparison?.parts[index];
@@ -175,14 +238,12 @@ export class Inspector {
         ? this.section("Built with", node("div", detail.built_with.flatMap((w) => [node("span", [w.name], "name"), node("span", [shortName(project, w.type)], "type")]), "pairs"))
         : null,
       detail && detail.held_by.length ? this.section("Held by", this.list(detail.held_by.map((name) => [shortName(project, name)]))) : null,
-      this.connections(c, index, part),
+      this.connections(c, index),
       detail ? this.members(c, part, detail) : node("p", ["Loading"], "quiet"),
       detail && detail.raises.length ? this.section("Raises", this.list(detail.raises.map((name) => [shortName(project, name)]), "fault-list")) : null,
       detail && detail.types.length ? this.section("Data types", this.list(detail.types.map((name) => [shortName(project, name)]))) : null,
       this.flowPart(c, index),
-      node("div", [part.kind === "package"
-        ? this.button("Open sheet", () => this.events.open(part.id), "button primary")
-        : this.button(c.expanded.has(index) ? "Collapse" : "Expand", () => this.events.toggle(index), "button")], "actions"),
+      this.actions(c, index, part),
     );
   }
 
@@ -193,7 +254,7 @@ export class Inspector {
     const calls = wire.calls.map((call, i) => {
       const status = wire.statuses[i] ?? "same";
       const mark = status === "added" ? "+ " : status === "removed" ? "− " : "";
-      const name = call.source_method && call.target_method ? `${call.source_method} → ${call.target_method}` : `${source.title} → ${target.title}`;
+      const name = `${call.source_method || source.title} → ${call.target_method || target.title}`;
       const signature = data?.signatures[i] ?? null;
       return node("li", [
         node("div", [
@@ -205,7 +266,7 @@ export class Inspector {
     });
     const status = combine(wire.statuses);
     const marks: Mark[] = [
-      { text: "Wire" },
+      { text: wire.detour ? "Detour" : "Wire" },
       ...(status !== "same" ? [{ text: STATUS_NAMES[status], kind: status }] : []),
       ...(wire.lit > 0 ? [{ text: `${wire.lit} calls in this flow`, kind: "current" }] : []),
       ...(wire.rises ? [{ text: "Up a layer" }] : []),
@@ -213,11 +274,14 @@ export class Inspector {
     const total = wire.calls.reduce((sum, call) => sum + call.count, 0);
     const from = at(c.drawing.layers, wire.source);
     const to = at(c.drawing.layers, wire.target);
+    const taken = wire.detour ? (c.drawing.facts?.detours.get(detourKey(wire.source, wire.target)) ?? []) : [];
     this.replace(
-      this.head(marks, `${source.title} to ${target.title}`, null),
+      this.head(marks, wire.detour ? `${source.title} out to ${target.title} and back` : `${source.title} to ${target.title}`, null),
+      wire.detour ? node("p", [`Each call runs in ${target.title} and comes back to ${source.title}, with what it returns or the exception it raises.`], "quiet") : null,
       wire.rises && from !== null && to !== null
         ? node("p", [`Goes up from layer ${from} to layer ${to}. The code of ${source.title} does not name ${target.title}: the calls reach it through a protocol or a value handed over at run time.`], "quiet")
         : null,
+      taken.length ? this.section("In this flow", this.measured(c, taken, false)) : null,
       calls.length
         ? this.section(`Calls (${total})`, node("ul", calls, "wire-calls"))
         : node("p", ["Recorded in this flow; the scan does not resolve these calls."], "quiet"),
@@ -235,7 +299,11 @@ export class Inspector {
     const sends = signature.parameters.length
       ? signature.parameters.map((parameter) => node("span", [node("b", [parameter.name]), " ", this.typeText(parameter.type, types, c)], "param"))
       : [node("span", ["nothing"], "none")];
-    const back = signature.returns === "None" ? node("span", ["nothing"], "none") : this.typeText(signature.returns, types, c);
+    const back = signature.returns === "None"
+      ? node("span", ["nothing"], "none")
+      : signature.returns === ""
+        ? node("span", ["not known: the scan could not type this call"], "none")
+        : this.typeText(signature.returns, types, c);
     return node("dl", [
       node("dt", ["Sends"]), node("dd", sends),
       node("dt", ["Returns"]), node("dd", [back]),
@@ -306,24 +374,26 @@ export class Inspector {
     return this.section(`Changes since ${c.base.label}`, body);
   }
 
-  private connections(c: PanelContext, index: number, part: Part): HTMLElement | null {
+  /** What can be done with a part, as its right-click menu offers: open its sheet here or beside, show its methods. */
+  private actions(c: PanelContext, index: number, part: Part): HTMLElement | null {
+    const opens = besideOf(part, { sheet: c.sheet.id, level: c.sheet.level }, c.index.sheets) !== null;
+    const buttons = [
+      opens ? this.button("Go there", () => this.events.go(index), "button primary") : null,
+      opens ? this.button("Open beside", () => this.events.beside(index), "button") : null,
+      part.methods.length > 0 && part.kind !== "library" ? this.button(c.expanded.has(index) ? "Hide methods" : "Show methods", () => this.events.toggle(index), "button") : null,
+    ].filter((found) => found !== null);
+    return buttons.length ? node("div", buttons, "actions") : null;
+  }
+
+  private connections(c: PanelContext, index: number): HTMLElement | null {
     const sheet = c.sheet;
     const out = tally(sheet.calls.filter((call) => call.source === index).map((call): [number, number] => [call.target, call.count]));
     const into = tally(sheet.calls.filter((call) => call.target === index).map((call): [number, number] => [call.source, call.count]));
-    const from = tally(sheet.inbound.filter((call) => call.target === index).map((call): [string, number] => [call.sheet, call.count]));
-    const to = tally(sheet.outbound.filter((call) => call.source === index).map((call): [string, number] => [call.target, call.count]));
     const partRows = (counts: Map<number, number>): Content[][] =>
       [...counts].map(([other, count]) => [this.button(at(sheet.parts, other).title, () => this.events.selectPart(other), "link"), node("span", [String(count)], "n")]);
     const sections = [
-      out.size ? this.section(part.kind === "package" ? "Calls into" : "Calls", this.list(partRows(out))) : null,
+      out.size ? this.section("Calls", this.list(partRows(out))) : null,
       into.size ? this.section("Called by", this.list(partRows(into))) : null,
-      from.size ? this.section("Called from other sheets", this.list([...from].map(([sheetId, count]) => [this.button(sheetId, () => this.events.open(sheetId), "link"), node("span", [String(count)], "n")]))) : null,
-      to.size
-        ? this.section("Calls to other sheets and libraries", this.list([...to].map(([key, count]) => [
-            key.startsWith("sheet:") ? this.button(flagLabel(key), () => this.events.open(flagLabel(key)), "link") : flagLabel(key),
-            node("span", [String(count)], "n"),
-          ])))
-        : null,
     ].filter((found) => found !== null);
     return sections.length ? node("div", sections) : null;
   }

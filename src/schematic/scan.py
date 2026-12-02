@@ -1,8 +1,17 @@
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, model_validator
 
 FROZEN = ConfigDict(frozen=True, extra="forbid")
+
+
+def one_package(data: object) -> object:
+    """Read results written when a scan covered one package, named by `package`."""
+    if isinstance(data, dict) and "package" in data:
+        found = {key: value for key, value in data.items() if key != "package"}
+        found["packages"] = (data["package"],)
+        return found
+    return data
 
 
 class CallKind(StrEnum):
@@ -110,7 +119,22 @@ class Argument(BaseModel):
     from_param: str | None
 
 
+class ExternalCall(BaseModel):
+    """A call into a library: the module that defines its target, what it sends, and what this call returns.
+
+    `returns` is the type of the call where it stands, so a generic or `Self` return is the caller's own class.
+    """
+
+    model_config = FROZEN
+
+    module: str
+    params: tuple[Param, ...]
+    returns: TypeText
+
+
 class CallSite(BaseModel):
+    """A call; `external` is set for a call into a library that is not part of the standard library."""
+
     model_config = FROZEN
 
     caller: str
@@ -120,6 +144,17 @@ class CallSite(BaseModel):
     receiver: Receiver | None
     arguments: tuple[Argument, ...]
     raised: bool
+    external: ExternalCall | None = None
+
+
+class LibraryScan(BaseModel):
+    """A library the packages call: its top-level module and the installed distribution that provides it."""
+
+    model_config = FROZEN
+
+    name: str
+    distribution: str
+    version: str
 
 
 class Reference(BaseModel):
@@ -164,9 +199,16 @@ class ModuleScan(BaseModel):
 
 
 class StaticScan(BaseModel):
+    """What the probe resolved in the scanned packages.
+
+    `project` names the whole, `sources` are the package folders relative to the project root.
+    """
+
     model_config = FROZEN
 
-    package: str
+    project: str = ""
+    packages: tuple[str, ...]
+    sources: tuple[str, ...] = ()
     modules: tuple[ModuleScan, ...]
     classes: tuple[ClassScan, ...]
     functions: tuple[FunctionScan, ...]
@@ -174,4 +216,7 @@ class StaticScan(BaseModel):
     references: tuple[Reference, ...]
     bindings: tuple[Binding, ...]
     constructions: tuple[Construction, ...]
+    libraries: tuple[LibraryScan, ...] = ()
     type_errors: int
+
+    _one_package = model_validator(mode="before")(one_package)

@@ -19,6 +19,7 @@ target: results are kept in `~/.cache/schematic/<project path>/`.
 uv sync                                   # once, in this folder
 cd <project>                              # or pass --project <path>
 schematic scan                            # resolve the package (--package <name> if not the project name)
+schematic scan --package server/api --package server/backend   # several packages, by name or folder, as one
 schematic routes                          # every FastAPI route and its handler
 schematic trace "GET /orders/{item}"      # every path a route or a function may take
 schematic chip MemoryOrders               # one component: wires, pins, holders, callers
@@ -36,14 +37,41 @@ npm ci --prefix ui && npm run build --prefix ui   # once, and after a change in 
 schematic serve                                   # the sheets in the browser, on 127.0.0.1
 ```
 
-The overview has a part per top-level module or package; click one to open its sheet. The sheets stand in layers,
-drawn as bands on the overview and listed by layer: a sheet stands above every sheet its code names, and sheets
-that name each other share a layer. A call through a Protocol counts for the Protocol, so a wire to the class
-bound at run time can go up a layer; it is dotted. On a sheet, a part is a
-class with behaviour or a module, with one wire to each part it calls. Click a part to show its methods as rows,
-with each call at the method that makes it and the method it reaches. Select a flow to see the methods and calls
-that test ran; calls to other sheets and libraries are flags at the pins. The address keeps the sheet, the grouping,
-the expanded parts and the flow, so a view can be shared as a link.
+Every folder has a sheet, from the folder that holds the scanned packages down, and every sheet is drawn at the
+four C4 levels:
+
+| Level | Inside the folder |
+| --- | --- |
+| Context | the folder as one box |
+| Container | its subfolders and its own files |
+| Component | every class with behaviour and module of functions in it and below |
+| Code | the components, with their methods as rows |
+
+Above Context the folder is a boundary round what is inside it. Outside it stand the nearest folders or files out
+there that its calls reach or come from.
+
+The subfolders and files of a folder stand in layers: each stands above every one its code calls, builds, raises or
+hands off, and those that name each other share a layer. A call through a Protocol counts for the Protocol, so a wire
+to the class bound at run time can go up a layer; it is dotted. At the Container level the layers stand as columns
+inside the boundary, the top layer at the left, unless the parts are grouped. The rail lists the folders of a folder
+by layer, with a rule above the first folder of each lower layer.
+
+The libraries it calls stand on a rail along the top of the sheet, each with the distribution and version that own
+it. A library is not where a flow ends: a call into it runs there and comes back to the part that made it. So a part
+that calls a library has a detour on its top edge, a short loop tagged with the library, and its full wire up to the
+rail shows when the part, the library or the detour is in focus. A selected detour lists the library functions it
+calls, what each sends, and what it returns for that caller: `Order.model_validate(raw)` returns `Order`.
+
+A click selects a part or a wire and shows its details; it never opens anything. A right-click offers what can be
+done with a part: **Go there** opens the sheet it stands for (a folder its own, a file or a component the folder that
+holds it, or the same folder a level deeper), **Open beside** opens that sheet next to this one, and **Show methods**
+shows its methods as rows. Open beside from the sheet beside walks on: it becomes the open sheet and the next one opens
+beside it. A selection stays lit when its sheet changes level: a level up as the part that holds it, a level down as
+the parts it holds. The rail lists the folders down to the open one, and Backspace opens the folder above. Select a
+flow to see the methods and calls that test ran, on both sheets, so a flow can be followed from one into the next.
+Each sheet and level opened is a step in the browser's
+history, and the address keeps the sheet, the level, the grouping, the expanded parts and the flow, so a view can be
+shared as a link.
 
 ## Flows
 
@@ -54,7 +82,12 @@ A flow is a test. Mark it with the use case it plays, and give it the input data
 def test_an_order_is_placed() -> None: ...
 ```
 
-An unmarked test records under its test id. Only the call phase of a test is recorded, not its fixtures. A test that
+An unmarked test records under its test id. Only the call phase of a test is recorded, not its fixtures.
+
+A flow also measures each call from the packages into a library: how often, how long until it came back (with any
+callbacks into the packages), the types of what came back, and any exception that came out instead. A library is a
+module of an installed distribution outside the project; the standard library is not one. A flow lights the detours
+it took, with their count and time, and lists its library calls slowest first. A test that
 stands in fakes for services records only up to the fake: a flow shows the real path only when the test runs the real
 composition.
 

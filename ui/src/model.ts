@@ -1,11 +1,12 @@
-import type { ElkLabel, ElkNode, ElkPort, LayoutOptions } from "elkjs/lib/elk-api.js";
-import type { Call, FlowPath, FunctionRef, Layer, Part, Sheet, SheetComparison, Status } from "./api.ts";
+import type { ElkNode, ElkPort, LayoutOptions } from "elkjs/lib/elk-api.js";
+import type { Call, Detour, FlowPath, FunctionRef, Part, Sheet, SheetComparison, Status } from "./api.ts";
 
 export const ROW = 14;
 export const ROWS_TOP = 34;
 export const OTHER = "…";
+export const BOUNDARY = "g:@boundary";
 const CHAR = 5.4;
-const FLAG_CHAR = 6.2;
+const LIBRARY = "library:";
 
 export type Grouping = "none" | "role" | "file" | "service";
 
@@ -36,11 +37,6 @@ function add(counts: Map<string, number>, key: string, count: number): void {
   counts.set(key, (counts.get(key) ?? 0) + count);
 }
 
-/** The number of each sheet's layer. */
-export function layerNumbers(layers: readonly Layer[]): Map<string, number> {
-  return new Map(layers.flatMap((layer) => layer.sheets.map((sheet): [string, number] => [sheet, layer.number])));
-}
-
 /** The status of something made of several items: theirs when they agree, else changed. */
 export function combine(statuses: Iterable<Status>): Status {
   const seen = new Set(statuses);
@@ -50,52 +46,59 @@ export function combine(statuses: Iterable<Status>): Status {
   return [...seen][0] ?? "same";
 }
 
-/** What one flow did on one sheet: the methods it ran, the calls it made, where it entered and what it raised. */
+export function detourKey(source: number, library: number): string {
+  return `${source}|${library}`;
+}
+
+/**
+ * What one flow did on one sheet: the methods it ran, the calls it made, where it entered and what it raised, and
+ * its detours into libraries, by the part that made them and the library.
+ */
 export class FlowFacts {
   readonly rows = new Map<number, Set<string>>();
   readonly calls = new Map<string, number>();
-  readonly inbound = new Map<string, number>();
-  readonly outbound = new Map<string, number>();
   readonly entries = new Set<string>();
   readonly raises = new Map<number, Set<string>>();
+  readonly detours = new Map<string, Detour[]>();
 
   static of(flow: FlowPath, functions: readonly FunctionRef[], sheet: Sheet): FlowFacts {
     const facts = new FlowFacts();
     const positions = new Map(sheet.parts.map((part, index) => [part.id, index]));
-    const partOf = (ref: FunctionRef): number => (ref.part ? (positions.get(ref.part) ?? -1) : -1);
-    for (const [callerIndex, calleeIndex, count] of flow.edges) {
-      const callee = functions[calleeIndex];
-      if (callee === undefined) {
+    const partOf = (ref: FunctionRef | undefined): number => (ref?.part ? (positions.get(ref.part) ?? -1) : -1);
+    for (const detour of flow.detours) {
+      const caller = functions[detour.caller];
+      const source = partOf(caller);
+      const library = positions.get(`${LIBRARY}${detour.library}`) ?? -1;
+      if (caller === undefined || source < 0 || library < 0) {
         continue;
       }
+      facts.touch(source, caller.method);
+      facts.touch(library, detour.function);
+      const key = detourKey(source, library);
+      facts.detours.set(key, [...(facts.detours.get(key) ?? []), detour]);
+    }
+    for (const [callerIndex, calleeIndex, count] of flow.edges) {
+      const callee = functions[calleeIndex];
       const target = partOf(callee);
-      if (target >= 0) {
-        facts.touch(target, callee.method);
+      if (callee === undefined || target < 0) {
+        continue;
       }
+      facts.touch(target, callee.method);
       const caller = callerIndex >= 0 ? functions[callerIndex] : undefined;
-      if (caller === undefined) {
-        if (target >= 0 && callerIndex < 0) {
+      const source = partOf(caller);
+      if (caller === undefined || source < 0) {
+        if (callerIndex < 0) {
           facts.entries.add(`${target}|${callee.method}`);
         }
         continue;
       }
-      const source = partOf(caller);
-      if (source >= 0) {
-        facts.touch(source, caller.method);
-      }
-      if (source >= 0 && target >= 0 && source !== target) {
+      facts.touch(source, caller.method);
+      if (source !== target) {
         add(facts.calls, callKey(source, caller.method, target, callee.method), count);
-      }
-      if (target >= 0 && source < 0) {
-        add(facts.inbound, `${caller.sheet}|${target}|${callee.method}`, count);
-      }
-      if (source >= 0 && target < 0) {
-        add(facts.outbound, `${source}|${caller.method}|sheet:${callee.sheet}`, count);
       }
     }
     for (const [index, exception, origin] of flow.raises) {
-      const found = functions[index];
-      const part = found === undefined ? -1 : partOf(found);
+      const part = partOf(functions[index]);
       if (origin && part >= 0) {
         const raised = facts.raises.get(part) ?? new Set<string>();
         raised.add(exception.split(".").pop() ?? exception);
@@ -116,27 +119,23 @@ export class FlowFacts {
   }
 }
 
-export interface Flag {
-  count: number;
-  lit: boolean;
-  readonly statuses: Status[];
-}
-
-export interface PortInfo {
-  readonly flags: Map<string, Flag>;
-}
-
+/** The ports of a part: those its calls enter at, on the left, and those they leave from, on the right. */
 export interface Sides {
-  readonly west: Map<string, PortInfo>;
-  readonly east: Map<string, PortInfo>;
+  readonly west: Set<string>;
+  readonly east: Set<string>;
 }
 
+/**
+ * A wire between two parts, or a detour: calls from a part into a library, which come back to that part. A detour
+ * leaves from the top of its part and is drawn to the libraries along the top of the sheet, outside the layout.
+ */
 export interface Wire {
   readonly id: string;
   readonly source: number;
   readonly target: number;
   readonly sourcePort: string;
   readonly targetPort: string;
+  readonly detour: boolean;
   count: number;
   lit: number;
   readonly methods: Set<string>;
@@ -155,7 +154,7 @@ export interface Drawing {
   readonly sheet: Sheet;
   readonly comparison: SheetComparison | null;
   readonly facts: FlowFacts | null;
-  /** The layer of each part that is a sheet with a layer, as on the overview. */
+  /** The layer of each part that stands inside the folder at the Container level, else null. */
   readonly layers: readonly (number | null)[];
   readonly rows: readonly (readonly string[] | null)[];
   readonly sides: readonly Sides[];
@@ -163,7 +162,7 @@ export interface Drawing {
 }
 
 function baseRows(part: Part, index: number, state: ViewState, facts: FlowFacts | null): string[] | null {
-  if (part.kind === "package") {
+  if (part.methods.length === 0 || part.kind === "library") {
     return null;
   }
   if (state.expanded.has(index)) {
@@ -177,18 +176,12 @@ function baseRows(part: Part, index: number, state: ViewState, facts: FlowFacts 
   return [...part.methods.filter((method) => touched.has(method)), ...extra];
 }
 
-export function drawing(
-  sheet: Sheet,
-  state: ViewState,
-  functions: readonly FunctionRef[],
-  comparison: SheetComparison | null = null,
-  layers: ReadonlyMap<string, number> = new Map(),
-): Drawing {
+export function drawing(sheet: Sheet, state: ViewState, functions: readonly FunctionRef[], comparison: SheetComparison | null = null): Drawing {
   const facts = state.flow === null ? null : FlowFacts.of(state.flow, functions, sheet);
-  const layerOf = sheet.parts.map((part) => (part.kind === "package" ? (layers.get(part.id) ?? null) : null));
+  const layers = sheet.parts.map((part) => (part.outside ? null : (part.layer ?? null)));
   const base = sheet.parts.map((part, index) => baseRows(part, index, state, facts));
   const usesOther = sheet.parts.map(() => false);
-  const sides: Sides[] = sheet.parts.map(() => ({ west: new Map(), east: new Map() }));
+  const sides: Sides[] = sheet.parts.map(() => ({ west: new Set(), east: new Set() }));
   const wires = new Map<string, Wire>();
 
   const detailed = (part: number, method: string, lit: number): boolean =>
@@ -203,22 +196,7 @@ export function drawing(
     }
     return `${part}|${side}|${neighbour}`;
   };
-  const port = (part: number, side: "w" | "e", id: string): PortInfo => {
-    const ports = side === "w" ? at(sides, part).west : at(sides, part).east;
-    const found = ports.get(id) ?? { flags: new Map<string, Flag>() };
-    ports.set(id, found);
-    return found;
-  };
-  const wire = (source: number, sourceMethod: string, target: number, targetMethod: string, count: number, lit: number, call: Call | null, status: Status): void => {
-    const sourcePort = end(source, "e", sourceMethod, `c${target}`, lit);
-    const targetPort = end(target, "w", targetMethod, `c${source}`, lit);
-    port(source, "e", sourcePort);
-    port(target, "w", targetPort);
-    const key = wireKey({ sourcePort, targetPort });
-    const from = at(layerOf, source);
-    const to = at(layerOf, target);
-    const rises = from !== null && to !== null && from > to;
-    const found = wires.get(key) ?? { id: `w${wires.size}`, source, target, sourcePort, targetPort, count: 0, lit: 0, methods: new Set<string>(), calls: [], statuses: [], rises };
+  const add = (found: Wire, targetMethod: string, count: number, lit: number, call: Call | null, status: Status): void => {
     found.count += count;
     found.lit += lit;
     found.methods.add(targetMethod);
@@ -226,22 +204,49 @@ export function drawing(
       found.calls.push(call);
       found.statuses.push(status);
     }
-    wires.set(key, found);
+    wires.set(wireKey(found), found);
   };
-  const flag = (info: PortInfo, key: string, count: number, lit: boolean, status: Status): void => {
-    const found = info.flags.get(key) ?? { count: 0, lit: false, statuses: [] };
-    found.count += count;
-    found.lit = found.lit || lit;
-    found.statuses.push(status);
-    info.flags.set(key, found);
+  const wire = (source: number, sourceMethod: string, target: number, targetMethod: string, count: number, lit: number, call: Call | null, status: Status): void => {
+    const sourcePort = end(source, "e", sourceMethod, `c${target}`, lit);
+    const targetPort = end(target, "w", targetMethod, `c${source}`, lit);
+    at(sides, source).east.add(sourcePort);
+    at(sides, target).west.add(targetPort);
+    const from = at(layers, source);
+    const to = at(layers, target);
+    const rises = from !== null && to !== null && from > to;
+    const found = wires.get(wireKey({ sourcePort, targetPort })) ?? { id: `w${wires.size}`, source, target, sourcePort, targetPort, detour: false, count: 0, lit: 0, methods: new Set<string>(), calls: [], statuses: [], rises };
+    add(found, targetMethod, count, lit, call, status);
   };
+  // One detour per part and library: it leaves from the top of the part, not from a row.
+  const detour = (source: number, target: number, targetMethod: string, count: number, call: Call | null, status: Status): void => {
+    const ends = { sourcePort: `${source}|n|${target}`, targetPort: `${target}|s|${source}` };
+    const found = wires.get(wireKey(ends)) ?? { id: `w${wires.size}`, source, target, ...ends, detour: true, count: 0, lit: 0, methods: new Set<string>(), calls: [], statuses: [], rises: false };
+    add(found, targetMethod, count, 0, call, status);
+  };
+  const library = (part: number): boolean => at(sheet.parts, part).kind === "library";
 
   const seen = new Set<string>();
   sheet.calls.forEach((call, index) => {
+    const status = comparison?.calls[index] ?? "same";
+    if (library(call.target)) {
+      detour(call.source, call.target, call.target_method, call.count, call, status);
+      return;
+    }
     const key = callKey(call.source, call.source_method, call.target, call.target_method);
     seen.add(key);
-    wire(call.source, call.source_method, call.target, call.target_method, call.count, facts?.calls.get(key) ?? 0, call, comparison?.calls[index] ?? "same");
+    wire(call.source, call.source_method, call.target, call.target_method, call.count, facts?.calls.get(key) ?? 0, call, status);
   });
+  for (const [key, detours] of facts?.detours ?? []) {
+    const [source = "", target = ""] = key.split("|");
+    for (const found of detours) {
+      detour(Number(source), Number(target), found.function, 0, null, "same");
+    }
+  }
+  for (const found of wires.values()) {
+    if (found.detour) {
+      found.lit = (facts?.detours.get(detourKey(found.source, found.target)) ?? []).reduce((sum, d) => sum + d.count, 0);
+    }
+  }
   for (const [key, lit] of facts?.calls ?? []) {
     if (seen.has(key)) {
       continue;
@@ -249,22 +254,12 @@ export function drawing(
     const [source = "", sourceMethod = "", target = "", targetMethod = ""] = key.split("|");
     wire(Number(source), sourceMethod, Number(target), targetMethod, 0, lit, null, "same");
   }
-  sheet.inbound.forEach((call, index) => {
-    const lit = facts?.inbound.has(`${call.sheet}|${call.target}|${call.target_method}`) ?? false;
-    const id = end(call.target, "w", call.target_method, `p:${call.sheet}`, lit ? 1 : 0);
-    flag(port(call.target, "w", id), call.sheet, call.count, lit, comparison?.inbound[index] ?? "same");
-  });
-  sheet.outbound.forEach((call, index) => {
-    const lit = facts?.outbound.has(`${call.source}|${call.source_method}|${call.target}`) ?? false;
-    const id = end(call.source, "e", call.source_method, `k:${call.target}`, lit ? 1 : 0);
-    flag(port(call.source, "e", id), call.target, call.count, lit, comparison?.outbound[index] ?? "same");
-  });
   for (const entry of facts?.entries ?? []) {
     const [part = "", method = ""] = entry.split("|");
-    port(Number(part), "w", `${part}|w|${method}`);
+    at(sides, Number(part)).west.add(`${part}|w|${method}`);
   }
   const rows = base.map((found, index) => (found === null ? null : at(usesOther, index) ? [...found, OTHER] : found));
-  return { sheet, comparison, facts, layers: layerOf, rows, sides, wires: [...wires.values()] };
+  return { sheet, comparison, facts, layers, rows, sides, wires: [...wires.values()] };
 }
 
 export interface Group {
@@ -279,44 +274,84 @@ const ROLE_GROUPS: Record<string, Group> = {
   module: { key: "module", title: "Modules", order: 2 },
 };
 
+/** The group a part inside the boundary is drawn in; a folder's box and anything outside are in none. */
 export function groupOf(part: Part, grouping: Grouping): Group | null {
-  if (part.kind === "package" || grouping === "none") {
+  if (part.outside || part.kind === "package" || grouping === "none") {
     return null;
   }
   if (grouping === "role") {
     return ROLE_GROUPS[part.role] ?? null;
   }
   if (grouping === "file") {
-    return { key: part.file, title: part.file, order: null };
+    return { key: part.path, title: part.file, order: null };
   }
   const shared = part.service === "Shared by services";
-  const direct = part.service === "Reached from other sheets only";
+  const direct = part.service === "Reached from outside only";
   return { key: part.service, title: part.service, order: shared ? 1 : direct ? 2 : 0 };
 }
 
-/** The reference a drawing gives a part: U and its number, or on the overview S and its sheet's number. */
+/** The reference a drawing gives a part: F for a folder, L for a library, U for any other, and its number. */
 export function reference(part: Part, index: number): string {
-  return part.kind === "package" ? `S${index + 2}` : `U${index + 1}`;
+  const letter = part.kind === "package" ? "F" : part.kind === "library" ? "L" : "U";
+  return `${letter}${index + 1}`;
 }
 
-export function flagLabel(key: string): string {
-  return key.slice(key.indexOf(":") + 1);
+/** A library on the rail along the top of the sheet, by its index among the sheet's parts, and its size. */
+export interface RailPart {
+  readonly index: number;
+  readonly w: number;
+  readonly h: number;
 }
 
-function flagRoom(info: PortInfo, side: "w" | "e"): ElkLabel[] {
-  let width = 0;
-  for (const key of info.flags.keys()) {
-    width += (side === "w" ? key : flagLabel(key)).length * FLAG_CHAR + 24;
-  }
-  return width > 0 ? [{ text: "flags", width: Math.round(width + 8), height: 14 }] : [];
+/** What is drawn outside the layout: the libraries on the rail, and the detours that reach them. */
+export interface Rail {
+  readonly parts: readonly RailPart[];
+  readonly detours: readonly Wire[];
+}
+
+/** The boundary the page draws round the parts inside the folder, when they stand in layers rather than in ELK's. */
+export interface Frame {
+  readonly members: readonly number[];
 }
 
 export interface Graph {
   readonly root: ElkNode;
   readonly titles: ReadonlyMap<string, string>;
+  readonly rail: Rail;
+  readonly frame: Frame | null;
 }
 
-/** The ELK input for a drawing; parts placed before keep their order, so a change moves as little as it can. */
+/** The room between the boundary and the parts inside it; the top holds the folder's title. */
+export const BOUNDARY_PADDING = { top: 44, left: 24, bottom: 24, right: 24 } as const;
+
+/** The size of a library's card: its title, and the distribution and version that own it below. */
+export function librarySize(part: Part, index: number): { readonly w: number; readonly h: number } {
+  const title = part.title.length * 7.2 + reference(part, index).length * 5.5 + 46;
+  return { w: Math.round(Math.max(96, title, part.owner.length * 5.6 + 24)), h: part.owner ? 42 : 30 };
+}
+
+/** Whether the parts inside the folder stand in layers: some have one, and no group frames them. */
+function inColumns(d: Drawing, state: ViewState): boolean {
+  const inside = d.sheet.parts.flatMap((part, index) => (part.outside || part.kind === "library" ? [] : [index]));
+  return (
+    d.sheet.level !== "context" &&
+    inside.some((index) => at(d.layers, index) !== null) &&
+    inside.every((index) => groupOf(at(d.sheet.parts, index), state.grouping) === null)
+  );
+}
+
+/**
+ * The ELK input for a drawing; parts placed before keep their order, so a change moves as little as it can.
+ *
+ * Above the Context level the folder is a boundary that holds the parts inside it; what is outside it stands
+ * around the boundary. At the Context level the folder is a part of its own, so there is no boundary. The libraries
+ * and the detours to them are left out: they go on the rail along the top, once the rest is laid out.
+ *
+ * When the parts inside stand in layers, as at the Container level without groups, each layer is a partition, so
+ * the layers stand as columns, the top layer at the left. ELK keeps partitions only in a graph without hierarchy, so
+ * then every part is laid out at the top, with what outside calls in at the left of the layers and the rest at their
+ * right, and the page draws the boundary round the parts inside (`frame`).
+ */
 export function elkGraph(d: Drawing, state: ViewState, placed: ReadonlyMap<string, Point>): Graph {
   const parts = d.sheet.parts;
   const order = parts.map((_, index) => index).sort((a, b) => {
@@ -324,26 +359,47 @@ export function elkGraph(d: Drawing, state: ViewState, placed: ReadonlyMap<strin
     const pb = placed.get(at(parts, b).id);
     return pa !== undefined && pb !== undefined ? pa.x - pb.x || pa.y - pb.y : a - b;
   });
-  const shapes = new Map<number, ElkNode>();
+  const titles = new Map<string, string>();
+  const children: ElkNode[] = [];
+  const columns = inColumns(d, state);
+  const boundary: ElkNode | null = d.sheet.level === "context" || columns ? null : { id: BOUNDARY, children: [], layoutOptions: { "elk.padding": `[top=${BOUNDARY_PADDING.top},left=${BOUNDARY_PADDING.left},bottom=${BOUNDARY_PADDING.bottom},right=${BOUNDARY_PADDING.right}]` } };
+  if (d.sheet.level !== "context") {
+    titles.set(BOUNDARY, d.sheet.title);
+  }
+  if (boundary !== null) {
+    children.push(boundary);
+    if (state.grouping === "role" || state.grouping === "service") {
+      (boundary.layoutOptions ?? {})["elk.partitioning.activate"] = "true";
+    }
+  }
+  const last = Math.max(0, ...d.layers.map((layer) => layer ?? 0)) + 1;
+  const callsIn = new Set(d.wires.filter((w) => !w.detour && at(parts, w.target).outside === false).map((w) => w.source));
+  const members: number[] = [];
+  const groups = new Map<string, ElkNode>();
+  const rail: RailPart[] = [];
   for (const index of order) {
     const part = at(parts, index);
-    const sides = at(d.sides, index);
-    if (sides.west.size === 0 && sides.east.size === 0) {
+    if (part.kind === "library") {
+      rail.push({ index, ...librarySize(part, index) });
       continue;
     }
-    shapes.set(index, part.kind === "package" ? packageShape(part, index, sides) : shape(part, index, sides, at(d.rows, index)));
-  }
-  const children: ElkNode[] = [];
-  const groups = new Map<string, ElkNode>();
-  const titles = new Map<string, string>();
-  for (const index of order) {
-    const node = shapes.get(index);
-    if (node === undefined) {
-      continue;
-    }
-    const group = groupOf(at(parts, index), state.grouping);
-    if (group === null) {
+    const node = shape(part, index, at(d.sides, index), at(d.rows, index));
+    if (columns) {
+      const partition = part.outside ? (callsIn.has(index) ? 0 : last) : (at(d.layers, index) ?? 1);
+      node.layoutOptions = { ...node.layoutOptions, "elk.partitioning.partition": String(partition) };
+      if (!part.outside) {
+        members.push(index);
+      }
       children.push(node);
+      continue;
+    }
+    if (boundary === null || part.outside) {
+      children.push(node);
+      continue;
+    }
+    const group = groupOf(part, state.grouping);
+    if (group === null) {
+      boundary.children?.push(node);
       continue;
     }
     let box = groups.get(group.key);
@@ -355,7 +411,7 @@ export function elkGraph(d: Drawing, state: ViewState, placed: ReadonlyMap<strin
       box = { id: `g:${group.key}`, children: [], layoutOptions: options };
       groups.set(group.key, box);
       titles.set(box.id, group.title);
-      children.push(box);
+      boundary.children?.push(box);
     }
     box.children?.push(node);
   }
@@ -374,87 +430,128 @@ export function elkGraph(d: Drawing, state: ViewState, placed: ReadonlyMap<strin
     "elk.layered.nodePlacement.strategy": "NETWORK_SIMPLEX",
     "elk.padding": "[top=50,left=50,bottom=50,right=50]",
   };
-  if (state.grouping === "role" || state.grouping === "service") {
+  if (columns) {
+    // A part with no call stays in its column only when the graph is not cut into its connected parts.
     options["elk.partitioning.activate"] = "true";
-  }
-  if (parts.length > 0 && parts.every((part) => part.kind === "package")) {
-    options["elk.direction"] = "DOWN";
-    options["elk.layered.spacing.nodeNodeBetweenLayers"] = "46";
-    options["elk.spacing.nodeNode"] = "34";
-  }
-  if (d.layers.some((layer) => layer !== null)) {
-    // Each layer of sheets is a partition, so the overview stacks the layers as bands, the top layer first.
-    options["elk.partitioning.activate"] = "true";
+    options["elk.separateConnectedComponents"] = "false";
     options["elk.layered.spacing.nodeNodeBetweenLayers"] = "64";
-    for (const [index, node] of shapes) {
-      const layer = at(d.layers, index);
-      if (layer !== null) {
-        node.layoutOptions = { ...node.layoutOptions, "elk.partitioning.partition": String(layer) };
-      }
-    }
+    options["elk.padding"] = `[top=${50 + BOUNDARY_PADDING.top},left=${50 + BOUNDARY_PADDING.left},bottom=${50 + BOUNDARY_PADDING.bottom},right=${50 + BOUNDARY_PADDING.right}]`;
   }
-  const edges = d.wires
-    .filter((w) => shapes.has(w.source) && shapes.has(w.target))
-    .map((w) => ({ id: w.id, sources: [w.sourcePort], targets: [w.targetPort] }));
-  return { root: { id: "root", layoutOptions: options, children, edges }, titles };
-}
-
-/** A package on the overview: calls from other packages enter at the top, its calls leave at the bottom, libraries hang right. */
-function packageShape(part: Part, index: number, sides: Sides): ElkNode {
-  const ports: ElkPort[] = [];
-  let bottom = 0;
-  let right = 0;
-  for (const [id, info] of sides.west) {
-    ports.push({ id, width: 1, height: 1, labels: flagRoom(info, "w"), layoutOptions: { "elk.port.side": "NORTH" } });
-  }
-  for (const [id, info] of sides.east) {
-    const library = info.flags.size > 0;
-    bottom += library ? 0 : 1;
-    right += library ? 1 : 0;
-    ports.push({ id, width: 1, height: 1, labels: flagRoom(info, "e"), layoutOptions: { "elk.port.side": library ? "EAST" : "SOUTH" } });
-  }
-  const width = Math.max(170, part.title.length * 10 + reference(part, index).length * 6 + 60, Math.max(sides.west.size, bottom) * 14 + 40);
+  const edges = d.wires.filter((w) => !w.detour).map((w) => ({ id: w.id, sources: [w.sourcePort], targets: [w.targetPort] }));
+  rail.sort((a, b) => a.index - b.index);
   return {
-    id: `p${index}`,
-    width: Math.round(width),
-    height: Math.max(48, 14 + right * 13),
-    ports,
-    layoutOptions: { "elk.portConstraints": "FIXED_SIDE", "elk.portLabels.placement": "OUTSIDE", "elk.spacing.portPort": "12" },
+    root: { id: "root", layoutOptions: options, children, edges },
+    titles,
+    rail: { parts: rail, detours: d.wires.filter((w) => w.detour) },
+    frame: columns ? { members } : null,
   };
 }
 
 function shape(part: Part, index: number, sides: Sides, rows: readonly string[] | null): ElkNode {
-  let width = Math.max(96, part.title.length * 7.2 + reference(part, index).length * 5.5 + 46);
+  // A folder's box sets its title larger.
+  let width = Math.max(96, part.title.length * (part.kind === "package" ? 10 : 7.2) + reference(part, index).length * 5.5 + 46);
   const ports: ElkPort[] = [];
   if (rows === null) {
     const height = Math.max(30, 10 + Math.max(sides.west.size, sides.east.size) * 11);
-    for (const [id, info] of sides.west) {
-      ports.push({ id, width: 1, height: 1, labels: flagRoom(info, "w"), layoutOptions: { "elk.port.side": "WEST" } });
+    for (const id of sides.west) {
+      ports.push({ id, width: 1, height: 1, layoutOptions: { "elk.port.side": "WEST" } });
     }
-    for (const [id, info] of sides.east) {
-      ports.push({ id, width: 1, height: 1, labels: flagRoom(info, "e"), layoutOptions: { "elk.port.side": "EAST" } });
+    for (const id of sides.east) {
+      ports.push({ id, width: 1, height: 1, layoutOptions: { "elk.port.side": "EAST" } });
     }
     return {
       id: `p${index}`,
       width: Math.round(width),
       height: Math.round(height),
       ports,
-      layoutOptions: { "elk.portConstraints": "FIXED_SIDE", "elk.portLabels.placement": "OUTSIDE", "elk.spacing.portPort": "10" },
+      layoutOptions: { "elk.portConstraints": "FIXED_SIDE", "elk.spacing.portPort": "10" },
     };
   }
   width = Math.max(width, Math.max(4, ...rows.map((row) => row.length)) * CHAR + 28);
   const rowOf = (id: string): number => Math.max(0, rows.indexOf(id.slice(id.lastIndexOf("|") + 1)));
-  for (const [id, info] of sides.west) {
-    ports.push({ id, x: -1, y: ROWS_TOP + rowOf(id) * ROW, width: 1, height: 1, labels: flagRoom(info, "w"), layoutOptions: { "elk.port.side": "WEST" } });
+  for (const id of sides.west) {
+    ports.push({ id, x: -1, y: ROWS_TOP + rowOf(id) * ROW, width: 1, height: 1, layoutOptions: { "elk.port.side": "WEST" } });
   }
-  for (const [id, info] of sides.east) {
-    ports.push({ id, x: Math.round(width), y: ROWS_TOP + rowOf(id) * ROW, width: 1, height: 1, labels: flagRoom(info, "e"), layoutOptions: { "elk.port.side": "EAST" } });
+  for (const id of sides.east) {
+    ports.push({ id, x: Math.round(width), y: ROWS_TOP + rowOf(id) * ROW, width: 1, height: 1, layoutOptions: { "elk.port.side": "EAST" } });
   }
   return {
     id: `p${index}`,
     width: Math.round(width),
     height: ROWS_TOP + rows.length * ROW + 6,
     ports,
-    layoutOptions: { "elk.portConstraints": "FIXED_POS", "elk.portLabels.placement": "OUTSIDE" },
+    layoutOptions: { "elk.portConstraints": "FIXED_POS" },
   };
+}
+
+/** What is selected, by what it is rather than where it is drawn: a part, or the parts at both ends of a wire. */
+export type Choice = { readonly part: string } | { readonly wire: readonly [string, string] };
+
+/** The parts and wires (by key) a selection lights on a drawing. */
+export interface Highlight {
+  readonly parts: readonly number[];
+  readonly wires: readonly string[];
+}
+
+/** Whether the element `holder` is or holds the element `id`; the top folder's own box, `*`, holds all but libraries. */
+function holds(holder: string, id: string): boolean {
+  if (holder === id) {
+    return true;
+  }
+  if (holder.startsWith(LIBRARY) || id.startsWith(LIBRARY)) {
+    return false;
+  }
+  return holder === "*" || id.startsWith(`${holder}.`);
+}
+
+/**
+ * The parts of a sheet that stand for an element: the part itself, else the nearest part that holds it, as a level up
+ * draws a class within its file or folder, else every part it holds, as a level down draws a folder's insides.
+ */
+export function standIns(sheet: Sheet, id: string): number[] {
+  const exact = sheet.parts.findIndex((part) => part.id === id);
+  if (exact >= 0) {
+    return [exact];
+  }
+  let nearest = -1;
+  sheet.parts.forEach((part, index) => {
+    if (holds(part.id, id) && (nearest < 0 || part.id.length > at(sheet.parts, nearest).id.length)) {
+      nearest = index;
+    }
+  });
+  if (nearest >= 0) {
+    return [nearest];
+  }
+  return sheet.parts.flatMap((part, index) => (holds(id, part.id) ? [index] : []));
+}
+
+/**
+ * What a selection lights on a drawing, at whatever level it is drawn: the parts that stand for a part, and the wires
+ * between the parts that stand for a wire's ends; when its ends are drawn as one part, that part.
+ */
+export function highlight(pick: Choice | null, d: Drawing): Highlight | null {
+  if (pick === null) {
+    return null;
+  }
+  if ("part" in pick) {
+    const parts = standIns(d.sheet, pick.part);
+    return parts.length > 0 ? { parts, wires: [] } : null;
+  }
+  const [source, target] = pick.wire;
+  const from = new Set(standIns(d.sheet, source));
+  const to = new Set(standIns(d.sheet, target));
+  const wires = d.wires.filter((wire) => from.has(wire.source) && to.has(wire.target)).map(wireKey);
+  if (wires.length > 0) {
+    return { parts: [], wires };
+  }
+  const parts = [...new Set([...from, ...to])];
+  return parts.length > 0 ? { parts, wires: [] } : null;
+}
+
+export function pickPart(d: Drawing, index: number): Choice {
+  return { part: at(d.sheet.parts, index).id };
+}
+
+export function pickWire(d: Drawing, wire: Wire): Choice {
+  return { wire: [at(d.sheet.parts, wire.source).id, at(d.sheet.parts, wire.target).id] };
 }
