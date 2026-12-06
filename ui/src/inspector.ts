@@ -1,7 +1,7 @@
 import type { Call, DataType, Detour, FlowPath, FunctionRef, Level, Part, PartDetail, Sheet, SheetComparison, SheetIndex, Signature, State, Status } from "./api.ts";
 import type { Drawing, Wire } from "./model.ts";
 import { at, combine, detourKey, reference } from "./model.ts";
-import { QUALIFIED, lastName, readableTest, relativePath, shortName } from "./names.ts";
+import { QUALIFIED, isNothing, lastName, readableTest, relativePath, shortName } from "./names.ts";
 import { besideOf } from "./tree.ts";
 import { duration } from "./view.ts";
 
@@ -304,7 +304,7 @@ export class Inspector {
     const sends = signature.parameters.length
       ? signature.parameters.map((parameter) => node("span", [node("b", [parameter.name]), " ", this.typeText(parameter.type, types, c)], "param"))
       : [node("span", ["nothing"], "none")];
-    const back = signature.returns === "None"
+    const back = isNothing(signature.returns)
       ? node("span", ["nothing"], "none")
       : signature.returns === ""
         ? node("span", ["not known: the scan could not type this call"], "none")

@@ -20,7 +20,7 @@ import { Menu } from "./menu.ts";
 import type { MenuItem } from "./menu.ts";
 import type { Drawing, Grouping, Choice, Point, ViewState, Wire } from "./model.ts";
 import { at, drawing, elkGraph, highlight, pickPart, pickWire, wireKey } from "./model.ts";
-import { readableTest } from "./names.ts";
+import { readableTest, testFile } from "./names.ts";
 import { NO_FLOWS, SidePane, fillTitleBlock, sheetTitle } from "./pane.ts";
 import type { Drawn } from "./pane.ts";
 import { Theme } from "./theme.ts";
@@ -717,7 +717,7 @@ class App {
     this.clearFlow.hidden = this.flow === null;
     const files = new Map<string, FlowPath[]>();
     for (const flow of this.flows.flows) {
-      const file = (flow.test.split("::")[0] ?? flow.test).replace(/^tests\//, "");
+      const file = testFile(flow.test).file;
       const name = flow.name === flow.test ? readableTest(flow.test).name : flow.name;
       if (query && !`${name} ${file}`.toLowerCase().includes(query)) {
         continue;
@@ -729,8 +729,8 @@ class App {
       details.open = query !== "" || flows.some((flow) => flow === this.flow);
       const summary = html("summary");
       const name = html("span", "", "file");
-      const slash = file.lastIndexOf("/");
-      name.append(html("span", file.slice(0, slash + 1), "folder"), html("span", file.slice(slash + 1).replace(/^test_/, "").replace(/\.py$/, ""), "stem"));
+      const named = testFile(file);
+      name.append(html("span", named.folder, "folder"), html("span", named.stem, "stem"));
       name.title = file;
       summary.append(name, html("span", String(flows.length), "tally"));
       const list = html("ul");
