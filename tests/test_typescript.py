@@ -5,11 +5,11 @@ from pathlib import Path
 import pytest
 from storefront import STOREFRONT, write
 
-from schematic.board import Board
+from schematic.board import Board, Wire
 from schematic.errors import TargetError
 from schematic.routes import Routes
 from schematic.scan import Argument, Binding, CallKind, ClassKind, ClassScan, FunctionScan, Language, StaticScan
-from schematic.sheets import ROOT, Level, PartKind, Sheets, SheetSummary
+from schematic.sheets import ROOT, Level, PartKind, Role, Sheets, SheetSummary
 from schematic.target import Package, Target, packages_named
 from schematic.text import TextView
 
@@ -17,6 +17,7 @@ ORDERS = "storefront.app.orders"
 PAGE = f"{ORDERS}.orders-page.OrdersPage"
 HTTP_API = f"{ORDERS}.http-orders-api.HttpOrdersApi"
 API = f"{ORDERS}.orders-api.OrdersApi"
+BASKET = "storefront.app.basket.basket-page.BasketPage"
 
 
 def class_of(scan: StaticScan, fullname: str) -> ClassScan:
@@ -80,7 +81,7 @@ def test_a_module_keeps_the_file_it_is_and_the_comment_it_opens_with(system: Sta
 
 
 def test_a_class_lists_its_methods_and_the_properties_that_hold_code(system: StaticScan) -> None:
-    assert members(system, HTTP_API) == ["constructor", "http", "placed", "place", "keep"]
+    assert members(system, HTTP_API) == ["constructor", "placed", "place", "keep"]
     assert class_of(system, HTTP_API).bases == (API,)
     assert class_of(system, HTTP_API).doc == "Places orders with the API of the shop."
 
@@ -136,9 +137,8 @@ def test_a_call_through_an_abstract_class_is_a_call_through_a_contract(system: S
 
 
 def test_a_class_is_bound_to_the_contract_it_extends(system: StaticScan) -> None:
-    assert [binding for binding in system.bindings if binding.protocol == API] == [
-        Binding(protocol=API, implementation=HTTP_API, site=f"{ORDERS}.http-orders-api", line=10)
-    ]
+    extended = Binding(protocol=API, implementation=HTTP_API, site=f"{ORDERS}.http-orders-api", line=10)
+    assert extended in system.bindings
 
 
 def test_a_class_is_bound_to_the_contract_it_is_given_for(system: StaticScan) -> None:
@@ -161,7 +161,6 @@ def test_a_callback_counts_for_the_member_that_holds_it(system: StaticScan) -> N
 
 def test_a_constructor_makes_the_values_its_properties_hold(system: StaticScan) -> None:
     assert calls_from(system, f"{PAGE}.constructor") == {
-        (CallKind.FUNCTION, f"{PAGE}.api"),
         (CallKind.FUNCTION, f"{PAGE}.item"),
         (CallKind.FUNCTION, f"{PAGE}.count"),
     }
@@ -180,6 +179,48 @@ def test_a_function_handed_on_is_a_reference(system: StaticScan) -> None:
 
 def test_a_decorator_is_no_call(system: StaticScan) -> None:
     assert calls_from(system, "storefront.app.app") == set()
+
+
+def test_a_decorator_says_what_angular_makes_of_a_class(system: StaticScan) -> None:
+    assert class_of(system, PAGE).kinds == (ClassKind.COMPONENT,)
+    assert class_of(system, HTTP_API).kinds == (ClassKind.INJECTABLE,)
+    assert class_of(system, f"{ORDERS}.amount-pipe.AmountPipe").kinds == (ClassKind.PIPE,)
+    assert class_of(system, f"{ORDERS}.totals.ItemWording").kinds == ()
+
+
+def test_an_injected_service_is_what_a_component_is_built_with(system: StaticScan) -> None:
+    board = Board(scan=system, routes=Routes(scan=system))
+    assert board.wires(PAGE) == (Wire(name="api", type=API, components=(API,)),)
+    assert [holder.component for holder in board.holders(HTTP_API)] == [PAGE, BASKET]
+    assert "api" not in members(system, PAGE)
+
+
+def test_an_injection_within_an_expression_is_named_by_what_it_asks_for(system: StaticScan) -> None:
+    assert [(param.name, param.type.text) for param in class_of(system, BASKET).init] == [("ordersApi", API)]
+    assert [param.name for param in class_of(system, HTTP_API).init] == ["http"]
+
+
+def test_an_injection_is_no_call(system: StaticScan) -> None:
+    assert "@angular/core.inject" not in {call.target for call in system.calls}
+
+
+def test_a_provider_binds_a_class_to_the_token_it_stands_for(system: StaticScan) -> None:
+    provided = Binding(protocol=API, implementation=HTTP_API, site="storefront.app.app-config", line=14)
+    assert provided in system.bindings
+
+
+def test_a_component_handed_to_a_library_is_built_there(system: StaticScan) -> None:
+    assert (CallKind.CONSTRUCTOR, "storefront.app.app.App") in calls_from(system, "storefront.main")
+
+
+def test_the_hooks_of_a_class_are_called_where_it_is_built(system: StaticScan) -> None:
+    assert (CallKind.FUNCTION, f"{BASKET}.ngOnInit") in calls_from(system, f"{BASKET}.constructor")
+
+
+def test_a_component_is_a_view_and_an_injectable_a_service(sheets: Sheets) -> None:
+    parts = {part.id: part for part in sheets.sheet("storefront.app.orders", Level.COMPONENT).parts}
+    assert (parts[PAGE].role, parts[HTTP_API].role) == (Role.VIEW, Role.SERVICE)
+    assert parts[f"{ORDERS}.signed-in"].role is Role.MODULE
 
 
 def test_a_call_into_an_npm_package_names_the_package_and_what_it_calls(system: StaticScan) -> None:
@@ -214,7 +255,7 @@ def test_each_package_is_a_sheet_under_the_one_above_all(sheets: Sheets) -> None
         SheetSummary(id=ROOT, title="shop", parent=None, files=23),
         SheetSummary(id="shop", title="shop", parent=ROOT, files=6, layer=1),
         SheetSummary(id="storefront", title="storefront", parent=ROOT, files=17, layer=1),
-        SheetSummary(id="storefront.app", title="app", parent="storefront", files=16, layer=1),
+        SheetSummary(id="storefront.app", title="app", parent="storefront", files=16, layer=2),
         SheetSummary(id="storefront.app.basket", title="basket", parent="storefront.app", files=3, layer=1),
         SheetSummary(id="storefront.app.orders", title="orders", parent="storefront.app", files=10, layer=2),
     )
@@ -237,7 +278,7 @@ def test_the_libraries_of_both_languages_stand_on_one_rail(sheets: Sheets) -> No
 
 def test_a_class_stands_with_its_members_and_a_file_as_it_is_named(sheets: Sheets) -> None:
     parts = {part.id: part for part in sheets.sheet("storefront.app.orders", Level.COMPONENT).parts}
-    assert (parts[HTTP_API].title, parts[HTTP_API].methods) == ("HttpOrdersApi", ("http", "placed", "place", "keep"))
+    assert (parts[HTTP_API].title, parts[HTTP_API].methods) == ("HttpOrdersApi", ("placed", "place", "keep"))
     assert parts[f"{ORDERS}.signed-in"].title == "signed-in"
     assert sheets.detail("storefront.app.app-routes").title == "app.routes"
 

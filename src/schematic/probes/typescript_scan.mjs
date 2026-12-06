@@ -25,6 +25,27 @@ const TEST = /\.(?:spec|test)\.(?:ts|tsx|mts|cts)$/;
 const MODULES = "/node_modules/";
 const BUILTINS = "builtins";
 const CONSTRUCTOR = "constructor";
+const ANGULAR = "@angular/core";
+// What a decorator of Angular makes of the class it stands on.
+const DECORATED = new Map([
+  ["Component", "component"],
+  ["Directive", "directive"],
+  ["Pipe", "pipe"],
+  ["Injectable", "injectable"],
+  ["Service", "injectable"],
+  ["NgModule", "ngmodule"],
+]);
+// The methods Angular calls on a class it has built, as its state changes.
+const HOOKS = new Set([
+  "ngOnChanges",
+  "ngOnInit",
+  "ngDoCheck",
+  "ngAfterContentInit",
+  "ngAfterContentChecked",
+  "ngAfterViewInit",
+  "ngAfterViewChecked",
+  "ngOnDestroy",
+]);
 
 function fail(message) {
   process.stderr.write(`typescript_scan: ${message}\n`);
@@ -250,6 +271,8 @@ class Scan {
     this.bindings = [];
     this.libraries = new Map();
     this.typeErrors = 0;
+    this.decorations = new Map();
+    this.injections = new Map();
   }
 
   /** Scan the modules of one package. */
@@ -360,8 +383,128 @@ class Scan {
       ts.isPropertyDeclaration(node) &&
       !this.has(node, ts.ModifierFlags.Static) &&
       this.memberName(node) !== undefined &&
-      this.holdsCode(node.initializer)
+      this.holdsCode(node.initializer) &&
+      !this.isInjection(this.bare(node.initializer))
     );
+  }
+
+  // ---- Angular -----------------------------------------------------------------------------------------------
+
+  /** The name an expression has in Angular's core, when it names something of it: `inject`, `Component`. */
+  coreName(expression) {
+    const symbol = this.symbolAt(this.named(expression));
+    const declaration = symbol?.declarations?.[0];
+    if (declaration === undefined || this.place(declaration).library?.name !== ANGULAR) {
+      return undefined;
+    }
+    return symbol.getName();
+  }
+
+  /** Whether an expression asks the injector for something: `inject(Orders)`. What it is given, it is built with. */
+  isInjection(node) {
+    if (!this.ts.isCallExpression(node)) {
+      return false;
+    }
+    let found = this.injections.get(node);
+    if (found === undefined) {
+      found = this.coreName(this.bare(node.expression)) === "inject";
+      this.injections.set(node, found);
+    }
+    return found;
+  }
+
+  /** What Angular makes of a class, by its decorator, with the settings the decorator is given. */
+  decoration(node) {
+    const ts = this.ts;
+    if (this.decorations.has(node)) {
+      return this.decorations.get(node);
+    }
+    let found;
+    for (const decorator of (ts.canHaveDecorators(node) ? ts.getDecorators(node) : undefined) ?? []) {
+      const called = ts.isCallExpression(decorator.expression) ? decorator.expression : undefined;
+      const kind = DECORATED.get(this.coreName(called?.expression ?? decorator.expression) ?? "");
+      if (kind !== undefined) {
+        const settings = called?.arguments[0];
+        found = { kind, settings: settings !== undefined && ts.isObjectLiteralExpression(settings) ? settings : undefined };
+      }
+    }
+    this.decorations.set(node, found);
+    return found;
+  }
+
+  /** The class of the packages an expression names. */
+  classAt(node) {
+    const ts = this.ts;
+    const named = this.bare(node);
+    if (!ts.isIdentifier(named) && !ts.isPropertyAccessExpression(named)) {
+      return undefined;
+    }
+    for (const declaration of this.symbolAt(this.named(named))?.declarations ?? []) {
+      if (ts.isClassDeclaration(declaration) && this.typeName(declaration) !== undefined) {
+        return declaration;
+      }
+    }
+    return undefined;
+  }
+
+  /** The injections in the code that runs where a class is built: its fields and its constructor. */
+  injected(node) {
+    const ts = this.ts;
+    const found = [];
+    const collect = (within, field) => {
+      if (this.isInjection(within)) {
+        const token = within.arguments[0];
+        const bare = field !== undefined && this.bare(field.initializer) === within;
+        const named = token !== undefined && ts.isIdentifier(token) ? token.text : "injected";
+        found.push({
+          name: bare ? this.memberName(field) : `${named.charAt(0).toLowerCase()}${named.slice(1)}`,
+          kind: "positional",
+          type: this.typeOf(bare ? field : within),
+        });
+      }
+      ts.forEachChild(within, (child) => collect(child, field));
+    };
+    for (const member of node.members) {
+      if (ts.isPropertyDeclaration(member) && member.initializer !== undefined) {
+        if (!this.has(member, ts.ModifierFlags.Static)) {
+          collect(member.initializer, member);
+        }
+      } else if (ts.isConstructorDeclaration(member) && member.body !== undefined) {
+        collect(member.body, undefined);
+      }
+    }
+    return found;
+  }
+
+  /** A provider says which class stands for a token: `{ provide: Orders, useExisting: HttpOrders }`. */
+  noteProvider(node, scope) {
+    const ts = this.ts;
+    const named = (key) => {
+      const property = node.properties.find((entry) => ts.isPropertyAssignment(entry) && this.memberName(entry) === key);
+      const found = property === undefined ? undefined : this.classAt(property.initializer);
+      return found === undefined ? undefined : this.typeName(found);
+    };
+    const token = named("provide");
+    const given = named("useExisting") ?? named("useClass");
+    if (token !== undefined && given !== undefined && given !== token) {
+      this.bindings.push({ protocol: token, implementation: given, site: scope, line: this.line(node) });
+    }
+  }
+
+  /**
+   * A component handed to a library is built by it there: `bootstrapApplication(App)`, `dialog.open(Confirm)`.
+   * Angular's core builds one where it is asked to; a query for one, or an injection of one, builds nothing.
+   */
+  noteBuilt(node, library, qualified, scope) {
+    if (library.name === ANGULAR && !qualified.endsWith("createComponent")) {
+      return;
+    }
+    for (const argument of node.arguments ?? []) {
+      const found = this.classAt(argument);
+      if (found !== undefined && this.decoration(found)?.kind === "component") {
+        this.calls.push(this.call(scope, node, "constructor", this.typeName(found), null));
+      }
+    }
   }
 
   /**
@@ -660,6 +803,10 @@ class Scan {
     if (this.isError(node)) {
       kinds.push("exception");
     }
+    const decoration = this.decoration(node);
+    if (decoration !== undefined) {
+      kinds.push(decoration.kind);
+    }
     return kinds;
   }
 
@@ -709,6 +856,8 @@ class Scan {
         if (!methods.includes(declared)) {
           methods.push(this.declareFunction(member, member, declared));
         }
+        // Angular calls the hooks of a class it has built.
+        runs ||= HOOKS.has(name) && member.body !== undefined && this.decoration(node) !== undefined;
       } else if ((ts.isGetAccessorDeclaration(member) || ts.isSetAccessorDeclaration(member)) && name !== undefined) {
         const declared = `${fullname}.${name}`;
         if (!methods.includes(declared)) {
@@ -722,8 +871,14 @@ class Scan {
           methods.push(this.declareFunction(member, signed, `${fullname}.${name}`));
           runs ||= signed === member;
         } else if (!this.has(member, ts.ModifierFlags.Static) && this.holdsCode(member.initializer)) {
-          runs = true;
+          runs ||= !this.isInjection(this.bare(member.initializer));
         }
+      }
+    }
+    // What a class asks the injector for, it is built with, as with a parameter of its constructor.
+    for (const injected of this.injected(node)) {
+      if (!init.some((param) => param.name === injected.name)) {
+        init.push(injected);
       }
     }
     if (!built && runs) {
@@ -884,6 +1039,10 @@ class Scan {
         }
       } else if (name !== undefined && !ts.isClassStaticBlockDeclaration(member)) {
         inner = `${fullname}.${name}`;
+        const hook = ts.isMethodDeclaration(member) && HOOKS.has(name) && member.body !== undefined;
+        if (hook && this.decoration(node) !== undefined) {
+          this.calls.push(this.call(built, member, "function", inner, null));
+        }
       }
       ts.forEachChild(member, (child) => this.visit(child, inner));
     }
@@ -897,12 +1056,16 @@ class Scan {
   note(node, scope) {
     const ts = this.ts;
     if (ts.isCallExpression(node)) {
-      // A decorator says what a class or a member is; it is no call of the code it stands on.
-      if (node.expression.kind !== ts.SyntaxKind.ImportKeyword && !ts.isDecorator(node.parent)) {
+      // A decorator says what a class or a member is; it is no call of the code it stands on. Nor is an
+      // injection: what is asked for there is what the class is built with.
+      const called = node.expression.kind !== ts.SyntaxKind.ImportKeyword && !ts.isDecorator(node.parent);
+      if (called && !this.isInjection(node)) {
         this.noteCall(node, scope);
       }
     } else if (ts.isNewExpression(node)) {
       this.noteNew(node, scope);
+    } else if (ts.isObjectLiteralExpression(node)) {
+      this.noteProvider(node, scope);
     } else if (ts.isPropertyAccessExpression(node)) {
       this.noteRead(node, scope);
     } else if (ts.isIdentifier(node)) {
@@ -1034,9 +1197,11 @@ class Scan {
         this.calls.push(this.call(scope, node, found.kind, found.target, receiver, { arguments: sent }));
       }
     } else if (place.library !== undefined) {
-      const target = `${place.library.name}.${this.qualified(declaration)}`;
+      const qualified = this.qualified(declaration);
+      const target = `${place.library.name}.${qualified}`;
       const external = this.external(place.library, signature, node);
       this.calls.push(this.call(scope, node, "function", target, receiver, { arguments: sent, external }));
+      this.noteBuilt(node, place.library, qualified, scope);
     } else if (place.builtin === true) {
       this.calls.push(this.call(scope, node, "function", `${BUILTINS}.${this.qualified(declaration)}`, receiver));
     } else {
@@ -1065,9 +1230,12 @@ class Scan {
         this.calls.push(this.call(scope, node, "constructor", target, null, { raised, arguments: sent }));
       }
     } else if (place.library !== undefined) {
-      const target = `${place.library.name}.${this.qualified(declaration)}`;
+      const qualified = this.qualified(declaration);
       const external = this.external(place.library, signature, node);
-      this.calls.push(this.call(scope, node, "constructor", target, null, { raised, external }));
+      this.calls.push(
+        this.call(scope, node, "constructor", `${place.library.name}.${qualified}`, null, { raised, external }),
+      );
+      this.noteBuilt(node, place.library, qualified, scope);
     } else if (place.builtin === true) {
       const target = `${BUILTINS}.${this.qualified(declaration)}`;
       this.calls.push(this.call(scope, node, "constructor", target, null, { raised }));

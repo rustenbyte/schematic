@@ -282,7 +282,7 @@ import { BasketPage } from './basket-page';
 export const basketRoutes: Routes = [{ path: '', component: BasketPage }];
 """,
     "web/src/app/basket/basket-page.ts": """
-import { Component, inject } from '@angular/core';
+import { Component, inject, type OnInit, signal } from '@angular/core';
 
 import { OrdersApi } from '@shop/orders';
 
@@ -291,8 +291,13 @@ import { OrdersApi } from '@shop/orders';
   selector: 'shop-basket-page',
   template: `<p>{{ placed().length }} in the basket</p>`,
 })
-export class BasketPage {
+export class BasketPage implements OnInit {
   protected readonly placed = inject(OrdersApi).placed;
+  protected readonly opened = signal(false);
+
+  ngOnInit(): void {
+    this.opened.set(true);
+  }
 }
 """,
     "web/src/testing/fake-orders-api.ts": """
