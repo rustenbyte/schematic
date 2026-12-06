@@ -914,11 +914,12 @@ class Sheets:
         label = f"{part}.{method}"
         built = self._classes.get(part)
         if method == BUILD and built is not None:
+            # A view is built by a template, which sets its inputs; what it is built with, the injector gives.
+            sent = built.inputs if VIEW_KINDS.intersection(built.kinds) else built.init
             return Signature(
                 function=label,
                 parameters=tuple(
-                    Parameter(name=p.name, kind=p.kind, type=p.type.text, types=self._known(p.type.refs))
-                    for p in built.init
+                    Parameter(name=p.name, kind=p.kind, type=p.type.text, types=self._known(p.type.refs)) for p in sent
                 ),
                 returns=part,
                 return_types=(part,),

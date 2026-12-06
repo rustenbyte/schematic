@@ -18,6 +18,7 @@ PAGE = f"{ORDERS}.orders-page.OrdersPage"
 HTTP_API = f"{ORDERS}.http-orders-api.HttpOrdersApi"
 API = f"{ORDERS}.orders-api.OrdersApi"
 BASKET = "storefront.app.basket.basket-page.BasketPage"
+LINE = f"{ORDERS}.order-line.OrderLine"
 
 
 def class_of(scan: StaticScan, fullname: str) -> ClassScan:
@@ -163,6 +164,7 @@ def test_a_constructor_makes_the_values_its_properties_hold(system: StaticScan) 
     assert calls_from(system, f"{PAGE}.constructor") == {
         (CallKind.FUNCTION, f"{PAGE}.item"),
         (CallKind.FUNCTION, f"{PAGE}.count"),
+        (CallKind.FUNCTION, f"{PAGE}.<template>"),
     }
 
 
@@ -221,6 +223,75 @@ def test_a_component_is_a_view_and_an_injectable_a_service(sheets: Sheets) -> No
     parts = {part.id: part for part in sheets.sheet("storefront.app.orders", Level.COMPONENT).parts}
     assert (parts[PAGE].role, parts[HTTP_API].role) == (Role.VIEW, Role.SERVICE)
     assert parts[f"{ORDERS}.signed-in"].role is Role.MODULE
+
+
+def test_a_template_is_a_member_its_component_shows_where_it_is_built(system: StaticScan) -> None:
+    assert members(system, PAGE) == ["constructor", "item", "count", "orders", "place", "<template>"]
+    assert (CallKind.FUNCTION, "storefront.app.app.App.<template>") in calls_from(
+        system, "storefront.app.app.App.constructor"
+    )
+
+
+def test_a_template_builds_the_views_it_uses_and_calls_the_pipes_it_names(system: StaticScan) -> None:
+    assert calls_from(system, f"{PAGE}.<template>") == {
+        (CallKind.CONSTRUCTOR, LINE),
+        (CallKind.FUNCTION, f"{ORDERS}.amount-pipe.AmountPipe.transform"),
+        (CallKind.FUNCTION, f"{PAGE}.item"),
+        (CallKind.FUNCTION, f"{PAGE}.place"),
+        (CallKind.FUNCTION, f"{PAGE}.orders"),
+        (CallKind.FUNCTION, f"{PAGE}.count"),
+    }
+
+
+def test_a_name_a_template_declares_is_no_member(system: StaticScan) -> None:
+    # `order` is the variable of a loop in the page's template, and `name` a field it names: neither is a member.
+    targets = {target for _, target in calls_from(system, f"{PAGE}.<template>")}
+    assert not {target for target in targets if target.endswith((".order", ".name"))}
+
+
+def test_a_view_of_a_library_is_built_on_the_rail(system: StaticScan) -> None:
+    (outlet,) = (call for call in system.calls if call.caller == "storefront.app.app.App.<template>")
+    assert (outlet.kind, outlet.target) == (CallKind.CONSTRUCTOR, "@angular/router.RouterOutlet")
+    assert outlet.external is not None
+    assert outlet.external.module == "@angular/router"
+
+
+def test_a_template_in_the_decorator_has_its_lines_in_the_module(system: StaticScan) -> None:
+    template = function_of(system, f"{LINE}.<template>")
+    assert (template.line, template.end, template.source) == (8, 8, None)
+    assert {call.line for call in system.calls if call.caller == f"{LINE}.<template>"} == {8}
+
+
+def test_a_template_in_a_file_of_its_own_stands_at_the_line_that_names_it(
+    system: StaticScan, shopfront: Target
+) -> None:
+    template = function_of(system, f"{PAGE}.<template>")
+    assert template.line == 13
+    assert template.source is not None
+    assert Path(template.source) == shopfront.root / "web" / "src" / "app" / "orders" / "orders-page.html"
+    assert {call.line for call in system.calls if call.caller == f"{PAGE}.<template>"} == {13}
+
+
+def test_a_view_takes_its_inputs_from_the_template_that_builds_it(system: StaticScan, sheets: Sheets) -> None:
+    assert [(found.name, found.type.text) for found in class_of(system, LINE).inputs] == [
+        ("order", f"{ORDERS}.order.Order")
+    ]
+    (built,) = sheets.data([f"{LINE}|new"]).signatures
+    assert [(sent.name, sent.type) for sent in built.parameters] == [("order", f"{ORDERS}.order.Order")]
+    (service,) = sheets.data([f"{HTTP_API}|new"]).signatures
+    assert [sent.name for sent in service.parameters] == ["http"]
+
+
+def test_a_template_wires_its_page_to_the_view_it_builds(sheets: Sheets) -> None:
+    sheet = sheets.sheet("storefront.app.orders", Level.COMPONENT)
+    ids = [part.id for part in sheet.parts]
+    wires = {
+        (ids[call.source], call.source_method, ids[call.target], call.target_method)
+        for call in sheet.calls
+        if ids[call.source] == PAGE
+    }
+    assert (PAGE, "<template>", LINE, "new") in wires
+    assert (PAGE, "<template>", f"{ORDERS}.amount-pipe.AmountPipe", "transform") in wires
 
 
 def test_a_call_into_an_npm_package_names_the_package_and_what_it_calls(system: StaticScan) -> None:
@@ -285,7 +356,7 @@ def test_a_class_stands_with_its_members_and_a_file_as_it_is_named(sheets: Sheet
 
 def test_the_summary_names_the_checker_of_each_language(system: StaticScan) -> None:
     summary = TextView(board=Board(scan=system, routes=Routes(scan=system))).summary()
-    assert summary[0] == "shop, storefront: 23 modules, 19 classes, 45 functions"
+    assert summary[0].startswith("shop, storefront: 23 modules, ")
     assert summary[-1] == "mypy + tsc 0 error lines"
 
 

@@ -96,7 +96,11 @@ class DecoratorUse(BaseModel):
 
 
 class FunctionScan(BaseModel):
-    """A function or a method; `end` is the last line of its code, where the probe of its language tells it."""
+    """A function or a method.
+
+    `end` is the last line of its code, where the probe of its language tells it. `source` is the file that holds
+    its code when that is not the file of its module: the template of an Angular component in a file of its own.
+    """
 
     model_config = FROZEN
 
@@ -104,6 +108,7 @@ class FunctionScan(BaseModel):
     module: str
     line: int
     end: int | None = None
+    source: str | None = None
     is_async: bool
     params: tuple[Param, ...]
     returns: TypeText
@@ -113,6 +118,12 @@ class FunctionScan(BaseModel):
 
 
 class ClassScan(BaseModel):
+    """A class, or a shape of data.
+
+    `init` is what it is built with: the parameters of its constructor, what it asks an injector for, or the
+    fields of a shape. `inputs` is what a template sets on a view it builds.
+    """
+
     model_config = FROZEN
 
     fullname: str
@@ -122,6 +133,7 @@ class ClassScan(BaseModel):
     bases: tuple[str, ...]
     methods: tuple[str, ...]
     init: tuple[Param, ...]
+    inputs: tuple[Param, ...] = ()
     doc: str | None
 
 

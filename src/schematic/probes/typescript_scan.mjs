@@ -18,6 +18,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import process from "node:process";
+import { pathToFileURL } from "node:url";
 
 const SOURCE = /\.(?:ts|tsx|mts|cts)$/;
 const DECLARATION = /\.d\.(?:ts|mts|cts)$/;
@@ -25,6 +26,8 @@ const TEST = /\.(?:spec|test)\.(?:ts|tsx|mts|cts)$/;
 const MODULES = "/node_modules/";
 const BUILTINS = "builtins";
 const CONSTRUCTOR = "constructor";
+// The member a component's template is: what it shows is code that runs, in a language of its own.
+const TEMPLATE = "<template>";
 const ANGULAR = "@angular/core";
 // What a decorator of Angular makes of the class it stands on.
 const DECORATED = new Map([
@@ -69,6 +72,24 @@ function loadTypescript(from) {
   } catch {
     return fail(`no typescript in the node_modules of ${from}: install the project's packages first`);
   }
+}
+
+/**
+ * Angular's compiler, of the target's node_modules: it parses a template as the build does. A target without
+ * Angular has none, and one whose compiler lacks what is used here is read without its templates.
+ */
+async function loadAngular(from) {
+  const require = createRequire(path.join(from, "package.json"));
+  let entry;
+  try {
+    entry = require.resolve("@angular/compiler");
+  } catch {
+    return undefined;
+  }
+  const found = await import(pathToFileURL(entry).href);
+  const needed = ["parseTemplate", "SelectorMatcher", "CssSelector", "AST", "ASTWithSource", "ImplicitReceiver"];
+  const reads = ["PropertyRead", "Call", "BindingPipe", "TmplAstElement", "TmplAstTemplate"];
+  return [...needed, ...reads].every((name) => typeof found[name] === "function") ? found : undefined;
 }
 
 /** The Angular project of a workspace's `angular.json` whose sources are in a folder. */
@@ -260,9 +281,11 @@ function commentText(raw) {
 }
 
 class Scan {
-  constructor(ts, places) {
+  constructor(ts, places, ng) {
     this.ts = ts;
     this.places = places;
+    this.ng = ng;
+    this.templates = new Map();
     this.modules = [];
     this.classes = [];
     this.functions = [];
@@ -474,6 +497,437 @@ class Scan {
       }
     }
     return found;
+  }
+
+  /** The value a decorator's settings give a key. */
+  setting(settings, key) {
+    const ts = this.ts;
+    const found = settings?.properties.find((entry) => ts.isPropertyAssignment(entry) && this.memberName(entry) === key);
+    return found?.initializer;
+  }
+
+  /** The text a decorator's settings give a key, when they give it as a plain string. */
+  settingText(settings, key) {
+    const found = this.setting(settings, key);
+    return found !== undefined && this.ts.isStringLiteralLike(found) ? found.text : undefined;
+  }
+
+  /**
+   * The template of a component: written in its decorator, or in a file of its own that the decorator names.
+   * `path` is that file; a template in the decorator has its lines in the module.
+   */
+  templateOf(node) {
+    const ts = this.ts;
+    if (this.templates.has(node)) {
+      return this.templates.get(node);
+    }
+    let found;
+    const decoration = this.decoration(node);
+    if (this.ng !== undefined && decoration?.kind === "component") {
+      const written = this.setting(decoration.settings, "template");
+      const named = this.settingText(decoration.settings, "templateUrl");
+      if (written !== undefined && ts.isStringLiteralLike(written)) {
+        found = { property: written.parent, line: this.line(written.parent), inline: written };
+      } else if (named !== undefined) {
+        const file = path.resolve(path.dirname(node.getSourceFile().fileName), named);
+        if (existsSync(file)) {
+          const property = this.setting(decoration.settings, "templateUrl").parent;
+          found = { property, line: this.line(property), path: file, text: readFileSync(file, "utf8") };
+        }
+      }
+    }
+    this.templates.set(node, found);
+    return found;
+  }
+
+  /** What a template sets on a view it builds: the inputs the view declares. */
+  inputs(node) {
+    const ts = this.ts;
+    const found = [];
+    for (const member of node.members) {
+      const name = this.memberName(member);
+      if (!ts.isPropertyDeclaration(member) || name === undefined) {
+        continue;
+      }
+      const decorated = (ts.getDecorators(member) ?? []).some((decorator) => {
+        const called = ts.isCallExpression(decorator.expression) ? decorator.expression.expression : decorator.expression;
+        return this.coreName(called) === "Input";
+      });
+      const made = member.initializer === undefined ? undefined : this.bare(member.initializer);
+      let signal = false;
+      if (made !== undefined && ts.isCallExpression(made)) {
+        const callee = this.bare(made.expression);
+        const asked = ts.isPropertyAccessExpression(callee) ? callee.expression : callee;
+        signal = ["input", "model"].includes(this.coreName(asked) ?? "");
+      }
+      if (decorated) {
+        found.push({ name, kind: "positional", type: this.typeOf(member) });
+      } else if (signal) {
+        // A signal input is typed by what it reads: `InputSignal<Order>` is set with an `Order`.
+        const type = this.checker.getTypeAtLocation(member);
+        const read = type.getCallSignatures()[0]?.getReturnType() ?? type;
+        found.push({ name, kind: "positional", type: this.typeText(read) });
+      }
+    }
+    return found;
+  }
+
+  /** The classes an expression of a decorator's settings names: a list, a constant that holds one, a class. */
+  classesIn(expression, found = [], depth = 0) {
+    const ts = this.ts;
+    const named = this.bare(expression);
+    if (depth > 8) {
+      return found;
+    }
+    if (ts.isArrayLiteralExpression(named)) {
+      for (const element of named.elements) {
+        this.classesIn(ts.isSpreadElement(element) ? element.expression : element, found, depth + 1);
+      }
+    } else if (ts.isIdentifier(named) || ts.isPropertyAccessExpression(named)) {
+      for (const declaration of this.symbolAt(this.named(named))?.declarations ?? []) {
+        if (ts.isClassDeclaration(declaration)) {
+          found.push(declaration);
+        } else if (ts.isVariableDeclaration(declaration) && declaration.initializer !== undefined) {
+          this.classesIn(declaration.initializer, found, depth + 1);
+        } else if (ts.isVariableDeclaration(declaration) && declaration.type !== undefined) {
+          this.classesOfType(declaration.type, found, depth + 1);
+        }
+      }
+    } else if (ts.isCallExpression(named) && this.isFunctionValue(named.arguments[0])) {
+      // `forwardRef(() => Later)`
+      const body = named.arguments[0].body;
+      if (!ts.isBlock(body)) {
+        this.classesIn(body, found, depth + 1);
+      }
+    }
+    return found;
+  }
+
+  /** The classes a type of a library's declarations names: `[typeof A, typeof B]`. */
+  classesOfType(type, found, depth) {
+    const ts = this.ts;
+    if (ts.isTupleTypeNode(type)) {
+      type.elements.forEach((element) => this.classesOfType(element, found, depth));
+    } else if (ts.isTypeOperatorNode(type) || ts.isParenthesizedTypeNode(type)) {
+      this.classesOfType(type.type, found, depth);
+    } else if (ts.isTypeQueryNode(type)) {
+      for (const declaration of this.symbolAt(type.exprName)?.declarations ?? []) {
+        if (ts.isClassDeclaration(declaration)) {
+          found.push(declaration);
+        } else if (ts.isVariableDeclaration(declaration) && declaration.type !== undefined && depth < 8) {
+          this.classesOfType(declaration.type, found, depth + 1);
+        }
+      }
+    }
+  }
+
+  /**
+   * What a class is for a template: a view with its selector, a pipe with its name, or a module with the
+   * classes it exports. A class of the packages says so in its decorator; one of a library, in what Angular's
+   * compiler wrote into its declarations.
+   */
+  shown(declaration) {
+    const ts = this.ts;
+    if (this.typeName(declaration) !== undefined) {
+      const decoration = this.decoration(declaration);
+      const settings = decoration?.settings;
+      if (decoration?.kind === "pipe") {
+        return { pipe: this.settingText(settings, "name") };
+      }
+      if (decoration?.kind === "ngmodule") {
+        const exported = this.setting(settings, "exports");
+        return { classes: exported === undefined ? [] : this.classesIn(exported) };
+      }
+      return decoration === undefined ? {} : { selector: this.settingText(settings, "selector") };
+    }
+    for (const member of declaration.members) {
+      const written = ts.isPropertyDeclaration(member) ? this.memberName(member) : undefined;
+      const given = member.type !== undefined && ts.isTypeReferenceNode(member.type) ? member.type.typeArguments : undefined;
+      const text = (node) =>
+        node !== undefined && ts.isLiteralTypeNode(node) && ts.isStringLiteralLike(node.literal) ? node.literal.text : undefined;
+      if (given === undefined) {
+        continue;
+      }
+      if (written === "ɵcmp" || written === "ɵdir") {
+        return { selector: text(given[1]) };
+      }
+      if (written === "ɵpipe") {
+        return { pipe: text(given[1]) };
+      }
+      if (written === "ɵmod") {
+        const classes = [];
+        if (given[3] !== undefined) {
+          this.classesOfType(given[3], classes, 0);
+        }
+        return { classes };
+      }
+    }
+    return {};
+  }
+
+  /** What the template of a component can use: the views and the pipes of its `imports`, by selector and name. */
+  usable(node) {
+    const ng = this.ng;
+    const views = new ng.SelectorMatcher();
+    const pipes = new Map();
+    const imports = this.setting(this.decoration(node)?.settings, "imports");
+    const pending = imports === undefined ? [] : this.classesIn(imports);
+    const seen = new Set();
+    while (pending.length > 0) {
+      const declaration = pending.shift();
+      if (seen.has(declaration)) {
+        continue;
+      }
+      seen.add(declaration);
+      const shown = this.shown(declaration);
+      if (shown.classes !== undefined) {
+        pending.push(...shown.classes);
+      } else if (shown.pipe !== undefined) {
+        pipes.set(shown.pipe, declaration);
+      } else if (shown.selector !== undefined) {
+        try {
+          views.addSelectables(ng.CssSelector.parse(shown.selector), declaration);
+        } catch {
+          // A selector the compiler does not read matches nothing.
+        }
+      }
+    }
+    return { views, pipes };
+  }
+
+  /** The selector an element of a template is matched by: its name, its attributes, its bindings. */
+  selectorOf(node) {
+    const ng = this.ng;
+    if (typeof ng.createCssSelectorFromNode === "function") {
+      return ng.createCssSelectorFromNode(node);
+    }
+    const selector = new ng.CssSelector();
+    selector.setElement(node instanceof ng.TmplAstTemplate ? "ng-template" : node.name.replace(/^:[^:]+:/, ""));
+    for (const attribute of [...node.attributes, ...(node.templateAttrs ?? [])]) {
+      selector.addAttribute(attribute.name, typeof attribute.value === "string" ? attribute.value : "");
+    }
+    for (const bound of [...node.inputs, ...node.outputs]) {
+      selector.addAttribute(bound.name, "");
+    }
+    return selector;
+  }
+
+  /**
+   * Read a template as the code of its component: it builds the views it uses, calls the pipes it names, and
+   * calls the members of its component that it reads. A call stands at its line in the module where the
+   * template is written there, and at the line that names the file of a template of its own.
+   */
+  readTemplate(node, scope, template) {
+    const ng = this.ng;
+    const file = node.getSourceFile();
+    let parsed;
+    try {
+      parsed =
+        template.inline === undefined
+          ? ng.parseTemplate(template.text, template.path, {})
+          : ng.parseTemplate(file.text, file.fileName, { range: this.rangeOf(template.inline), escapedString: true });
+    } catch {
+      return;
+    }
+    const said = new Set();
+    const context = {
+      scope,
+      self: this.checker.getDeclaredTypeOfSymbol(this.checker.getSymbolAtLocation(node.name)),
+      uses: this.usable(node),
+      // What the whole template names for itself: `#field`.
+      references: new Set(),
+      line: (span) => {
+        if (template.inline === undefined) {
+          return template.line;
+        }
+        const start = typeof span.start === "number" ? span.start : span.start.offset;
+        return file.getLineAndCharacterOfPosition(start).line + 1;
+      },
+      say: (call) => {
+        // A template of its own stands at one line: there, what it does twice is said once.
+        const key = `${call.kind} ${call.target}`;
+        if (template.inline !== undefined || !said.has(key)) {
+          said.add(key);
+          this.calls.push(call);
+        }
+      },
+    };
+    this.eachTemplateNode(parsed.nodes, (found) => {
+      for (const reference of found.references ?? []) {
+        context.references.add(reference.name);
+      }
+    });
+    for (const child of parsed.nodes) {
+      this.readTemplateNode(child, new Set(), context);
+    }
+  }
+
+  rangeOf(literal) {
+    const file = literal.getSourceFile();
+    const startPos = literal.getStart(file) + 1;
+    const start = file.getLineAndCharacterOfPosition(startPos);
+    return { startPos, startLine: start.line, startCol: start.character, endPos: literal.getEnd() - 1 };
+  }
+
+  /** The nodes a value of a template node holds: a node, a list of them, or a plain record of them. */
+  templateNodes(value) {
+    const isNode = (found) =>
+      found !== null && typeof found === "object" && found.sourceSpan !== undefined && !(found instanceof this.ng.AST);
+    if (Array.isArray(value)) {
+      return value.filter(isNode);
+    }
+    if (isNode(value)) {
+      return [value];
+    }
+    const plain = value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype;
+    return plain ? Object.values(value).filter(isNode) : [];
+  }
+
+  eachTemplateNode(nodes, visit) {
+    for (const node of nodes) {
+      visit(node);
+      for (const [key, value] of Object.entries(node)) {
+        if (key !== "i18n") {
+          this.eachTemplateNode(this.templateNodes(value), visit);
+        }
+      }
+    }
+  }
+
+  /** One node of a template, and what it holds. `names` are the variables the template declared around it. */
+  readTemplateNode(node, names, context) {
+    const ng = this.ng;
+    if (node instanceof ng.TmplAstElement || node instanceof ng.TmplAstTemplate) {
+      context.uses.views.match(this.selectorOf(node), (_, declaration) => {
+        this.sayBuilt(declaration, node, context);
+      });
+    }
+    // What a node declares is known to what it holds, and not to the expression it is declared from.
+    const declared = [node.item, node.expressionAlias, ...(node.contextVariables ?? []), ...(node.variables ?? [])];
+    const inner = new Set([...names, ...declared.filter((found) => found?.name !== undefined).map((found) => found.name)]);
+    const outer = new Set(["expression", "inputs", "templateAttrs", "attributes", "outputs"]);
+    const declares = inner.size > names.size;
+    for (const [key, value] of Object.entries(node)) {
+      if (key === "i18n") {
+        continue;
+      }
+      const known = declares && outer.has(key) ? names : inner;
+      if (value instanceof ng.AST) {
+        this.readExpression(value, { ...context, names: known });
+      }
+      for (const child of this.templateNodes(value)) {
+        this.readTemplateNode(child, known, context);
+      }
+    }
+    if (typeof ng.TmplAstLetDeclaration === "function" && node instanceof ng.TmplAstLetDeclaration) {
+      // `@let` names a value for what follows it.
+      names.add(node.name);
+    }
+  }
+
+  sayBuilt(declaration, node, context) {
+    const line = context.line(node.sourceSpan);
+    const name = this.typeName(declaration);
+    if (name !== undefined) {
+      context.say({ caller: context.scope, line, kind: "constructor", target: name, receiver: null, arguments: [], raised: false });
+      return;
+    }
+    const library = this.places.libraryOf(declaration.getSourceFile().fileName);
+    if (library !== undefined && declaration.name !== undefined) {
+      this.libraries.set(library.name, library);
+      const external = { module: library.name, params: [], returns: { text: declaration.name.text, refs: [] } };
+      const target = `${library.name}.${declaration.name.text}`;
+      context.say({ caller: context.scope, line, kind: "constructor", target, receiver: null, arguments: [], raised: false, external });
+    }
+  }
+
+  sayPipe(name, expression, context) {
+    const ts = this.ts;
+    const declaration = context.uses.pipes.get(name);
+    const transform = declaration?.members.find((member) => ts.isMethodDeclaration(member) && this.memberName(member) === "transform");
+    if (transform === undefined) {
+      return;
+    }
+    const line = context.line(expression.sourceSpan);
+    const target = this.functionName(transform);
+    if (target !== undefined) {
+      context.say({ caller: context.scope, line, kind: "function", target, receiver: null, arguments: [], raised: false });
+      return;
+    }
+    const library = this.places.libraryOf(declaration.getSourceFile().fileName);
+    if (library !== undefined) {
+      this.libraries.set(library.name, library);
+      const external = { module: library.name, params: [], returns: this.returns(transform) };
+      const called = `${library.name}.${declaration.name.text}.transform`;
+      context.say({ caller: context.scope, line, kind: "function", target: called, receiver: null, arguments: [], raised: false, external });
+    }
+  }
+
+  /**
+   * An expression of a template: a read or a call of a member of the packages is a call of it, the component's
+   * own or one further along. What it comes to is typed as far as the checker tells, so the next name is found.
+   */
+  readExpression(expression, context) {
+    const ng = this.ng;
+    if (expression instanceof ng.ASTWithSource) {
+      return this.readExpression(expression.ast, context);
+    }
+    if (expression instanceof ng.ImplicitReceiver || (ng.ThisReceiver !== undefined && expression instanceof ng.ThisReceiver)) {
+      return context.self;
+    }
+    const reads = [ng.PropertyRead, ng.SafePropertyRead].filter((kind) => kind !== undefined);
+    if (reads.some((kind) => expression instanceof kind)) {
+      const own = expression.receiver instanceof ng.ImplicitReceiver;
+      if (own && (context.names.has(expression.name) || context.references.has(expression.name))) {
+        return undefined;
+      }
+      return this.readMember(this.readExpression(expression.receiver, context), expression, context);
+    }
+    const calls = [ng.Call, ng.SafeCall].filter((kind) => kind !== undefined);
+    if (calls.some((kind) => expression instanceof kind)) {
+      expression.args.forEach((argument) => this.readExpression(argument, context));
+      const called = this.readExpression(expression.receiver, context);
+      return called === undefined ? undefined : this.checker.getNonNullableType(called).getCallSignatures()[0]?.getReturnType();
+    }
+    if (expression instanceof ng.BindingPipe) {
+      this.readExpression(expression.exp, context);
+      expression.args.forEach((argument) => this.readExpression(argument, context));
+      this.sayPipe(expression.name, expression, context);
+      return undefined;
+    }
+    for (const value of Object.values(expression)) {
+      for (const part of Array.isArray(value) ? value : [value]) {
+        if (part instanceof ng.AST) {
+          this.readExpression(part, context);
+        }
+      }
+    }
+    return undefined;
+  }
+
+  readMember(owner, expression, context) {
+    if (owner === undefined) {
+      return undefined;
+    }
+    const type = this.checker.getApparentType(this.checker.getNonNullableType(owner));
+    const symbol = this.checker.getPropertyOfType(type, expression.name);
+    if (symbol === undefined) {
+      return undefined;
+    }
+    const declaration = symbol.valueDeclaration ?? symbol.declarations?.[0];
+    const found = declaration === undefined ? undefined : this.internalTarget(declaration);
+    if (found !== undefined) {
+      context.say({
+        caller: context.scope,
+        line: context.line(expression.sourceSpan),
+        kind: found.kind,
+        target: found.target,
+        receiver: null,
+        arguments: [],
+        raised: false,
+      });
+    }
+    return this.checker.getTypeOfSymbol(symbol);
   }
 
   /** A provider says which class stands for a token: `{ provide: Orders, useExisting: HttpOrders }`. */
@@ -881,6 +1335,25 @@ class Scan {
         init.push(injected);
       }
     }
+    const template = this.templateOf(node);
+    if (template !== undefined) {
+      // A component shows its template where it is built.
+      runs = true;
+      methods.push(`${fullname}.${TEMPLATE}`);
+      this.functions.push({
+        fullname: `${fullname}.${TEMPLATE}`,
+        module: this.module,
+        line: template.line,
+        end: this.end(template.property),
+        is_async: false,
+        params: [],
+        returns: { text: "", refs: [] },
+        annotation_calls: [],
+        decorators: [],
+        doc: null,
+        source: template.path ?? null,
+      });
+    }
     if (!built && runs) {
       // The fields of a class without a constructor are still set where it is built.
       methods.unshift(`${fullname}.${CONSTRUCTOR}`);
@@ -906,6 +1379,7 @@ class Scan {
       bases: heritage.extends.map((base) => this.typeName(base)),
       methods,
       init,
+      inputs: this.inputs(node),
       doc: this.doc(node),
     });
     // A class is bound to each contract of the packages it is written for.
@@ -1045,6 +1519,11 @@ class Scan {
         }
       }
       ts.forEachChild(member, (child) => this.visit(child, inner));
+    }
+    const template = this.templateOf(node);
+    if (template !== undefined) {
+      this.calls.push(this.call(built, template.property, "function", `${fullname}.${TEMPLATE}`, null));
+      this.readTemplate(node, `${fullname}.${TEMPLATE}`, template);
     }
   }
 
@@ -1441,7 +1920,7 @@ function named(argument) {
   return { name: argument.slice(0, at), folder: path.resolve(argument.slice(at + 1)) };
 }
 
-function main(argv) {
+async function main(argv) {
   const [output, ...rest] = argv;
   const packages = [];
   const installed = new Map();
@@ -1459,12 +1938,13 @@ function main(argv) {
   for (const pkg of packages) {
     pkg.installed = installed.get(pkg.name);
   }
-  const ts = loadTypescript(packages[0].installed ?? packages[0].folder);
-  const scan = new Scan(ts, new Places(ts, packages));
+  const installedAt = packages[0].installed ?? packages[0].folder;
+  const ts = loadTypescript(installedAt);
+  const scan = new Scan(ts, new Places(ts, packages), await loadAngular(installedAt));
   for (const pkg of packages) {
     scan.scan(pkg);
   }
   writeFileSync(output, JSON.stringify(scan.result(packages)));
 }
 
-main(process.argv.slice(2));
+await main(process.argv.slice(2));
