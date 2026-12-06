@@ -157,7 +157,11 @@ class CallSite(BaseModel):
 
 
 class LibraryScan(BaseModel):
-    """A library the packages call: its top-level module and the installed distribution that provides it."""
+    """A library the packages call, and the installed distribution that provides it.
+
+    `name` is what the targets of its calls start with: a top-level module of Python, or an npm package, written
+    without the dots a name of one may hold (`chart-js` for `chart.js`).
+    """
 
     model_config = FROZEN
 

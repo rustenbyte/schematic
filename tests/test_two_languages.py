@@ -3,10 +3,10 @@
 from pathlib import Path
 
 import pytest
-from drawn import board_of, call, class_, function, module, scan, sheets_of
+from drawn import board_of, call, class_, external, function, module, scan, sheets_of
 
 from schematic.board import LinkKind
-from schematic.scan import CallKind, Language, StaticScan
+from schematic.scan import CallKind, Language, LibraryScan, StaticScan
 from schematic.sheets import ROOT, Call, Level, PartKind, Sheets
 
 PROJECT = Path("/project")
@@ -128,3 +128,53 @@ def test_a_typescript_constructor_is_drawn_as_new(cart: StaticScan) -> None:
         Call(source=1, source_method="start", target=0, target_method="add", count=1, lines=(3,)),
         Call(source=1, source_method="start", target=0, target_method="new", count=1, lines=(2,)),
     )
+
+
+@pytest.fixture(scope="module")
+def calling_out() -> Sheets:
+    """A TypeScript function that calls two npm packages and the language's own library."""
+    return sheets_of(
+        scan(
+            packages=("storefront",),
+            languages=(Language.TYPESCRIPT,),
+            modules=(module("storefront.main", str(STOREFRONT / "main.ts")),),
+            functions=(function("storefront.main", "start"),),
+            calls=(
+                call("storefront.main.start", "uuid.v4", line=2, external=external("uuid")),
+                call(
+                    "storefront.main.start",
+                    "@angular/common.HttpClient.get",
+                    line=3,
+                    external=external("@angular/common"),
+                ),
+                call("storefront.main.start", "builtins.Array.map", line=4),
+            ),
+            libraries=(
+                LibraryScan(name="@angular/common", distribution="@angular/common", version="22.2.3"),
+                LibraryScan(name="uuid", distribution="uuid", version="13.0.0"),
+            ),
+        )
+    )
+
+
+def libraries_of(sheets: Sheets) -> list[tuple[str, str, tuple[str, ...], str]]:
+    parts = sheets.sheet("storefront", Level.COMPONENT).parts
+    return [(part.id, part.title, part.methods, part.owner) for part in parts if part.kind is PartKind.LIBRARY]
+
+
+def test_a_library_named_like_a_standard_module_stays_on_the_rail(calling_out: Sheets) -> None:
+    assert ("library:uuid", "uuid", ("v4",), "uuid 13.0.0") in libraries_of(calling_out)
+
+
+def test_a_scoped_library_is_one_part_with_its_owner(calling_out: Sheets) -> None:
+    assert libraries_of(calling_out)[0] == (
+        "library:@angular/common",
+        "@angular/common",
+        ("HttpClient.get",),
+        "@angular/common 22.2.3",
+    )
+
+
+def test_calls_into_the_languages_own_library_are_not_drawn(calling_out: Sheets) -> None:
+    parts = [part.id for part in calling_out.sheet("storefront", Level.COMPONENT).parts]
+    assert parts == ["storefront.main", "library:@angular/common", "library:uuid"]

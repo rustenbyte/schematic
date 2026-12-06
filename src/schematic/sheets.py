@@ -374,11 +374,11 @@ class Sheets:
         self._targets = {caller: tuple(self._resolve(caller)) for caller in self._callers}
         self._outbound: dict[str, list[CallSite]] = defaultdict(list)
         for call in scan.calls:
-            if (
-                call.kind not in (CallKind.VALUE, CallKind.UNRESOLVED)
-                and not board.internal(call.target)
-                and library_of(call.target) not in STANDARD_LIBRARY
-            ):
+            if call.kind in (CallKind.VALUE, CallKind.UNRESOLVED) or board.internal(call.target):
+                continue
+            # The scan marks a call into a library, whatever its name: an npm package can be named as a module of
+            # Python's standard library is. A scan written before it marked them tells a library by that name.
+            if call.external is not None or library_of(call.target) not in STANDARD_LIBRARY:
                 self._outbound[call.caller].append(call)
         self._owners = {found.name: f"{found.distribution} {found.version}" for found in scan.libraries}
         self._top = "" if len(board.packages) > 1 else board.packages[0]

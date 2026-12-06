@@ -12,6 +12,7 @@ from schematic.scan import (
     ExternalCall,
     FunctionScan,
     Language,
+    LibraryScan,
     ModuleScan,
     Param,
     StaticScan,
@@ -77,6 +78,11 @@ def call(
     )
 
 
+def external(library: str) -> ExternalCall:
+    """What marks a call as one into a library, here without parameters."""
+    return ExternalCall(module=library, params=(), returns=NOTHING)
+
+
 def scan(
     *,
     packages: Sequence[str],
@@ -85,6 +91,7 @@ def scan(
     classes: Sequence[ClassScan] = (),
     functions: Sequence[FunctionScan] = (),
     calls: Sequence[CallSite] = (),
+    libraries: Sequence[LibraryScan] = (),
 ) -> StaticScan:
     return StaticScan(
         project="drawn",
@@ -97,6 +104,7 @@ def scan(
         references=(),
         bindings=(),
         constructions=(),
+        libraries=tuple(libraries),
         type_errors=0,
     )
 
