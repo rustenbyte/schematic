@@ -1,7 +1,7 @@
 [project]
 name = "schematic"
 version = "0.1.0"
-description = "Reads a Python application and maps its architecture: components, wires, routes and the flows its tests take."
+description = "Reads a Python application and its Angular frontend and maps their architecture: components, wires, routes and the flows their tests take."
 readme = "README.md"
 authors = [
     { name = "rustenbyte", email = "mickrustenburg@gmail.com" }

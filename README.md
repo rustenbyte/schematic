@@ -12,6 +12,9 @@ The probes run with what the target itself is built with, so they see exactly th
   compiler, under Node.js. It does not build or run the application. See [Angular](#angular).
 - `flow_recorder.py` runs the target's tests under `sys.monitoring` and records, per test, which functions of the
   package called which, and where exceptions were raised and handled.
+- `browser_recorder.mjs` runs the Playwright tests of a frontend with the target's own Playwright and records, per
+  test, which functions of the Angular project called which in the browser, and which routes of the API they asked.
+  See [Flows in the browser](#flows-in-the-browser).
 
 A Python package needs a `.venv` in the root of the target, and stands in `src/<name>` or `<name>`. Nothing is written
 into the target: results are kept in `~/.cache/schematic/<project path>/`.
@@ -27,6 +30,7 @@ schematic routes                          # every FastAPI route and its handler
 schematic trace "GET /orders/{item}"      # every path a route or a function may take
 schematic chip MemoryOrders               # one component: wires, pins, holders, callers
 schematic record -- -m flow tests         # run tests (pytest arguments after --) and record their paths
+schematic record --browser -- e2e/orders  # run Playwright tests (its arguments after --) and record them in the browser
 schematic flows                           # the recorded flows
 schematic flow "place an order"           # the path one flow took, against the paths it may take
 ```
@@ -140,6 +144,39 @@ it took, with their count and time, and lists its library calls slowest first. A
 stands in fakes for services records only up to the fake: a flow shows the real path only when the test runs the real
 composition.
 
+### Flows in the browser
+
+A Playwright test is a flow too. `schematic record --browser` runs the tests of the frontend with the workspace's own
+Playwright, from the folder of its `playwright.config`, and keeps the path each test took in the browser. The tests
+and their configuration stay as they are: Node loads a hook into the run, which rewrites the scripts of the
+application on their way to the page, so each function says when it runs.
+
+```ts
+test('places an order', { annotation: { type: 'flow', description: 'place an order' } }, async ({ page }) => {
+  // the test as it was
+});
+```
+
+A test without the annotation records under its file and titles, behind the name of its Playwright project where it
+has one. A test that opens no page records nothing.
+
+- **Calls.** A function is known by where its code was written, through the source maps of the served scripts, so
+  the application must be served as it is built for development. A callback counts for the function that holds it,
+  and the template of a component for its `<template>`. A function that waits steps aside until it runs on: what
+  the page runs meanwhile is not taken for a call of it.
+- **Requests.** Each request the page sends is a call into the handler of the route that answers it, from the
+  function whose code names that request. So a flow lights the wire from the frontend to the API, and shows on the
+  sheets of the API where it came in. The flow ends there: what the handler runs is not recorded.
+- **Libraries.** The calls the scan found to go into npm packages are counted and timed, as the detours of the flow.
+- **Errors.** An error is told where it is thrown, passed on and caught.
+
+The flows of the browser are kept beside those of pytest, and `flows`, `flow` and the sheets show both; each
+`record` replaces the flows of its own runner. What Playwright keeps of a failed test goes to a temporary folder,
+unless `--output` names one.
+
+Not recorded: the code of a module that runs as it loads, the read of a signal that no code computes, a script a test
+answers itself or passes on with `route.continue()`, and what runs in a worker of the browser.
+
 ## Trace symbols
 
 | Symbol | Meaning |
@@ -157,7 +194,8 @@ composition.
 ## Checks
 
 ```bash
-npm ci --prefix tests/angular             # once: what the Angular samples of the tests are scanned with
+npm ci --prefix tests/angular             # once: what the Angular samples of the tests are scanned and run with
+npx --prefix tests/angular playwright install chromium   # once: the browser their Playwright tests run in
 uv run ruff check src tests && uv run ruff format --check src tests && uv run mypy && uv run pytest
 npm run check --prefix ui && npm test --prefix ui
 ```
