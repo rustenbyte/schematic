@@ -3,6 +3,7 @@ from collections.abc import Iterable
 
 from schematic.board import Board, LinkKind
 from schematic.recording import Flow, Recording
+from schematic.routes import PAGE, Route
 from schematic.scan import CallKind, ClassKind, Language
 from schematic.trace import FlowCoverage, TraceNode
 
@@ -45,7 +46,12 @@ class TextView:
     def routes(self) -> list[str]:
         routes = self._board.routes.all()
         width = max((len(route.label) for route in routes), default=0)
-        return [f"{route.label:<{width}}  {self.short(route.handler)}" for route in routes]
+        return [f"{route.label:<{width}}  {self.short(self._answering(route))}" for route in routes]
+
+    def _answering(self, route: Route) -> str:
+        """What a route comes to: the function that answers a request, the component a page shows."""
+        shown = self._board.owner(route.handler) if route.method == PAGE else None
+        return shown.fullname if shown is not None else route.handler
 
     def tree(self, node: TraceNode) -> list[str]:
         lines = [self._label(node)]

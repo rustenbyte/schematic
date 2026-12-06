@@ -279,7 +279,12 @@ import type { Routes } from '@angular/router';
 
 import { BasketPage } from './basket-page';
 
-export const basketRoutes: Routes = [{ path: '', component: BasketPage }];
+/** The pages of a basket that is kept under `kept`. */
+export function basketRoutesOf(kept: string): Routes {
+  return [{ path: `${kept}/items`, loadComponent: () => import('./basket-page').then((found) => found.BasketPage) }];
+}
+
+export const basketRoutes: Routes = [{ path: '', component: BasketPage }, ...basketRoutesOf('saved')];
 """,
     "web/src/app/basket/basket-page.ts": """
 import { Component, inject, type OnInit, signal } from '@angular/core';

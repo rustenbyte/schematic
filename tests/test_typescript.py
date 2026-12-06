@@ -5,13 +5,24 @@ from pathlib import Path
 import pytest
 from storefront import STOREFRONT, write
 
-from schematic.board import Board, Wire
+from schematic.board import Board, LinkKind, Wire
 from schematic.errors import TargetError
 from schematic.routes import Routes
-from schematic.scan import Argument, Binding, CallKind, ClassKind, ClassScan, FunctionScan, Language, StaticScan
+from schematic.scan import (
+    Argument,
+    Binding,
+    CallKind,
+    ClassKind,
+    ClassScan,
+    FunctionScan,
+    Language,
+    PageScan,
+    StaticScan,
+)
 from schematic.sheets import ROOT, Level, PartKind, Role, Sheets, SheetSummary
 from schematic.target import Package, Target, packages_named
 from schematic.text import TextView
+from schematic.trace import StaticTrace
 
 ORDERS = "storefront.app.orders"
 PAGE = f"{ORDERS}.orders-page.OrdersPage"
@@ -19,6 +30,9 @@ HTTP_API = f"{ORDERS}.http-orders-api.HttpOrdersApi"
 API = f"{ORDERS}.orders-api.OrdersApi"
 BASKET = "storefront.app.basket.basket-page.BasketPage"
 LINE = f"{ORDERS}.order-line.OrderLine"
+SIGNED_IN = f"{ORDERS}.signed-in.signedIn"
+TABLE = "storefront.app.app-routes"
+BASKET_TABLE = "storefront.app.basket.basket-routes"
 
 
 def class_of(scan: StaticScan, fullname: str) -> ClassScan:
@@ -294,6 +308,61 @@ def test_a_template_wires_its_page_to_the_view_it_builds(sheets: Sheets) -> None
     assert (PAGE, "<template>", f"{ORDERS}.amount-pipe.AmountPipe", "transform") in wires
 
 
+def test_pages_are_listed_beside_the_api_routes(system: StaticScan) -> None:
+    board = Board(scan=system, routes=Routes(scan=system))
+    assert [(route.label, route.handler) for route in board.routes.all()] == [
+        ("PAGE /basket", f"{BASKET}.constructor"),
+        ("PAGE /basket/saved/items", f"{BASKET}.constructor"),
+        ("PAGE /orders", f"{PAGE}.constructor"),
+        ("GET /orders/status/health", "shop.app.add_health_routes.<locals>.health"),
+        ("POST /orders/{item}", "shop.app.place"),
+    ]
+    assert TextView(board=board).routes()[:3] == [
+        f"PAGE /basket               {BASKET}",
+        f"PAGE /basket/saved/items   {BASKET}",
+        f"PAGE /orders               {PAGE}",
+    ]
+
+
+def test_a_page_is_a_path_of_the_table_given_to_the_router(system: StaticScan) -> None:
+    assert PageScan(path="/orders", component=PAGE, guards=(SIGNED_IN,), table=TABLE, line=7) in system.pages
+    # The route that only sends on to another path shows no page.
+    assert "/" not in {page.path for page in system.pages}
+
+
+def test_a_lazily_loaded_table_joins_the_path_that_loads_it(system: StaticScan) -> None:
+    assert PageScan(path="/basket", component=BASKET, guards=(), table=BASKET_TABLE, line=10) in system.pages
+    assert (CallKind.FUNCTION, BASKET_TABLE) in calls_from(system, TABLE)
+
+
+def test_a_function_that_builds_a_table_lists_its_pages_with_what_a_call_gives_it(system: StaticScan) -> None:
+    built = PageScan(
+        path="/basket/saved/items", component=BASKET, guards=(), table=f"{BASKET_TABLE}.basketRoutesOf", line=7
+    )
+    assert built in system.pages
+
+
+def test_a_table_builds_the_pages_it_lists(system: StaticScan, sheets: Sheets) -> None:
+    assert (CallKind.CONSTRUCTOR, PAGE) in calls_from(system, TABLE)
+    assert (CallKind.CONSTRUCTOR, BASKET) in calls_from(system, f"{BASKET_TABLE}.basketRoutesOf")
+    layers = {part.title: part.layer for part in sheets.sheet("storefront.app", Level.CONTAINER).parts}
+    assert (layers["app.config"], layers["app.routes"], layers["basket"], layers["orders"]) == (1, 2, 3, 4)
+
+
+def test_a_guard_is_handed_on_by_the_table_and_no_dependency_of_the_page(system: StaticScan) -> None:
+    board = Board(scan=system, routes=Routes(scan=system))
+    page = board.routes.find("PAGE /orders")
+    assert page.dependencies == (SIGNED_IN,)
+    assert LinkKind.DEPEND not in {link.kind for link in board.links(page.handler)}
+    assert (LinkKind.HANDOFF, SIGNED_IN) in {(link.kind, link.target) for link in board.links(TABLE)}
+
+
+def test_a_trace_from_a_page_runs_through_its_template_into_what_it_calls(system: StaticScan) -> None:
+    board = Board(scan=system, routes=Routes(scan=system))
+    reached = StaticTrace(board=board).reach(board.routes.find("page /orders").handler)
+    assert {f"{PAGE}.<template>", f"{LINE}.constructor", f"{HTTP_API}.place", f"{ORDERS}.totals.total"} <= reached
+
+
 def test_a_call_into_an_npm_package_names_the_package_and_what_it_calls(system: StaticScan) -> None:
     calls = {call.target: call for call in system.calls if call.caller == f"{HTTP_API}.place" and call.external}
     assert set(calls) == {"rxjs.firstValueFrom", "@angular/common.HttpClient.post"}
@@ -327,8 +396,8 @@ def test_each_package_is_a_sheet_under_the_one_above_all(sheets: Sheets) -> None
         SheetSummary(id="shop", title="shop", parent=ROOT, files=6, layer=1),
         SheetSummary(id="storefront", title="storefront", parent=ROOT, files=17, layer=1),
         SheetSummary(id="storefront.app", title="app", parent="storefront", files=16, layer=2),
-        SheetSummary(id="storefront.app.basket", title="basket", parent="storefront.app", files=3, layer=1),
-        SheetSummary(id="storefront.app.orders", title="orders", parent="storefront.app", files=10, layer=2),
+        SheetSummary(id="storefront.app.basket", title="basket", parent="storefront.app", files=3, layer=3),
+        SheetSummary(id="storefront.app.orders", title="orders", parent="storefront.app", files=10, layer=4),
     )
 
 

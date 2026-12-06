@@ -4,7 +4,7 @@ from collections import defaultdict
 from pydantic import BaseModel
 
 from schematic.errors import UnknownNameError
-from schematic.scan import FROZEN, Argument, CallSite, DecoratorUse, FunctionScan, StaticScan
+from schematic.scan import CONSTRUCTORS, FROZEN, Argument, CallSite, DecoratorUse, FunctionScan, Language, StaticScan
 
 HTTP_METHODS = ("get", "post", "put", "patch", "delete", "head", "options")
 ROUTE_OWNERS = ("fastapi.routing.APIRouter", "fastapi.applications.FastAPI")
@@ -13,9 +13,17 @@ ROUTE_DECORATORS = {f"{owner}.{method}": method.upper() for owner in ROUTE_OWNER
 }
 DEPENDENCY_MARKERS = frozenset({"fastapi.param_functions.Depends", "fastapi.param_functions.Security"})
 PLACEHOLDER = re.compile(r"⟨(\w+)⟩")
+# The method of a route that is a page of the application, as `GET` is one of a route of an API.
+PAGE = "PAGE"
 
 
 class Route(BaseModel):
+    """A way into the packages: a request an API answers, or a page a router shows.
+
+    `handler` is the function that runs first: the one that answers the request, or the one that builds the page.
+    `dependencies` are what must be given or passed before it: FastAPI's dependencies, a router's guards.
+    """
+
     model_config = FROZEN
 
     method: str
@@ -153,11 +161,37 @@ def parameter_dependencies(function: FunctionScan) -> tuple[str, ...]:
     )
 
 
+class PageRoutes:
+    """The pages of an Angular application: each path of its router that shows a component."""
+
+    def __init__(self, *, scan: StaticScan) -> None:
+        functions = {function.fullname for function in scan.functions}
+        routes: dict[Route, None] = {}
+        for page in scan.pages:
+            built = f"{page.component}.{CONSTRUCTORS[Language.TYPESCRIPT]}"
+            handler = built if built in functions else page.component
+            routes[Route(method=PAGE, path=page.path, handler=handler, operation=None, dependencies=page.guards)] = None
+        self._routes = tuple(sorted(routes, key=lambda route: route.path))
+        self._by_handler: dict[str, list[Route]] = defaultdict(list)
+        for route in self._routes:
+            self._by_handler[route.handler].append(route)
+
+    def all(self) -> tuple[Route, ...]:
+        return self._routes
+
+    def of_handler(self, function: str) -> tuple[Route, ...]:
+        return tuple(self._by_handler.get(function, ()))
+
+    def dependencies(self, function: str) -> tuple[str, ...]:
+        """Nothing: a guard is handed to the router by the table that lists the page, and the page names none."""
+        return ()
+
+
 class Routes:
     """Every route of the packages, whatever framework declares it."""
 
     def __init__(self, *, scan: StaticScan) -> None:
-        self._declared = (FastApiRoutes(scan=scan),)
+        self._declared = (FastApiRoutes(scan=scan), PageRoutes(scan=scan))
         found = (route for declared in self._declared for route in declared.all())
         self._routes = tuple(sorted(found, key=lambda route: (route.path, route.method)))
 

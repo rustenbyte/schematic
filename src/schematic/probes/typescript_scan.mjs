@@ -29,6 +29,11 @@ const CONSTRUCTOR = "constructor";
 // The member a component's template is: what it shows is code that runs, in a language of its own.
 const TEMPLATE = "<template>";
 const ANGULAR = "@angular/core";
+const ROUTER = "@angular/router";
+// What a table of routes is given to, to be the pages of the application.
+const ROUTED = new Set(["provideRouter", "RouterModule.forRoot"]);
+// What a route names to let a page be shown, or left.
+const GUARDS = ["canMatch", "canActivate", "canActivateChild", "canDeactivate"];
 // What a decorator of Angular makes of the class it stands on.
 const DECORATED = new Map([
   ["Component", "component"],
@@ -292,6 +297,8 @@ class Scan {
     this.calls = [];
     this.references = [];
     this.bindings = [];
+    this.pages = [];
+    this.tables = new Set();
     this.libraries = new Map();
     this.typeErrors = 0;
     this.decorations = new Map();
@@ -332,6 +339,7 @@ class Scan {
       references: this.references,
       bindings: this.bindings,
       constructions: [],
+      pages: this.pages,
       libraries: [...this.libraries.values()].sort(byName),
       type_errors: this.typeErrors,
     };
@@ -928,6 +936,229 @@ class Scan {
       });
     }
     return this.checker.getTypeOfSymbol(symbol);
+  }
+
+  // ---- pages --------------------------------------------------------------------------------------------------
+
+  /** The function, or the module, whose code a node is. */
+  scopeOf(node) {
+    const ts = this.ts;
+    for (let outer = node.parent; outer !== undefined; outer = outer.parent) {
+      if (ts.isSourceFile(outer)) {
+        return this.places.moduleOf(outer.fileName)?.name;
+      }
+      const holds =
+        ts.isFunctionDeclaration(outer) ||
+        ts.isVariableDeclaration(outer) ||
+        ts.isMethodDeclaration(outer) ||
+        ts.isConstructorDeclaration(outer);
+      const name = holds ? this.functionName(outer) : undefined;
+      if (name !== undefined) {
+        return name;
+      }
+    }
+    return undefined;
+  }
+
+  /** What a function comes to: the expression of an arrow, or what its body returns. */
+  returned(fn) {
+    const ts = this.ts;
+    if (fn.body === undefined) {
+      return [];
+    }
+    if (!ts.isBlock(fn.body)) {
+      return [fn.body];
+    }
+    const found = [];
+    const collect = (node) => {
+      if (ts.isReturnStatement(node) && node.expression !== undefined) {
+        found.push(node.expression);
+      } else if (!ts.isFunctionLike(node)) {
+        ts.forEachChild(node, collect);
+      }
+    };
+    collect(fn.body);
+    return found;
+  }
+
+  /** The function of the packages a call calls, as the node that holds its parameters and its body. */
+  calledFunction(call) {
+    const ts = this.ts;
+    const declaration = this.callable(this.bare(call.expression));
+    if (declaration === undefined || this.places.moduleOf(declaration.getSourceFile().fileName) === undefined) {
+      return undefined;
+    }
+    if (ts.isFunctionDeclaration(declaration) || ts.isMethodDeclaration(declaration)) {
+      return declaration;
+    }
+    return ts.isVariableDeclaration(declaration) && this.isFunctionValue(declaration.initializer)
+      ? declaration.initializer
+      : undefined;
+  }
+
+  /**
+   * What a route loads when it is first visited: the declaration its function comes to, as in
+   * `() => import('./basket').then((found) => found.BasketPage)`, or the default export of the file it imports.
+   */
+  lazy(expression) {
+    const ts = this.ts;
+    const fn = this.bare(expression);
+    const loaded = this.isFunctionValue(fn) ? this.returned(fn)[0] : undefined;
+    if (loaded === undefined) {
+      return undefined;
+    }
+    let load = this.bare(loaded);
+    if (ts.isAwaitExpression(load)) {
+      load = this.bare(load.expression);
+    }
+    if (!ts.isCallExpression(load)) {
+      return undefined;
+    }
+    if (load.expression.kind === ts.SyntaxKind.ImportKeyword) {
+      const file = load.arguments[0] === undefined ? undefined : this.checker.getSymbolAtLocation(load.arguments[0]);
+      const exported = file?.exports?.get("default");
+      const found = exported === undefined ? undefined : this.checker.getAliasedSymbol(exported).declarations?.[0];
+      return found !== undefined && ts.isExportAssignment(found)
+        ? this.symbolAt(this.bare(found.expression))?.declarations?.[0]
+        : found;
+    }
+    const then = this.bare(load.expression);
+    const picks = load.arguments[0];
+    if (ts.isPropertyAccessExpression(then) && then.name.text === "then" && this.isFunctionValue(picks)) {
+      const picked = this.returned(picks)[0];
+      const named = picked === undefined ? undefined : this.bare(picked);
+      if (named !== undefined && (ts.isPropertyAccessExpression(named) || ts.isIdentifier(named))) {
+        return this.symbolAt(this.named(named))?.declarations?.[0];
+      }
+    }
+    return undefined;
+  }
+
+  /** The text of a path as far as the source tells it: what is only known where it runs is written `⟨name⟩`. */
+  pathText(node, values) {
+    const ts = this.ts;
+    const written = this.bare(node);
+    if (ts.isStringLiteralLike(written)) {
+      return written.text;
+    }
+    const part = (expression) => {
+      const named = this.bare(expression);
+      if (ts.isIdentifier(named) && values.has(named.text)) {
+        return values.get(named.text);
+      }
+      const type = this.checker.getTypeAtLocation(named);
+      return type.isStringLiteral() ? type.value : `⟨${named.getText()}⟩`;
+    };
+    if (ts.isTemplateExpression(written)) {
+      return written.templateSpans.reduce((text, span) => text + part(span.expression) + span.literal.text, written.head.text);
+    }
+    return part(written);
+  }
+
+  /** Step into a table that is written elsewhere: the code that names it there calls on the code that holds it. */
+  crossing(table, from, at) {
+    const scope = this.scopeOf(table);
+    if (scope === undefined || scope === at.scope) {
+      return at;
+    }
+    this.calls.push(this.call(at.scope, from, "function", scope, null));
+    return { ...at, scope };
+  }
+
+  /**
+   * Read a table of routes: a list, a constant that holds one, or a call of a function that builds one. Each
+   * route under it is a page at its path below `at.prefix`, behind the guards of the routes it is under.
+   */
+  readRoutes(expression, at) {
+    const ts = this.ts;
+    const table = this.bare(expression);
+    if (at.depth > 24) {
+      return;
+    }
+    const deeper = { ...at, depth: at.depth + 1 };
+    if (ts.isArrayLiteralExpression(table)) {
+      for (const element of table.elements) {
+        this.readRoutes(ts.isSpreadElement(element) ? element.expression : element, deeper);
+      }
+    } else if (ts.isObjectLiteralExpression(table)) {
+      this.readRoute(table, deeper);
+    } else if (ts.isConditionalExpression(table)) {
+      this.readRoutes(table.whenTrue, deeper);
+      this.readRoutes(table.whenFalse, deeper);
+    } else if (ts.isIdentifier(table) || ts.isPropertyAccessExpression(table)) {
+      const declaration = this.symbolAt(this.named(table))?.declarations?.find(
+        (found) => ts.isVariableDeclaration(found) && found.initializer !== undefined,
+      );
+      if (declaration !== undefined) {
+        this.readRoutes(declaration.initializer, this.crossing(declaration.initializer, table, deeper));
+      }
+    } else if (ts.isCallExpression(table)) {
+      const fn = this.calledFunction(table);
+      if (fn !== undefined) {
+        // A function that builds a table: what it returns, with the strings this call gives its parameters.
+        const values = new Map();
+        fn.parameters.forEach((parameter, index) => {
+          const given = table.arguments[index] === undefined ? undefined : this.bare(table.arguments[index]);
+          if (given !== undefined && ts.isIdentifier(parameter.name)) {
+            const type = this.checker.getTypeAtLocation(given);
+            if (type.isStringLiteral()) {
+              values.set(parameter.name.text, type.value);
+            }
+          }
+        });
+        const scope = this.functionName(ts.isFunctionLike(fn.parent) ? fn : (fn.parent ?? fn)) ?? this.functionName(fn);
+        for (const built of this.returned(fn)) {
+          this.readRoutes(built, { ...deeper, values, scope: scope ?? deeper.scope });
+        }
+      }
+    }
+  }
+
+  /** One route: the page it shows, and the routes under it. */
+  readRoute(route, at) {
+    const ts = this.ts;
+    const key = `${at.prefix} ${route.getSourceFile().fileName} ${route.pos} ${[...at.values].join()}`;
+    if (this.tables.has(key)) {
+      return;
+    }
+    this.tables.add(key);
+    const written = this.setting(route, "path");
+    const own = written === undefined ? "" : this.pathText(written, at.values);
+    const path = [at.prefix, own].map((part) => part.replace(/^\/+|\/+$/g, "")).filter((part) => part !== "").join("/");
+    const guards = [...at.guards];
+    for (const kind of GUARDS) {
+      const named = this.setting(route, kind);
+      const list = named === undefined ? undefined : this.bare(named);
+      for (const guard of list !== undefined && ts.isArrayLiteralExpression(list) ? list.elements : []) {
+        const asked = this.bare(guard);
+        const by = ts.isCallExpression(asked) ? this.bare(asked.expression) : asked;
+        const shown = this.classAt(by);
+        const name = this.functionAt(by) ?? (shown === undefined ? undefined : this.typeName(shown));
+        if (name !== undefined && !guards.includes(name)) {
+          guards.push(name);
+        }
+      }
+    }
+    const scope = this.scopeOf(route) ?? at.scope;
+    const below = { ...at, scope, prefix: path, guards };
+    const component = this.setting(route, "component");
+    const loaded = this.setting(route, "loadComponent");
+    const shown = component !== undefined ? this.classAt(component) : loaded !== undefined ? this.lazy(loaded) : undefined;
+    const name = shown !== undefined && ts.isClassDeclaration(shown) ? this.typeName(shown) : undefined;
+    if (name !== undefined) {
+      // The table builds the page where its path is visited.
+      this.pages.push({ path: `/${path}`, component: name, guards, table: scope, line: this.line(route) });
+      this.calls.push(this.call(scope, (component ?? loaded).parent, "constructor", name, null));
+    }
+    const children = this.setting(route, "children");
+    if (children !== undefined) {
+      this.readRoutes(children, below);
+    }
+    const lazy = this.setting(route, "loadChildren");
+    const table = lazy === undefined ? undefined : this.lazy(lazy);
+    if (table !== undefined && ts.isVariableDeclaration(table) && table.initializer !== undefined) {
+      this.readRoutes(table.initializer, this.crossing(table.initializer, lazy.parent, below));
+    }
   }
 
   /** A provider says which class stands for a token: `{ provide: Orders, useExisting: HttpOrders }`. */
@@ -1681,6 +1912,9 @@ class Scan {
       const external = this.external(place.library, signature, node);
       this.calls.push(this.call(scope, node, "function", target, receiver, { arguments: sent, external }));
       this.noteBuilt(node, place.library, qualified, scope);
+      if (place.library.name === ROUTER && ROUTED.has(qualified) && node.arguments[0] !== undefined) {
+        this.readRoutes(node.arguments[0], { prefix: "", guards: [], scope, values: new Map(), depth: 0 });
+      }
     } else if (place.builtin === true) {
       this.calls.push(this.call(scope, node, "function", `${BUILTINS}.${this.qualified(declaration)}`, receiver));
     } else {

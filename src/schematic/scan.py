@@ -230,6 +230,21 @@ class Construction(BaseModel):
     references: tuple[str, ...]
 
 
+class PageScan(BaseModel):
+    """A page of a router: the component a path shows, behind the guards of its route and of the routes above it.
+
+    `table` is the module, or the function, whose code lists the route.
+    """
+
+    model_config = FROZEN
+
+    path: str
+    component: str
+    guards: tuple[str, ...]
+    table: str
+    line: int
+
+
 class ModuleScan(BaseModel):
     model_config = FROZEN
 
@@ -258,6 +273,7 @@ class StaticScan(BaseModel):
     references: tuple[Reference, ...]
     bindings: tuple[Binding, ...]
     constructions: tuple[Construction, ...]
+    pages: tuple[PageScan, ...] = ()
     libraries: tuple[LibraryScan, ...] = ()
     type_errors: int
 
@@ -276,6 +292,7 @@ class StaticScan(BaseModel):
                 "references": self.references + other.references,
                 "bindings": self.bindings + other.bindings,
                 "constructions": self.constructions + other.constructions,
+                "pages": self.pages + other.pages,
                 "libraries": tuple(libraries[name] for name in sorted(libraries)),
                 "type_errors": self.type_errors + other.type_errors,
             }
