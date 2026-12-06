@@ -78,7 +78,8 @@ class Commands:
         view = TextView(board=board)
         lines: list[str] = []
         for flow in self._results.recording().flow(str(arguments.name)):
-            lines.extend(view.flow(flow, FlowTrace(flow=flow).roots(), flow_coverage(board, flow)))
+            roots = FlowTrace(flow=flow, sent=board.sent(flow)).roots()
+            lines.extend(view.flow(flow, roots, flow_coverage(board, flow)))
         if not lines:
             raise SchematicError(f"no recorded flow is named {arguments.name!r}")
         return lines

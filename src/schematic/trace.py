@@ -35,13 +35,22 @@ class StaticTrace:
         return self._node(Link(kind=LinkKind.ENTRY, target=root), expanded=set(), path=frozenset())
 
     def reach(self, root: str) -> frozenset[str]:
+        """Every function a function may reach, through the requests it sends into the API as well."""
+        return self._reach(root, beyond=True)
+
+    def within(self, root: str) -> frozenset[str]:
+        """What a function may reach where it runs: a request reaches the handler that answers it, and no further."""
+        return self._reach(root, beyond=False)
+
+    def _reach(self, root: str, *, beyond: bool) -> frozenset[str]:
         reached = {root}
         pending = [root]
         while pending:
             for link in self._board.links(pending.pop()):
                 if link.kind not in LEAF_KINDS and link.target not in reached:
                     reached.add(link.target)
-                    pending.append(link.target)
+                    if beyond or link.kind is not LinkKind.REQUEST:
+                        pending.append(link.target)
         return frozenset(name for name in reached if self._board.has_function(name))
 
     def _node(self, link: Link, *, expanded: set[str], path: frozenset[str]) -> TraceNode:
@@ -82,12 +91,16 @@ def terminal_groups(links: tuple[Link, ...]) -> list[TraceNode]:
 
 
 class FlowTrace:
-    """The path one recorded flow took, in the order its calls first happened."""
+    """The path one recorded flow took, in the order its calls first happened.
 
-    def __init__(self, *, flow: Flow) -> None:
+    `sent` are the requests it sent, as calls into the handlers that answer them: the path ends there.
+    """
+
+    def __init__(self, *, flow: Flow, sent: tuple[FlowEdge, ...] = ()) -> None:
         self._flow = flow
+        self._sent = frozenset(sent)
         self._children: dict[str | None, list[FlowEdge]] = defaultdict(list)
-        for edge in flow.ordered_edges():
+        for edge in (*flow.ordered_edges(), *sent):
             self._children[edge.caller].append(edge)
         self._events: dict[str, list[str]] = defaultdict(list)
         for step in flow.raises:
@@ -103,6 +116,8 @@ class FlowTrace:
     def _node(self, edge: FlowEdge, *, expanded: set[str], path: frozenset[str]) -> TraceNode:
         name = edge.callee
         kind = LinkKind.ENTRY if edge.caller is None else LinkKind.CALL
+        if edge in self._sent:
+            return TraceNode(name=name, kind=LinkKind.REQUEST, via=edge.via, count=edge.count)
         events = tuple(self._events.get(name, ()))
         if name in path or name in expanded:
             return TraceNode(name=name, kind=kind, via=edge.via, count=edge.count, detail=events, repeat=True)
@@ -128,8 +143,14 @@ class FlowCoverage(BaseModel):
 
 
 def flow_coverage(board: Board, flow: Flow) -> FlowCoverage:
+    """What a flow took of what the routes it entered may reach where they run.
+
+    A flow in the browser enters pages, and reaches the API by the requests it sent: it took a handler it asked,
+    and what the handler runs is not its to take.
+    """
     functions = flow.functions()
     handlers = tuple(sorted(name for name in functions if board.routes.of_handler(name)))
     trace = StaticTrace(board=board)
-    reachable: frozenset[str] = frozenset().union(*(trace.reach(handler) for handler in handlers))
-    return FlowCoverage(handlers=handlers, reachable=reachable, taken=reachable & functions)
+    reachable: frozenset[str] = frozenset().union(*(trace.within(handler) for handler in handlers))
+    taken = functions | {edge.callee for edge in board.sent(flow)}
+    return FlowCoverage(handlers=handlers, reachable=reachable, taken=reachable & taken)

@@ -520,6 +520,8 @@ class Sheets:
         if self._recording is None:
             return SheetFlows(functions=(), flows=())
         table = FunctionTable(sheets=self, sheet=sheet, folder=folder)
+        # A request a flow sent is a call into the handler that answers it: a flow in the browser reaches the API.
+        edges = {flow.test: (*flow.ordered_edges(), *self._board.sent(flow)) for flow in self._recording.flows}
         paths = [
             FlowPath(
                 test=flow.test,
@@ -527,7 +529,7 @@ class Sheets:
                 outcome=flow.outcome,
                 edges=tuple(
                     (table.ref(edge.caller) if edge.caller else -1, table.ref(edge.callee), edge.count)
-                    for edge in flow.ordered_edges()
+                    for edge in edges[flow.test]
                 ),
                 raises=tuple((table.ref(step.function), step.exception, step.origin) for step in flow.raises),
                 detours=tuple(
@@ -545,7 +547,7 @@ class Sheets:
                 ),
             )
             for flow in self._recording.flows
-            if any(self.place(folder, level, edge.callee).inside for edge in flow.edges)
+            if any(self.place(folder, level, edge.callee).inside for edge in edges[flow.test])
         ]
         return SheetFlows(functions=table.functions(), flows=tuple(paths))
 

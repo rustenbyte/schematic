@@ -84,7 +84,8 @@ class TextView:
     def flows(self, recording: Recording) -> list[str]:
         lines = [f"{len(recording.flows)} flows, {recording.runner} exit code {recording.exit_code}"]
         for flow in recording.flows:
-            routes = [route.label for name in sorted(flow.functions()) for route in self._board.routes.of_handler(name)]
+            reached = sorted(flow.functions() | {edge.callee for edge in self._board.sent(flow)})
+            routes = [route.label for name in reached for route in self._board.routes.of_handler(name)]
             raised = sorted({self.short(step.exception) for step in flow.raises if step.origin})
             lines.append(
                 f"{flow.outcome:<7} {flow.name}  ({len(flow.functions())} functions"

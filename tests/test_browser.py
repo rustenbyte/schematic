@@ -2,15 +2,23 @@ from pathlib import Path
 
 import pytest
 
+from schematic.board import Board
 from schematic.cli import parser
 from schematic.errors import TargetError
-from schematic.recording import PLAYWRIGHT, Flow, RaiseStep, Recording
+from schematic.recording import PLAYWRIGHT, Flow, FlowRequest, RaiseStep, Recording
+from schematic.routes import Routes
+from schematic.scan import StaticScan
+from schematic.sheets import FunctionRef, Level, Sheets
 from schematic.target import Package, Target
+from schematic.text import TextView
+from schematic.trace import FlowTrace, flow_coverage
 
 ORDERS = "storefront.app.orders"
 PAGE = f"{ORDERS}.orders-page.OrdersPage"
 API = f"{ORDERS}.http-orders-api.HttpOrdersApi"
 BASKET = "storefront.app.basket.basket-page.BasketPage"
+SIGNED_IN = f"{ORDERS}.signed-in.signedIn"
+HEALTH = "shop.app.add_health_routes.<locals>.health"
 PLACED = "place an order in the browser"
 REFUSED = "web/e2e/orders.spec.ts::orders › refuses an empty order"
 OPENED = "web/e2e/orders.spec.ts::opens the basket"
@@ -68,7 +76,7 @@ def test_a_class_is_built_once_by_whoever_asked_for_it_first(browsed: Recording)
     }
     assert built[f"{PAGE}.constructor"] == (None, 1)
     # The guard of the page asks the injector for the API before the page does.
-    assert built[f"{API}.constructor"] == (f"{ORDERS}.signed-in.signedIn", 1)
+    assert built[f"{API}.constructor"] == (SIGNED_IN, 1)
 
 
 def test_a_flow_records_where_an_error_was_thrown_and_what_it_passed_through(browsed: Recording) -> None:
@@ -87,6 +95,71 @@ def test_a_page_that_is_loaded_when_first_visited_is_recorded_as_any_other(brows
     # The page asks the injector for the API where it fills its field of the orders placed.
     assert (f"{BASKET}.constructor", f"{BASKET}.placed") in found
     assert (f"{BASKET}.placed", f"{API}.constructor") in found
+
+
+def test_a_flow_records_the_requests_it_sent_and_the_functions_that_were_sending_them(browsed: Recording) -> None:
+    assert set(one(browsed, PLACED).requests) == {
+        FlowRequest(
+            method="GET",
+            path="/orders/status/health",
+            callers=(f"{API}.read", f"{API}.status", SIGNED_IN),
+            count=1,
+        ),
+        FlowRequest(
+            method="POST",
+            path="/orders/tea",
+            callers=(f"{API}.place", f"{PAGE}.place", f"{PAGE}.<template>"),
+            count=1,
+        ),
+    }
+    assert one(browsed, OPENED).requests == ()
+
+
+def test_a_request_of_a_flow_is_a_call_from_the_function_that_names_it_into_its_handler(
+    system: StaticScan, browsed: Recording
+) -> None:
+    board = Board(scan=system, routes=Routes(scan=system))
+    sent = board.sent(one(browsed, PLACED))
+    # The guard names the path of the health route; the client it asks through only passes it on.
+    assert {(edge.caller, edge.callee, edge.via, edge.count) for edge in sent} == {
+        (SIGNED_IN, HEALTH, "GET /orders/status/health", 1),
+        (f"{API}.place", "shop.app.place", "POST /orders/{item}", 1),
+    }
+    assert board.sent(one(browsed, OPENED)) == ()
+
+
+def test_a_flow_in_the_browser_runs_on_into_the_api_it_asked(system: StaticScan, browsed: Recording) -> None:
+    sheets = Sheets(board=Board(scan=system, routes=Routes(scan=system)), recording=browsed)
+    whole = sheets.flows(sheets.index().top, Level.CONTAINER)
+    placed = next(path for path in whole.flows if path.name == PLACED)
+    steps = {(whole.functions[caller], whole.functions[callee]) for caller, callee, _ in placed.edges if caller >= 0}
+    assert (FunctionRef(part="storefront", method=""), FunctionRef(part="shop", method="")) in steps
+    # On the sheet of the API the flow shows where it came in: the handlers it asked.
+    api = sheets.flows("shop", Level.COMPONENT)
+    assert [path.name for path in api.flows] == [PLACED, REFUSED]
+    asked = next(path for path in api.flows if path.name == PLACED)
+    assert {api.functions[callee] for _, callee, _ in asked.edges} >= {
+        FunctionRef(part="shop.app", method="place"),
+        FunctionRef(part="shop.app", method="add_health_routes"),
+    }
+
+
+def test_a_flow_in_the_browser_is_told_with_its_pages_and_the_routes_it_asked(
+    system: StaticScan, browsed: Recording
+) -> None:
+    board = Board(scan=system, routes=Routes(scan=system))
+    view = TextView(board=board)
+    listed = view.flows(browsed)
+    assert listed[0] == "3 flows, Playwright exit code 0"
+    assert listed[1].endswith("; GET /orders/status/health, POST /orders/{item}, PAGE /orders)")
+    flow = one(browsed, PLACED)
+    coverage = flow_coverage(board, flow)
+    told = view.flow(flow, FlowTrace(flow=flow, sent=board.sent(flow)).roots(), coverage)
+    assert any(line.endswith("⇢ POST /orders/{item}  shop.app.place") for line in told)
+    # The flow took the handler it asked; what the handler runs is the API's own.
+    assert coverage.handlers == (f"{PAGE}.constructor",)
+    assert "shop.app.place" in coverage.taken
+    assert "shop.store.MemoryOrders.place" not in coverage.reachable
 
 
 def test_the_browser_is_asked_for_with_a_flag_before_the_arguments_of_playwright() -> None:

@@ -348,6 +348,7 @@ function page(kinds, recorder, sender, wait) {
   const edges = new Map();
   const raised = new Map();
   const handled = new Map();
+  const asked = new Map();
   const thrown = new WeakSet();
   const later = globalThis.setTimeout.bind(globalThis);
   let current = null;
@@ -360,10 +361,12 @@ function page(kinds, recorder, sender, wait) {
       edges: [...edges].map(([key, [times, first]]) => [...key.split(',').map(Number), times, first]),
       raised: [...raised],
       handled: [...handled],
+      asked: [...asked],
     };
     edges.clear();
     raised.clear();
     handled.clear();
+    asked.clear();
     return taken;
   };
   const flush = () => {
@@ -490,6 +493,39 @@ function page(kinds, recorder, sender, wait) {
       },
     }),
   };
+  /**
+   * A request over HTTP, with the functions that send it: the one that runs, then the one that called it, and so on
+   * up. A function that waited is still called by the one that called it then.
+   */
+  const ask = (method, target) => {
+    let url;
+    try {
+      url = new URL(String(target), globalThis.location?.href);
+    } catch {
+      return;
+    }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
+    const callers = [];
+    for (let token = current; token !== null && callers.length < 16; token = token.caller) {
+      if (!callers.includes(token.id)) callers.push(token.id);
+    }
+    count(asked, JSON.stringify([String(method).toUpperCase(), url.pathname, callers]));
+  };
+  if (typeof globalThis.XMLHttpRequest === 'function') {
+    const open = globalThis.XMLHttpRequest.prototype.open;
+    globalThis.XMLHttpRequest.prototype.open = function (...given) {
+      ask(given[0], given[1]);
+      return open.apply(this, given);
+    };
+  }
+  if (typeof globalThis.fetch === 'function') {
+    const fetch = globalThis.fetch;
+    globalThis.fetch = function (...given) {
+      const [target, how] = given;
+      ask(how?.method ?? target?.method ?? 'GET', target?.url ?? target);
+      return fetch.apply(this, given);
+    };
+  }
   if (typeof globalThis.addEventListener === 'function') globalThis.addEventListener('pagehide', flush);
 }
 
@@ -507,7 +543,8 @@ class Flows {
     let found = this.byTest.get(info.testId);
     if (found === undefined || found.retry !== info.retry) {
       const file = found?.file ?? path.join(this.settings.out, `${process.pid}-${this.byTest.size}.flow.json`);
-      found = { info, retry: info.retry, file, started: Date.now(), edges: new Map(), raised: new Map(), handled: new Map() };
+      const kept = { edges: new Map(), raised: new Map(), handled: new Map(), asked: new Map() };
+      found = { info, retry: info.retry, file, started: Date.now(), ...kept };
       this.byTest.set(info.testId, found);
     }
     return found;
@@ -522,6 +559,7 @@ class Flows {
     }
     for (const [key, times] of taken.raised) flow.raised.set(key, (flow.raised.get(key) ?? 0) + times);
     for (const [key, times] of taken.handled) flow.handled.set(key, (flow.handled.get(key) ?? 0) + times);
+    for (const [key, times] of taken.asked ?? []) flow.asked.set(key, (flow.asked.get(key) ?? 0) + times);
   }
 
   write() {
@@ -553,6 +591,10 @@ class Flows {
       handled: [...flow.handled].map(([key, count]) => {
         const [id, name] = split(key, 2);
         return { function: names[Number(id)], exception: exception(name), count };
+      }),
+      requests: [...flow.asked].map(([key, count]) => {
+        const [method, sent, callers] = JSON.parse(key);
+        return { method, path: sent, callers: callers.map((id) => names[id]), count };
       }),
     };
   }

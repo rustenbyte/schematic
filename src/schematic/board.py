@@ -5,6 +5,7 @@ from enum import StrEnum
 from pydantic import BaseModel
 
 from schematic.errors import AmbiguousNameError, UnknownNameError
+from schematic.recording import Flow, FlowEdge
 from schematic.routes import Routes
 from schematic.scan import (
     CONSTRUCTORS,
@@ -15,6 +16,7 @@ from schematic.scan import (
     ClassScan,
     FunctionScan,
     Language,
+    RequestScan,
     StaticScan,
 )
 
@@ -189,6 +191,33 @@ class Board:
             if (call.target == component or call.target.rpartition(".")[0] in accepted)
             and not call.caller.startswith(f"{component}.")
         )
+
+    def sent(self, flow: Flow) -> tuple[FlowEdge, ...]:
+        """The requests a flow sent, as calls into the handlers of the routes that answer them.
+
+        A request is sent by the function that was running, often a client every request goes through. Its caller
+        here is the function that names it: the nearest of those sending it whose code asks for that route. So a
+        request lights the wire the scan drew for it. A request that no route answers is not one of the flow's.
+        """
+        found: dict[tuple[str | None, str, str], int] = {}
+        for request in flow.requests:
+            asked = RequestScan(method=request.method, path=request.path)
+            senders = request.callers[:1] or self.scan.packages
+            routes = next(filter(None, (self.routes.answering(asked, sender) for sender in senders)), ())
+            handlers = {route.handler for route in routes}
+            names = (caller for caller in request.callers if handlers & self._requested(caller))
+            caller = next(names, request.callers[0] if request.callers else None)
+            for route in routes:
+                key = (caller, route.handler, route.label)
+                found[key] = found.get(key, 0) + request.count
+        return tuple(
+            FlowEdge(caller=caller, callee=handler, via=label, count=count, order=len(flow.edges) + at)
+            for at, ((caller, handler, label), count) in enumerate(found.items())
+        )
+
+    def _requested(self, function: str) -> set[str]:
+        """The handlers the code of a function asks over HTTP."""
+        return {link.target for link in self.links(function) if link.kind is LinkKind.REQUEST}
 
     def _requests_of(self, call: CallSite) -> Iterable[Link]:
         """A request over HTTP is a step into the handler of each route that may answer it."""
