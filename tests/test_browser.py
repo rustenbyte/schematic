@@ -162,6 +162,30 @@ def test_a_flow_in_the_browser_is_told_with_its_pages_and_the_routes_it_asked(
     assert "shop.store.MemoryOrders.place" not in coverage.reachable
 
 
+def test_a_flow_in_the_browser_measures_its_calls_into_libraries(browsed: Recording) -> None:
+    calls = {(call.caller, call.library, call.function): call for call in one(browsed, PLACED).library_calls}
+    posted = calls[f"{API}.place", "@angular/common", "HttpClient.post"]
+    assert (posted.count, posted.returns, posted.raises) == (1, ("Observable",), ())
+    # The clock of a page is coarse: a call that comes back at once may take no time it can tell.
+    assert posted.seconds is not None
+    assert posted.seconds >= 0
+    assert calls[f"{API}.place", "rxjs", "firstValueFrom"].returns == ("Promise",)
+    # A signal that is set gives nothing back; the field of the page that holds one is made by a call.
+    assert calls[f"{PAGE}.place", "@angular/core", "WritableSignal.set"].returns == ("void",)
+    assert calls[f"{PAGE}.count", "@angular/core", "computed"].count == 1
+
+
+def test_a_detour_of_a_flow_in_the_browser_stands_at_the_part_that_made_it(
+    system: StaticScan, browsed: Recording
+) -> None:
+    sheets = Sheets(board=Board(scan=system, routes=Routes(scan=system)), recording=browsed)
+    flows = sheets.flows("storefront.app.orders", Level.COMPONENT)
+    placed = next(path for path in flows.flows if path.name == PLACED)
+    made = {(flows.functions[detour.caller], detour.library, detour.function) for detour in placed.detours}
+    assert (FunctionRef(part=API, method="place"), "@angular/common", "HttpClient.post") in made
+    assert (FunctionRef(part=API, method="keep"), "@angular/core", "WritableSignal.update") in made
+
+
 def test_the_browser_is_asked_for_with_a_flag_before_the_arguments_of_playwright() -> None:
     arguments = parser().parse_args(["record", "--browser", "--", "--project=smoke", "-g", "orders"])
     assert arguments.browser

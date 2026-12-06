@@ -45,7 +45,15 @@ export function indexOf(scan) {
     const name = found.fullname.slice(found.fullname.lastIndexOf('.') + 1);
     classes[name] = name in classes ? null : found.fullname;
   }
-  return { packages, files, templates, classes };
+  // A call into a library is known where it stands: by its line in its caller, and the name it calls.
+  const calls = {};
+  for (const call of scan.calls) {
+    if (!call.external || !scanned(call.caller)) continue;
+    const module = call.external.module;
+    const called = call.target.startsWith(`${module}.`) ? call.target.slice(module.length + 1) : call.target;
+    (calls[call.caller] ??= []).push([call.line, called.slice(called.lastIndexOf('.') + 1), module, called]);
+  }
+  return { packages, files, templates, classes, calls };
 }
 
 /** What stops the recording, with what to tell of it. */

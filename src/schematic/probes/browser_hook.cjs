@@ -16,6 +16,9 @@
  * Who called whom is kept as the function that is running now. A function that waits, at an `await` or a `yield`,
  * steps aside until it runs on, so what runs meanwhile is not taken for a call of it.
  *
+ * A call the scan found to go into a library is counted and timed where it stands: it is known by its caller, its
+ * line and the name it calls.
+ *
  * It needs only what Node and the target's own `node_modules` hold: `typescript` reads the served scripts.
  */
 
@@ -34,7 +37,7 @@ const MODULE = 3;
 const RECORDER = '__schematicFlows';
 const SEND = '__schematicFlowsSend';
 /** What a script calls when the page has no recorder, as in a worker of the browser: nothing is recorded there. */
-const SILENT = '{e(){},c(){},l(){},x(){},h(){},t(t,v){return v},a(t,v){return v},b(t,v){return v},f(i,n,m,k){return k()},w(t,v){return v}}';
+const SILENT = '{e(){},c(){},l(){},x(){},h(){},t(t,v){return v},a(t,v){return v},b(t,v){return v},f(i,n,m,k){return k()},w(t,v){return v},o(i,k){return k()}}';
 const PRELUDE = `var __sF=globalThis.${RECORDER}||${SILENT};`;
 /** The static members an Angular build gives a class: its factory, and what it is as a component. */
 const FACTORY = 'ɵfac';
@@ -60,6 +63,9 @@ class Table {
     this.named = new Map();
     this.sources = new Map();
     this.classes = index.classes ?? {};
+    /** The calls into libraries: `[caller, module, function]` each, and where each stands, by its caller. */
+    this.library = [];
+    this.calls = new Map();
     for (const [file, found] of Object.entries(index.files)) {
       const spans = found.spans.map(([line, end, name]) => ({ line, end, id: this.add(name, kindOf(name)) }));
       this.files.set(file, { module: this.add(found.module, MODULE), spans });
@@ -68,6 +74,19 @@ class Table {
     for (const [file, name] of Object.entries(index.templates)) {
       this.templates.set(file, this.add(name, TEMPLATE));
       this.note(file);
+    }
+    const keys = new Map();
+    for (const [caller, sites] of Object.entries(index.calls ?? {})) {
+      const id = this.ids.get(caller);
+      if (id === undefined) continue;
+      for (const [line, name, module, called] of sites) {
+        const told = `${id},${module},${called}`;
+        if (!keys.has(told)) {
+          keys.set(told, this.library.length);
+          this.library.push([id, module, called]);
+        }
+        this.calls.set(id, [...(this.calls.get(id) ?? []), { line, name, key: keys.get(told) }]);
+      }
     }
   }
 
@@ -141,16 +160,17 @@ function instrument(ts, text, map, table) {
   const edits = [];
   const insert = (at, added) => edits.push({ at, added, order: edits.length });
 
-  /** The scanned function a position of the script was written in: undefined when the map does not place it. */
-  const origin = (position) => {
+  /** Where a position of the script was written: its scanned function and its line, undefined when the map does not place it. */
+  const written = (position) => {
     const { line, character } = file.getLineAndCharacterOfPosition(position);
     const entry = map.findEntry(line, character);
     if (entry.originalSource === undefined || entry.generatedLine !== line || entry.generatedColumn !== character) {
       return undefined;
     }
     const source = table.file(entry.originalSource);
-    return source === null ? -1 : table.at(source, entry.originalLine + 1);
+    return { id: source === null ? -1 : table.at(source, entry.originalLine + 1), line: entry.originalLine + 1 };
   };
+  const origin = (position) => written(position)?.id;
   const placed = (...nodes) => {
     for (const node of nodes) {
       const found = node === undefined ? undefined : origin(node.getStart(file));
@@ -259,6 +279,33 @@ function instrument(ts, text, map, table) {
     }
   };
 
+  /**
+   * The call into a library that a call of the script is, as the scan found it: by the function it stands in, its
+   * line and the name it calls, which a bundler may have numbered. -1 for any other call.
+   */
+  const libraryCall = (node) => {
+    const callee = ts.skipParentheses(node.expression);
+    const named = ts.isPropertyAccessExpression(callee) ? callee.name : ts.isIdentifier(callee) ? callee : undefined;
+    if (named === undefined || (node.flags & ts.NodeFlags.OptionalChain) !== 0) return -1;
+    const places = [written(named.getStart(file)), written(node.getStart(file))].filter((place) => place !== undefined);
+    const sites = places.length === 0 ? undefined : table.calls.get(places[0].id);
+    if (sites === undefined) return -1;
+    const name = named.text;
+    const lines = places.map((place) => place.line);
+    const keys = new Set(
+      sites
+        .filter((site) => lines.includes(site.line) && (site.name === name || site.name === name.replace(/\d+$/, '')))
+        .map((site) => site.key),
+    );
+    return keys.size === 1 ? [...keys][0] : -1;
+  };
+  /** Whether code waits where it stands, not in a function of its own: such code cannot be put in one. */
+  const waitsIn = (node) =>
+    ts.forEachChild(node, (child) => {
+      if (ts.isFunctionLike(child) || ts.isClassLike(child)) return false;
+      return ts.isAwaitExpression(child) || ts.isYieldExpression(child) || waitsIn(child);
+    }) === true;
+
   /** What a function does where it waits or fails, so the page knows when it runs and when it does not. */
   const steps = (node, at, parent) => {
     if (ts.isAwaitExpression(node) || (ts.isYieldExpression(node) && node.asteriskToken === undefined)) {
@@ -310,6 +357,10 @@ function instrument(ts, text, map, table) {
       callable(node, at);
     } else if (at.runs !== null && steps(node, at, parent)) {
       // Rewritten with what is inside it.
+    } else if ((ts.isCallExpression(node) || ts.isNewExpression(node)) && libraryCall(node) >= 0 && !waitsIn(node)) {
+      insert(node.getStart(file), `__sF.o(${libraryCall(node)},()=>`);
+      ts.forEachChild(node, (child) => visit(child, at, node));
+      insert(node.end, ')');
     } else if (at.part === COMPONENT && ts.isPropertyAssignment(node) && node.name.getText(file) === 'template') {
       visit(node.initializer, { ...at, draws: true }, node);
     } else {
@@ -349,7 +400,9 @@ function page(kinds, recorder, sender, wait) {
   const raised = new Map();
   const handled = new Map();
   const asked = new Map();
+  const library = new Map();
   const thrown = new WeakSet();
+  const clock = globalThis.performance ?? Date;
   const later = globalThis.setTimeout.bind(globalThis);
   let current = null;
   let order = 0;
@@ -362,11 +415,13 @@ function page(kinds, recorder, sender, wait) {
       raised: [...raised],
       handled: [...handled],
       asked: [...asked],
+      library: [...library].map(([key, kept]) => [key, kept.count, kept.ms, [...kept.returns], [...kept.raises]]),
     };
     edges.clear();
     raised.clear();
     handled.clear();
     asked.clear();
+    library.clear();
     return taken;
   };
   const flush = () => {
@@ -419,14 +474,34 @@ function page(kinds, recorder, sender, wait) {
     }
     return value;
   };
-  const nameOf = (error) => {
+  /** What a value is, by the name of its class: a bundler puts a `_` before the name of a class that names itself. */
+  const nameOf = (value) => {
     try {
-      return (typeof error === 'object' && error !== null ? error.constructor?.name || error.name : typeof error) || 'Error';
+      const name = (typeof value === 'object' && value !== null ? value.constructor?.name || value.name : typeof value) || 'Error';
+      return String(name).replace(/^_(?=[A-Z])/, '');
     } catch {
       return 'Error';
     }
   };
   const known = (error) => (typeof error === 'object' && error !== null) || typeof error === 'function';
+  /** What came back from a call, by the name of its kind: `void` for nothing. */
+  const kindOf = (value) => {
+    if (value === undefined) return 'void';
+    return value === null ? 'null' : nameOf(value);
+  };
+  /** A call into a library came back: how long it took, and what came back or came out of it. */
+  const came = (key, started, returned, failed) => {
+    let kept = library.get(key);
+    if (kept === undefined) {
+      kept = { count: 0, ms: 0, returns: new Set(), raises: new Set() };
+      library.set(key, kept);
+    }
+    kept.count += 1;
+    kept.ms += clock.now() - started;
+    if (returned !== null && kept.returns.size < 8) kept.returns.add(returned);
+    if (failed !== null) kept.raises.add(failed);
+    stir();
+  };
   const raise = (token, error, origin) => {
     if (known(error)) thrown.add(error);
     count(raised, `${token.id},${origin ? 1 : 0},${nameOf(error)}`);
@@ -460,6 +535,18 @@ function page(kinds, recorder, sender, wait) {
       if (given.length < 2) return;
       if (!told(token, error)) raise(token, error, false);
       count(handled, `${token.id},${nameOf(error)}`);
+    },
+    o: (key, call) => {
+      const started = clock.now();
+      let value;
+      try {
+        value = call();
+      } catch (error) {
+        came(key, started, null, nameOf(error));
+        throw error;
+      }
+      came(key, started, kindOf(value), null);
+      return value;
     },
     f: (builder, first, member, made) => {
       // The constructor fills the field, by the member the field is where code makes its value.
@@ -543,7 +630,7 @@ class Flows {
     let found = this.byTest.get(info.testId);
     if (found === undefined || found.retry !== info.retry) {
       const file = found?.file ?? path.join(this.settings.out, `${process.pid}-${this.byTest.size}.flow.json`);
-      const kept = { edges: new Map(), raised: new Map(), handled: new Map(), asked: new Map() };
+      const kept = { edges: new Map(), raised: new Map(), handled: new Map(), asked: new Map(), library: new Map() };
       found = { info, retry: info.retry, file, started: Date.now(), ...kept };
       this.byTest.set(info.testId, found);
     }
@@ -560,6 +647,14 @@ class Flows {
     for (const [key, times] of taken.raised) flow.raised.set(key, (flow.raised.get(key) ?? 0) + times);
     for (const [key, times] of taken.handled) flow.handled.set(key, (flow.handled.get(key) ?? 0) + times);
     for (const [key, times] of taken.asked ?? []) flow.asked.set(key, (flow.asked.get(key) ?? 0) + times);
+    for (const [key, times, ms, returns, raises] of taken.library ?? []) {
+      const kept = flow.library.get(key) ?? { count: 0, ms: 0, returns: new Set(), raises: new Set() };
+      kept.count += times;
+      kept.ms += ms;
+      for (const returned of returns) kept.returns.add(returned);
+      for (const failed of raises) kept.raises.add(failed);
+      flow.library.set(key, kept);
+    }
   }
 
   write() {
@@ -595,6 +690,18 @@ class Flows {
       requests: [...flow.asked].map(([key, count]) => {
         const [method, sent, callers] = JSON.parse(key);
         return { method, path: sent, callers: callers.map((id) => names[id]), count };
+      }),
+      library_calls: [...flow.library].map(([key, kept]) => {
+        const [caller, module, called] = this.table.library[key];
+        return {
+          caller: names[caller],
+          module,
+          function: called,
+          count: kept.count,
+          seconds: Math.round(kept.ms * 1000) / 1e6,
+          returns: [...kept.returns].map(exception),
+          raises: [...kept.raises].map(exception),
+        };
       }),
     };
   }
