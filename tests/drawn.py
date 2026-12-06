@@ -9,6 +9,7 @@ from schematic.scan import (
     CallSite,
     ClassKind,
     ClassScan,
+    DecoratorUse,
     ExternalCall,
     FunctionScan,
     Language,
@@ -16,6 +17,7 @@ from schematic.scan import (
     ModuleScan,
     Param,
     ParamKind,
+    RequestScan,
     StaticScan,
     TypeText,
 )
@@ -33,7 +35,25 @@ def param(name: str, type_text: str, *refs: str) -> Param:
     return Param(name=name, kind=ParamKind.POSITIONAL, type=TypeText(text=type_text, refs=refs))
 
 
-def function(module_name: str, name: str, *, line: int = 1, params: Sequence[Param] = ()) -> FunctionScan:
+def answers(label: str) -> DecoratorUse:
+    """What makes a function the handler of a route such as `GET /orders`, as FastAPI's `@app.get` does."""
+    method, _, path = label.partition(" ")
+    return DecoratorUse(target=f"fastapi.applications.FastAPI.{method.lower()}", args=(path,))
+
+
+def request(label: str) -> RequestScan:
+    method, _, path = label.partition(" ")
+    return RequestScan(method=method, path=path)
+
+
+def function(
+    module_name: str,
+    name: str,
+    *,
+    line: int = 1,
+    params: Sequence[Param] = (),
+    decorators: Sequence[DecoratorUse] = (),
+) -> FunctionScan:
     """A function of a module; a method is named with its class, as `Orders.place`."""
     return FunctionScan(
         fullname=f"{module_name}.{name}",
@@ -43,7 +63,7 @@ def function(module_name: str, name: str, *, line: int = 1, params: Sequence[Par
         params=tuple(params),
         returns=NOTHING,
         annotation_calls=(),
-        decorators=(),
+        decorators=tuple(decorators),
         doc=None,
     )
 
@@ -78,9 +98,18 @@ def call(
     line: int = 1,
     kind: CallKind = CallKind.FUNCTION,
     external: ExternalCall | None = None,
+    requests: Sequence[RequestScan] = (),
 ) -> CallSite:
     return CallSite(
-        caller=caller, line=line, kind=kind, target=target, receiver=None, arguments=(), raised=False, external=external
+        caller=caller,
+        line=line,
+        kind=kind,
+        target=target,
+        receiver=None,
+        arguments=(),
+        raised=False,
+        external=external,
+        requests=tuple(requests),
     )
 
 

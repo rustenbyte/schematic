@@ -1,20 +1,36 @@
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
+from typing import NamedTuple
 
 from pydantic import BaseModel
 
 from schematic.errors import UnknownNameError
-from schematic.scan import CONSTRUCTORS, FROZEN, Argument, CallSite, DecoratorUse, FunctionScan, Language, StaticScan
+from schematic.scan import (
+    CONSTRUCTORS,
+    FROZEN,
+    Argument,
+    CallSite,
+    DecoratorUse,
+    FunctionScan,
+    Language,
+    RequestScan,
+    StaticScan,
+)
 
 HTTP_METHODS = ("get", "post", "put", "patch", "delete", "head", "options")
+# The method of a route, or of a request, that may be any.
+ANY = "ANY"
 ROUTE_OWNERS = ("fastapi.routing.APIRouter", "fastapi.applications.FastAPI")
 ROUTE_DECORATORS = {f"{owner}.{method}": method.upper() for owner in ROUTE_OWNERS for method in HTTP_METHODS} | {
-    f"{owner}.api_route": "ANY" for owner in ROUTE_OWNERS
+    f"{owner}.api_route": ANY for owner in ROUTE_OWNERS
 }
 DEPENDENCY_MARKERS = frozenset({"fastapi.param_functions.Depends", "fastapi.param_functions.Security"})
 PLACEHOLDER = re.compile(r"⟨(\w+)⟩")
 # The method of a route that is a page of the application, as `GET` is one of a route of an API.
 PAGE = "PAGE"
+# What a URL names before its path: the server it is asked of, and a start that is known only where the code runs.
+HOST = re.compile(r"^[A-Za-z][\w+.-]*://[^/]*")
+LEAD = re.compile(r"^(?:⟨\w+⟩)+(?=/|$)")
 
 
 class Route(BaseModel):
@@ -187,6 +203,133 @@ class PageRoutes:
         return ()
 
 
+type Parts = tuple[str | None, ...]
+
+
+class Base(NamedTuple):
+    """Where an API stands for the code that asks it: `dropped` from the path of a request, then `added` to it."""
+
+    dropped: tuple[str, ...] = ()
+    added: tuple[str, ...] = ()
+
+
+def parts_of(path: str) -> Parts:
+    """The parts of a path between its slashes: `None` for one that is filled in where the code runs."""
+    return tuple(None if is_filled(part) else part for part in path.split("/") if part)
+
+
+def is_filled(part: str) -> bool:
+    """Whether a part of a path stands for a value: `{item}` in a route, `⟨item⟩` in a request, `:item`."""
+    return "{" in part or "⟨" in part or part.startswith(":")
+
+
+def written(parts: Parts) -> tuple[str, ...] | None:
+    """The parts as they are written, when each of them is."""
+    return tuple(part for part in parts if part is not None) if None not in parts else None
+
+
+def fit(asked: Parts, answered: Parts) -> tuple[int, int] | None:
+    """How well a route answers a path, the higher the better, and `None` when it does not.
+
+    A written part of a route is the same part of the path, and a part it takes a value for is any. A part of the
+    path that is known only where the code runs fills a value of the route sooner than it is one of its written
+    parts; after that, the route with the most written parts answers.
+    """
+    if len(asked) != len(answered):
+        return None
+    guessed = shared = 0
+    for part, taken in zip(asked, answered, strict=True):
+        if taken is None:
+            continue
+        if part is None:
+            guessed += 1
+        elif part == taken:
+            shared += 1
+        else:
+            return None
+    return -guessed, shared
+
+
+class Answers:
+    """Which routes of an API answer a request, under the base that the requests of a package share.
+
+    The code that sends a request writes its path as far as it knows it. The API may be served under a path that
+    only a setting names, as `/api`, or behind one that a proxy takes off: the base of a package is the one under
+    which most of its requests name a route.
+    """
+
+    def __init__(self, *, routes: tuple[Route, ...], scan: StaticScan) -> None:
+        self._routes = tuple((route, parts_of(route.path)) for route in routes)
+        asked: dict[str, dict[RequestScan, None]] = defaultdict(dict)
+        for call in scan.calls:
+            for request in call.requests:
+                asked[package_of(call.caller)][request] = None
+        self._bases = {package: self._base(tuple(requests)) for package, requests in asked.items()}
+        self._found: dict[tuple[str, RequestScan], tuple[Route, ...]] = {}
+
+    def base(self, package: str) -> Base:
+        return self._bases.get(package, Base())
+
+    def of(self, request: RequestScan, package: str) -> tuple[Route, ...]:
+        """The routes that may answer a request of a package: as it is written, or else under the base."""
+        key = (package, request)
+        if key not in self._found:
+            as_written = () if LEAD.match(request.path) else self._under(request, Base())
+            self._found[key] = as_written or self._under(request, self.base(package))
+        return self._found[key]
+
+    def _under(self, request: RequestScan, base: Base) -> tuple[Route, ...]:
+        asked = asked_parts(request)
+        if written(asked[: len(base.dropped)]) != base.dropped:
+            return ()
+        path = (*base.added, *asked[len(base.dropped) :])
+        ranked = [
+            (found, route)
+            for route, parts in self._routes
+            if same_method(request.method, route.method) and (found := fit(path, parts)) is not None
+        ]
+        best = max((found for found, _ in ranked), default=None)
+        return tuple(route for found, route in ranked if found == best)
+
+    def _base(self, requests: tuple[RequestScan, ...]) -> Base:
+        """The base under which most of the requests name a route: of two that serve as many, the shorter."""
+        votes: Counter[Base] = Counter()
+        for request in requests:
+            asked = asked_parts(request)
+            votes.update(
+                {
+                    base
+                    for route, parts in self._routes
+                    if same_method(request.method, route.method) and (base := base_between(asked, parts)) is not None
+                }
+            )
+        return max(sorted(votes), key=lambda base: (votes[base], -len(base.dropped) - len(base.added)), default=Base())
+
+
+def asked_parts(request: RequestScan) -> Parts:
+    """The parts of the path a request names, after the server and the start that the code does not write."""
+    return parts_of(LEAD.sub("", HOST.sub("", request.path)))
+
+
+def base_between(asked: Parts, answered: Parts) -> Base | None:
+    """The base under which a route answers a path: what the route starts with, or what the path does."""
+    extra = len(answered) - len(asked)
+    start = written(answered[:extra] if extra > 0 else asked[: -extra or None] if extra < 0 else ())
+    if start is None:
+        return None
+    if extra >= 0:
+        return Base(added=start) if fit(asked, answered[extra:]) is not None else None
+    return Base(dropped=start) if fit(asked[-extra:], answered) is not None else None
+
+
+def same_method(asked: str, answered: str) -> bool:
+    return asked == answered or ANY in (asked, answered)
+
+
+def package_of(name: str) -> str:
+    return name.partition(".")[0]
+
+
 class Routes:
     """Every route of the packages, whatever framework declares it."""
 
@@ -194,6 +337,7 @@ class Routes:
         self._declared = (FastApiRoutes(scan=scan), PageRoutes(scan=scan))
         found = (route for declared in self._declared for route in declared.all())
         self._routes = tuple(sorted(found, key=lambda route: (route.path, route.method)))
+        self._answers = Answers(routes=tuple(route for route in self._routes if route.method != PAGE), scan=scan)
 
     def all(self) -> tuple[Route, ...]:
         return self._routes
@@ -207,6 +351,14 @@ class Routes:
 
     def of_handler(self, function: str) -> tuple[Route, ...]:
         return tuple(route for declared in self._declared for route in declared.of_handler(function))
+
+    def answering(self, request: RequestScan, sender: str) -> tuple[Route, ...]:
+        """The routes of an API that may answer a request sent by the code of `sender`."""
+        return self._answers.of(request, package_of(sender))
+
+    def base(self, package: str) -> Base:
+        """Where the API stands for the requests of a package."""
+        return self._answers.base(package)
 
     def dependencies(self, function: str) -> tuple[str, ...]:
         """What a function depends on by declaration: the dependencies of the routes it handles, or its own."""

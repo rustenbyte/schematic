@@ -379,6 +379,23 @@ def test_a_path_given_through_a_contract_is_requested_by_the_call_that_names_it(
         assert not [call for call in system.calls if call.caller == f"{HTTP_API}.{sender}" and call.requests]
 
 
+def test_a_request_is_a_step_into_the_handler_that_answers_it(system: StaticScan) -> None:
+    board = Board(scan=system, routes=Routes(scan=system))
+    steps = {(link.target, link.via) for link in board.links(f"{HTTP_API}.place") if link.kind is LinkKind.REQUEST}
+    assert steps == {("shop.app.place", "POST /orders/{item}")}
+    asked = {(link.target, link.via) for link in board.links(SIGNED_IN) if link.kind is LinkKind.REQUEST}
+    assert asked == {("shop.app.add_health_routes.<locals>.health", "GET /orders/status/health")}
+
+
+def test_a_trace_runs_from_a_page_into_the_api_handler(system: StaticScan) -> None:
+    board = Board(scan=system, routes=Routes(scan=system))
+    trace = StaticTrace(board=board)
+    page = board.routes.find("PAGE /orders").handler
+    assert {"shop.app.place", "shop.store.MemoryOrders.place"} <= trace.reach(page)
+    lines = TextView(board=board).tree(trace.tree(page))
+    assert "│  │  │  ├─ ⇢ POST /orders/{item}  shop.app.place" in lines
+
+
 def test_a_call_into_an_npm_package_names_the_package_and_what_it_calls(system: StaticScan) -> None:
     calls = {call.target: call for call in system.calls if call.caller == f"{HTTP_API}.place" and call.external}
     assert set(calls) == {"rxjs.firstValueFrom", "@angular/common.HttpClient.post"}
@@ -409,11 +426,11 @@ def test_the_languages_own_library_is_named_builtins(system: StaticScan) -> None
 def test_each_package_is_a_sheet_under_the_one_above_all(sheets: Sheets) -> None:
     assert sheets.index().sheets == (
         SheetSummary(id=ROOT, title="shop", parent=None, files=23),
-        SheetSummary(id="shop", title="shop", parent=ROOT, files=6, layer=1),
         SheetSummary(id="storefront", title="storefront", parent=ROOT, files=17, layer=1),
         SheetSummary(id="storefront.app", title="app", parent="storefront", files=16, layer=2),
         SheetSummary(id="storefront.app.basket", title="basket", parent="storefront.app", files=3, layer=3),
         SheetSummary(id="storefront.app.orders", title="orders", parent="storefront.app", files=10, layer=4),
+        SheetSummary(id="shop", title="shop", parent=ROOT, files=6, layer=2),
     )
 
 

@@ -139,6 +139,7 @@ class TextView:
             LinkKind.RAISE: f"raises {self.short(node.via or node.name)}",
             LinkKind.TERMINAL: f"⏚ {name}: {', '.join(node.detail)}",
             LinkKind.VALUE: f"? {name}",
+            LinkKind.REQUEST: f"⇢ {node.via}  {name}",
         }[node.kind]
         if node.count is not None and node.count > 1:
             label += f"  ×{node.count}"

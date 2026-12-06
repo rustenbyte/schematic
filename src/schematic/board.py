@@ -29,13 +29,14 @@ class LinkKind(StrEnum):
     TERMINAL = "terminal"
     VALUE = "value"
     ENTRY = "entry"
+    REQUEST = "request"
 
 
 class Link(BaseModel):
     """A static step out of a function.
 
     `via` names the Protocol method of a dispatch, the function that receives a handed-off one,
-    or the class that a construction or a raise builds.
+    the class that a construction or a raise builds, or the route that answers a request.
     """
 
     model_config = FROZEN
@@ -155,6 +156,7 @@ class Board:
         ]
         for call in self._calls.get(function, ()):
             found.extend(self._links_of(call))
+            found.extend(self._requests_of(call))
         found.extend(self._passes.get(function, ()))
         return tuple(dict.fromkeys(sorted(found, key=lambda link: link.line or 0), None).keys())
 
@@ -186,6 +188,14 @@ class Board:
             for call in self.scan.calls
             if (call.target == component or call.target.rpartition(".")[0] in accepted)
             and not call.caller.startswith(f"{component}.")
+        )
+
+    def _requests_of(self, call: CallSite) -> Iterable[Link]:
+        """A request over HTTP is a step into the handler of each route that may answer it."""
+        return (
+            Link(kind=LinkKind.REQUEST, target=route.handler, line=call.line, via=route.label)
+            for request in call.requests
+            for route in self.routes.answering(request, call.caller)
         )
 
     def _links_of(self, call: CallSite) -> Iterable[Link]:
