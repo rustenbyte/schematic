@@ -1,17 +1,20 @@
 # schematic
 
-Reads a Python application and maps its architecture: components, the wires between them, the HTTP routes, every
-path a call may take, and the path each test actually takes.
+Reads an application and maps its architecture: components, the wires between them, the HTTP routes, every path a
+call may take, and the path each test actually takes. The application is a Python package, an Angular frontend, or
+both as one system: the frontend asking the API.
 
-Two probes run inside the target's own virtual environment, so they see exactly the types and tests the target sees:
+The probes run with what the target itself is built with, so they see exactly the types and tests the target sees:
 
-- `static_scan.py` resolves every call with the target's own mypy (the target must have mypy installed). It does not
-  import or run the application.
+- `static_scan.py` resolves every call of a Python package with the target's own mypy, in its virtual environment
+  (the target must have mypy installed). It does not import or run the application.
+- `typescript_scan.mjs` resolves every call of an Angular project with the target's own TypeScript and Angular
+  compiler, under Node.js. It does not build or run the application. See [Angular](#angular).
 - `flow_recorder.py` runs the target's tests under `sys.monitoring` and records, per test, which functions of the
   package called which, and where exceptions were raised and handled.
 
-The target needs a `.venv` in its root and its package in `src/<name>` or `<name>`. Nothing is written into the
-target: results are kept in `~/.cache/schematic/<project path>/`.
+A Python package needs a `.venv` in the root of the target, and stands in `src/<name>` or `<name>`. Nothing is written
+into the target: results are kept in `~/.cache/schematic/<project path>/`.
 
 ## Use
 
@@ -29,6 +32,48 @@ schematic flow "place an order"           # the path one flow took, against the 
 ```
 
 `schematic` is `.venv/bin/schematic` of this folder.
+
+## Angular
+
+An Angular project is one more package on the same sheets. Its folder stands beside the Python packages under the top
+sheet, which is then the C4 container drawing of the whole system: the application in the browser, the API it asks,
+and the routes it asks for on the wire between them.
+
+```bash
+schematic scan --package server --package frontend           # a folder with an angular.json: each project in it
+schematic scan --package server --package web=frontend/src   # or a folder of TypeScript, named before the `=`
+schematic routes                                             # the pages of the router beside the routes of the API
+schematic trace "PAGE /orders"                               # from a page through its requests into the API
+```
+
+The scan needs `node` on the PATH and the project's `node_modules` installed, for its `typescript` and its
+`@angular/compiler`; a target of TypeScript only needs no `.venv`. A revision is scanned against what the working tree
+has installed. What is read is what the build reaches from the entry that `angular.json` names, with the project's
+own `tsconfig`, so specs and test helpers stay out, and path aliases and barrels resolve to the files they stand for.
+
+- **Names.** A file is a module named by its path: `app/orders/order-line.ts` is `<project>.app.orders.order-line`,
+  with a dash for each dot in a file name (`app.routes.ts` is `app-routes`); a sheet titles it as on disk.
+- **Parts.** A component, a directive and a pipe are views, and an injectable is a service. An interface with methods
+  and a class of abstract members are contracts, bound to a class by `implements`, `extends` or a provider
+  (`provide` with `useExisting` or `useClass`). What a class asks for with `inject()` is what it is built with.
+- **Members.** Methods, and the properties that hold code: a signal, a computed value, a resource, a function. A read
+  of one counts as a call of it. The template of a component is its member `<template>`: it builds the views it uses,
+  calls the pipes it names and reads the members it shows, with what a view takes as inputs on the wire.
+- **Pages.** Each path of the table given to `provideRouter` that shows a component is a route with the method
+  `PAGE`, through `children`, tables that functions build and tables loaded when their path is first visited. Its
+  guards are what must pass before it.
+- **Requests.** A call of `HttpClient`, `httpResource` or `fetch` sends a request, read where its path is written: a
+  function that hands on the path it is given leaves the request to each call that names one, also through a contract,
+  so a page that asks a typed client for `/tasks` is what requests it. A path that is one of a few is a request for
+  each, and a part known only where the code runs stands in it as `⟨name⟩`.
+- **Routes.** A request is joined to the route of its method that names its whole path, and becomes a wire into the
+  handler. The API may stand under a path that only a setting names, as `/api`, or behind one a proxy takes off: the
+  base is the one under which most requests of a project name a route.
+- **Libraries.** The npm packages a project calls stand on the rail with their versions, and the language's own
+  (`Array`, `Promise`, the DOM) count as built in.
+
+Not read: the templates of components that an NgModule declares (standalone components are), `host` bindings, and a
+contract that only an object literal implements.
 
 ## Draw
 
@@ -48,7 +93,11 @@ four C4 levels:
 | Code | the components, with their methods as rows |
 
 Above Context the folder is a boundary round what is inside it. Outside it stand the nearest folders or files out
-there that its calls reach or come from.
+there that its calls reach or come from. A folder's box names under its title what it is made with: its languages,
+then FastAPI or Angular where its code is built on them.
+
+A view is drawn as a screen, with a bezel inside its edge, and a wire of requests over HTTP as a chain line: select it
+for the routes it asks for.
 
 The subfolders and files of a folder stand in layers: each stands above every one its code calls, builds, raises or
 hands off, and those that name each other share a layer. A call through a Protocol counts for the Protocol, so a wire
@@ -97,6 +146,7 @@ composition.
 | --- | --- |
 | `⇐ P` | dispatch through Protocol `P` to the class wired to it |
 | `◇` | a FastAPI dependency (`Depends`, also on the router) |
+| `⇢ GET /orders` | a request over HTTP, into the handler of the route that answers it |
 | `↪` | a function handed off as a value |
 | `new` / `raises` | a class built, or built and raised |
 | `⏚ module:` | calls that leave the package, by top-level module |
@@ -107,6 +157,7 @@ composition.
 ## Checks
 
 ```bash
+npm ci --prefix tests/angular             # once: what the Angular samples of the tests are scanned with
 uv run ruff check src tests && uv run ruff format --check src tests && uv run mypy && uv run pytest
 npm run check --prefix ui && npm test --prefix ui
 ```

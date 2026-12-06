@@ -106,7 +106,7 @@ def parser() -> argparse.ArgumentParser:
         "(default: the project's name, and the Angular projects at its root)",
     )
     scan.add_argument("--revision", help="a commit, tag or branch to scan instead of the working tree")
-    verbs.add_parser("routes", help="list the HTTP routes and their handlers")
+    verbs.add_parser("routes", help="list the routes of the API and the pages of the frontend, with their handlers")
     trace = verbs.add_parser("trace", help="every path a route or a function may take")
     trace.add_argument("start", help='a route such as "GET /api/cm/components", or a function name')
     chip = verbs.add_parser("chip", help="one component: its wires, pins, holders and callers")
