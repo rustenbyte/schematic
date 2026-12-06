@@ -96,14 +96,14 @@ def test_a_module_keeps_the_file_it_is_and_the_comment_it_opens_with(system: Sta
 
 
 def test_a_class_lists_its_methods_and_the_properties_that_hold_code(system: StaticScan) -> None:
-    assert members(system, HTTP_API) == ["constructor", "placed", "place", "keep"]
+    assert members(system, HTTP_API) == ["constructor", "placed", "place", "status", "read", "keep"]
     assert class_of(system, HTTP_API).bases == (API,)
     assert class_of(system, HTTP_API).doc == "Places orders with the API of the shop."
 
 
 def test_an_abstract_class_of_abstract_members_is_a_contract(system: StaticScan) -> None:
     assert class_of(system, API).kinds == (ClassKind.PROTOCOL,)
-    assert members(system, API) == ["placed", "place"]
+    assert members(system, API) == ["placed", "place", "status"]
     assert function_of(system, f"{API}.placed").doc == "Every order placed so far."
 
 
@@ -134,7 +134,7 @@ def test_a_function_has_its_lines_its_types_and_its_comment(system: StaticScan) 
 
 def test_a_function_kept_in_a_constant_is_a_function_of_its_module(system: StaticScan) -> None:
     signed_in = function_of(system, f"{ORDERS}.signed-in.signedIn")
-    assert signed_in.doc == "Lets everyone through: the shop has no accounts yet."
+    assert signed_in.doc == "Lets everyone through while the shop is well: it has no accounts yet."
 
 
 def test_a_call_resolves_through_a_barrel_and_a_path_alias(system: StaticScan) -> None:
@@ -363,6 +363,22 @@ def test_a_trace_from_a_page_runs_through_its_template_into_what_it_calls(system
     assert {f"{PAGE}.<template>", f"{LINE}.constructor", f"{HTTP_API}.place", f"{ORDERS}.totals.total"} <= reached
 
 
+def test_a_request_is_read_where_its_path_is_written(system: StaticScan) -> None:
+    (sent,) = (call for call in system.calls if call.caller == f"{HTTP_API}.place" and call.requests)
+    assert sent.target == "@angular/common.HttpClient.post"
+    assert [request.label for request in sent.requests] == ["POST /orders/⟨item⟩"]
+    # The page that gives the item names no path: the request is not its own.
+    assert not [call for call in system.calls if call.caller == f"{PAGE}.place" and call.requests]
+
+
+def test_a_path_given_through_a_contract_is_requested_by_the_call_that_names_it(system: StaticScan) -> None:
+    (asked,) = (call for call in system.calls if call.caller == SIGNED_IN)
+    assert (asked.kind, asked.target) == (CallKind.PROTOCOL, f"{API}.status")
+    assert [request.label for request in asked.requests] == ["GET /orders/status/health"]
+    for sender in ("status", "read"):
+        assert not [call for call in system.calls if call.caller == f"{HTTP_API}.{sender}" and call.requests]
+
+
 def test_a_call_into_an_npm_package_names_the_package_and_what_it_calls(system: StaticScan) -> None:
     calls = {call.target: call for call in system.calls if call.caller == f"{HTTP_API}.place" and call.external}
     assert set(calls) == {"rxjs.firstValueFrom", "@angular/common.HttpClient.post"}
@@ -418,7 +434,8 @@ def test_the_libraries_of_both_languages_stand_on_one_rail(sheets: Sheets) -> No
 
 def test_a_class_stands_with_its_members_and_a_file_as_it_is_named(sheets: Sheets) -> None:
     parts = {part.id: part for part in sheets.sheet("storefront.app.orders", Level.COMPONENT).parts}
-    assert (parts[HTTP_API].title, parts[HTTP_API].methods) == ("HttpOrdersApi", ("placed", "place", "keep"))
+    assert parts[HTTP_API].title == "HttpOrdersApi"
+    assert parts[HTTP_API].methods == ("placed", "place", "status", "read", "keep")
     assert parts[f"{ORDERS}.signed-in"].title == "signed-in"
     assert sheets.detail("storefront.app.app-routes").title == "app.routes"
 

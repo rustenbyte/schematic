@@ -132,7 +132,12 @@ export abstract class OrdersApi {
   abstract readonly placed: Signal<readonly Order[]>;
 
   abstract place(item: string): Promise<Order>;
+
+  /** What the shop answers at one of the paths that tell how it is doing. */
+  abstract status(path: StatusPath): Promise<string>;
 }
+
+export type StatusPath = '/orders/status/health';
 """,
     "web/src/app/orders/http-orders-api.ts": """
 import { HttpClient } from '@angular/common/http';
@@ -141,7 +146,7 @@ import { firstValueFrom } from 'rxjs';
 
 import { RefusedOrderError } from './errors';
 import type { Order } from './order';
-import { OrdersApi } from './orders-api';
+import { OrdersApi, type StatusPath } from './orders-api';
 
 /** Places orders with the API of the shop. */
 @Injectable({ providedIn: 'root' })
@@ -158,6 +163,14 @@ export class HttpOrdersApi extends OrdersApi {
     return this.keep({ item, count });
   }
 
+  override status(path: StatusPath): Promise<string> {
+    return this.read(path);
+  }
+
+  private read(path: string): Promise<string> {
+    return firstValueFrom(this.http.get(path, { responseType: 'text' }));
+  }
+
   private keep(order: Order): Order {
     this.placed.update((placed) => [...placed, order]);
     return order;
@@ -165,10 +178,14 @@ export class HttpOrdersApi extends OrdersApi {
 }
 """,
     "web/src/app/orders/signed-in.ts": """
+import { inject } from '@angular/core';
 import type { CanActivateFn } from '@angular/router';
 
-/** Lets everyone through: the shop has no accounts yet. */
-export const signedIn: CanActivateFn = () => true;
+import { OrdersApi } from './orders-api';
+
+/** Lets everyone through while the shop is well: it has no accounts yet. */
+export const signedIn: CanActivateFn = async () =>
+  (await inject(OrdersApi).status('/orders/status/health')) === 'ok';
 """,
     "web/src/app/orders/totals.ts": """
 import type { Order } from './order';
@@ -316,6 +333,10 @@ export class FakeOrdersApi extends OrdersApi {
 
   override async place(item: string): Promise<Order> {
     return { item, count: 1 };
+  }
+
+  override async status(): Promise<string> {
+    return 'ok';
   }
 }
 """,

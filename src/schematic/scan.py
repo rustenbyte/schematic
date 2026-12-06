@@ -168,8 +168,28 @@ class ExternalCall(BaseModel):
     returns: TypeText
 
 
+class RequestScan(BaseModel):
+    """A request over HTTP, as far as the source tells it.
+
+    `⟨name⟩` stands in the path for a part that is known only where it runs, and `ANY` for such a method.
+    """
+
+    model_config = FROZEN
+
+    method: str
+    path: str
+
+    @property
+    def label(self) -> str:
+        return f"{self.method} {self.path}"
+
+
 class CallSite(BaseModel):
-    """A call; `external` is set for a call into a library that is not part of the standard library."""
+    """A call; `external` is set for a call into a library that is not part of the standard library.
+
+    `requests` are what the call sends over HTTP: a call of an HTTP client, or of a function that sends on to one
+    the path it is given, names the requests where the path is written.
+    """
 
     model_config = FROZEN
 
@@ -181,6 +201,7 @@ class CallSite(BaseModel):
     arguments: tuple[Argument, ...]
     raised: bool
     external: ExternalCall | None = None
+    requests: tuple[RequestScan, ...] = ()
 
 
 class LibraryScan(BaseModel):

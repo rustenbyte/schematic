@@ -247,8 +247,8 @@ def test_a_revision_of_typescript_is_scanned_against_what_the_working_tree_has_i
 ) -> None:
     _, _, before, after = storefront_releases
     api = "storefront.app.orders.http-orders-api.HttpOrdersApi"
-    assert members_of(before, api) == ["constructor", "placed", "place", "keep"]
-    assert members_of(after, api) == ["constructor", "placed", "place", "keep", "note"]
+    assert members_of(before, api) == ["constructor", "placed", "place", "status", "read", "keep"]
+    assert members_of(after, api) == ["constructor", "placed", "place", "status", "read", "keep", "note"]
     assert (before.type_errors, after.type_errors) == (0, 0)
     assert ("rxjs", "7.8.2") in {(library.name, library.version) for library in before.libraries}
     assert before.sources == ("src/shop", "web/src")

@@ -34,6 +34,13 @@ const ROUTER = "@angular/router";
 const ROUTED = new Set(["provideRouter", "RouterModule.forRoot"]);
 // What a route names to let a page be shown, or left.
 const GUARDS = ["canMatch", "canActivate", "canActivateChild", "canDeactivate"];
+// Where Angular's HTTP client is, and the methods of it that send a request by the verb they are named for.
+const HTTP = "@angular/common";
+const VERBS = new Set(["get", "post", "put", "patch", "delete", "head", "options"]);
+// How many texts a name may stand for before it is one that is known only where it runs, and how far a text is
+// followed through the constants and the functions that make it.
+const ALTERNATIVES = 12;
+const DEPTH = 12;
 // What a decorator of Angular makes of the class it stands on.
 const DECORATED = new Map([
   ["Component", "component"],
@@ -299,6 +306,7 @@ class Scan {
     this.bindings = [];
     this.pages = [];
     this.tables = new Set();
+    this.shapes = new Map();
     this.libraries = new Map();
     this.typeErrors = 0;
     this.decorations = new Map();
@@ -310,6 +318,8 @@ class Scan {
     const ts = this.ts;
     this.program = programOf(ts, pkg);
     this.checker = this.program.getTypeChecker();
+    this.sinks = [];
+    this.sites = [];
     const real = this.places.real(pkg.folder);
     for (const file of this.program.getSourceFiles()) {
       const module = this.places.moduleOf(file.fileName);
@@ -326,6 +336,7 @@ class Scan {
       }
       this.visit(file, module.name);
     }
+    this.readRequests();
   }
 
   result(packages) {
@@ -983,17 +994,22 @@ class Scan {
 
   /** The function of the packages a call calls, as the node that holds its parameters and its body. */
   calledFunction(call) {
-    const ts = this.ts;
     const declaration = this.callable(this.bare(call.expression));
     if (declaration === undefined || this.places.moduleOf(declaration.getSourceFile().fileName) === undefined) {
       return undefined;
     }
+    return this.functionOf(declaration);
+  }
+
+  /** The node that holds the parameters and the body of a declaration, when it is a function with code. */
+  functionOf(declaration) {
+    const ts = this.ts;
     if (ts.isFunctionDeclaration(declaration) || ts.isMethodDeclaration(declaration)) {
-      return declaration;
+      return declaration.body === undefined ? undefined : declaration;
     }
-    return ts.isVariableDeclaration(declaration) && this.isFunctionValue(declaration.initializer)
-      ? declaration.initializer
-      : undefined;
+    const kept = ts.isVariableDeclaration(declaration) || ts.isPropertyDeclaration(declaration);
+    const value = kept && declaration.initializer !== undefined ? this.bare(declaration.initializer) : undefined;
+    return this.isFunctionValue(value) ? value : undefined;
   }
 
   /**
@@ -1158,6 +1174,472 @@ class Scan {
     const table = lazy === undefined ? undefined : this.lazy(lazy);
     if (table !== undefined && ts.isVariableDeclaration(table) && table.initializer !== undefined) {
       this.readRoutes(table.initializer, this.crossing(table.initializer, lazy.parent, below));
+    }
+  }
+
+  // ---- requests -----------------------------------------------------------------------------------------------
+  //
+  // A text is read as far as the source tells it, in pieces: `{ text }` as it is written, `{ param, name }` for
+  // what a parameter of the function it is read in gives, and `{ unknown }` for what is known only where it runs.
+  // A name that may stand for one of a few texts is read as each of them, so a text is read as a list of texts.
+
+  /** The function a node is code of: the one whose parameters its names may be. */
+  holder(node) {
+    const ts = this.ts;
+    for (let outer = node.parent; outer !== undefined; outer = outer.parent) {
+      const named =
+        ts.isFunctionLike(outer) &&
+        (this.functionName(outer) !== undefined || this.functionName(outer.parent) !== undefined);
+      if (named) {
+        return outer;
+      }
+    }
+    return undefined;
+  }
+
+  /** How a call of a library sends a request, when it does: by the verb it is named for, or as it is told. */
+  sender(library, qualified) {
+    if (library !== HTTP) {
+      return undefined;
+    }
+    const [owner, name] = qualified.split(".");
+    if (owner === "HttpClient") {
+      return VERBS.has(name) || name === "request" ? name : undefined;
+    }
+    return qualified === "httpResource" || owner === "HttpResourceFn" ? "resource" : undefined;
+  }
+
+  noteSink(node, record, by) {
+    if (by !== undefined) {
+      this.sinks.push({ node, record, by, fn: this.holder(node) });
+    }
+  }
+
+  /** The parts of a type, without `null` and `undefined`, with what a type parameter must be in its place. */
+  known(type) {
+    const found = this.checker.getNonNullableType(this.checker.getBaseConstraintOfType(type) ?? type);
+    return found.isUnion() ? found.types : [found];
+  }
+
+  /** Whether a node holds a text. */
+  isText(node) {
+    const ts = this.ts;
+    return this.known(this.checker.getTypeAtLocation(node)).every(
+      (part) => (part.flags & ts.TypeFlags.StringLike) !== 0,
+    );
+  }
+
+  /** The texts a type holds, when it is one of a few that are written out: `'/orders' | '/baskets'`. */
+  literals(type) {
+    const parts = this.known(type);
+    return parts.length <= ALTERNATIVES && parts.every((part) => part.isStringLiteral())
+      ? parts.map((part) => part.value)
+      : undefined;
+  }
+
+  /** What a name stands for when it is given once: the value of its `const`. */
+  constant(symbol) {
+    const ts = this.ts;
+    const declaration = symbol?.valueDeclaration;
+    const once =
+      declaration !== undefined &&
+      ts.isVariableDeclaration(declaration) &&
+      ts.isVariableDeclarationList(declaration.parent) &&
+      (declaration.parent.flags & ts.NodeFlags.Const) !== 0;
+    return once ? declaration.initializer : undefined;
+  }
+
+  /** The name a value goes by where it is written. */
+  written(node) {
+    const ts = this.ts;
+    const found = this.bare(node);
+    if (ts.isIdentifier(found)) {
+      return found.text;
+    }
+    if (ts.isPropertyAccessExpression(found)) {
+      return found.name.text;
+    }
+    if (ts.isElementAccessExpression(found) || ts.isAwaitExpression(found)) {
+      return this.written(found.expression);
+    }
+    if (ts.isCallExpression(found)) {
+      const callee = this.bare(found.expression);
+      const wraps = ts.isIdentifier(callee) && found.arguments.length === 1;
+      return this.written(wraps ? found.arguments[0] : callee);
+    }
+    return "value";
+  }
+
+  /** What the type of a node tells of its text: the few texts it may be, or that it is known where it runs. */
+  typed(node) {
+    const texts = this.literals(this.checker.getTypeAtLocation(node));
+    return texts === undefined ? [[{ unknown: this.written(node) }]] : texts.map((text) => [{ text }]);
+  }
+
+  /**
+   * The texts an expression may come to, read in the function `at.fn`: through the constants it names, the texts
+   * it is put together from, and the functions of the packages that make it.
+   */
+  texts(node, at) {
+    const ts = this.ts;
+    const found = this.bare(node);
+    if (at.depth > DEPTH) {
+      return this.typed(found);
+    }
+    const deeper = { ...at, depth: at.depth + 1 };
+    if (ts.isStringLiteralLike(found)) {
+      return [[{ text: found.text }]];
+    }
+    if (ts.isTemplateExpression(found)) {
+      return found.templateSpans.reduce(
+        (texts, span) =>
+          followed(followed(texts, this.texts(span.expression, deeper)), [[{ text: span.literal.text }]]),
+        [[{ text: found.head.text }]],
+      );
+    }
+    if (ts.isBinaryExpression(found)) {
+      const operator = found.operatorToken.kind;
+      if (operator === ts.SyntaxKind.PlusToken) {
+        return followed(this.texts(found.left, deeper), this.texts(found.right, deeper));
+      }
+      if (operator === ts.SyntaxKind.QuestionQuestionToken || operator === ts.SyntaxKind.BarBarToken) {
+        return few([...this.texts(found.left, deeper), ...this.texts(found.right, deeper)]);
+      }
+    }
+    if (ts.isConditionalExpression(found)) {
+      return few([...this.texts(found.whenTrue, deeper), ...this.texts(found.whenFalse, deeper)]);
+    }
+    if (ts.isAwaitExpression(found)) {
+      return this.texts(found.expression, deeper);
+    }
+    if (ts.isIdentifier(found)) {
+      return this.namedTexts(this.symbolAt(found), found, deeper);
+    }
+    if (ts.isPropertyAccessExpression(found)) {
+      const held = this.memberTexts(found.expression, found.name.text, deeper);
+      return held === undefined || held.length === 0 ? this.typed(found) : held;
+    }
+    if (ts.isCallExpression(found)) {
+      return this.madeTexts(found, deeper);
+    }
+    if (this.isFunctionValue(found)) {
+      const made = few(this.returned(found).flatMap((value) => this.texts(value, deeper)));
+      return made.length === 0 ? this.typed(found) : made;
+    }
+    return this.typed(found);
+  }
+
+  /** What a name stands for: a parameter of the function it is read in, the value of a constant, or its type. */
+  namedTexts(symbol, node, at) {
+    const ts = this.ts;
+    const declaration = symbol?.valueDeclaration;
+    if (declaration !== undefined && ts.isParameter(declaration)) {
+      const own = declaration.parent === at.fn && ts.isIdentifier(declaration.name) && this.isText(declaration);
+      return own
+        ? [[{ param: at.fn.parameters.indexOf(declaration), name: declaration.name.text }]]
+        : this.typed(node);
+    }
+    const value = this.constant(symbol);
+    const told = value === undefined || this.literals(this.checker.getTypeAtLocation(node)) !== undefined;
+    return told ? this.typed(node) : this.texts(value, at);
+  }
+
+  /**
+   * The texts a member of an object may come to, when the source shows the object: none when it has no such
+   * member, and `undefined` when what it holds is not written where it can be read.
+   */
+  memberTexts(node, name, at) {
+    const ts = this.ts;
+    const found = this.bare(node);
+    if (at.depth > DEPTH) {
+      return undefined;
+    }
+    const deeper = { ...at, depth: at.depth + 1 };
+    if (ts.isObjectLiteralExpression(found)) {
+      for (const property of found.properties) {
+        const key = property.name;
+        const named = key !== undefined && (ts.isIdentifier(key) || ts.isStringLiteralLike(key)) && key.text === name;
+        if (named && ts.isPropertyAssignment(property)) {
+          return this.texts(property.initializer, deeper);
+        }
+        if (named && ts.isShorthandPropertyAssignment(property)) {
+          return this.namedTexts(this.checker.getShorthandAssignmentValueSymbol(property), key, deeper);
+        }
+      }
+      return found.properties.some((property) => ts.isSpreadAssignment(property)) ? undefined : [];
+    }
+    if (ts.isConditionalExpression(found)) {
+      const sides = [found.whenTrue, found.whenFalse].map((side) => this.memberTexts(side, name, deeper));
+      return sides.includes(undefined) ? undefined : few(sides.flat());
+    }
+    if (ts.isAwaitExpression(found)) {
+      return this.memberTexts(found.expression, name, deeper);
+    }
+    if (ts.isIdentifier(found)) {
+      const value = this.constant(this.symbolAt(found));
+      return value === undefined ? undefined : this.memberTexts(value, name, deeper);
+    }
+    if (ts.isCallExpression(found)) {
+      const fn = this.calledFunction(found);
+      if (fn === undefined) {
+        return undefined;
+      }
+      const sides = this.returned(fn).map((value) => this.memberTexts(value, name, { fn, depth: deeper.depth }));
+      return sides.includes(undefined) ? undefined : this.given(few(sides.flat()), found, deeper);
+    }
+    return undefined;
+  }
+
+  /** The texts a call may come to: what a function of the packages returns, or the text another is made of. */
+  madeTexts(call, at) {
+    const ts = this.ts;
+    const callee = this.bare(call.expression);
+    if (ts.isPropertyAccessExpression(callee)) {
+      const on = this.bare(callee.expression);
+      if (ts.isArrayLiteralExpression(on) && callee.name.text === "join") {
+        const between = call.arguments[0] === undefined ? [[{ text: "," }]] : this.texts(call.arguments[0], at);
+        return on.elements.reduce(
+          (texts, part, index) => followed(index === 0 ? texts : followed(texts, between), this.texts(part, at)),
+          [[]],
+        );
+      }
+      if (this.isText(on)) {
+        // A text made of another, as `path.replace(...)` is of `path`, stands where the other would.
+        return this.texts(on, at);
+      }
+    }
+    const fn = this.calledFunction(call);
+    if (fn !== undefined) {
+      const made = few(this.returned(fn).flatMap((value) => this.texts(value, { fn, depth: at.depth })));
+      if (made.length > 0) {
+        return this.given(made, call, at);
+      }
+    }
+    // So does what a library makes of the one text it is given: `encodeURIComponent(item)`.
+    const sent = call.arguments.filter((argument) => !ts.isSpreadElement(argument) && this.isText(argument));
+    return sent.length === 1 ? this.texts(sent[0], at) : [[{ unknown: this.written(call) }]];
+  }
+
+  /** What a call gives in place of one piece of a text that was read in the function it calls. */
+  givenPiece(piece, call, at) {
+    if (piece.param === undefined) {
+      return [[piece]];
+    }
+    const sent = call.arguments[piece.param];
+    return sent === undefined || this.ts.isSpreadElement(sent) ? [[{ unknown: piece.name }]] : this.texts(sent, at);
+  }
+
+  /** Texts read in a function, with what a call of it gives in place of its parameters. */
+  given(texts, call, at) {
+    const filled = (text) => text.reduce((made, piece) => followed(made, this.givenPiece(piece, call, at)), [[]]);
+    return few(texts.flatMap(filled));
+  }
+
+  /** The requests for each of the URLs by each of the methods: a request that names no method is a GET. */
+  asked(urls, methods) {
+    const by = methods.length === 0 ? [[{ text: "GET" }]] : methods;
+    return urls.flatMap((url) => by.map((method) => ({ method, url })));
+  }
+
+  /** A request read in a function, with what a call of it gives in place of its parameters. */
+  givenTo(spec, call, at) {
+    return this.asked(this.given([spec.url], call, at), this.given([spec.method], call, at));
+  }
+
+  /** The requests a value asks for where a resource is told what to load: a URL, or an object that holds one. */
+  askedBy(node, at) {
+    const ts = this.ts;
+    const found = this.bare(node);
+    if (at.depth > DEPTH) {
+      return [];
+    }
+    const deeper = { ...at, depth: at.depth + 1 };
+    if (this.isFunctionValue(found)) {
+      return this.returned(found).flatMap((value) => this.askedBy(value, deeper));
+    }
+    if (ts.isConditionalExpression(found)) {
+      return [found.whenTrue, found.whenFalse].flatMap((side) => this.askedBy(side, deeper));
+    }
+    if (ts.isObjectLiteralExpression(found)) {
+      const urls = this.memberTexts(found, "url", deeper) ?? [];
+      return this.asked(urls, this.memberTexts(found, "method", deeper) ?? []);
+    }
+    if (this.isText(found)) {
+      return this.asked(this.texts(found, deeper), []);
+    }
+    if (ts.isIdentifier(found)) {
+      const value = this.constant(this.symbolAt(found));
+      return value === undefined ? [] : this.askedBy(value, deeper);
+    }
+    if (ts.isCallExpression(found)) {
+      const fn = this.calledFunction(found);
+      const asked = fn === undefined ? [] : this.returned(fn).flatMap((value) => this.askedBy(value, { ...deeper, fn }));
+      return asked.flatMap((spec) => this.givenTo(spec, found, deeper));
+    }
+    return [];
+  }
+
+  /** The requests a call of an HTTP client sends, each a method and a URL as texts in pieces. */
+  sunk(sink, at) {
+    const [first, second] = sink.node.arguments;
+    if (first === undefined) {
+      return [];
+    }
+    if (sink.by === "fetch") {
+      const told = second === undefined ? [] : this.memberTexts(second, "method", at);
+      return this.asked(this.texts(first, at), told ?? [[{ unknown: "method" }]]);
+    }
+    if (sink.by === "request") {
+      const named = second !== undefined && this.isText(first);
+      return named ? this.asked(this.texts(second, at), this.texts(first, at)) : [];
+    }
+    if (sink.by === "resource") {
+      return this.askedBy(first, at);
+    }
+    return this.asked(this.texts(first, at), [[{ text: sink.by }]]);
+  }
+
+  /** The functions a call may run: the one it names, or what the classes bound to a contract have in its place. */
+  ran(declaration) {
+    const fn = this.functionOf(declaration);
+    if (fn !== undefined) {
+      return [fn];
+    }
+    const contract = this.typeName(declaration.parent);
+    const name = this.memberName(declaration);
+    const found = new Set();
+    for (const binding of contract === undefined || name === undefined ? [] : this.bindings) {
+      const members = binding.protocol === contract ? this.shapes.get(binding.implementation)?.members : undefined;
+      const member = members?.find((entry) => this.memberName(entry) === name);
+      const bound = member === undefined ? undefined : this.functionOf(member);
+      if (bound !== undefined) {
+        found.add(bound);
+      }
+    }
+    return [...found];
+  }
+
+  /** The requests a method and a URL in pieces come to, with `⟨name⟩` for each part that is not written. */
+  requestsOf(spec, fn) {
+    const spelled = (text) =>
+      text.reduce(
+        (made, piece) => {
+          let parts = [piece.text ?? `⟨${(piece.unknown ?? piece.name).replace(/\W/g, "_")}⟩`];
+          if (piece.param !== undefined) {
+            parts = this.literals(this.checker.getTypeAtLocation(fn.parameters[piece.param])) ?? parts;
+          }
+          return made.flatMap((left) => parts.map((part) => left + part)).slice(0, ALTERNATIVES);
+        },
+        [""],
+      );
+    const found = [];
+    for (const url of spelled(spec.url)) {
+      const path = url.replace(/[?#].*$/, "");
+      // A URL of which nothing is written names no request.
+      if (path.replace(/⟨\w+⟩/g, "").replace(/\//g, "") === "") {
+        continue;
+      }
+      for (const method of spelled(spec.method)) {
+        found.push({ method: method.includes("⟨") ? "ANY" : method.toUpperCase(), path });
+      }
+    }
+    return found;
+  }
+
+  /**
+   * Say which calls send a request. A call of an HTTP client does, to the URL it is given. A function that hands
+   * a parameter of its own on as that URL names no request: each call of it does, with the path it gives, through
+   * as many functions as pass the path on, and through a contract to the classes bound to it. But a function
+   * that no call gives a text of its own names its request where it writes it, with the parameter as a part
+   * that is known only where it runs: `/orders/⟨item⟩`.
+   */
+  readRequests() {
+    const sent = new Map();
+    const open = new Map();
+    const ids = new Map();
+    const id = (fn) => ids.get(fn) ?? ids.set(fn, ids.size + 1).get(fn);
+    const isOpen = (spec) => spec.url.some((piece) => piece.param !== undefined);
+    let changed = false;
+    const keep = (site, specs, through, told) => {
+      if (specs.length === 0) {
+        return;
+      }
+      const found = sent.get(site.node) ?? { record: site.record, fn: site.fn, specs: new Map() };
+      sent.set(site.node, found);
+      for (const spec of specs) {
+        const own = JSON.stringify([spec.method, spec.url]);
+        const key = `${through === undefined ? 0 : id(through)} ${own}`;
+        if (found.specs.has(key)) {
+          continue;
+        }
+        found.specs.set(key, { ...spec, through, ...told });
+        if (site.fn !== undefined && isOpen(spec)) {
+          const held = open.get(site.fn) ?? new Map();
+          open.set(site.fn, held);
+          if (!held.has(own)) {
+            held.set(own, spec);
+            changed = true;
+          }
+        }
+      }
+    };
+    for (const sink of this.sinks) {
+      keep(sink, this.sunk(sink, { fn: sink.fn, depth: 0 }), undefined, {});
+    }
+    while (changed) {
+      changed = false;
+      for (const site of this.sites) {
+        site.targets ??= this.ran(site.declaration);
+        site.read ??= new Set();
+        for (const target of site.targets) {
+          for (const [own, spec] of open.get(target) ?? []) {
+            const key = `${id(target)} ${own}`;
+            if (site.read.has(key)) {
+              continue;
+            }
+            site.read.add(key);
+            const at = { fn: site.fn, depth: 0 };
+            // What the call gives as the path: a text of its own, or a parameter of the function it is in.
+            const path = spec.url
+              .filter((piece) => piece.param !== undefined)
+              .flatMap((piece) => this.givenPiece(piece, site.node, at))
+              .flat();
+            const told = {
+              names: path.some((piece) => piece.text !== undefined && piece.text !== ""),
+              passes: path.some((piece) => piece.param !== undefined),
+            };
+            keep(site, this.givenTo(spec, site.node, at), target, told);
+          }
+        }
+      }
+    }
+    // A function leaves its request to the calls of it when one of them names the path, or passes on a path that
+    // the calls of its own function name.
+    const left = new Set();
+    for (let more = true; more; ) {
+      more = false;
+      for (const found of sent.values()) {
+        for (const spec of found.specs.values()) {
+          const named = spec.names === true || (spec.passes === true && left.has(found.fn));
+          if (spec.through !== undefined && !left.has(spec.through) && named) {
+            left.add(spec.through);
+            more = true;
+          }
+        }
+      }
+    }
+    for (const found of sent.values()) {
+      const requests = new Map();
+      for (const spec of found.specs.values()) {
+        const elsewhere =
+          (spec.through !== undefined && !left.has(spec.through)) || (isOpen(spec) && left.has(found.fn));
+        for (const request of elsewhere ? [] : this.requestsOf(spec, found.fn)) {
+          requests.set(`${request.method} ${request.path}`, request);
+        }
+      }
+      if (requests.size > 0) {
+        found.record.requests = [...requests.values()];
+      }
     }
   }
 
@@ -1524,6 +2006,7 @@ class Scan {
   declareClass(node) {
     const ts = this.ts;
     const fullname = `${this.module}.${node.name.text}`;
+    this.shapes.set(fullname, node);
     const methods = [];
     let init = [];
     let built = false;
@@ -1904,19 +2387,28 @@ class Scan {
         // A function held in a parameter, a variable or a field: what is called is told where it runs only.
         this.calls.push(this.call(scope, node, "value", text, receiver));
       } else {
-        this.calls.push(this.call(scope, node, found.kind, found.target, receiver, { arguments: sent }));
+        const record = this.call(scope, node, found.kind, found.target, receiver, { arguments: sent });
+        this.calls.push(record);
+        if (node.arguments.length > 0) {
+          this.sites.push({ node, record, declaration, fn: this.holder(node) });
+        }
       }
     } else if (place.library !== undefined) {
       const qualified = this.qualified(declaration);
       const target = `${place.library.name}.${qualified}`;
       const external = this.external(place.library, signature, node);
-      this.calls.push(this.call(scope, node, "function", target, receiver, { arguments: sent, external }));
+      const record = this.call(scope, node, "function", target, receiver, { arguments: sent, external });
+      this.calls.push(record);
+      this.noteSink(node, record, this.sender(place.library.name, qualified));
       this.noteBuilt(node, place.library, qualified, scope);
       if (place.library.name === ROUTER && ROUTED.has(qualified) && node.arguments[0] !== undefined) {
         this.readRoutes(node.arguments[0], { prefix: "", guards: [], scope, values: new Map(), depth: 0 });
       }
     } else if (place.builtin === true) {
-      this.calls.push(this.call(scope, node, "function", `${BUILTINS}.${this.qualified(declaration)}`, receiver));
+      const qualified = this.qualified(declaration);
+      const record = this.call(scope, node, "function", `${BUILTINS}.${qualified}`, receiver);
+      this.calls.push(record);
+      this.noteSink(node, record, qualified.split(".").pop() === "fetch" ? "fetch" : undefined);
     } else {
       this.calls.push(this.call(scope, node, "unresolved", text, receiver));
     }
@@ -2146,6 +2638,17 @@ class Scan {
 }
 
 /** A package as an argument names it: `<name>=<folder>`. */
+/** The first few of the texts that differ. */
+function few(texts) {
+  const found = new Map(texts.map((text) => [JSON.stringify(text), text]));
+  return [...found.values()].slice(0, ALTERNATIVES);
+}
+
+/** Every text that is one of `lefts` with one of `rights` after it. */
+function followed(lefts, rights) {
+  return few(lefts.flatMap((left) => rights.map((right) => [...left, ...right])));
+}
+
 function named(argument) {
   const at = argument.indexOf("=");
   if (at < 1) {
