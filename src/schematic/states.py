@@ -4,7 +4,7 @@ from pydantic import BaseModel
 
 from schematic.board import Board
 from schematic.errors import MissingResultError, UnknownNameError
-from schematic.routes import FastApiRoutes
+from schematic.routes import Routes
 from schematic.scan import FROZEN
 from schematic.sheets import Sheets
 from schematic.target import Results
@@ -79,4 +79,4 @@ class States:
             recording = None
         else:
             raise UnknownNameError(f"no state {state_id!r}")
-        return Sheets(board=Board(scan=scan, routes=FastApiRoutes(scan=scan)), recording=recording)
+        return Sheets(board=Board(scan=scan, routes=Routes(scan=scan)), recording=recording)

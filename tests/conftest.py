@@ -5,7 +5,7 @@ import pytest
 
 from schematic.board import Board
 from schematic.recording import Recording
-from schematic.routes import FastApiRoutes
+from schematic.routes import Routes
 from schematic.scan import StaticScan
 from schematic.target import Package, Results, Target
 
@@ -228,7 +228,7 @@ def recording(target: Target, tmp_path_factory: pytest.TempPathFactory) -> Recor
 
 @pytest.fixture(scope="session")
 def board(scan: StaticScan) -> Board:
-    return Board(scan=scan, routes=FastApiRoutes(scan=scan))
+    return Board(scan=scan, routes=Routes(scan=scan))
 
 
 @pytest.fixture

@@ -5,7 +5,7 @@ from enum import StrEnum
 from pydantic import BaseModel
 
 from schematic.errors import AmbiguousNameError, UnknownNameError
-from schematic.routes import FastApiRoutes
+from schematic.routes import Routes
 from schematic.scan import (
     CONSTRUCTORS,
     FROZEN,
@@ -66,7 +66,7 @@ class Holder(BaseModel):
 class Board:
     """The architecture of the packages: their components, wiring, and every resolved step between functions."""
 
-    def __init__(self, *, scan: StaticScan, routes: FastApiRoutes) -> None:
+    def __init__(self, *, scan: StaticScan, routes: Routes) -> None:
         self.scan = scan
         self.routes = routes
         self._classes = {found.fullname: found for found in scan.classes}

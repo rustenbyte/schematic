@@ -10,7 +10,7 @@ from schematic.board import Board
 from schematic.changes import Comparison, Status
 from schematic.errors import UnknownNameError
 from schematic.recording import Recording
-from schematic.routes import FastApiRoutes
+from schematic.routes import Routes
 from schematic.scan import StaticScan
 from schematic.sheets import ROOT, Call, FunctionRef, Level, PartKind, Sheets, SheetSummary
 from schematic.target import Package, Target
@@ -101,7 +101,7 @@ def layered_scan(layers: Target) -> StaticScan:
 @pytest.fixture(scope="module")
 def sheets(layers: Target, layered_scan: StaticScan) -> Sheets:
     recording = layers.record(("-q", "tests"), output=layers.root / "results" / "recording.json")
-    return Sheets(board=Board(scan=layered_scan, routes=FastApiRoutes(scan=layered_scan)), recording=recording)
+    return Sheets(board=Board(scan=layered_scan, routes=Routes(scan=layered_scan)), recording=recording)
 
 
 def test_several_packages_are_scanned_as_one_project(layered_scan: StaticScan) -> None:
@@ -272,7 +272,7 @@ def test_a_change_in_a_folder_shows_on_its_sheet_and_on_the_box_of_each_folder_a
         interpreter=Path(sys.executable),
     )
     scan = changed.scan(output=tmp_path / "results" / "scan.json")
-    head = Sheets(board=Board(scan=scan, routes=FastApiRoutes(scan=scan)), recording=None)
+    head = Sheets(board=Board(scan=scan, routes=Routes(scan=scan)), recording=None)
     index = Comparison(base=sheets, head=head, base_id="before", head_id="after").index()
     assert [(row.id, row.parent, row.status, row.changes) for row in index.sheets] == [
         (ROOT, None, Status.CHANGED, 3),

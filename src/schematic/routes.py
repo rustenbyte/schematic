@@ -73,13 +73,6 @@ class FastApiRoutes:
     def all(self) -> tuple[Route, ...]:
         return self._routes
 
-    def find(self, label: str) -> Route:
-        method, _, path = label.strip().partition(" ")
-        for route in self._routes:
-            if route.method == method.upper() and route.path == path.strip():
-                return route
-        raise UnknownNameError(f"no route {label!r}")
-
     def of_handler(self, function: str) -> tuple[Route, ...]:
         return tuple(self._by_handler.get(function, ()))
 
@@ -158,3 +151,30 @@ def parameter_dependencies(function: FunctionScan) -> tuple[str, ...]:
         if call.target in DEPENDENCY_MARKERS
         for reference in call.references
     )
+
+
+class Routes:
+    """Every route of the packages, whatever framework declares it."""
+
+    def __init__(self, *, scan: StaticScan) -> None:
+        self._declared = (FastApiRoutes(scan=scan),)
+        found = (route for declared in self._declared for route in declared.all())
+        self._routes = tuple(sorted(found, key=lambda route: (route.path, route.method)))
+
+    def all(self) -> tuple[Route, ...]:
+        return self._routes
+
+    def find(self, label: str) -> Route:
+        method, _, path = label.strip().partition(" ")
+        for route in self._routes:
+            if route.method == method.upper() and route.path == path.strip():
+                return route
+        raise UnknownNameError(f"no route {label!r}")
+
+    def of_handler(self, function: str) -> tuple[Route, ...]:
+        return tuple(route for declared in self._declared for route in declared.of_handler(function))
+
+    def dependencies(self, function: str) -> tuple[str, ...]:
+        """What a function depends on by declaration: the dependencies of the routes it handles, or its own."""
+        found = (name for declared in self._declared for name in declared.dependencies(function))
+        return tuple(dict.fromkeys(found))

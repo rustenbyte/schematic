@@ -2,7 +2,7 @@ import sys
 from pathlib import Path
 
 from schematic.board import Board
-from schematic.routes import FastApiRoutes
+from schematic.routes import Routes
 from schematic.scan import Argument, CallKind, Language, StaticScan
 from schematic.sheets import Sheets
 from schematic.target import Package, Target
@@ -112,7 +112,7 @@ def test_a_namespace_package_is_scanned(tmp_path: Path) -> None:
     assert (scan.project, scan.packages, scan.sources) == ("ns", ("ns",), ("src/ns",))
     assert {function.fullname for function in scan.functions} == {"ns.vocabulary.word", "ns.services.store.label"}
     assert calls_from(scan, "ns.services.store.label") == {(CallKind.FUNCTION, "ns.vocabulary.word")}
-    sheets = Sheets(board=Board(scan=scan, routes=FastApiRoutes(scan=scan)), recording=None)
+    sheets = Sheets(board=Board(scan=scan, routes=Routes(scan=scan)), recording=None)
     assert Path(sheets.index().root) == tmp_path / "src"
 
 

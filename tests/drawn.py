@@ -3,7 +3,7 @@
 from collections.abc import Sequence
 
 from schematic.board import Board
-from schematic.routes import FastApiRoutes
+from schematic.routes import Routes
 from schematic.scan import (
     CallKind,
     CallSite,
@@ -116,7 +116,7 @@ def scan(
 
 
 def board_of(found: StaticScan) -> Board:
-    return Board(scan=found, routes=FastApiRoutes(scan=found))
+    return Board(scan=found, routes=Routes(scan=found))
 
 
 def sheets_of(found: StaticScan) -> Sheets:

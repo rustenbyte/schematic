@@ -8,7 +8,7 @@ from pathlib import Path
 from schematic.board import Board
 from schematic.errors import SchematicError, TargetError
 from schematic.revision import Repository
-from schematic.routes import FastApiRoutes
+from schematic.routes import Routes
 from schematic.scan import Language
 from schematic.server import SheetServer
 from schematic.states import States
@@ -29,11 +29,11 @@ class Commands:
         if arguments.revision is not None:
             revision = Repository(root=target.root).resolve(arguments.revision)
             scan = target.scan_revision(revision, results=self._results)
-            board = Board(scan=scan, routes=FastApiRoutes(scan=scan))
+            board = Board(scan=scan, routes=Routes(scan=scan))
             saved = self._results.revision_scan_file(revision.sha)
             return [f"{revision.label}: {revision.subject}", *TextView(board=board).summary(), f"saved      {saved}"]
         scan = target.scan(output=self._results.scan_file)
-        board = Board(scan=scan, routes=FastApiRoutes(scan=scan))
+        board = Board(scan=scan, routes=Routes(scan=scan))
         return [*TextView(board=board).summary(), f"saved      {self._results.scan_file}"]
 
     def routes(self, arguments: argparse.Namespace) -> list[str]:
@@ -88,7 +88,7 @@ class Commands:
 
     def _board(self) -> Board:
         scan = self._results.scan()
-        return Board(scan=scan, routes=FastApiRoutes(scan=scan))
+        return Board(scan=scan, routes=Routes(scan=scan))
 
 
 def parser() -> argparse.ArgumentParser:
