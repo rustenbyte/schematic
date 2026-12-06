@@ -14,6 +14,11 @@ def one_package(data: object) -> object:
     return data
 
 
+class Language(StrEnum):
+    PYTHON = "python"
+    TYPESCRIPT = "typescript"
+
+
 class CallKind(StrEnum):
     FUNCTION = "function"
     CONSTRUCTOR = "constructor"
@@ -201,7 +206,8 @@ class ModuleScan(BaseModel):
 class StaticScan(BaseModel):
     """What the probe resolved in the scanned packages.
 
-    `project` names the whole, `sources` are the package folders relative to the project root.
+    `project` names the whole, `sources` are the package folders relative to the project root, and `languages`
+    the language of each package; results written when every package was Python name none.
     """
 
     model_config = FROZEN
@@ -209,6 +215,7 @@ class StaticScan(BaseModel):
     project: str = ""
     packages: tuple[str, ...]
     sources: tuple[str, ...] = ()
+    languages: tuple[Language, ...] = ()
     modules: tuple[ModuleScan, ...]
     classes: tuple[ClassScan, ...]
     functions: tuple[FunctionScan, ...]
@@ -220,3 +227,18 @@ class StaticScan(BaseModel):
     type_errors: int
 
     _one_package = model_validator(mode="before")(one_package)
+
+    def language_of(self, package: str) -> Language:
+        """The language a package is written in."""
+        if self.languages and package in self.packages:
+            return self.languages[self.packages.index(package)]
+        return Language.PYTHON
+
+    def sources_of(self, language: Language) -> tuple[str, ...]:
+        """The folders of the packages written in a language, or their names in results that kept no folders."""
+        folders = self.sources or self.packages
+        return tuple(
+            folder
+            for package, folder in zip(self.packages, folders, strict=True)
+            if self.language_of(package) is language
+        )

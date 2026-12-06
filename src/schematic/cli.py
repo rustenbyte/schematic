@@ -6,9 +6,10 @@ from importlib.resources import files
 from pathlib import Path
 
 from schematic.board import Board
-from schematic.errors import SchematicError
+from schematic.errors import SchematicError, TargetError
 from schematic.revision import Repository
 from schematic.routes import FastApiRoutes
+from schematic.scan import Language
 from schematic.server import SheetServer
 from schematic.states import States
 from schematic.target import Results, Target
@@ -49,7 +50,10 @@ class Commands:
 
     def record(self, arguments: argparse.Namespace) -> list[str]:
         board = self._board()
-        target = Target.at(self._project, packages=board.scan.sources or board.packages)
+        sources = board.scan.sources_of(Language.PYTHON)
+        if not sources:
+            raise TargetError("the scan holds no Python package: `record` runs the tests of one with pytest")
+        target = Target.at(self._project, packages=sources)
         pytest_args = tuple(arguments.pytest_args)
         recording = target.record(
             pytest_args[1:] if pytest_args[:1] == ("--",) else pytest_args, output=self._results.recording_file

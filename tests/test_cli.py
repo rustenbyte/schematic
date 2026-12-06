@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 
 from schematic.cli import main
+from schematic.scan import Language
 from schematic.target import Results
 
 
@@ -64,4 +65,16 @@ def test_a_command_without_a_scan_says_what_to_run(
         2,
         [],
         "schematic: no scan yet: run `schematic scan` first\n",
+    )
+
+
+def test_a_recording_runs_on_the_python_packages_only(
+    results: Results, sample: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    frontend_only = results.scan().model_copy(update={"languages": (Language.TYPESCRIPT,)})
+    results.scan_file.write_text(frontend_only.model_dump_json(), encoding="utf-8")
+    assert run(capsys, "--project", str(sample), "record") == (
+        2,
+        [],
+        "schematic: the scan holds no Python package: `record` runs the tests of one with pytest\n",
     )

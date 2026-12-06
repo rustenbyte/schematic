@@ -13,7 +13,7 @@ from schematic.recording import Recording
 from schematic.routes import FastApiRoutes
 from schematic.scan import StaticScan
 from schematic.sheets import ROOT, Call, FunctionRef, Level, PartKind, Sheets, SheetSummary
-from schematic.target import Target
+from schematic.target import Package, Target
 
 LAYERS = {
     "pyproject.toml": """
@@ -88,7 +88,7 @@ def layers(tmp_path_factory: pytest.TempPathFactory) -> Target:
         path.write_text(text.lstrip(), encoding="utf-8")
     return Target(
         root=root,
-        package_dirs=tuple(root / "src" / name for name in ("api", "backend", "common")),
+        packages=tuple(Package.python(root / "src" / name) for name in ("api", "backend", "common")),
         interpreter=Path(sys.executable),
     )
 
@@ -268,7 +268,7 @@ def test_a_change_in_a_folder_shows_on_its_sheet_and_on_the_box_of_each_folder_a
     )
     changed = Target(
         root=tmp_path,
-        package_dirs=tuple(tmp_path / "src" / name for name in ("api", "backend", "common")),
+        packages=tuple(Package.python(tmp_path / "src" / name) for name in ("api", "backend", "common")),
         interpreter=Path(sys.executable),
     )
     scan = changed.scan(output=tmp_path / "results" / "scan.json")

@@ -3,9 +3,9 @@ from pathlib import Path
 
 from schematic.board import Board
 from schematic.routes import FastApiRoutes
-from schematic.scan import Argument, CallKind, StaticScan
+from schematic.scan import Argument, CallKind, Language, StaticScan
 from schematic.sheets import Sheets
-from schematic.target import Target
+from schematic.target import Package, Target
 
 
 def calls_from(scan: StaticScan, caller: str) -> set[tuple[CallKind, str]]:
@@ -55,6 +55,26 @@ def test_docstrings_are_kept_for_modules_classes_and_functions(scan: StaticScan)
     assert functions["shop.store.MemoryOrders.place"] is None
 
 
+def test_a_target_names_each_package_and_the_folder_it_is_in(target: Target, scan: StaticScan) -> None:
+    (package,) = target.packages
+    assert (package.name, package.language, target.sources) == ("shop", Language.PYTHON, ("src/shop",))
+    assert scan.languages == (Language.PYTHON,)
+
+
+def test_the_folders_of_one_language_are_told_from_those_of_another(scan: StaticScan) -> None:
+    both = scan.model_copy(
+        update={
+            "packages": ("shop", "storefront"),
+            "sources": ("src/shop", "web/src"),
+            "languages": (Language.PYTHON, Language.TYPESCRIPT),
+        }
+    )
+    assert both.sources_of(Language.PYTHON) == ("src/shop",)
+    assert both.sources_of(Language.TYPESCRIPT) == ("web/src",)
+    written_before = scan.model_copy(update={"sources": (), "languages": ()})
+    assert written_before.sources_of(Language.PYTHON) == ("shop",)
+
+
 NAMESPACE_SAMPLE = {
     "pyproject.toml": """
 [project]
@@ -85,7 +105,9 @@ def test_a_namespace_package_is_scanned(tmp_path: Path) -> None:
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text.lstrip(), encoding="utf-8")
-    target = Target(root=tmp_path, package_dirs=(tmp_path / "src" / "ns",), interpreter=Path(sys.executable))
+    target = Target(
+        root=tmp_path, packages=(Package.python(tmp_path / "src" / "ns"),), interpreter=Path(sys.executable)
+    )
     scan = target.scan(output=tmp_path / "results" / "scan.json")
     assert (scan.project, scan.packages, scan.sources) == ("ns", ("ns",), ("src/ns",))
     assert {function.fullname for function in scan.functions} == {"ns.vocabulary.word", "ns.services.store.label"}

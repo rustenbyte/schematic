@@ -7,7 +7,7 @@ from schematic.board import Board
 from schematic.recording import Recording
 from schematic.routes import FastApiRoutes
 from schematic.scan import StaticScan
-from schematic.target import Results, Target
+from schematic.target import Package, Results, Target
 
 SAMPLE = {
     "pyproject.toml": """
@@ -213,7 +213,7 @@ def sample(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.fixture(scope="session")
 def target(sample: Path) -> Target:
-    return Target(root=sample, package_dirs=(sample / "src" / "shop",), interpreter=Path(sys.executable))
+    return Target(root=sample, packages=(Package.python(sample / "src" / "shop"),), interpreter=Path(sys.executable))
 
 
 @pytest.fixture(scope="session")
@@ -249,4 +249,4 @@ def results(home: Path, sample: Path, scan: StaticScan, recording: Recording) ->
 
 @pytest.fixture
 def broken_target(sample: Path) -> Target:
-    return Target(root=sample, package_dirs=(sample / "src" / "missing",), interpreter=Path(sys.executable))
+    return Target(root=sample, packages=(Package.python(sample / "src" / "missing"),), interpreter=Path(sys.executable))

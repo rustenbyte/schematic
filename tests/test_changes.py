@@ -11,7 +11,7 @@ from schematic.errors import TargetError
 from schematic.revision import Repository, Revision
 from schematic.sheets import Level
 from schematic.states import States
-from schematic.target import Results, Target
+from schematic.target import Package, Results, Target
 
 RELEASE_TWO = {
     "src/shop/store.py": """
@@ -86,7 +86,7 @@ def repository(sample: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
 def releases(repository: Path, tmp_path_factory: pytest.TempPathFactory) -> tuple[Results, Revision, Revision]:
     root = repository
     results = Results(directory=tmp_path_factory.mktemp("results"))
-    target = Target(root=root, package_dirs=(root / "src" / "shop",), interpreter=Path(sys.executable))
+    target = Target(root=root, packages=(Package.python(root / "src" / "shop"),), interpreter=Path(sys.executable))
     named = Repository(root=root)
     one, two = named.resolve("v1"), named.resolve("v2")
     target.scan_revision(one, results=results)

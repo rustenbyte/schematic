@@ -5,21 +5,35 @@ import tomllib
 from collections.abc import Sequence
 from importlib.resources import as_file, files
 from pathlib import Path
+from typing import NamedTuple
 
 from schematic.errors import MissingResultError, ProbeFailedError, TargetError
 from schematic.recording import Recording
 from schematic.revision import Repository, Revision
-from schematic.scan import StaticScan
+from schematic.scan import Language, StaticScan
 
 INTERPRETERS = (Path(".venv/bin/python"), Path(".venv/Scripts/python.exe"))
+
+
+class Package(NamedTuple):
+    """A package of the project: the name its code goes by, the folder that holds it, and its language."""
+
+    name: str
+    directory: Path
+    language: Language
+
+    @classmethod
+    def python(cls, directory: Path) -> Package:
+        """A Python package, which goes by the name of its folder, as it is imported."""
+        return cls(name=directory.name, directory=directory, language=Language.PYTHON)
 
 
 class Target:
     """The project under analysis: the probes run in its own interpreter, so they see its types and its tests."""
 
-    def __init__(self, *, root: Path, package_dirs: Sequence[Path], interpreter: Path, project: str = "") -> None:
+    def __init__(self, *, root: Path, packages: Sequence[Package], interpreter: Path, project: str = "") -> None:
         self.root = root
-        self.package_dirs = tuple(package_dirs)
+        self.packages = tuple(packages)
         self.interpreter = interpreter
         self.project = project or project_name(root)
 
@@ -28,24 +42,28 @@ class Target:
         """The project at `root`, with the packages named, each as `name` or as a folder such as `server/api`."""
         # Not resolve(): that turns a mapped drive into its UNC share, and Python names the files it runs by the drive.
         root = Path(os.path.abspath(root))  # noqa: PTH100
-        package_dirs = tuple(package_dir(root, name) for name in packages or (project_package(root),))
-        names = [found.name for found in package_dirs]
+        found = tuple(Package.python(package_dir(root, name)) for name in packages or (project_package(root),))
+        names = [package.name for package in found]
         if len(set(names)) < len(names):
             raise TargetError(f"two packages have one name: {', '.join(sorted(names))}")
         interpreter = next((root / path for path in INTERPRETERS if (root / path).is_file()), None)
         if interpreter is None:
             raise TargetError(f"no virtual environment in {root / '.venv'}")
-        return cls(root=root, package_dirs=package_dirs, interpreter=interpreter)
+        return cls(root=root, packages=found, interpreter=interpreter)
 
     @property
     def sources(self) -> tuple[str, ...]:
         """The package folders, relative to the project root."""
-        return tuple(found.relative_to(self.root).as_posix() for found in self.package_dirs)
+        return tuple(package.directory.relative_to(self.root).as_posix() for package in self.packages)
 
     def scan(self, *, output: Path) -> StaticScan:
         self._run("static_scan.py", output)
         scan = StaticScan.model_validate_json(output.read_bytes()).model_copy(
-            update={"project": self.project, "sources": self.sources}
+            update={
+                "project": self.project,
+                "sources": self.sources,
+                "languages": tuple(package.language for package in self.packages),
+            }
         )
         output.write_text(scan.model_dump_json(), encoding="utf-8")
         return scan
@@ -57,7 +75,10 @@ class Target:
             Repository(root=self.root).export(revision, ("pyproject.toml", *self.sources), into=tree)
         exported = Target(
             root=tree,
-            package_dirs=tuple(tree / source for source in self.sources),
+            packages=tuple(
+                Package(name=package.name, directory=tree / source, language=package.language)
+                for package, source in zip(self.packages, self.sources, strict=True)
+            ),
             interpreter=self.interpreter,
             project=self.project,
         )
@@ -79,7 +100,7 @@ class Target:
                     "-I",
                     "-B",
                     str(script),
-                    os.pathsep.join(str(found) for found in self.package_dirs),
+                    os.pathsep.join(str(package.directory) for package in self.packages),
                     str(output),
                     *arguments,
                 ],
