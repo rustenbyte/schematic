@@ -45,6 +45,12 @@ class Repository:
         subject, date = self._git("log", "-1", "--format=%s%x00%cI", sha).rstrip("\n").split("\0")
         return Revision(sha=sha, label=tags[0] if tags else sha[:10], subject=subject, date=date)
 
+    def files(self, revision: Revision, folder: str) -> tuple[str, ...]:
+        """The names of what a folder held at a revision; `.` is the root."""
+        within = () if folder in ("", ".") else (f"{folder}/",)
+        listed = self._git("ls-tree", "--name-only", revision.sha, *within)
+        return tuple(line.rpartition("/")[2] for line in listed.splitlines())
+
     def export(self, revision: Revision, paths: tuple[str, ...], *, into: Path) -> None:
         present = tuple(path for path in paths if self._git("ls-tree", "--name-only", revision.sha, path).strip())
         archive = self._run("archive", "--format=tar", revision.sha, *present)

@@ -18,6 +18,8 @@ INTERPRETERS = (Path(".venv/bin/python"), Path(".venv/Scripts/python.exe"))
 ANGULAR = "angular.json"
 # What says a folder holds TypeScript, where no Angular workspace names it.
 TYPESCRIPT_MARKS = ("tsconfig.json", "package.json")
+# The settings TypeScript is built with, which stand in the folders above its sources.
+SETTINGS = re.compile(r"(angular|package|tsconfig[\w.-]*)\.json")
 # The probe that scans the packages of each language.
 PROBES = {Language.PYTHON: "static_scan.py", Language.TYPESCRIPT: "typescript_scan.mjs"}
 
@@ -55,12 +57,15 @@ class Target:
         interpreter: Path | None,
         node: Path | None = None,
         project: str = "",
+        installed: Path | None = None,
     ) -> None:
         self.root = root
         self.packages = tuple(packages)
         self.interpreter = interpreter
         self.node = node
         self.project = project or project_name(root)
+        # For an export of the sources: the root of the working tree, whose `node_modules` it is scanned against.
+        self.installed = installed
 
     @classmethod
     def at(cls, root: Path, *, packages: Sequence[str] = ()) -> Target:
@@ -117,10 +122,20 @@ class Target:
         return scan
 
     def scan_revision(self, revision: Revision, *, results: Results) -> StaticScan:
-        """Scan the packages as they were at a revision, from an export of their files, with this interpreter."""
+        """Scan the packages as they were at a revision, from an export of their files.
+
+        The export holds the sources and the settings they are built with. What is installed is that of the
+        working tree: its interpreter for Python, its `node_modules` for TypeScript.
+        """
+        repository = Repository(root=self.root)
         tree = results.export_dir(revision)
-        if not tree.is_dir():
-            Repository(root=self.root).export(revision, ("pyproject.toml", *self.sources), into=tree)
+        wanted = ["pyproject.toml", *self.sources, *self._settings(repository, revision)]
+        listed = results.export_list(revision)
+        if not listed.is_file() or json.loads(listed.read_text(encoding="utf-8")) != wanted:
+            # An export made before all of this was asked of it is made again.
+            shutil.rmtree(tree, ignore_errors=True)
+            repository.export(revision, tuple(wanted), into=tree)
+            listed.write_text(json.dumps(wanted), encoding="utf-8")
         exported = Target(
             root=tree,
             packages=tuple(
@@ -130,10 +145,21 @@ class Target:
             interpreter=self.interpreter,
             node=self.node,
             project=self.project,
+            installed=self.root,
         )
         scan = exported.scan(output=results.revision_scan_file(revision.sha))
         results.revision_file(revision.sha).write_text(revision.model_dump_json(), encoding="utf-8")
         return scan
+
+    def _settings(self, repository: Repository, revision: Revision) -> tuple[str, ...]:
+        """The settings the TypeScript packages were built with at a revision, from the folders above each."""
+        found: dict[str, None] = {}
+        for package in self.of(Language.TYPESCRIPT):
+            for folder in package.directory.relative_to(self.root).parents:
+                for name in repository.files(revision, folder.as_posix()):
+                    if SETTINGS.fullmatch(name):
+                        found[(folder / name).as_posix()] = None
+        return tuple(found)
 
     def record(self, pytest_args: tuple[str, ...], *, output: Path) -> Recording:
         """Run the tests of the Python packages with pytest, and keep the path each one took."""
@@ -159,6 +185,10 @@ class Target:
         if self.node is None:
             raise TargetError("TypeScript is scanned with Node.js, and there is no `node` on the PATH")
         named = [f"{package.name}={package.directory}" for package in self.of(Language.TYPESCRIPT)]
+        if self.installed is not None:
+            for package in self.of(Language.TYPESCRIPT):
+                folder = self.installed / package.directory.relative_to(self.root)
+                named.extend(("--installed", f"{package.name}={folder}"))
         self._probe(probe, output, lambda script: [str(self.node), script, str(output), *named])
 
     def _probe(self, probe: str, output: Path, command: Callable[[str], list[str]]) -> None:
@@ -291,6 +321,10 @@ class Results:
 
     def export_dir(self, revision: Revision) -> Path:
         return self.directory / "exports" / revision.sha
+
+    def export_list(self, revision: Revision) -> Path:
+        """Where the paths an export was made of are listed."""
+        return self.directory / "exports" / f"{revision.sha}.json"
 
     def revision_scan_file(self, sha: str) -> Path:
         return self.directory / "revisions" / f"{sha}.scan.json"

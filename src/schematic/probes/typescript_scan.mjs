@@ -1,11 +1,14 @@
 /**
  * Scan TypeScript packages with the target's own compiler and write what it resolves as JSON.
  *
- * Usage: node typescript_scan.mjs <output.json> <name>=<folder>...
+ * Usage: node typescript_scan.mjs <output.json> <name>=<folder>... [--installed <name>=<folder>]...
  *
  * It runs with the `typescript` of the target's node_modules, so it reads the code as the target's own build does:
  * with its tsconfig, its path aliases and the types of its libraries. It only reads the sources: it never runs or
  * bundles the application. What it writes is what static_scan.py writes for Python packages.
+ *
+ * `--installed` names the folder a package has in the working tree, for a package given as an export of its
+ * sources: what the export lacks, its node_modules, is found from there.
  *
  * A package is named apart from its folder. A module is a file the build reaches from the project's entry, named
  * `<package>.<folder>.<file>`; a dot in the name of a file or a folder is written `-`, so each stays one part.
@@ -117,7 +120,42 @@ function programOf(ts, pkg) {
   if (roots.length === 0) {
     fail(`no TypeScript in ${pkg.folder}`);
   }
-  return ts.createProgram({ rootNames: [...roots, ...declared], options: { ...options, noEmit: true } });
+  options = { ...options, noEmit: true };
+  const host = ts.createCompilerHost(options);
+  if (pkg.installed !== undefined) {
+    findInstalled(ts, host, options, pkg.installed);
+  }
+  return ts.createProgram({ rootNames: [...roots, ...declared], options, host });
+}
+
+/**
+ * Let a host find the packages that are installed in the working tree, for sources that stand elsewhere: a name
+ * that no folder above the file that imports it resolves is looked up again from `installed`.
+ */
+function findInstalled(ts, host, options, installed) {
+  const from = path.join(installed, "__schematic__.ts");
+  const cache = ts.createModuleResolutionCache(
+    host.getCurrentDirectory(),
+    (name) => host.getCanonicalFileName(name),
+    options,
+  );
+  host.resolveModuleNameLiterals = (literals, containing, redirected, _options, file) =>
+    literals.map((literal) => {
+      const mode = ts.getModeForUsageLocation(file, literal, options);
+      const found = ts.resolveModuleName(literal.text, containing, options, host, cache, redirected, mode);
+      // A file of the sources is named from where it stands only: one that is gone stays gone.
+      return found.resolvedModule !== undefined || literal.text.startsWith(".")
+        ? found
+        : ts.resolveModuleName(literal.text, from, options, host, cache, redirected, mode);
+    });
+  host.resolveTypeReferenceDirectiveReferences = (references, containing, redirected) =>
+    references.map((reference) => {
+      const name = typeof reference === "string" ? reference : reference.fileName;
+      const found = ts.resolveTypeReferenceDirective(name, containing, options, host, redirected);
+      return found.resolvedTypeReferenceDirective !== undefined
+        ? found
+        : ts.resolveTypeReferenceDirective(name, from, options, host, redirected);
+    });
 }
 
 /** Where every file stands: in a package, as a module with a name; in a library; or in the language's own. */
@@ -1226,19 +1264,34 @@ class Scan {
   }
 }
 
-function main(argv) {
-  const [output, ...named] = argv;
-  if (output === undefined || named.length === 0) {
-    fail("usage: typescript_scan.mjs <output.json> <name>=<folder>...");
+/** A package as an argument names it: `<name>=<folder>`. */
+function named(argument) {
+  const at = argument.indexOf("=");
+  if (at < 1) {
+    fail(`a package is given as <name>=<folder>, not ${argument}`);
   }
-  const packages = named.map((argument) => {
-    const at = argument.indexOf("=");
-    if (at < 1) {
-      fail(`a package is given as <name>=<folder>, not ${argument}`);
+  return { name: argument.slice(0, at), folder: path.resolve(argument.slice(at + 1)) };
+}
+
+function main(argv) {
+  const [output, ...rest] = argv;
+  const packages = [];
+  const installed = new Map();
+  for (let index = 0; index < rest.length; index += 1) {
+    if (rest[index] === "--installed") {
+      const found = named(rest[(index += 1)] ?? "");
+      installed.set(found.name, found.folder);
+    } else {
+      packages.push(named(rest[index]));
     }
-    return { name: argument.slice(0, at), folder: path.resolve(argument.slice(at + 1)) };
-  });
-  const ts = loadTypescript(packages[0].folder);
+  }
+  if (output === undefined || packages.length === 0) {
+    fail("usage: typescript_scan.mjs <output.json> <name>=<folder>... [--installed <name>=<folder>]...");
+  }
+  for (const pkg of packages) {
+    pkg.installed = installed.get(pkg.name);
+  }
+  const ts = loadTypescript(packages[0].installed ?? packages[0].folder);
   const scan = new Scan(ts, new Places(ts, packages));
   for (const pkg of packages) {
     scan.scan(pkg);

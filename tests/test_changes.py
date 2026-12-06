@@ -5,10 +5,12 @@ import sys
 from pathlib import Path
 
 import pytest
+from storefront import INSTALLED
 
 from schematic.changes import Comparison, SheetChanges, SheetComparison, Status
 from schematic.errors import TargetError
 from schematic.revision import Repository, Revision
+from schematic.scan import StaticScan
 from schematic.sheets import Level
 from schematic.states import States
 from schematic.target import Package, Results, Target
@@ -178,3 +180,100 @@ def test_the_index_counts_the_changes_of_each_sheet(comparison: Comparison) -> N
 def test_an_unknown_revision_is_refused(repository: Path) -> None:
     with pytest.raises(TargetError, match="no revision 'v9'"):
         Repository(root=repository).resolve("v9")
+
+
+KEPT_ORDERS = """
+  private keep(order: Order): Order {
+    this.placed.update((placed) => [...placed, order]);
+    this.note(order);
+    return order;
+  }
+
+  /** Says what was placed, for whoever reads the console. */
+  private note(order: Order): void {
+    console.info(order.item);
+  }
+}
+"""
+
+
+@pytest.fixture(scope="session")
+def storefront_repository(shopfront: Target, tmp_path_factory: pytest.TempPathFactory) -> Target:
+    """A repository of the shop and its Angular application, at two releases."""
+    root = tmp_path_factory.mktemp("storefront-repository")
+    shutil.copytree(shopfront.root, root, dirs_exist_ok=True, ignore=shutil.ignore_patterns("node_modules"))
+    (root / ".gitignore").write_text("node_modules\n", encoding="utf-8")
+    git(root, "init", "-q")
+    git(root, "add", ".")
+    git(root, "commit", "-q", "-m", "Place orders in the browser")
+    git(root, "tag", "v1")
+    api = root / "web/src/app/orders/http-orders-api.ts"
+    written = api.read_text(encoding="utf-8")
+    kept = written[: written.index("  private keep(")] + KEPT_ORDERS.lstrip("\n")
+    api.write_text(kept, encoding="utf-8")
+    git(root, "commit", "-q", "-am", "Note each order", when="2026-02-01T12:00:00+00:00")
+    git(root, "tag", "v2")
+    (root / "web" / "node_modules").symlink_to(INSTALLED, target_is_directory=True)
+    return Target(
+        root=root,
+        packages=tuple(
+            Package(name=package.name, directory=root / source, language=package.language)
+            for package, source in zip(shopfront.packages, shopfront.sources, strict=True)
+        ),
+        interpreter=shopfront.interpreter,
+        node=shopfront.node,
+    )
+
+
+@pytest.fixture(scope="session")
+def storefront_releases(
+    storefront_repository: Target, tmp_path_factory: pytest.TempPathFactory
+) -> tuple[Results, Revision, StaticScan, StaticScan]:
+    """Where the two releases are kept, the first of them, and the scan of each."""
+    target = storefront_repository
+    results = Results(directory=tmp_path_factory.mktemp("results"))
+    named = Repository(root=target.root)
+    one, two = named.resolve("v1"), named.resolve("v2")
+    return results, one, target.scan_revision(one, results=results), target.scan_revision(two, results=results)
+
+
+def members_of(scan: StaticScan, fullname: str) -> list[str]:
+    found = next(found for found in scan.classes if found.fullname == fullname)
+    return [method.removeprefix(f"{fullname}.") for method in found.methods]
+
+
+def test_a_revision_of_typescript_is_scanned_against_what_the_working_tree_has_installed(
+    storefront_releases: tuple[Results, Revision, StaticScan, StaticScan],
+) -> None:
+    _, _, before, after = storefront_releases
+    api = "storefront.app.orders.http-orders-api.HttpOrdersApi"
+    assert members_of(before, api) == ["constructor", "http", "placed", "place", "keep"]
+    assert members_of(after, api) == ["constructor", "http", "placed", "place", "keep", "note"]
+    assert (before.type_errors, after.type_errors) == (0, 0)
+    assert ("rxjs", "7.8.2") in {(library.name, library.version) for library in before.libraries}
+    assert before.sources == ("src/shop", "web/src")
+
+
+def test_an_export_holds_the_settings_the_sources_are_built_with(
+    storefront_releases: tuple[Results, Revision, StaticScan, StaticScan],
+) -> None:
+    results, one, _, _ = storefront_releases
+    exported = results.export_dir(one)
+    assert sorted(path.name for path in (exported / "web").iterdir()) == [
+        "angular.json",
+        "src",
+        "tsconfig.app.json",
+        "tsconfig.json",
+    ]
+
+
+def test_an_export_made_of_less_than_is_asked_now_is_made_again(
+    storefront_repository: Target, storefront_releases: tuple[Results, Revision, StaticScan, StaticScan], tmp_path: Path
+) -> None:
+    target, one = storefront_repository, storefront_releases[1]
+    results = Results(directory=tmp_path)
+    stale = results.export_dir(one)
+    shutil.copytree(target.root / "web" / "src", stale / "web" / "src")
+    shutil.copytree(target.root / "src", stale / "src")
+    assert target.scan_revision(one, results=results).type_errors == 0
+    assert (stale / "web" / "angular.json").is_file()
