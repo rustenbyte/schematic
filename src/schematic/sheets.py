@@ -1,3 +1,4 @@
+import os
 import sys
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator, Sequence
@@ -533,7 +534,7 @@ class Sheets:
         )
         return PartDetail(
             id=part_id,
-            title=part_id.rpartition(".")[2],
+            title=self._name(part_id),
             kind=PartKind.CLASS if found is not None else PartKind.MODULE,
             role=self._role(part_id),
             path=self._paths[self.module_of(part_id)],
@@ -735,8 +736,14 @@ class Sheets:
             return self._box(element, self._title(folder), PartKind.PACKAGE, outside=False)
         components = inside and level in (Level.COMPONENT, Level.CODE)
         if not components:
-            title = element if not inside else (INIT if element == folder else element.rpartition(".")[2])
             folder_box = element in self._folders and element != folder
+            if not inside:
+                title = element
+            elif folder_box:
+                title = element.rpartition(".")[2]
+            else:
+                # A folder's own file is titled as on disk too: `__init__`, or the name it shares with the folder.
+                title = Path(self._paths[element]).stem
             return self._box(
                 element,
                 title,
@@ -747,7 +754,7 @@ class Sheets:
         module = self.module_of(element)
         return Part(
             id=element,
-            title=element.rpartition(".")[2],
+            title=self._name(element),
             kind=PartKind.CLASS if element in self._classes else PartKind.MODULE,
             role=self._role(element),
             outside=False,
@@ -808,16 +815,21 @@ class Sheets:
         folders: set[str] = {self._top}
         paths: dict[str, str] = {}
         depths: dict[str, int] = {}
+        holders: set[str] = set()
         for module, path in self._paths.items():
             source = Path(path)
             names = module.split(".")
             depth = len(names) if source.stem == INIT else len(names) - 1
             depths[module] = depth
             ancestors = (source.parent, *source.parent.parents)
-            for level in range(0 if self._top == "" else 1, depth + 1):
+            holders.add(str(ancestors[depth]))
+            for level in range(1, depth + 1):
                 folder = ".".join(names[:level])
                 folders.add(folder)
                 paths.setdefault(folder, str(ancestors[depth - level]))
+        if self._top == "" and holders:
+            # Packages can be in different folders: the folder above all is the nearest one that holds them all.
+            paths[""] = os.path.commonpath(sorted(holders))
         files: Counter[str] = Counter()
         for module, depth in depths.items():
             names = module.split(".")
@@ -849,6 +861,13 @@ class Sheets:
         if folder:
             return folder.rpartition(".")[2]
         return self._board.scan.project or ", ".join(self._board.packages)
+
+    def _name(self, part: str) -> str:
+        """What a part is titled: a file as it is named on disk, where its id may spell that otherwise."""
+        path = self._paths.get(part)
+        if path is not None and (stem := Path(path).stem) != INIT:
+            return stem
+        return part.rpartition(".")[2]
 
     def _role(self, part: str) -> Role:
         if part not in self._classes:

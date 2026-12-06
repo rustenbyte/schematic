@@ -1,0 +1,105 @@
+"""Scans written by hand: what a probe would resolve, for drawings that need no project on disk."""
+
+from collections.abc import Sequence
+
+from schematic.board import Board
+from schematic.routes import FastApiRoutes
+from schematic.scan import (
+    CallKind,
+    CallSite,
+    ClassKind,
+    ClassScan,
+    ExternalCall,
+    FunctionScan,
+    Language,
+    ModuleScan,
+    Param,
+    StaticScan,
+    TypeText,
+)
+from schematic.sheets import Sheets
+
+NOTHING = TypeText(text="None", refs=())
+
+
+def module(name: str, path: str) -> ModuleScan:
+    return ModuleScan(name=name, path=path, doc=None)
+
+
+def function(module_name: str, name: str, *, line: int = 1) -> FunctionScan:
+    """A function of a module; a method is named with its class, as `Orders.place`."""
+    return FunctionScan(
+        fullname=f"{module_name}.{name}",
+        module=module_name,
+        line=line,
+        is_async=False,
+        params=(),
+        returns=NOTHING,
+        annotation_calls=(),
+        decorators=(),
+        doc=None,
+    )
+
+
+def class_(
+    module_name: str,
+    name: str,
+    *,
+    kinds: Sequence[ClassKind] = (),
+    methods: Sequence[str] = (),
+    init: Sequence[Param] = (),
+    bases: Sequence[str] = (),
+    line: int = 1,
+) -> ClassScan:
+    fullname = f"{module_name}.{name}"
+    return ClassScan(
+        fullname=fullname,
+        module=module_name,
+        line=line,
+        kinds=tuple(kinds),
+        bases=tuple(bases),
+        methods=tuple(f"{fullname}.{method}" for method in methods),
+        init=tuple(init),
+        doc=None,
+    )
+
+
+def call(
+    caller: str,
+    target: str,
+    *,
+    line: int = 1,
+    kind: CallKind = CallKind.FUNCTION,
+    external: ExternalCall | None = None,
+) -> CallSite:
+    return CallSite(
+        caller=caller, line=line, kind=kind, target=target, receiver=None, arguments=(), raised=False, external=external
+    )
+
+
+def scan(
+    *,
+    packages: Sequence[str],
+    languages: Sequence[Language] = (),
+    modules: Sequence[ModuleScan],
+    classes: Sequence[ClassScan] = (),
+    functions: Sequence[FunctionScan] = (),
+    calls: Sequence[CallSite] = (),
+) -> StaticScan:
+    return StaticScan(
+        project="drawn",
+        packages=tuple(packages),
+        languages=tuple(languages),
+        modules=tuple(modules),
+        classes=tuple(classes),
+        functions=tuple(functions),
+        calls=tuple(calls),
+        references=(),
+        bindings=(),
+        constructions=(),
+        type_errors=0,
+    )
+
+
+def sheets_of(found: StaticScan) -> Sheets:
+    return Sheets(board=Board(scan=found, routes=FastApiRoutes(scan=found)), recording=None)
