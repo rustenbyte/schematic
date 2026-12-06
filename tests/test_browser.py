@@ -132,6 +132,25 @@ def test_a_request_of_a_flow_is_a_call_from_the_function_that_names_it_into_its_
     assert board.sent(one(browsed, OPENED)) == ()
 
 
+def test_a_request_the_framework_sent_on_its_own_is_a_call_from_the_function_that_ran_and_names_it(
+    system: StaticScan, browsed: Recording
+) -> None:
+    board = Board(scan=system, routes=Routes(scan=system))
+    # Angular sends the request of a resource when the function that described it has returned: no function sends it.
+    alone = (FlowRequest(method="POST", path="/orders/tea", callers=(), count=2),)
+    placed = one(browsed, PLACED).model_copy(update={"requests": alone})
+    assert [(edge.caller, edge.callee, edge.count) for edge in board.sent(placed)] == [
+        (f"{API}.place", "shop.app.place", 2)
+    ]
+    # The one sending it does not name it either, as a template that reads what a client described.
+    read = (FlowRequest(method="POST", path="/orders/tea", callers=(f"{PAGE}.<template>",), count=1),)
+    assert [edge.caller for edge in board.sent(placed.model_copy(update={"requests": read}))] == [f"{API}.place"]
+    # A flow that ran no function naming the route was asked from outside, or by the one sending it.
+    opened = one(browsed, OPENED)
+    assert [edge.caller for edge in board.sent(opened.model_copy(update={"requests": alone}))] == [None]
+    assert [edge.caller for edge in board.sent(opened.model_copy(update={"requests": read}))] == [f"{PAGE}.<template>"]
+
+
 def test_a_flow_in_the_browser_runs_on_into_the_api_it_asked(system: StaticScan, browsed: Recording) -> None:
     sheets = Sheets(board=Board(scan=system, routes=Routes(scan=system)), recording=browsed)
     whole = sheets.flows(sheets.index().top, Level.CONTAINER)

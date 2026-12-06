@@ -166,7 +166,9 @@ has one. A test that opens no page records nothing.
   the page runs meanwhile is not taken for a call of it.
 - **Requests.** Each request the page sends is a call into the handler of the route that answers it, from the
   function whose code names that request. So a flow lights the wire from the frontend to the API, and shows on the
-  sheets of the API where it came in. The flow ends there: what the handler runs is not recorded.
+  sheets of the API where it came in. The flow ends there: what the handler runs is not recorded. A request that
+  Angular sends on its own, as for an `httpResource`, comes from each function the flow ran whose code names its
+  route: where two of them name one route, both are taken to have sent it.
 - **Libraries.** The calls the scan found to go into npm packages are counted and timed, as the detours of the flow.
 - **Errors.** An error is told where it is thrown, passed on and caught.
 

@@ -1,6 +1,7 @@
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from enum import StrEnum
+from functools import cached_property
 
 from pydantic import BaseModel
 
@@ -197,27 +198,43 @@ class Board:
 
         A request is sent by the function that was running, often a client every request goes through. Its caller
         here is the function that names it: the nearest of those sending it whose code asks for that route. So a
-        request lights the wire the scan drew for it. A request that no route answers is not one of the flow's.
+        request lights the wire the scan drew for it.
+
+        A framework may send a request on its own, when the function that described it has returned: Angular does
+        so for a resource. None of those sending it names it then, and it is taken for a call of each function the
+        flow ran whose code asks for that route, which may be more than the one that described it. A request that
+        no function of the flow names comes from the one sending it, or from outside. A request that no route
+        answers is not one of the flow's.
         """
+        ran = flow.functions()
         found: dict[tuple[str | None, str, str], int] = {}
         for request in flow.requests:
             asked = RequestScan(method=request.method, path=request.path)
             senders = request.callers[:1] or self.scan.packages
             routes = next(filter(None, (self.routes.answering(asked, sender) for sender in senders)), ())
-            handlers = {route.handler for route in routes}
-            names = (caller for caller in request.callers if handlers & self._requested(caller))
-            caller = next(names, request.callers[0] if request.callers else None)
             for route in routes:
-                key = (caller, route.handler, route.label)
-                found[key] = found.get(key, 0) + request.count
+                asking = self._asking.get(route.handler, frozenset())
+                naming: Sequence[str | None] = (
+                    [caller for caller in request.callers if caller in asking][:1]
+                    or sorted(asking & ran)
+                    or [request.callers[0] if request.callers else None]
+                )
+                for caller in naming:
+                    key = (caller, route.handler, route.label)
+                    found[key] = found.get(key, 0) + request.count
         return tuple(
             FlowEdge(caller=caller, callee=handler, via=label, count=count, order=len(flow.edges) + at)
             for at, ((caller, handler, label), count) in enumerate(found.items())
         )
 
-    def _requested(self, function: str) -> set[str]:
-        """The handlers the code of a function asks over HTTP."""
-        return {link.target for link in self.links(function) if link.kind is LinkKind.REQUEST}
+    @cached_property
+    def _asking(self) -> dict[str, frozenset[str]]:
+        """The functions whose code asks each handler over HTTP."""
+        found: dict[str, set[str]] = defaultdict(set)
+        for call in self.scan.calls:
+            for link in self._requests_of(call):
+                found[link.target].add(call.caller)
+        return {handler: frozenset(callers) for handler, callers in found.items()}
 
     def _requests_of(self, call: CallSite) -> Iterable[Link]:
         """A request over HTTP is a step into the handler of each route that may answer it."""
