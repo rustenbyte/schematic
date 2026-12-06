@@ -148,7 +148,11 @@ class PartDetail(BaseModel):
 
 
 class Call(BaseModel):
-    """Calls from one method to another; `lines` are where they stand in the source part's file."""
+    """Calls from one method to another; `lines` are where they stand in the source part's file.
+
+    `requests` are the routes the calls ask for over HTTP, where they are requests of an API and no calls within
+    one program: the wire then runs into the handlers that answer them.
+    """
 
     model_config = FROZEN
 
@@ -158,6 +162,7 @@ class Call(BaseModel):
     target_method: str
     count: int
     lines: tuple[int, ...]
+    requests: tuple[str, ...] = ()
 
 
 class Sheet(BaseModel):
@@ -318,8 +323,26 @@ class CallData(BaseModel):
     types: tuple[DataType, ...]
 
 
+class Step(NamedTuple):
+    """Where a call of a function leads: a method of a part, from a line, and the route asked for when over HTTP."""
+
+    part: str
+    method: str
+    line: int | None
+    request: str | None = None
+
+
+type Wiring = dict[tuple[str, str, str, str], list[tuple[int | None, str | None]]]
+
+
 def behaves(found: ClassScan | None) -> bool:
     return found is not None and not (set(found.kinds) & VALUE_KINDS)
+
+
+def by_path(route: str) -> tuple[str, str]:
+    """The order of routes on a wire: by their paths, then by their methods."""
+    method, _, path = route.partition(" ")
+    return path, method
 
 
 def outer(name: str) -> str:
@@ -649,21 +672,25 @@ class Sheets:
         label = name[len(part) + 1 :] if name.startswith(f"{part}.") else name.rpartition(".")[2]
         return BUILD if label == self._board.builder(part) else label
 
-    def _resolve(self, caller: str) -> Iterator[tuple[str, str, int | None]]:
+    def _resolve(self, caller: str) -> Iterator[Step]:
         for link in self._board.links(caller):
             if link.kind in (LinkKind.VALUE, LinkKind.TERMINAL):
                 continue
             if link.kind in (LinkKind.CONSTRUCT, LinkKind.RAISE):
                 built = self._classes.get(link.via or "")
                 if built is not None and behaves(built):
-                    yield built.fullname, BUILD, link.line
+                    yield Step(part=built.fullname, method=BUILD, line=link.line)
                 continue
             part = self.part_of(link.target)
-            yield part, self.member(part, link.target), link.line
+            request = link.via if link.kind is LinkKind.REQUEST else None
+            yield Step(part=part, method=self.member(part, link.target), line=link.line, request=request)
 
-    def _wiring(self, folder: str, level: Level) -> dict[tuple[str, str, str, str], list[int | None]]:
-        """Every call with an end inside the folder, between the elements its ends stand at, with its lines."""
-        calls: dict[tuple[str, str, str, str], list[int | None]] = defaultdict(list)
+    def _wiring(self, folder: str, level: Level) -> Wiring:
+        """Every call with an end inside the folder, between the elements its ends stand at.
+
+        Each call is told with its line, and with the route it asks for when it is a request over HTTP.
+        """
+        calls: Wiring = defaultdict(list)
         places: dict[str, Place] = {}
 
         def place(name: str) -> Place:
@@ -681,14 +708,16 @@ class Sheets:
                 for call in self._outbound.get(caller, ()):
                     library = f"{LIBRARY}{library_of(call.target)}"
                     calls[(source.id, source_method, library, library_function(call))].append(
-                        None if source.box else call.line
+                        (None if source.box else call.line, None)
                     )
-            for target_part, target_method, line in self._targets[caller]:
-                target = place(target_part)
+            for step in self._targets[caller]:
+                target = place(step.part)
                 if not target.id or source.id == target.id or not (source.inside or target.inside):
                     continue
-                method = "" if target.box else target_method
-                calls[(source.id, source_method, target.id, method)].append(None if source.box else line)
+                method = "" if target.box else step.method
+                calls[(source.id, source_method, target.id, method)].append(
+                    (None if source.box else step.line, step.request)
+                )
         return calls
 
     def _draw(self, folder: str, level: Level) -> Sheet:
@@ -720,10 +749,11 @@ class Sheets:
                     source_method=sm,
                     target=index[t],
                     target_method=tm,
-                    count=len(lines),
-                    lines=tuple(sorted({line for line in lines if line is not None})),
+                    count=len(made),
+                    lines=tuple(sorted({line for line, _ in made if line is not None})),
+                    requests=tuple(sorted({request for _, request in made if request}, key=by_path)),
                 )
-                for (s, sm, t, tm), lines in sorted(calls.items(), key=lambda item: (index[item[0][0]], item[0]))
+                for (s, sm, t, tm), made in sorted(calls.items(), key=lambda item: (index[item[0][0]], item[0]))
             ),
         )
 

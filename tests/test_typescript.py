@@ -19,7 +19,7 @@ from schematic.scan import (
     PageScan,
     StaticScan,
 )
-from schematic.sheets import ROOT, Level, PartKind, Role, Sheets, SheetSummary
+from schematic.sheets import ROOT, Call, Level, PartKind, Role, Sheet, Sheets, SheetSummary
 from schematic.target import Package, Target, packages_named
 from schematic.text import TextView
 from schematic.trace import StaticTrace
@@ -394,6 +394,28 @@ def test_a_trace_runs_from_a_page_into_the_api_handler(system: StaticScan) -> No
     assert {"shop.app.place", "shop.store.MemoryOrders.place"} <= trace.reach(page)
     lines = TextView(board=board).tree(trace.tree(page))
     assert "│  │  │  ├─ ⇢ POST /orders/{item}  shop.app.place" in lines
+
+
+def wires_of(sheet: Sheet) -> dict[tuple[str, str, str, str], Call]:
+    ids = [part.id for part in sheet.parts]
+    return {(ids[call.source], call.source_method, ids[call.target], call.target_method): call for call in sheet.calls}
+
+
+def test_a_request_is_a_wire_into_the_handler_that_names_its_route(sheets: Sheets) -> None:
+    sent = wires_of(sheets.sheet("storefront.app.orders", Level.COMPONENT))[(HTTP_API, "place", "shop", "")]
+    assert (sent.count, sent.lines, sent.requests) == (1, (20,), ("POST /orders/{item}",))
+    answered = wires_of(sheets.sheet("shop", Level.COMPONENT))[("storefront", "", "shop.app", "place")]
+    assert answered.requests == ("POST /orders/{item}",)
+    # A call within the program asks for no route.
+    called = wires_of(sheets.sheet("storefront.app.orders", Level.COMPONENT))[(PAGE, "place", HTTP_API, "place")]
+    assert called.requests == ()
+
+
+def test_the_frontend_stands_a_layer_above_the_api_it_requests(sheets: Sheets) -> None:
+    top = sheets.sheet(ROOT, Level.CONTAINER)
+    assert {part.id: part.layer for part in top.parts if part.kind is PartKind.PACKAGE} == {"storefront": 1, "shop": 2}
+    asked = wires_of(top)[("storefront", "", "shop", "")]
+    assert (asked.count, asked.requests) == (2, ("GET /orders/status/health", "POST /orders/{item}"))
 
 
 def test_a_call_into_an_npm_package_names_the_package_and_what_it_calls(system: StaticScan) -> None:
