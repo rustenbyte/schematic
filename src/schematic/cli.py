@@ -50,15 +50,24 @@ class Commands:
 
     def record(self, arguments: argparse.Namespace) -> list[str]:
         board = self._board()
-        sources = board.scan.sources_of(Language.PYTHON)
-        if not sources:
-            raise TargetError("the scan holds no Python package: `record` runs the tests of one with pytest")
-        target = Target.at(self._project, packages=sources)
-        pytest_args = tuple(arguments.pytest_args)
-        recording = target.record(
-            pytest_args[1:] if pytest_args[:1] == ("--",) else pytest_args, output=self._results.recording_file
-        )
-        return [*TextView(board=board).flows(recording), f"saved {self._results.recording_file}"]
+        given = tuple(arguments.runner_args)
+        runner_args = given[1:] if given[:1] == ("--",) else given
+        if arguments.browser:
+            saved = self._results.browser_recording_file
+            sources = board.scan.named_sources(Language.TYPESCRIPT)
+            if not sources:
+                raise TargetError(
+                    "the scan holds no TypeScript package: `record --browser` runs the Playwright tests of one"
+                )
+            target = Target.at(self._project, packages=sources)
+            recording = target.record_browser(runner_args, scan=self._results.scan_file, output=saved)
+        else:
+            saved = self._results.recording_file
+            sources = board.scan.sources_of(Language.PYTHON)
+            if not sources:
+                raise TargetError("the scan holds no Python package: `record` runs the tests of one with pytest")
+            recording = Target.at(self._project, packages=sources).record(runner_args, output=saved)
+        return [*TextView(board=board).flows(recording), f"saved {saved}"]
 
     def flows(self, arguments: argparse.Namespace) -> list[str]:
         view = TextView(board=self._board())
@@ -113,7 +122,14 @@ def parser() -> argparse.ArgumentParser:
     chip = verbs.add_parser("chip", help="one component: its wires, pins, holders and callers")
     chip.add_argument("component", help="a class name, or a unique end of one")
     record = verbs.add_parser("record", help="run tests and record the path each one takes")
-    record.add_argument("pytest_args", nargs=argparse.REMAINDER, help="arguments for pytest, after --")
+    record.add_argument(
+        "--browser",
+        action="store_true",
+        help="run the Playwright tests of the frontend instead, and record the path each one takes in the browser",
+    )
+    record.add_argument(
+        "runner_args", nargs=argparse.REMAINDER, help="arguments for pytest, or for Playwright with --browser, after --"
+    )
     verbs.add_parser("flows", help="list the recorded flows")
     flow = verbs.add_parser("flow", help="the path one recorded flow took, against the paths it may take")
     flow.add_argument("name", help="the flow's name, or its test id")

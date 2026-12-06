@@ -325,6 +325,11 @@ class StaticScan(BaseModel):
             return self.languages[self.packages.index(package)]
         return Language.PYTHON
 
+    def named_sources(self, language: Language) -> tuple[str, ...]:
+        """The packages written in a language as a target is asked for them: each as `name=folder`."""
+        names = (package for package in self.packages if self.language_of(package) is language)
+        return tuple(f"{name}={folder}" for name, folder in zip(names, self.sources_of(language), strict=True))
+
     def sources_of(self, language: Language) -> tuple[str, ...]:
         """The folders of the packages written in a language, or their names in results that kept no folders."""
         folders = self.sources or self.packages

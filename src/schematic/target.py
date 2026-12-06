@@ -23,6 +23,8 @@ TYPESCRIPT_MARKS = ("tsconfig.json", "package.json")
 SETTINGS = re.compile(r"(angular|package|tsconfig[\w.-]*)\.json")
 # The probe that scans the packages of each language.
 PROBES = {Language.PYTHON: "static_scan.py", Language.TYPESCRIPT: "typescript_scan.mjs"}
+# What says a folder is where the Playwright tests of a frontend are run from.
+PLAYWRIGHT_CONFIG = re.compile(r"playwright\.config\.[cm]?[jt]s")
 
 
 class Package(NamedTuple):
@@ -167,6 +169,36 @@ class Target:
         self._python("flow_recorder.py", output, *pytest_args)
         return Recording.model_validate_json(output.read_bytes())
 
+    def record_browser(self, playwright_args: tuple[str, ...], *, scan: Path, output: Path) -> Recording:
+        """Run the Playwright tests of the frontend, and keep the path each one took in the browser.
+
+        `scan` is the file of the scan whose functions the paths are told in. The tests run with the workspace's
+        own Playwright, from the folder that holds its configuration.
+        """
+        if self.node is None:
+            raise TargetError("the browser is recorded with Node.js, and there is no `node` on the PATH")
+        arguments = (str(output), str(scan), str(self.root), *playwright_args)
+        self._probe(
+            "browser_recorder.mjs",
+            output,
+            lambda script: [str(self.node), script, *arguments],
+            folder=self.playwright_folder(),
+        )
+        return Recording.model_validate_json(output.read_bytes())
+
+    def playwright_folder(self) -> Path:
+        """The folder the Playwright tests are run from: the nearest one that holds the sources of a frontend."""
+        for package in self.of(Language.TYPESCRIPT):
+            for folder in (package.directory, *package.directory.parents):
+                if any(PLAYWRIGHT_CONFIG.fullmatch(found.name) for found in folder.iterdir()):
+                    return folder
+                if folder == self.root:
+                    break
+        raise TargetError(
+            f"no playwright.config at or above the TypeScript sources in {self.root}: "
+            "`record --browser` runs the Playwright tests of the frontend"
+        )
+
     def _run(self, language: Language, output: Path) -> None:
         if language is Language.PYTHON:
             self._python(PROBES[language], output)
@@ -192,12 +224,15 @@ class Target:
                 named.extend(("--installed", f"{package.name}={folder}"))
         self._probe(probe, output, lambda script: [str(self.node), script, str(output), *named])
 
-    def _probe(self, probe: str, output: Path, command: Callable[[str], list[str]]) -> None:
+    def _probe(
+        self, probe: str, output: Path, command: Callable[[str], list[str]], *, folder: Path | None = None
+    ) -> None:
         output.parent.mkdir(parents=True, exist_ok=True)
-        with as_file(files("schematic.probes") / probe) as script:
-            finished = subprocess.run(command(str(script)), cwd=self.root, check=False)
+        # The whole folder of probes is there to run from: a probe may load another, as the recorder of the browser.
+        with as_file(files("schematic.probes")) as probes:
+            finished = subprocess.run(command(str(probes / probe)), cwd=folder or self.root, check=False)
         if finished.returncode != 0:
-            raise ProbeFailedError(f"{probe} stopped with exit code {finished.returncode} in {self.root}")
+            raise ProbeFailedError(f"{probe} stopped with exit code {finished.returncode} in {folder or self.root}")
 
 
 def is_package(path: Path) -> bool:

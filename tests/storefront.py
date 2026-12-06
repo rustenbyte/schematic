@@ -20,12 +20,86 @@ STOREFRONT = {
       "architect": {
         "build": {
           "builder": "@angular/build:application",
-          "options": { "browser": "src/main.ts", "tsConfig": "tsconfig.app.json" }
+          "options": { "browser": "src/main.ts", "index": "src/index.html", "tsConfig": "tsconfig.app.json" },
+          "configurations": {
+            "development": { "optimization": false, "extractLicenses": false, "sourceMap": true }
+          },
+          "defaultConfiguration": "development"
+        },
+        "serve": {
+          "builder": "@angular/build:dev-server",
+          "options": { "buildTarget": "storefront:build:development", "watch": false, "liveReload": false }
         }
       }
     }
   }
 }
+""",
+    "web/src/index.html": """
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Storefront</title>
+    <base href="/" />
+  </head>
+  <body>
+    <shop-root></shop-root>
+  </body>
+</html>
+""",
+    "web/playwright.config.ts": """
+import { defineConfig } from '@playwright/test';
+
+const port = process.env['STOREFRONT_PORT'] ?? '4200';
+
+export default defineConfig({
+  testDir: 'e2e',
+  workers: 1,
+  reporter: 'line',
+  use: { baseURL: `http://localhost:${port}` },
+  webServer: {
+    command: `node node_modules/@angular/cli/bin/ng.js serve --port ${port}`,
+    url: `http://localhost:${port}`,
+    reuseExistingServer: false,
+  },
+});
+""",
+    "web/e2e/orders.spec.ts": """
+import { expect, test, type Page } from '@playwright/test';
+
+/** Answers as the API of the shop does, which these tests run without. */
+async function shop(page: Page): Promise<void> {
+  await page.route('**/orders/status/health', (route) => route.fulfill({ body: 'ok' }));
+  await page.route('**/orders/tea', (route) => route.fulfill({ json: 2 }));
+}
+
+test.describe('orders', () => {
+  test(
+    'places an order',
+    { annotation: { type: 'flow', description: 'place an order in the browser' } },
+    async ({ page }) => {
+      await shop(page);
+      await page.goto('/orders');
+      await page.getByRole('textbox').fill('tea');
+      await page.getByRole('button', { name: 'Place' }).click();
+      await expect(page.getByText('tea × 2')).toBeVisible();
+    },
+  );
+
+  test('refuses an empty order', async ({ page }) => {
+    await shop(page);
+    await page.goto('/orders');
+    const refused = page.waitForEvent('pageerror');
+    await page.getByRole('button', { name: 'Place' }).click();
+    expect((await refused).message).toContain('no order without an item');
+  });
+});
+
+test('opens the basket', async ({ page }) => {
+  await page.goto('/basket');
+  await expect(page.getByText('0 in the basket')).toBeVisible();
+});
 """,
     "web/tsconfig.json": """
 {

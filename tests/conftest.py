@@ -1,3 +1,4 @@
+import socket
 import sys
 from pathlib import Path
 
@@ -224,9 +225,37 @@ def shopfront(tmp_path_factory: pytest.TempPathFactory) -> Target:
 
 
 @pytest.fixture(scope="session")
-def system(shopfront: Target, tmp_path_factory: pytest.TempPathFactory) -> StaticScan:
+def system_file(shopfront: Target, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Where the scan of the shop and its Angular application is kept."""
+    output = tmp_path_factory.mktemp("results") / "scan.json"
+    shopfront.scan(output=output)
+    return output
+
+
+@pytest.fixture(scope="session")
+def system(system_file: Path) -> StaticScan:
     """The scan of the shop and its Angular application."""
-    return shopfront.scan(output=tmp_path_factory.mktemp("results") / "scan.json")
+    return StaticScan.model_validate_json(system_file.read_bytes())
+
+
+@pytest.fixture(scope="session")
+def browsed(shopfront: Target, system_file: Path, tmp_path_factory: pytest.TempPathFactory) -> Recording:
+    """What the Playwright tests of the Angular application ran in a browser, served as it is built for development."""
+    with socket.socket() as found:
+        found.bind(("127.0.0.1", 0))
+        port = found.getsockname()[1]
+    with pytest.MonkeyPatch.context() as environment:
+        environment.setenv("STOREFRONT_PORT", str(port))
+        environment.setenv("NG_CLI_ANALYTICS", "false")
+        environment.setenv("CI", "1")
+        output = tmp_path_factory.mktemp("results") / "recording.browser.json"
+        recording = shopfront.record_browser((), scan=system_file, output=output)
+    if not recording.flows:
+        pytest.fail(
+            "the Angular sample ran in no browser: install one with "
+            "`npx --prefix tests/angular playwright install chromium`"
+        )
+    return recording
 
 
 @pytest.fixture(scope="session")
