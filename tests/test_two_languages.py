@@ -3,11 +3,11 @@
 from pathlib import Path
 
 import pytest
-from drawn import board_of, call, class_, external, function, module, scan, sheets_of
+from drawn import board_of, call, class_, external, function, module, param, scan, sheets_of
 
 from schematic.board import LinkKind
-from schematic.scan import CallKind, Language, LibraryScan, StaticScan
-from schematic.sheets import ROOT, Call, Level, PartKind, Sheets
+from schematic.scan import CallKind, ClassKind, Language, LibraryScan, StaticScan
+from schematic.sheets import ROOT, Call, Field, Level, PartKind, Role, Sheets
 
 PROJECT = Path("/project")
 SHOP = PROJECT / "src" / "shop"
@@ -178,3 +178,55 @@ def test_a_scoped_library_is_one_part_with_its_owner(calling_out: Sheets) -> Non
 def test_calls_into_the_languages_own_library_are_not_drawn(calling_out: Sheets) -> None:
     parts = [part.id for part in calling_out.sheet("storefront", Level.COMPONENT).parts]
     assert parts == ["storefront.main", "library:@angular/common", "library:uuid"]
+
+
+@pytest.fixture(scope="module")
+def orders() -> Sheets:
+    """What Angular makes of TypeScript classes: a component, a service it calls, and the shape of what it sends."""
+    page, api = "storefront.orders-page", "storefront.orders-api"
+    return sheets_of(
+        scan(
+            packages=("storefront",),
+            languages=(Language.TYPESCRIPT,),
+            modules=(
+                module(page, str(STOREFRONT / "orders-page.ts")),
+                module(api, str(STOREFRONT / "orders-api.ts")),
+            ),
+            classes=(
+                class_(page, "OrdersPage", kinds=(ClassKind.COMPONENT,), methods=("place",)),
+                class_(page, "Totals", methods=("add",)),
+                class_(api, "OrdersApi", kinds=(ClassKind.INJECTABLE,), methods=("place",)),
+                class_(api, "Order", kinds=(ClassKind.INTERFACE,), init=(param("item", "string"),)),
+            ),
+            functions=(
+                function(page, "OrdersPage.place"),
+                function(page, "Totals.add"),
+                function(api, "OrdersApi.place", params=(param("order", "Order", f"{api}.Order"),)),
+            ),
+            calls=(
+                call(f"{page}.OrdersPage.place", f"{api}.OrdersApi.place"),
+                call(f"{page}.OrdersPage.place", f"{page}.Totals.add"),
+            ),
+        )
+    )
+
+
+def test_a_component_is_a_view_and_an_injectable_a_service(orders: Sheets) -> None:
+    parts = orders.sheet("storefront", Level.COMPONENT).parts
+    assert [(part.title, part.role, part.service) for part in parts] == [
+        ("OrdersApi", Role.SERVICE, "OrdersApi"),
+        ("OrdersPage", Role.VIEW, "Reached from outside only"),
+        ("Totals", Role.INTERNAL, "Reached from outside only"),
+    ]
+    assert orders.detail("storefront.orders-page.OrdersPage").kinds == (ClassKind.COMPONENT,)
+
+
+def test_an_interface_of_fields_is_data_on_a_wire(orders: Sheets) -> None:
+    (order,) = orders.data(["storefront.orders-api.OrdersApi|place"]).types
+    assert (order.title, order.kinds, order.data, order.fields) == (
+        "Order",
+        (ClassKind.INTERFACE,),
+        True,
+        (Field(name="item", type="string"),),
+    )
+    assert "storefront.orders-api.Order" not in {part.id for part in orders.sheet("storefront", Level.CODE).parts}

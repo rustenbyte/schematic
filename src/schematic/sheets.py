@@ -14,12 +14,27 @@ from schematic.recording import Recording
 from schematic.scan import FROZEN, CallKind, CallSite, ClassKind, ClassScan, ParamKind
 
 VALUE_KINDS = frozenset(
-    {ClassKind.PYDANTIC, ClassKind.ENUM, ClassKind.EXCEPTION, ClassKind.NAMEDTUPLE, ClassKind.PROTOCOL}
+    {
+        ClassKind.PYDANTIC,
+        ClassKind.ENUM,
+        ClassKind.EXCEPTION,
+        ClassKind.NAMEDTUPLE,
+        ClassKind.PROTOCOL,
+        ClassKind.INTERFACE,
+    }
 )
 STANDARD_LIBRARY = frozenset(sys.stdlib_module_names) | {"builtins"}
 DATA_KINDS = frozenset(
-    {ClassKind.PYDANTIC, ClassKind.DATACLASS, ClassKind.NAMEDTUPLE, ClassKind.ENUM, ClassKind.EXCEPTION}
+    {
+        ClassKind.PYDANTIC,
+        ClassKind.DATACLASS,
+        ClassKind.NAMEDTUPLE,
+        ClassKind.ENUM,
+        ClassKind.EXCEPTION,
+        ClassKind.INTERFACE,
+    }
 )
+VIEW_KINDS = frozenset({ClassKind.COMPONENT, ClassKind.DIRECTIVE, ClassKind.PIPE})
 SHAPELESS_KINDS = frozenset({ClassKind.ENUM, ClassKind.PROTOCOL})
 MODULE_SCOPE = "<module>"
 BUILD = "new"
@@ -53,6 +68,13 @@ class PartKind(StrEnum):
 
 
 class Role(StrEnum):
+    """What a part is for on its sheet.
+
+    A view is what a template is made of: an Angular component, directive or pipe. A service is a class handed out
+    where another is built: one bound to a Protocol, or one the injector provides. Any other class is internal.
+    """
+
+    VIEW = "view"
     SERVICE = "service"
     INTERNAL = "internal"
     MODULE = "module"
@@ -252,8 +274,8 @@ class Field(BaseModel):
 class DataType(BaseModel):
     """A class of the packages that a call sends or returns.
 
-    `data` marks a value class (a model, dataclass, named tuple, enum or exception), whose fields are listed and
-    followed; a part or a Protocol is named without its insides.
+    `data` marks a value class (a model, dataclass, named tuple, enum, exception or interface of fields), whose
+    fields are listed and followed; a part or a Protocol is named without its insides.
     """
 
     model_config = FROZEN
@@ -870,9 +892,15 @@ class Sheets:
         return part.rpartition(".")[2]
 
     def _role(self, part: str) -> Role:
-        if part not in self._classes:
+        found = self._classes.get(part)
+        if found is None:
             return Role.MODULE
-        return Role.SERVICE if self._board.protocols_of(part) else Role.INTERNAL
+        # A view first: a component that implements an interface of the packages is still what a template shows.
+        if VIEW_KINDS.intersection(found.kinds):
+            return Role.VIEW
+        if ClassKind.INJECTABLE in found.kinds or self._board.protocols_of(part):
+            return Role.SERVICE
+        return Role.INTERNAL
 
     def _line(self, part: str, method: str) -> int:
         if method == MODULE_SCOPE:

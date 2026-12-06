@@ -32,6 +32,12 @@ class CallKind(StrEnum):
 
 
 class ClassKind(StrEnum):
+    """What a class is, beyond a class: how Python builds it, or what Angular makes of a TypeScript one.
+
+    An `interface` is a TypeScript shape of fields; one of methods that classes implement is a `protocol`. An
+    `injectable` is a class the injector hands out, declared with `@Injectable` or `@Service`.
+    """
+
     PROTOCOL = "protocol"
     ENUM = "enum"
     DATACLASS = "dataclass"
@@ -39,6 +45,12 @@ class ClassKind(StrEnum):
     EXCEPTION = "exception"
     ABSTRACT = "abstract"
     NAMEDTUPLE = "namedtuple"
+    INTERFACE = "interface"
+    COMPONENT = "component"
+    DIRECTIVE = "directive"
+    PIPE = "pipe"
+    INJECTABLE = "injectable"
+    NGMODULE = "ngmodule"
 
 
 class ParamKind(StrEnum):

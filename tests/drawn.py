@@ -15,6 +15,7 @@ from schematic.scan import (
     LibraryScan,
     ModuleScan,
     Param,
+    ParamKind,
     StaticScan,
     TypeText,
 )
@@ -27,14 +28,19 @@ def module(name: str, path: str) -> ModuleScan:
     return ModuleScan(name=name, path=path, doc=None)
 
 
-def function(module_name: str, name: str, *, line: int = 1) -> FunctionScan:
+def param(name: str, type_text: str, *refs: str) -> Param:
+    """A parameter or a field, with the classes of the packages its type names."""
+    return Param(name=name, kind=ParamKind.POSITIONAL, type=TypeText(text=type_text, refs=refs))
+
+
+def function(module_name: str, name: str, *, line: int = 1, params: Sequence[Param] = ()) -> FunctionScan:
     """A function of a module; a method is named with its class, as `Orders.place`."""
     return FunctionScan(
         fullname=f"{module_name}.{name}",
         module=module_name,
         line=line,
         is_async=False,
-        params=(),
+        params=tuple(params),
         returns=NOTHING,
         annotation_calls=(),
         decorators=(),
