@@ -57,6 +57,16 @@ export function indexOf(scan) {
 }
 
 /** What stops the recording, with what to tell of it. */
+/**
+ * The flows of a run, in the order their tests started. A test that is tried again starts its flow anew, in
+ * whichever worker tries it: its last try is its flow.
+ */
+export function flowsOf(written) {
+  const last = new Map();
+  for (const flow of [...written].sort((one, other) => one.started - other.started)) last.set(flow.test, flow);
+  return [...last.values()].map(({ started, ...flow }) => flow);
+}
+
 class Stopped extends Error {}
 
 function fail(message) {
@@ -102,13 +112,7 @@ function main() {
           'serve the application as it is built for development, with source maps\n',
       );
     }
-    flows.sort((one, other) => one.started - other.started);
-    const recording = {
-      packages: index.packages,
-      exit_code: ran.status ?? 1,
-      runner: 'Playwright',
-      flows: flows.map(({ started, ...flow }) => flow),
-    };
+    const recording = { packages: index.packages, exit_code: ran.status ?? 1, runner: 'Playwright', flows: flowsOf(flows) };
     fs.writeFileSync(output, JSON.stringify(recording));
   } finally {
     fs.rmSync(kept, { recursive: true, force: true });

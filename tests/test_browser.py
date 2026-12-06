@@ -1,6 +1,10 @@
+import json
+import subprocess
+from importlib.resources import as_file, files
 from pathlib import Path
 
 import pytest
+from storefront import node
 
 from schematic.board import Board
 from schematic.cli import parser
@@ -184,6 +188,27 @@ def test_a_detour_of_a_flow_in_the_browser_stands_at_the_part_that_made_it(
     made = {(flows.functions[detour.caller], detour.library, detour.function) for detour in placed.detours}
     assert (FunctionRef(part=API, method="place"), "@angular/common", "HttpClient.post") in made
     assert (FunctionRef(part=API, method="keep"), "@angular/core", "WritableSignal.update") in made
+
+
+def test_a_test_that_is_tried_again_keeps_the_flow_of_its_last_try() -> None:
+    # A test that failed is tried again in a new worker, which keeps a flow of its own.
+    tries = [
+        {"test": "e2e/a.spec.ts::first", "outcome": "passed", "started": 3},
+        {"test": "e2e/a.spec.ts::second", "outcome": "passed", "started": 2},
+        {"test": "e2e/a.spec.ts::first", "outcome": "failed", "started": 1},
+    ]
+    with as_file(files("schematic.probes")) as probes:
+        recorder = json.dumps((probes / "browser_recorder.mjs").as_uri())
+        told = f"console.log(JSON.stringify(flowsOf({json.dumps(tries)})));"
+        script = f"const {{ flowsOf }} = await import({recorder}); {told}"
+        done = subprocess.run(
+            [str(node()), "--input-type=module", "-e", script], capture_output=True, text=True, check=False
+        )
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == [
+        {"test": "e2e/a.spec.ts::first", "outcome": "passed"},
+        {"test": "e2e/a.spec.ts::second", "outcome": "passed"},
+    ]
 
 
 def test_the_browser_is_asked_for_with_a_flag_before_the_arguments_of_playwright() -> None:
