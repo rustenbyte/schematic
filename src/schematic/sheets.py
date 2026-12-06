@@ -625,7 +625,7 @@ class Sheets:
         if name == part:
             return MODULE_SCOPE
         label = name[len(part) + 1 :] if name.startswith(f"{part}.") else name.rpartition(".")[2]
-        return BUILD if label == "__init__" else label
+        return BUILD if label == self._board.builder(part) else label
 
     def _resolve(self, caller: str) -> Iterator[tuple[str, str, int | None]]:
         for link in self._board.links(caller):
@@ -877,7 +877,7 @@ class Sheets:
     def _line(self, part: str, method: str) -> int:
         if method == MODULE_SCOPE:
             return 0
-        name = f"{part}.__init__" if method == BUILD else f"{part}.{method}"
+        name = f"{part}.{self._board.builder(part) if method == BUILD else method}"
         return self._lines.get(name, sys.maxsize)
 
     def _signature(self, part: str, method: str = "", *caller: str) -> Signature:

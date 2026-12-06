@@ -19,6 +19,10 @@ class Language(StrEnum):
     TYPESCRIPT = "typescript"
 
 
+# The method that builds a class, as each language names it.
+CONSTRUCTORS = {Language.PYTHON: "__init__", Language.TYPESCRIPT: "constructor"}
+
+
 class CallKind(StrEnum):
     FUNCTION = "function"
     CONSTRUCTOR = "constructor"

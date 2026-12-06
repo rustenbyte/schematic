@@ -6,7 +6,17 @@ from pydantic import BaseModel
 
 from schematic.errors import AmbiguousNameError, UnknownNameError
 from schematic.routes import FastApiRoutes
-from schematic.scan import FROZEN, CallKind, CallSite, ClassKind, ClassScan, FunctionScan, StaticScan
+from schematic.scan import (
+    CONSTRUCTORS,
+    FROZEN,
+    CallKind,
+    CallSite,
+    ClassKind,
+    ClassScan,
+    FunctionScan,
+    Language,
+    StaticScan,
+)
 
 
 class LinkKind(StrEnum):
@@ -86,6 +96,19 @@ class Board:
 
     def internal(self, name: str) -> bool:
         return any(name == package or name.startswith(f"{package}.") for package in self.packages)
+
+    def language(self, name: str) -> Language:
+        """The language of the package that holds what `name` names."""
+        package = next((found for found in self.packages if name == found or name.startswith(f"{found}.")), "")
+        return self.scan.language_of(package)
+
+    def builder(self, component: str) -> str:
+        """What the method that builds a component is called in its language: `__init__`, `constructor`."""
+        return CONSTRUCTORS[self.language(component)]
+
+    def constructor(self, component: str) -> str | None:
+        """The method that builds a component, its own or the one of a base within the packages."""
+        return self.method(component, self.builder(component))
 
     def components(self) -> tuple[ClassScan, ...]:
         return tuple(self._classes.values())
@@ -172,8 +195,8 @@ class Board:
             return (Link(kind=LinkKind.TERMINAL, target=call.target, line=call.line),)
         if call.kind is CallKind.CONSTRUCTOR:
             kind = LinkKind.RAISE if call.raised else LinkKind.CONSTRUCT
-            initialiser = self.method(call.target, "__init__")
-            return (Link(kind=kind, target=initialiser or call.target, line=call.line, via=call.target),)
+            constructor = self.constructor(call.target)
+            return (Link(kind=kind, target=constructor or call.target, line=call.line, via=call.target),)
         if call.kind is CallKind.PROTOCOL:
             return self._dispatch(call)
         return (Link(kind=LinkKind.CALL, target=call.target, line=call.line),)

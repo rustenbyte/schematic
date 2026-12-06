@@ -3,10 +3,11 @@
 from pathlib import Path
 
 import pytest
-from drawn import call, function, module, scan, sheets_of
+from drawn import board_of, call, class_, function, module, scan, sheets_of
 
-from schematic.scan import Language
-from schematic.sheets import ROOT, Level, PartKind, Sheets
+from schematic.board import LinkKind
+from schematic.scan import CallKind, Language, StaticScan
+from schematic.sheets import ROOT, Call, Level, PartKind, Sheets
 
 PROJECT = Path("/project")
 SHOP = PROJECT / "src" / "shop"
@@ -14,33 +15,36 @@ STOREFRONT = PROJECT / "web" / "src"
 
 
 @pytest.fixture(scope="module")
-def sheets() -> Sheets:
+def project() -> StaticScan:
     """`shop` is named by its folder; `storefront` is in `web/src`, and names its files as TypeScript does."""
-    return sheets_of(
-        scan(
-            packages=("shop", "storefront"),
-            languages=(Language.PYTHON, Language.TYPESCRIPT),
-            modules=(
-                module("shop.app", str(SHOP / "app.py")),
-                module("storefront.main", str(STOREFRONT / "main.ts")),
-                module("storefront.app.app-routes", str(STOREFRONT / "app" / "app.routes.ts")),
-                module("storefront.orders", str(STOREFRONT / "orders.ts")),
-                module("storefront.orders.list", str(STOREFRONT / "orders" / "list.ts")),
-            ),
-            functions=(
-                function("shop.app", "place"),
-                function("storefront.main", "start"),
-                function("storefront.app.app-routes", "pages"),
-                function("storefront.orders", "orders"),
-                function("storefront.orders.list", "listed"),
-            ),
-            calls=(
-                call("storefront.main.start", "storefront.app.app-routes.pages"),
-                call("storefront.app.app-routes.pages", "storefront.orders.orders"),
-                call("storefront.orders.orders", "storefront.orders.list.listed"),
-            ),
-        )
+    return scan(
+        packages=("shop", "storefront"),
+        languages=(Language.PYTHON, Language.TYPESCRIPT),
+        modules=(
+            module("shop.app", str(SHOP / "app.py")),
+            module("storefront.main", str(STOREFRONT / "main.ts")),
+            module("storefront.app.app-routes", str(STOREFRONT / "app" / "app.routes.ts")),
+            module("storefront.orders", str(STOREFRONT / "orders.ts")),
+            module("storefront.orders.list", str(STOREFRONT / "orders" / "list.ts")),
+        ),
+        functions=(
+            function("shop.app", "place"),
+            function("storefront.main", "start"),
+            function("storefront.app.app-routes", "pages"),
+            function("storefront.orders", "orders"),
+            function("storefront.orders.list", "listed"),
+        ),
+        calls=(
+            call("storefront.main.start", "storefront.app.app-routes.pages"),
+            call("storefront.app.app-routes.pages", "storefront.orders.orders"),
+            call("storefront.orders.orders", "storefront.orders.list.listed"),
+        ),
     )
+
+
+@pytest.fixture(scope="module")
+def sheets(project: StaticScan) -> Sheets:
+    return sheets_of(project)
 
 
 def test_the_root_is_the_folder_that_holds_every_package(sheets: Sheets) -> None:
@@ -80,3 +84,47 @@ def test_a_file_beside_a_folder_of_its_name_is_that_folders_own_file(sheets: She
         ("storefront.orders", "orders", PartKind.MODULE),
         ("storefront.orders.list", "list", PartKind.MODULE),
     ]
+
+
+@pytest.fixture(scope="module")
+def cart() -> StaticScan:
+    """A TypeScript class with a constructor, built from a function of another file."""
+    return scan(
+        packages=("storefront",),
+        languages=(Language.TYPESCRIPT,),
+        modules=(
+            module("storefront.main", str(STOREFRONT / "main.ts")),
+            module("storefront.cart", str(STOREFRONT / "cart.ts")),
+        ),
+        classes=(class_("storefront.cart", "Cart", methods=("constructor", "add"), line=3),),
+        functions=(
+            function("storefront.main", "start"),
+            function("storefront.cart", "Cart.constructor", line=4),
+            function("storefront.cart", "Cart.add", line=8),
+        ),
+        calls=(
+            call("storefront.main.start", "storefront.cart.Cart", kind=CallKind.CONSTRUCTOR, line=2),
+            call("storefront.main.start", "storefront.cart.Cart.add", line=3),
+        ),
+    )
+
+
+def test_a_construction_links_to_the_constructor_of_its_language(cart: StaticScan, project: StaticScan) -> None:
+    board = board_of(cart)
+    assert board.constructor("storefront.cart.Cart") == "storefront.cart.Cart.constructor"
+    built = [link for link in board.links("storefront.main.start") if link.kind is LinkKind.CONSTRUCT]
+    assert [(link.target, link.via) for link in built] == [("storefront.cart.Cart.constructor", "storefront.cart.Cart")]
+    both = board_of(project)
+    assert (both.builder("shop.app"), both.builder("storefront.main")) == ("__init__", "constructor")
+
+
+def test_a_typescript_constructor_is_drawn_as_new(cart: StaticScan) -> None:
+    sheet = sheets_of(cart).sheet("storefront", Level.COMPONENT)
+    assert [(part.id, part.methods) for part in sheet.parts] == [
+        ("storefront.cart.Cart", ("new", "add")),
+        ("storefront.main", ("start",)),
+    ]
+    assert sheet.calls == (
+        Call(source=1, source_method="start", target=0, target_method="add", count=1, lines=(3,)),
+        Call(source=1, source_method="start", target=0, target_method="new", count=1, lines=(2,)),
+    )

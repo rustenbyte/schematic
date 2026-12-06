@@ -101,5 +101,9 @@ def scan(
     )
 
 
+def board_of(found: StaticScan) -> Board:
+    return Board(scan=found, routes=FastApiRoutes(scan=found))
+
+
 def sheets_of(found: StaticScan) -> Sheets:
-    return Sheets(board=Board(scan=found, routes=FastApiRoutes(scan=found)), recording=None)
+    return Sheets(board=board_of(found), recording=None)
