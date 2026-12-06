@@ -1,0 +1,285 @@
+"""The scan of TypeScript: the `storefront` sample, read with the compiler it is built with, beside `shop`."""
+
+from pathlib import Path
+
+import pytest
+from storefront import STOREFRONT, write
+
+from schematic.board import Board
+from schematic.errors import TargetError
+from schematic.routes import Routes
+from schematic.scan import Argument, Binding, CallKind, ClassKind, ClassScan, FunctionScan, Language, StaticScan
+from schematic.sheets import ROOT, Level, PartKind, Sheets, SheetSummary
+from schematic.target import Package, Target, packages_named
+from schematic.text import TextView
+
+ORDERS = "storefront.app.orders"
+PAGE = f"{ORDERS}.orders-page.OrdersPage"
+HTTP_API = f"{ORDERS}.http-orders-api.HttpOrdersApi"
+API = f"{ORDERS}.orders-api.OrdersApi"
+
+
+def class_of(scan: StaticScan, fullname: str) -> ClassScan:
+    return next(found for found in scan.classes if found.fullname == fullname)
+
+
+def function_of(scan: StaticScan, fullname: str) -> FunctionScan:
+    return next(found for found in scan.functions if found.fullname == fullname)
+
+
+def calls_from(scan: StaticScan, caller: str) -> set[tuple[CallKind, str]]:
+    return {(call.kind, call.target) for call in scan.calls if call.caller == caller}
+
+
+def members(scan: StaticScan, fullname: str) -> list[str]:
+    return [method.removeprefix(f"{fullname}.") for method in class_of(scan, fullname).methods]
+
+
+@pytest.fixture(scope="module")
+def sheets(system: StaticScan) -> Sheets:
+    return Sheets(board=Board(scan=system, routes=Routes(scan=system)), recording=None)
+
+
+def test_two_languages_are_scanned_as_one_project(system: StaticScan) -> None:
+    assert (system.project, system.packages, system.sources) == (
+        "shop",
+        ("shop", "storefront"),
+        ("src/shop", "web/src"),
+    )
+    assert system.languages == (Language.PYTHON, Language.TYPESCRIPT)
+    assert system.type_errors == 0
+
+
+def test_a_module_is_a_file_the_build_reaches_from_its_entry(system: StaticScan) -> None:
+    modules = [module.name for module in system.modules if module.name.startswith("storefront.")]
+    assert modules == [
+        "storefront.app.app",
+        "storefront.app.app-config",
+        "storefront.app.app-routes",
+        "storefront.app.basket.basket-page",
+        "storefront.app.basket.basket-routes",
+        "storefront.app.basket.index",
+        "storefront.app.orders.amount-pipe",
+        "storefront.app.orders.errors",
+        "storefront.app.orders.http-orders-api",
+        "storefront.app.orders.index",
+        "storefront.app.orders.order",
+        "storefront.app.orders.order-line",
+        "storefront.app.orders.orders-api",
+        "storefront.app.orders.orders-page",
+        "storefront.app.orders.signed-in",
+        "storefront.app.orders.totals",
+        "storefront.main",
+    ]
+
+
+def test_a_module_keeps_the_file_it_is_and_the_comment_it_opens_with(system: StaticScan, shopfront: Target) -> None:
+    config = next(module for module in system.modules if module.name == "storefront.app.app-config")
+    assert Path(config.path) == shopfront.root / "web" / "src" / "app" / "app.config.ts"
+    assert config.doc == "What the application is started with."
+
+
+def test_a_class_lists_its_methods_and_the_properties_that_hold_code(system: StaticScan) -> None:
+    assert members(system, HTTP_API) == ["constructor", "http", "placed", "place", "keep"]
+    assert class_of(system, HTTP_API).bases == (API,)
+    assert class_of(system, HTTP_API).doc == "Places orders with the API of the shop."
+
+
+def test_an_abstract_class_of_abstract_members_is_a_contract(system: StaticScan) -> None:
+    assert class_of(system, API).kinds == (ClassKind.PROTOCOL,)
+    assert members(system, API) == ["placed", "place"]
+    assert function_of(system, f"{API}.placed").doc == "Every order placed so far."
+
+
+def test_an_interface_of_fields_is_a_shape_with_its_fields(system: StaticScan) -> None:
+    order = class_of(system, f"{ORDERS}.order.Order")
+    assert order.kinds == (ClassKind.INTERFACE,)
+    assert [(field.name, field.type.text) for field in order.init] == [("item", "string"), ("count", "number")]
+
+
+def test_a_class_that_extends_error_is_an_exception_built_with_its_parameters(system: StaticScan) -> None:
+    refused = class_of(system, f"{ORDERS}.errors.RefusedOrderError")
+    assert refused.kinds == (ClassKind.EXCEPTION,)
+    assert [(param.name, param.type.text) for param in refused.init] == [("item", "string")]
+
+
+def test_a_function_has_its_lines_its_types_and_its_comment(system: StaticScan) -> None:
+    total = function_of(system, f"{ORDERS}.totals.total")
+    assert (total.line, total.end, total.doc) == (4, 6, "How many items the orders hold together.")
+    (orders,) = total.params
+    assert (orders.name, orders.type.text, orders.type.refs) == (
+        "orders",
+        f"readonly {ORDERS}.order.Order[]",
+        (f"{ORDERS}.order.Order",),
+    )
+    assert total.returns.text == "number"
+    assert function_of(system, f"{HTTP_API}.place").is_async
+
+
+def test_a_function_kept_in_a_constant_is_a_function_of_its_module(system: StaticScan) -> None:
+    signed_in = function_of(system, f"{ORDERS}.signed-in.signedIn")
+    assert signed_in.doc == "Lets everyone through: the shop has no accounts yet."
+
+
+def test_a_call_resolves_through_a_barrel_and_a_path_alias(system: StaticScan) -> None:
+    # `OrdersApi` reaches the basket through `@shop/orders`, which names the folder's `index.ts`.
+    assert (CallKind.PROTOCOL, f"{API}.placed") in calls_from(
+        system, "storefront.app.basket.basket-page.BasketPage.placed"
+    )
+
+
+def test_a_call_through_an_abstract_class_is_a_call_through_a_contract(system: StaticScan) -> None:
+    assert calls_from(system, f"{PAGE}.place") >= {
+        (CallKind.PROTOCOL, f"{API}.place"),
+        (CallKind.FUNCTION, f"{PAGE}.item"),
+    }
+
+
+def test_a_class_is_bound_to_the_contract_it_extends(system: StaticScan) -> None:
+    assert [binding for binding in system.bindings if binding.protocol == API] == [
+        Binding(protocol=API, implementation=HTTP_API, site=f"{ORDERS}.http-orders-api", line=10)
+    ]
+
+
+def test_a_class_is_bound_to_the_contract_it_is_given_for(system: StaticScan) -> None:
+    wording = f"{ORDERS}.totals.Wording"
+    assert class_of(system, wording).kinds == (ClassKind.PROTOCOL,)
+    assert [binding for binding in system.bindings if binding.protocol == wording] == [
+        Binding(
+            protocol=wording,
+            implementation=f"{ORDERS}.totals.ItemWording",
+            site=f"{ORDERS}.amount-pipe.AmountPipe.transform",
+            line=9,
+        )
+    ]
+    assert calls_from(system, f"{ORDERS}.totals.worded") == {(CallKind.PROTOCOL, f"{wording}.of")}
+
+
+def test_a_callback_counts_for_the_member_that_holds_it(system: StaticScan) -> None:
+    assert (CallKind.FUNCTION, f"{ORDERS}.totals.total") in calls_from(system, f"{PAGE}.count")
+
+
+def test_a_constructor_makes_the_values_its_properties_hold(system: StaticScan) -> None:
+    assert calls_from(system, f"{PAGE}.constructor") == {
+        (CallKind.FUNCTION, f"{PAGE}.api"),
+        (CallKind.FUNCTION, f"{PAGE}.item"),
+        (CallKind.FUNCTION, f"{PAGE}.count"),
+    }
+
+
+def test_a_thrown_error_is_a_construction_that_is_raised(system: StaticScan) -> None:
+    (raised,) = (call for call in system.calls if call.caller == f"{HTTP_API}.place" and call.raised)
+    assert (raised.kind, raised.target) == (CallKind.CONSTRUCTOR, f"{ORDERS}.errors.RefusedOrderError")
+    assert raised.arguments == (Argument(param="item", literal=None, ref=None, from_param="item"),)
+
+
+def test_a_function_handed_on_is_a_reference(system: StaticScan) -> None:
+    (reference,) = (found for found in system.references if found.caller == "storefront.app.app-routes")
+    assert (reference.target, reference.line) == (f"{ORDERS}.signed-in.signedIn", 7)
+
+
+def test_a_decorator_is_no_call(system: StaticScan) -> None:
+    assert calls_from(system, "storefront.app.app") == set()
+
+
+def test_a_call_into_an_npm_package_names_the_package_and_what_it_calls(system: StaticScan) -> None:
+    calls = {call.target: call for call in system.calls if call.caller == f"{HTTP_API}.place" and call.external}
+    assert set(calls) == {"rxjs.firstValueFrom", "@angular/common.HttpClient.post"}
+    post = calls["@angular/common.HttpClient.post"].external
+    assert post is not None
+    assert (post.module, post.params[0].name, post.returns.text) == ("@angular/common", "url", "Observable<number>")
+
+
+def test_an_npm_package_is_kept_with_the_version_installed(system: StaticScan) -> None:
+    libraries = {(found.name, found.distribution) for found in system.libraries}
+    assert libraries == {
+        ("@angular/common", "@angular/common"),
+        ("@angular/core", "@angular/core"),
+        ("@angular/platform-browser", "@angular/platform-browser"),
+        ("@angular/router", "@angular/router"),
+        ("fastapi", "fastapi"),
+        ("pydantic", "pydantic"),
+        ("pydantic_core", "pydantic_core"),
+        ("rxjs", "rxjs"),
+    }
+    assert next(found.version for found in system.libraries if found.name == "rxjs") == "7.8.2"
+
+
+def test_the_languages_own_library_is_named_builtins(system: StaticScan) -> None:
+    assert calls_from(system, f"{ORDERS}.totals.total") == {(CallKind.FUNCTION, "builtins.ReadonlyArray.reduce")}
+
+
+def test_each_package_is_a_sheet_under_the_one_above_all(sheets: Sheets) -> None:
+    assert sheets.index().sheets == (
+        SheetSummary(id=ROOT, title="shop", parent=None, files=23),
+        SheetSummary(id="shop", title="shop", parent=ROOT, files=6, layer=1),
+        SheetSummary(id="storefront", title="storefront", parent=ROOT, files=17, layer=1),
+        SheetSummary(id="storefront.app", title="app", parent="storefront", files=16, layer=1),
+        SheetSummary(id="storefront.app.basket", title="basket", parent="storefront.app", files=3, layer=1),
+        SheetSummary(id="storefront.app.orders", title="orders", parent="storefront.app", files=10, layer=2),
+    )
+
+
+def test_the_libraries_of_both_languages_stand_on_one_rail(sheets: Sheets) -> None:
+    parts = sheets.sheet(ROOT, Level.CONTAINER).parts
+    assert [part.id for part in parts if part.kind is PartKind.PACKAGE] == ["shop", "storefront"]
+    assert [(part.title, part.owner) for part in parts if part.kind is PartKind.LIBRARY] == [
+        ("@angular/common", "@angular/common 22.2.3"),
+        ("@angular/core", "@angular/core 22.2.3"),
+        ("@angular/platform-browser", "@angular/platform-browser 22.2.3"),
+        ("@angular/router", "@angular/router 22.2.3"),
+        ("fastapi", "fastapi 0.165.0"),
+        ("pydantic", "pydantic 2.14.4"),
+        ("pydantic_core", "pydantic_core 2.50.5"),
+        ("rxjs", "rxjs 7.8.2"),
+    ]
+
+
+def test_a_class_stands_with_its_members_and_a_file_as_it_is_named(sheets: Sheets) -> None:
+    parts = {part.id: part for part in sheets.sheet("storefront.app.orders", Level.COMPONENT).parts}
+    assert (parts[HTTP_API].title, parts[HTTP_API].methods) == ("HttpOrdersApi", ("http", "placed", "place", "keep"))
+    assert parts[f"{ORDERS}.signed-in"].title == "signed-in"
+    assert sheets.detail("storefront.app.app-routes").title == "app.routes"
+
+
+def test_the_summary_names_the_checker_of_each_language(system: StaticScan) -> None:
+    summary = TextView(board=Board(scan=system, routes=Routes(scan=system))).summary()
+    assert summary[0] == "shop, storefront: 23 modules, 19 classes, 45 functions"
+    assert summary[-1] == "mypy + tsc 0 error lines"
+
+
+@pytest.fixture
+def workspace(tmp_path: Path) -> Path:
+    """A project with a Python package, an Angular workspace and a folder of plain TypeScript."""
+    write(tmp_path, {name: text for name, text in STOREFRONT.items() if "/orders/" not in name})
+    write(tmp_path, {"src/shop/__init__.py": "", "tools/package.json": "{}", "tools/build.ts": "export {};"})
+    return tmp_path
+
+
+def test_an_angular_workspace_names_its_projects_and_the_folder_of_their_sources(workspace: Path) -> None:
+    storefront = Package(name="storefront", directory=workspace / "web" / "src", language=Language.TYPESCRIPT)
+    assert packages_named(workspace, "web") == (storefront,)
+    assert packages_named(workspace, "web/src") == (storefront,)
+
+
+def test_a_folder_is_a_package_of_the_language_it_holds(workspace: Path) -> None:
+    assert packages_named(workspace, "shop") == (Package.python(workspace / "src" / "shop"),)
+    assert packages_named(workspace, "tools") == (
+        Package(name="tools", directory=workspace / "tools", language=Language.TYPESCRIPT),
+    )
+
+
+def test_typescript_can_be_named_apart_from_its_folder(workspace: Path) -> None:
+    (front,) = packages_named(workspace, "front=web/src")
+    assert (front.name, front.directory, front.language) == ("front", workspace / "web" / "src", Language.TYPESCRIPT)
+    with pytest.raises(TargetError, match="only TypeScript is named apart from its folder"):
+        packages_named(workspace, "store=src/shop")
+    with pytest.raises(TargetError, match="no folder 'nowhere'"):
+        packages_named(workspace, "front=nowhere")
+
+
+def test_a_project_of_typescript_only_needs_no_virtual_environment(workspace: Path) -> None:
+    target = Target.at(workspace, packages=("web",))
+    assert (target.interpreter, target.sources) == (None, ("web/src",))
+    with pytest.raises(TargetError, match="no virtual environment"):
+        Target.at(workspace, packages=("shop", "web"))

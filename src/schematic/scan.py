@@ -96,11 +96,14 @@ class DecoratorUse(BaseModel):
 
 
 class FunctionScan(BaseModel):
+    """A function or a method; `end` is the last line of its code, where the probe of its language tells it."""
+
     model_config = FROZEN
 
     fullname: str
     module: str
     line: int
+    end: int | None = None
     is_async: bool
     params: tuple[Param, ...]
     returns: TypeText
@@ -247,6 +250,24 @@ class StaticScan(BaseModel):
     type_errors: int
 
     _one_package = model_validator(mode="before")(one_package)
+
+    def joined(self, other: StaticScan) -> StaticScan:
+        """This scan and another as one: what a project of two languages holds, each scanned by its own probe."""
+        libraries = {library.name: library for library in (*self.libraries, *other.libraries)}
+        return self.model_copy(
+            update={
+                "packages": self.packages + other.packages,
+                "modules": self.modules + other.modules,
+                "classes": self.classes + other.classes,
+                "functions": self.functions + other.functions,
+                "calls": self.calls + other.calls,
+                "references": self.references + other.references,
+                "bindings": self.bindings + other.bindings,
+                "constructions": self.constructions + other.constructions,
+                "libraries": tuple(libraries[name] for name in sorted(libraries)),
+                "type_errors": self.type_errors + other.type_errors,
+            }
+        )
 
     def language_of(self, package: str) -> Language:
         """The language a package is written in."""

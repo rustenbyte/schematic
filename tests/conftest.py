@@ -2,6 +2,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from storefront import node, write, write_storefront
 
 from schematic.board import Board
 from schematic.recording import Recording
@@ -204,11 +205,28 @@ def test_a_receipt_needs_an_item_name() -> None:
 @pytest.fixture(scope="session")
 def sample(tmp_path_factory: pytest.TempPathFactory) -> Path:
     root = tmp_path_factory.mktemp("sample")
-    for name, text in SAMPLE.items():
-        path = root / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text.lstrip(), encoding="utf-8")
+    write(root, SAMPLE)
     return root
+
+
+@pytest.fixture(scope="session")
+def shopfront(tmp_path_factory: pytest.TempPathFactory) -> Target:
+    """The shop with its Angular application: a Python package and a TypeScript one in one project."""
+    root = tmp_path_factory.mktemp("shopfront")
+    write(root, SAMPLE)
+    storefront = Package.typescript("storefront", write_storefront(root))
+    return Target(
+        root=root,
+        packages=(Package.python(root / "src" / "shop"), storefront),
+        interpreter=Path(sys.executable),
+        node=node(),
+    )
+
+
+@pytest.fixture(scope="session")
+def system(shopfront: Target, tmp_path_factory: pytest.TempPathFactory) -> StaticScan:
+    """The scan of the shop and its Angular application."""
+    return shopfront.scan(output=tmp_path_factory.mktemp("results") / "scan.json")
 
 
 @pytest.fixture(scope="session")

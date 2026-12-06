@@ -1,0 +1,1249 @@
+/**
+ * Scan TypeScript packages with the target's own compiler and write what it resolves as JSON.
+ *
+ * Usage: node typescript_scan.mjs <output.json> <name>=<folder>...
+ *
+ * It runs with the `typescript` of the target's node_modules, so it reads the code as the target's own build does:
+ * with its tsconfig, its path aliases and the types of its libraries. It only reads the sources: it never runs or
+ * bundles the application. What it writes is what static_scan.py writes for Python packages.
+ *
+ * A package is named apart from its folder. A module is a file the build reaches from the project's entry, named
+ * `<package>.<folder>.<file>`; a dot in the name of a file or a folder is written `-`, so each stays one part.
+ */
+
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import path from "node:path";
+import process from "node:process";
+
+const SOURCE = /\.(?:ts|tsx|mts|cts)$/;
+const DECLARATION = /\.d\.(?:ts|mts|cts)$/;
+const TEST = /\.(?:spec|test)\.(?:ts|tsx|mts|cts)$/;
+const MODULES = "/node_modules/";
+const BUILTINS = "builtins";
+const CONSTRUCTOR = "constructor";
+
+function fail(message) {
+  process.stderr.write(`typescript_scan: ${message}\n`);
+  process.exit(1);
+}
+
+/** A path as TypeScript writes one: with forward slashes. */
+function slashed(found) {
+  return found.split(path.sep).join("/");
+}
+
+function isUnder(file, folder) {
+  return file === folder || file.startsWith(`${folder}/`);
+}
+
+/** The `typescript` the target itself builds with. */
+function loadTypescript(from) {
+  const require = createRequire(path.join(from, "package.json"));
+  try {
+    return require("typescript");
+  } catch {
+    return fail(`no typescript in the node_modules of ${from}: install the project's packages first`);
+  }
+}
+
+/** The Angular project of a workspace's `angular.json` whose sources are in a folder. */
+function angularProject(folder) {
+  for (let workspace = folder; ; workspace = path.dirname(workspace)) {
+    const file = path.join(workspace, "angular.json");
+    if (existsSync(file)) {
+      const projects = JSON.parse(readFileSync(file, "utf8")).projects ?? {};
+      for (const project of Object.values(projects)) {
+        const root = path.resolve(workspace, project.root ?? "");
+        const sources = path.resolve(workspace, project.sourceRoot ?? path.join(project.root ?? "", "src"));
+        if (sources !== folder && root !== folder) {
+          continue;
+        }
+        const options = (project.architect ?? project.targets)?.build?.options ?? {};
+        const entry = options.browser ?? options.main;
+        return {
+          entry: entry === undefined ? undefined : path.resolve(workspace, entry),
+          config: options.tsConfig === undefined ? undefined : path.resolve(workspace, options.tsConfig),
+        };
+      }
+      return undefined;
+    }
+    if (path.dirname(workspace) === workspace) {
+      return undefined;
+    }
+  }
+}
+
+/** Every source file in a folder and below, but declarations, tests and installed packages. */
+function sourcesIn(folder) {
+  const found = [];
+  for (const entry of readdirSync(folder, { withFileTypes: true })) {
+    const file = path.join(folder, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name !== "node_modules" && !entry.name.startsWith(".")) {
+        found.push(...sourcesIn(file));
+      }
+    } else if (SOURCE.test(entry.name) && !DECLARATION.test(entry.name) && !TEST.test(entry.name)) {
+      found.push(file);
+    }
+  }
+  return found.sort();
+}
+
+/**
+ * The program of one package: the files its build reaches from its entry, read with its own compiler options.
+ * A package without an Angular entry is every source file of its folder.
+ */
+function programOf(ts, pkg) {
+  const angular = angularProject(pkg.folder);
+  const config =
+    angular?.config ??
+    ts.findConfigFile(pkg.folder, ts.sys.fileExists, "tsconfig.app.json") ??
+    ts.findConfigFile(pkg.folder, ts.sys.fileExists, "tsconfig.json");
+  let options = {};
+  let declared = [];
+  if (config !== undefined) {
+    const read = ts.readConfigFile(config, ts.sys.readFile);
+    if (read.error !== undefined) {
+      fail(`${config}: ${ts.flattenDiagnosticMessageText(read.error.messageText, "\n")}`);
+    }
+    // Named with its file, so the `types` it lists are looked up from its folder and not from where this runs.
+    const parsed = ts.parseJsonConfigFileContent(read.config, ts.sys, path.dirname(config), undefined, config);
+    options = parsed.options;
+    // Declarations the configuration includes name what no import does: globals, ambient modules.
+    declared = parsed.fileNames.filter((file) => DECLARATION.test(file));
+  }
+  const roots = angular?.entry === undefined ? sourcesIn(pkg.folder) : [angular.entry];
+  if (roots.length === 0) {
+    fail(`no TypeScript in ${pkg.folder}`);
+  }
+  return ts.createProgram({ rootNames: [...roots, ...declared], options: { ...options, noEmit: true } });
+}
+
+/** Where every file stands: in a package, as a module with a name; in a library; or in the language's own. */
+class Places {
+  constructor(ts, packages) {
+    this._ts = ts;
+    this._packages = packages.map((pkg) => ({ ...pkg, real: this.real(pkg.folder) }));
+    this._modules = new Map();
+    this._libraries = new Map();
+    this._taken = new Map();
+  }
+
+  real(file) {
+    return slashed(this._ts.sys.realpath?.(file) ?? file);
+  }
+
+  /** The name of the module a file is, when it is a source file of a package. */
+  moduleOf(file) {
+    if (this._modules.has(file)) {
+      return this._modules.get(file);
+    }
+    const found = this._named(file);
+    this._modules.set(file, found);
+    return found;
+  }
+
+  _named(file) {
+    const real = this.real(file);
+    if (!SOURCE.test(real) || DECLARATION.test(real) || TEST.test(real) || real.includes(MODULES)) {
+      return undefined;
+    }
+    const pkg = this._packages.find((candidate) => isUnder(real, candidate.real));
+    if (pkg === undefined) {
+      return undefined;
+    }
+    const inside = real.slice(pkg.real.length + 1).replace(SOURCE, "");
+    const name = [pkg.name, ...inside.split("/").map((part) => part.replaceAll(".", "-"))].join(".");
+    const other = this._taken.get(name);
+    if (other !== undefined && other !== real) {
+      fail(`${other} and ${real} would both be the module ${name}`);
+    }
+    this._taken.set(name, real);
+    return { name, path: path.join(pkg.folder, real.slice(pkg.real.length + 1)) };
+  }
+
+  /** The installed package a file of node_modules belongs to. */
+  libraryOf(file) {
+    const real = this.real(file);
+    const at = real.lastIndexOf(MODULES);
+    if (at < 0) {
+      return undefined;
+    }
+    const parts = real.slice(at + MODULES.length).split("/");
+    const installed = parts[0].startsWith("@") ? `${parts[0]}/${parts[1]}` : parts[0];
+    // Types published apart from their package stand for it: `@types/three` for `three`.
+    const typed = installed.startsWith("@types/") ? installed.slice("@types/".length) : undefined;
+    const distribution = typed === undefined ? installed : typed.includes("__") ? `@${typed.replace("__", "/")}` : typed;
+    let found = this._libraries.get(distribution);
+    if (found === undefined) {
+      const manifest = [distribution, installed]
+        .map((name) => path.join(real.slice(0, at + MODULES.length), name, "package.json"))
+        .find((file) => existsSync(file));
+      const version = manifest === undefined ? "" : (JSON.parse(readFileSync(manifest, "utf8")).version ?? "");
+      // The targets of its calls start with its name, so the name holds no dot.
+      found = { name: distribution.replaceAll(".", "-"), distribution, version: String(version) };
+      this._libraries.set(distribution, found);
+    }
+    return found;
+  }
+}
+
+/** The text of a documentation comment, without its markers. */
+function commentText(raw) {
+  return raw
+    .replace(/^\/\*\*+/, "")
+    .replace(/\*+\/$/, "")
+    .split("\n")
+    .map((line) => line.replace(/^\s*\*? ?/, "").trimEnd())
+    .join("\n")
+    .trim();
+}
+
+class Scan {
+  constructor(ts, places) {
+    this.ts = ts;
+    this.places = places;
+    this.modules = [];
+    this.classes = [];
+    this.functions = [];
+    this.calls = [];
+    this.references = [];
+    this.bindings = [];
+    this.libraries = new Map();
+    this.typeErrors = 0;
+  }
+
+  /** Scan the modules of one package. */
+  scan(pkg) {
+    const ts = this.ts;
+    this.program = programOf(ts, pkg);
+    this.checker = this.program.getTypeChecker();
+    const real = this.places.real(pkg.folder);
+    for (const file of this.program.getSourceFiles()) {
+      const module = this.places.moduleOf(file.fileName);
+      if (module === undefined || !isUnder(this.places.real(file.fileName), real)) {
+        continue;
+      }
+      this.module = module.name;
+      this.file = file;
+      this.modules.push({ name: module.name, path: module.path, doc: this.moduleDoc(file) });
+      this.typeErrors +=
+        this.program.getSyntacticDiagnostics(file).length + this.program.getSemanticDiagnostics(file).length;
+      for (const statement of file.statements) {
+        this.declare(statement);
+      }
+      this.visit(file, module.name);
+    }
+  }
+
+  result(packages) {
+    const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+    return {
+      packages: packages.map((pkg) => pkg.name),
+      modules: this.modules.sort(byName),
+      classes: this.classes,
+      functions: this.functions,
+      calls: this.calls,
+      references: this.references,
+      bindings: this.bindings,
+      constructions: [],
+      libraries: [...this.libraries.values()].sort(byName),
+      type_errors: this.typeErrors,
+    };
+  }
+
+  // ---- names -------------------------------------------------------------------------------------------------
+
+  line(node) {
+    const file = node.getSourceFile();
+    return file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1;
+  }
+
+  end(node) {
+    return node.getSourceFile().getLineAndCharacterOfPosition(node.getEnd()).line + 1;
+  }
+
+  isTopLevel(node) {
+    return this.ts.isSourceFile(node.parent);
+  }
+
+  /** A `const` or `let` declared by a statement of the file itself. */
+  isTopLevelVariable(node) {
+    const ts = this.ts;
+    return (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      ts.isVariableDeclarationList(node.parent) &&
+      ts.isVariableStatement(node.parent.parent) &&
+      ts.isSourceFile(node.parent.parent.parent)
+    );
+  }
+
+  isFunctionValue(node) {
+    return node !== undefined && (this.ts.isArrowFunction(node) || this.ts.isFunctionExpression(node));
+  }
+
+  memberName(member) {
+    const ts = this.ts;
+    const name = member.name;
+    if (name === undefined) {
+      return undefined;
+    }
+    if (ts.isIdentifier(name) || ts.isPrivateIdentifier(name) || ts.isStringLiteralLike(name)) {
+      return name.text;
+    }
+    return ts.isNumericLiteral(name) ? name.text : undefined;
+  }
+
+  has(node, kind) {
+    return (this.ts.getCombinedModifierFlags(node) & kind) !== 0;
+  }
+
+  /** Whether an initialiser holds code to run: a function, or an expression that calls or builds something. */
+  holdsCode(node) {
+    const ts = this.ts;
+    if (node === undefined) {
+      return false;
+    }
+    if (this.isFunctionValue(node) || ts.isCallExpression(node) || ts.isNewExpression(node)) {
+      return true;
+    }
+    return ts.forEachChild(node, (child) => this.holdsCode(child)) === true;
+  }
+
+  /**
+   * Whether a property of a class is a member of its own, as a method is: one that holds code. A signal, a
+   * computed value or a function kept in a property is called and read by name as a method is.
+   */
+  isMemberProperty(node) {
+    const ts = this.ts;
+    return (
+      ts.isPropertyDeclaration(node) &&
+      !this.has(node, ts.ModifierFlags.Static) &&
+      this.memberName(node) !== undefined &&
+      this.holdsCode(node.initializer)
+    );
+  }
+
+  /**
+   * Whether a member declared without a value is one to call: a function, or a signal, that an interface or an
+   * abstract class asks of the classes written for it.
+   */
+  isCallableField(node) {
+    const ts = this.ts;
+    const asked = ts.isPropertySignature(node) || (ts.isPropertyDeclaration(node) && this.isAbstractMember(node));
+    if (!asked || node.type === undefined || this.memberName(node) === undefined) {
+      return false;
+    }
+    return ts.isFunctionTypeNode(node.type) || this.checker.getTypeFromTypeNode(node.type).getCallSignatures().length > 0;
+  }
+
+  /** The name of a class, an interface, an enum or a type declared by a statement of a module. */
+  typeName(node) {
+    const ts = this.ts;
+    const named =
+      ts.isClassDeclaration(node) ||
+      ts.isInterfaceDeclaration(node) ||
+      ts.isEnumDeclaration(node) ||
+      ts.isTypeAliasDeclaration(node);
+    if (!named || node.name === undefined || !this.isTopLevel(node)) {
+      return undefined;
+    }
+    const module = this.places.moduleOf(node.getSourceFile().fileName);
+    return module === undefined ? undefined : `${module.name}.${node.name.text}`;
+  }
+
+  /**
+   * The name of the function a declaration is, when it is one a package names: a function or a function kept in
+   * a `const` of a module, or a member of a class or an interface of a module.
+   */
+  functionName(node) {
+    const ts = this.ts;
+    const module = this.places.moduleOf(node.getSourceFile().fileName);
+    if (module === undefined) {
+      return undefined;
+    }
+    if (ts.isFunctionDeclaration(node)) {
+      return node.name !== undefined && this.isTopLevel(node) ? `${module.name}.${node.name.text}` : undefined;
+    }
+    if (ts.isVariableDeclaration(node)) {
+      return this.isTopLevelVariable(node) && this.isFunctionValue(node.initializer)
+        ? `${module.name}.${node.name.text}`
+        : undefined;
+    }
+    if (ts.isConstructorDeclaration(node)) {
+      const owner = this.typeName(node.parent);
+      return owner === undefined ? undefined : `${owner}.${CONSTRUCTOR}`;
+    }
+    const member =
+      ts.isMethodDeclaration(node) ||
+      ts.isMethodSignature(node) ||
+      ts.isGetAccessorDeclaration(node) ||
+      ts.isSetAccessorDeclaration(node) ||
+      (ts.isPropertyDeclaration(node) && this.isMemberProperty(node)) ||
+      this.isCallableField(node);
+    if (!member) {
+      return undefined;
+    }
+    const owner = this.typeName(node.parent);
+    const name = this.memberName(node);
+    return owner === undefined || name === undefined ? undefined : `${owner}.${name}`;
+  }
+
+  // ---- documentation -----------------------------------------------------------------------------------------
+
+  doc(node) {
+    const found = this.ts.getJSDocCommentsAndTags(node).find((entry) => this.ts.isJSDoc(entry));
+    if (found === undefined) {
+      return null;
+    }
+    const text = commentText(found.getText()).split(/\n@/)[0].trim();
+    return text === "" ? null : text;
+  }
+
+  /** The comment a file opens with, when it stands apart from the first statement. */
+  moduleDoc(file) {
+    const text = file.getFullText();
+    const first = (this.ts.getLeadingCommentRanges(text, 0) ?? [])[0];
+    if (first === undefined || !text.startsWith("/**", first.pos)) {
+      return null;
+    }
+    const statement = file.statements[0];
+    const apart =
+      statement === undefined ||
+      this.ts.isImportDeclaration(statement) ||
+      /\n\s*\n/.test(text.slice(first.end, statement.getStart(file)));
+    return apart ? commentText(text.slice(first.pos, first.end)) || null : null;
+  }
+
+  // ---- types -------------------------------------------------------------------------------------------------
+
+  typeText(type) {
+    const ts = this.ts;
+    // Cut short as the compiler cuts it in its messages: a shape written out in full can run to pages.
+    const flags = ts.TypeFormatFlags.UseFullyQualifiedType;
+    const text = this.checker
+      .typeToString(type, undefined, flags)
+      .replace(/import\("([^"]+)"\)\./g, (_, file) => {
+        const module = [".ts", ".tsx", ".mts", ".cts", "/index.ts"]
+          .filter((ending) => this.program.getSourceFile(`${file}${ending}`) !== undefined)
+          .map((ending) => this.places.moduleOf(`${file}${ending}`))
+          .find((found) => found !== undefined);
+        return module === undefined ? "" : `${module.name}.`;
+      });
+    return { text, refs: this.typeRefs(type) };
+  }
+
+  /** The classes, interfaces, enums and types of the packages that a type names. */
+  typeRefs(type) {
+    const found = new Set();
+    const seen = new Set();
+    const collect = (current, depth) => {
+      if (current === undefined || seen.has(current) || depth > 4) {
+        return;
+      }
+      seen.add(current);
+      for (const symbol of [current.aliasSymbol, current.getSymbol()]) {
+        for (const declaration of symbol?.declarations ?? []) {
+          const name = this.typeName(declaration);
+          if (name !== undefined) {
+            found.add(name);
+          }
+        }
+      }
+      if (current.isUnionOrIntersection()) {
+        current.types.forEach((member) => collect(member, depth + 1));
+      }
+      for (const argument of current.aliasTypeArguments ?? []) {
+        collect(argument, depth + 1);
+      }
+      if ((current.flags & this.ts.TypeFlags.Object) !== 0 && (current.objectFlags & this.ts.ObjectFlags.Reference) !== 0) {
+        this.checker.getTypeArguments(current).forEach((argument) => collect(argument, depth + 1));
+      }
+    };
+    collect(type, 0);
+    return [...found];
+  }
+
+  typeOf(node) {
+    return this.typeText(this.checker.getTypeAtLocation(node));
+  }
+
+  params(parameters) {
+    return parameters
+      .filter((parameter) => this.ts.isIdentifier(parameter.name) && parameter.name.text !== "this")
+      .map((parameter) => ({
+        name: parameter.name.text,
+        kind: parameter.dotDotDotToken === undefined ? "positional" : "var-positional",
+        type: this.typeOf(parameter),
+      }));
+  }
+
+  /** The parameters of a signature of a library, as its declarations name them. */
+  signatureParams(signature) {
+    return signature.getParameters().map((symbol) => {
+      const declaration = symbol.valueDeclaration;
+      const rest = declaration !== undefined && this.ts.isParameter(declaration) && declaration.dotDotDotToken !== undefined;
+      return {
+        name: symbol.getName(),
+        kind: rest ? "var-positional" : "positional",
+        type: this.typeText(this.checker.getTypeOfSymbol(symbol)),
+      };
+    });
+  }
+
+  /** What a function returns; of a property that holds a value, what it holds. */
+  returns(node) {
+    if (!this.ts.isFunctionLike(node)) {
+      return this.typeOf(node);
+    }
+    const signature = this.checker.getSignatureFromDeclaration(node);
+    return signature === undefined ? { text: "", refs: [] } : this.typeText(signature.getReturnType());
+  }
+
+  // ---- declarations ------------------------------------------------------------------------------------------
+
+  declare(statement) {
+    const ts = this.ts;
+    if (ts.isFunctionDeclaration(statement) && statement.name !== undefined && statement.body !== undefined) {
+      this.declareFunction(statement, statement, `${this.module}.${statement.name.text}`);
+    } else if (ts.isVariableStatement(statement)) {
+      for (const declaration of statement.declarationList.declarations) {
+        if (ts.isIdentifier(declaration.name) && this.isFunctionValue(declaration.initializer)) {
+          this.declareFunction(statement, declaration.initializer, `${this.module}.${declaration.name.text}`);
+        }
+      }
+    } else if (ts.isClassDeclaration(statement) && statement.name !== undefined) {
+      this.declareClass(statement);
+    } else if (ts.isInterfaceDeclaration(statement)) {
+      this.declareShape(statement, statement.members, statement.heritageClauses);
+    } else if (ts.isTypeAliasDeclaration(statement) && ts.isTypeLiteralNode(statement.type)) {
+      this.declareShape(statement, statement.type.members, undefined);
+    } else if (ts.isEnumDeclaration(statement)) {
+      this.classes.push({
+        fullname: `${this.module}.${statement.name.text}`,
+        module: this.module,
+        line: this.line(statement),
+        kinds: ["enum"],
+        bases: [],
+        methods: [],
+        init: [],
+        doc: this.doc(statement),
+      });
+    }
+  }
+
+  /** A function: `documented` is the node its comment stands at, `signed` the one with its parameters. */
+  declareFunction(documented, signed, fullname, line = this.line(documented)) {
+    this.functions.push({
+      fullname,
+      module: this.module,
+      line,
+      end: this.end(documented),
+      is_async: this.has(signed, this.ts.ModifierFlags.Async),
+      params: this.params(signed.parameters ?? []),
+      returns: this.returns(signed),
+      annotation_calls: [],
+      decorators: [],
+      doc: this.doc(documented),
+    });
+    return fullname;
+  }
+
+  /** The classes of the packages a class extends, and the interfaces of the packages it implements. */
+  heritage(node) {
+    const ts = this.ts;
+    const found = { extends: [], implements: [] };
+    for (const clause of node.heritageClauses ?? []) {
+      for (const type of clause.types) {
+        const symbol = this.symbolAt(type.expression);
+        const declaration = symbol?.declarations?.find((entry) => this.typeName(entry) !== undefined);
+        if (declaration !== undefined) {
+          const kind = clause.token === ts.SyntaxKind.ExtendsKeyword ? "extends" : "implements";
+          found[kind].push(declaration);
+        }
+      }
+    }
+    return found;
+  }
+
+  /** Whether a class is, or extends, the language's own `Error`. */
+  isError(node, seen = new Set()) {
+    const ts = this.ts;
+    for (const clause of node.heritageClauses ?? []) {
+      if (clause.token !== ts.SyntaxKind.ExtendsKeyword) {
+        continue;
+      }
+      for (const type of clause.types) {
+        const symbol = this.symbolAt(type.expression);
+        for (const declaration of symbol?.declarations ?? []) {
+          if (this.program.isSourceFileDefaultLibrary(declaration.getSourceFile())) {
+            return symbol.getName() === "Error" || symbol.getName().endsWith("Error");
+          }
+          if (ts.isClassDeclaration(declaration) && !seen.has(declaration)) {
+            seen.add(declaration);
+            if (this.isError(declaration, seen)) {
+              return true;
+            }
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  /** Whether a member of a class is declared without a body, for the classes below it to write. */
+  isAbstractMember(member) {
+    return this.has(member, this.ts.ModifierFlags.Abstract);
+  }
+
+  /** The node that holds the parameters of a member to call: the function type of a field, else the member. */
+  signed(member) {
+    return member.type !== undefined && this.ts.isFunctionTypeNode(member.type) ? member.type : member;
+  }
+
+  /**
+   * What a class is. An abstract class of abstract members only is a contract, as an interface of methods is: a
+   * `protocol`, which the classes below it are bound to.
+   */
+  classKinds(node) {
+    const ts = this.ts;
+    const kinds = [];
+    if (this.has(node, ts.ModifierFlags.Abstract)) {
+      const written = node.members.some(
+        (member) =>
+          !this.isAbstractMember(member) &&
+          !ts.isIndexSignatureDeclaration(member) &&
+          !(ts.isPropertyDeclaration(member) && member.initializer === undefined),
+      );
+      kinds.push(written ? "abstract" : "protocol");
+    }
+    if (this.isError(node)) {
+      kinds.push("exception");
+    }
+    return kinds;
+  }
+
+  /** Whether an interface or an object type holds a method: then it is a contract, else a shape of fields. */
+  holdsMethods(members) {
+    const ts = this.ts;
+    return members.some((member) => ts.isMethodSignature(member) || this.isCallableField(member));
+  }
+
+  shapeKinds(node) {
+    const members = this.ts.isInterfaceDeclaration(node) ? node.members : node.type.members;
+    return [this.holdsMethods(members) ? "protocol" : "interface"];
+  }
+
+  /** What a declared type is: the kinds of a class, an interface or an object type of the packages. */
+  kindsOf(declaration) {
+    const ts = this.ts;
+    if (ts.isClassDeclaration(declaration)) {
+      return this.classKinds(declaration);
+    }
+    if (ts.isInterfaceDeclaration(declaration)) {
+      return this.shapeKinds(declaration);
+    }
+    if (ts.isTypeAliasDeclaration(declaration) && ts.isTypeLiteralNode(declaration.type)) {
+      return this.shapeKinds(declaration);
+    }
+    return ts.isEnumDeclaration(declaration) ? ["enum"] : [];
+  }
+
+  declareClass(node) {
+    const ts = this.ts;
+    const fullname = `${this.module}.${node.name.text}`;
+    const methods = [];
+    let init = [];
+    let built = false;
+    let runs = false;
+    for (const member of node.members) {
+      const name = this.memberName(member);
+      if (ts.isConstructorDeclaration(member)) {
+        if (member.body !== undefined) {
+          built = true;
+          init = this.params(member.parameters);
+          methods.push(this.declareFunction(member, member, `${fullname}.${CONSTRUCTOR}`));
+        }
+      } else if (ts.isMethodDeclaration(member) && name !== undefined) {
+        const declared = `${fullname}.${name}`;
+        if (!methods.includes(declared)) {
+          methods.push(this.declareFunction(member, member, declared));
+        }
+      } else if ((ts.isGetAccessorDeclaration(member) || ts.isSetAccessorDeclaration(member)) && name !== undefined) {
+        const declared = `${fullname}.${name}`;
+        if (!methods.includes(declared)) {
+          methods.push(this.declareFunction(member, member, declared));
+        }
+      } else if (this.isCallableField(member)) {
+        methods.push(this.declareFunction(member, this.signed(member), `${fullname}.${name}`));
+      } else if (ts.isPropertyDeclaration(member) && member.initializer !== undefined) {
+        if (this.isMemberProperty(member)) {
+          const signed = this.isFunctionValue(member.initializer) ? member.initializer : member;
+          methods.push(this.declareFunction(member, signed, `${fullname}.${name}`));
+          runs ||= signed === member;
+        } else if (!this.has(member, ts.ModifierFlags.Static) && this.holdsCode(member.initializer)) {
+          runs = true;
+        }
+      }
+    }
+    if (!built && runs) {
+      // The fields of a class without a constructor are still set where it is built.
+      methods.unshift(`${fullname}.${CONSTRUCTOR}`);
+      this.functions.push({
+        fullname: `${fullname}.${CONSTRUCTOR}`,
+        module: this.module,
+        line: this.line(node),
+        end: this.end(node),
+        is_async: false,
+        params: [],
+        returns: { text: fullname, refs: [fullname] },
+        annotation_calls: [],
+        decorators: [],
+        doc: null,
+      });
+    }
+    const heritage = this.heritage(node);
+    this.classes.push({
+      fullname,
+      module: this.module,
+      line: this.line(node),
+      kinds: this.classKinds(node),
+      bases: heritage.extends.map((base) => this.typeName(base)),
+      methods,
+      init,
+      doc: this.doc(node),
+    });
+    // A class is bound to each contract of the packages it is written for.
+    for (const contract of [...heritage.extends, ...heritage.implements]) {
+      const kinds = this.kindsOf(contract);
+      if (kinds.includes("protocol") || kinds.includes("abstract")) {
+        this.bindings.push({
+          protocol: this.typeName(contract),
+          implementation: fullname,
+          site: this.module,
+          line: this.line(node),
+        });
+      }
+    }
+  }
+
+  /** An interface or an object type: a contract with its methods, or a shape with its fields. */
+  declareShape(node, members, heritageClauses) {
+    const ts = this.ts;
+    const fullname = `${this.module}.${node.name.text}`;
+    const contract = this.holdsMethods(members);
+    const methods = [];
+    const fields = [];
+    for (const member of members) {
+      const name = this.memberName(member);
+      if (name === undefined) {
+        continue;
+      }
+      if (ts.isMethodSignature(member)) {
+        const declared = `${fullname}.${name}`;
+        if (!methods.includes(declared)) {
+          methods.push(this.declareFunction(member, member, declared));
+        }
+      } else if (this.isCallableField(member)) {
+        methods.push(this.declareFunction(member, this.signed(member), `${fullname}.${name}`));
+      } else if (ts.isPropertySignature(member)) {
+        fields.push({ name, kind: "positional", type: this.typeOf(member) });
+      }
+    }
+    const bases = [];
+    for (const clause of heritageClauses ?? []) {
+      for (const type of clause.types) {
+        const symbol = this.symbolAt(type.expression);
+        const name = symbol?.declarations?.map((entry) => this.typeName(entry)).find((found) => found !== undefined);
+        if (name !== undefined) {
+          bases.push(name);
+        }
+      }
+    }
+    this.classes.push({
+      fullname,
+      module: this.module,
+      line: this.line(node),
+      kinds: [contract ? "protocol" : "interface"],
+      bases,
+      methods,
+      init: contract ? [] : fields,
+      doc: this.doc(node),
+    });
+  }
+
+  // ---- calls -------------------------------------------------------------------------------------------------
+
+  symbolAt(node) {
+    const symbol = this.checker.getSymbolAtLocation(node);
+    if (symbol === undefined) {
+      return undefined;
+    }
+    return (symbol.flags & this.ts.SymbolFlags.Alias) !== 0 ? this.checker.getAliasedSymbol(symbol) : symbol;
+  }
+
+  /** An expression without what only its type is told by: parentheses, `!`, `as`, `satisfies`. */
+  bare(node) {
+    const ts = this.ts;
+    let found = node;
+    while (
+      ts.isParenthesizedExpression(found) ||
+      ts.isNonNullExpression(found) ||
+      ts.isAsExpression(found) ||
+      ts.isSatisfiesExpression(found) ||
+      ts.isTypeAssertionExpression(found)
+    ) {
+      found = found.expression;
+    }
+    return found;
+  }
+
+  /** The part of a callee that names what is called. */
+  named(callee) {
+    const ts = this.ts;
+    return ts.isPropertyAccessExpression(callee) ? callee.name : callee;
+  }
+
+  /** Walk a module: `scope` is the function, or the module, whose code a node is. */
+  visit(node, scope) {
+    const ts = this.ts;
+    if (ts.isClassDeclaration(node) && node.name !== undefined && this.isTopLevel(node)) {
+      this.visitClass(node, scope);
+      return;
+    }
+    let inner = scope;
+    const named = this.functionName(node);
+    if (named !== undefined && (ts.isFunctionDeclaration(node) || ts.isVariableDeclaration(node))) {
+      inner = named;
+    }
+    this.note(node, scope);
+    ts.forEachChild(node, (child) => this.visit(child, inner));
+  }
+
+  visitClass(node, scope) {
+    const ts = this.ts;
+    const fullname = `${this.module}.${node.name.text}`;
+    const built = `${fullname}.${CONSTRUCTOR}`;
+    for (const part of [...(node.modifiers ?? []), ...(node.heritageClauses ?? [])]) {
+      this.visit(part, scope);
+    }
+    for (const member of node.members) {
+      const name = this.memberName(member);
+      let inner = scope;
+      if (ts.isConstructorDeclaration(member)) {
+        inner = built;
+      } else if (ts.isPropertyDeclaration(member)) {
+        if (this.isMemberProperty(member)) {
+          inner = `${fullname}.${name}`;
+          if (!this.isFunctionValue(member.initializer)) {
+            // The value is made where the class is built.
+            this.calls.push(this.call(built, member, "function", inner, null));
+          }
+        } else if (!this.has(member, ts.ModifierFlags.Static)) {
+          inner = built;
+        }
+      } else if (name !== undefined && !ts.isClassStaticBlockDeclaration(member)) {
+        inner = `${fullname}.${name}`;
+      }
+      ts.forEachChild(member, (child) => this.visit(child, inner));
+    }
+  }
+
+  call(caller, node, kind, target, receiver, extra = {}) {
+    return { caller, line: this.line(node), kind, target, receiver, arguments: [], raised: false, ...extra };
+  }
+
+  /** What a node does, for the function whose code it is: a call, a construction, a read of a member. */
+  note(node, scope) {
+    const ts = this.ts;
+    if (ts.isCallExpression(node)) {
+      // A decorator says what a class or a member is; it is no call of the code it stands on.
+      if (node.expression.kind !== ts.SyntaxKind.ImportKeyword && !ts.isDecorator(node.parent)) {
+        this.noteCall(node, scope);
+      }
+    } else if (ts.isNewExpression(node)) {
+      this.noteNew(node, scope);
+    } else if (ts.isPropertyAccessExpression(node)) {
+      this.noteRead(node, scope);
+    } else if (ts.isIdentifier(node)) {
+      this.noteHandOff(node, scope);
+    }
+  }
+
+  /** Where a declaration stands: in a module of the packages, in a library, or in the language's own. */
+  place(declaration) {
+    const file = declaration.getSourceFile();
+    if (this.program.isSourceFileDefaultLibrary(file)) {
+      return { builtin: true };
+    }
+    const module = this.places.moduleOf(file.fileName);
+    if (module !== undefined) {
+      return { module: module.name };
+    }
+    const library = this.places.libraryOf(file.fileName);
+    return library === undefined ? {} : { library };
+  }
+
+  /** The name of a declaration within its library: its own, after those of what declares it. */
+  qualified(declaration) {
+    const ts = this.ts;
+    const parts = [];
+    for (let node = declaration; node !== undefined && !ts.isSourceFile(node); node = node.parent) {
+      if (ts.isConstructorDeclaration(node) || ts.isConstructSignatureDeclaration(node)) {
+        continue;
+      }
+      if (ts.isModuleDeclaration(node) && ts.isStringLiteral(node.name)) {
+        continue;
+      }
+      const name = node.name;
+      const holds =
+        ts.isClassDeclaration(node) ||
+        ts.isInterfaceDeclaration(node) ||
+        ts.isFunctionDeclaration(node) ||
+        ts.isMethodDeclaration(node) ||
+        ts.isMethodSignature(node) ||
+        ts.isPropertyDeclaration(node) ||
+        ts.isPropertySignature(node) ||
+        ts.isGetAccessorDeclaration(node) ||
+        ts.isSetAccessorDeclaration(node) ||
+        ts.isVariableDeclaration(node) ||
+        ts.isModuleDeclaration(node) ||
+        ts.isEnumDeclaration(node) ||
+        ts.isTypeAliasDeclaration(node);
+      if (holds && name !== undefined && (ts.isIdentifier(name) || ts.isStringLiteralLike(name))) {
+        parts.unshift(name.text);
+      }
+    }
+    return parts.join(".");
+  }
+
+  external(library, signature, node) {
+    this.libraries.set(library.name, library);
+    return {
+      module: library.name,
+      params: signature === undefined ? [] : this.signatureParams(signature),
+      returns: this.typeOf(node),
+    };
+  }
+
+  /** The declaration a callee names, when it is something that can be called. */
+  callable(callee) {
+    const ts = this.ts;
+    const symbol = this.symbolAt(this.named(callee));
+    for (const declaration of symbol?.declarations ?? []) {
+      const calls =
+        ts.isFunctionDeclaration(declaration) ||
+        ts.isMethodDeclaration(declaration) ||
+        ts.isMethodSignature(declaration) ||
+        ts.isPropertyDeclaration(declaration) ||
+        ts.isPropertySignature(declaration) ||
+        ts.isVariableDeclaration(declaration) ||
+        ts.isGetAccessorDeclaration(declaration);
+      if (calls) {
+        return declaration;
+      }
+    }
+    return undefined;
+  }
+
+  receiver(callee) {
+    if (!this.ts.isPropertyAccessExpression(callee)) {
+      return null;
+    }
+    return { path: callee.expression.getText(this.file), type: this.typeOf(callee.expression) };
+  }
+
+  /** The target of a call to a declaration of the packages, and how it is called. */
+  internalTarget(declaration) {
+    const ts = this.ts;
+    const name = this.functionName(declaration);
+    if (name === undefined) {
+      return undefined;
+    }
+    const contract =
+      ts.isMethodSignature(declaration) || ts.isPropertySignature(declaration) || this.isAbstractMember(declaration);
+    return { kind: contract ? "protocol" : "function", target: name };
+  }
+
+  noteCall(node, scope) {
+    const ts = this.ts;
+    const callee = this.bare(node.expression);
+    const signature = this.checker.getResolvedSignature(node);
+    const receiver = this.receiver(callee);
+    const text = callee.getText(this.file);
+    if (callee.kind === ts.SyntaxKind.SuperKeyword) {
+      const base = signature?.declaration === undefined ? undefined : this.typeName(signature.declaration.parent);
+      if (base !== undefined) {
+        this.calls.push(this.call(scope, node, "function", `${base}.${CONSTRUCTOR}`, null));
+      }
+      return;
+    }
+    const declaration = this.callable(callee) ?? signature?.declaration;
+    if (declaration === undefined || ts.isJSDocSignature(declaration)) {
+      this.calls.push(this.call(scope, node, "unresolved", text, receiver));
+      return;
+    }
+    const place = this.place(declaration);
+    const sent = this.sent(node, signature, scope);
+    if (place.module !== undefined) {
+      const found = this.internalTarget(declaration);
+      if (found === undefined) {
+        // A function held in a parameter, a variable or a field: what is called is told where it runs only.
+        this.calls.push(this.call(scope, node, "value", text, receiver));
+      } else {
+        this.calls.push(this.call(scope, node, found.kind, found.target, receiver, { arguments: sent }));
+      }
+    } else if (place.library !== undefined) {
+      const target = `${place.library.name}.${this.qualified(declaration)}`;
+      const external = this.external(place.library, signature, node);
+      this.calls.push(this.call(scope, node, "function", target, receiver, { arguments: sent, external }));
+    } else if (place.builtin === true) {
+      this.calls.push(this.call(scope, node, "function", `${BUILTINS}.${this.qualified(declaration)}`, receiver));
+    } else {
+      this.calls.push(this.call(scope, node, "unresolved", text, receiver));
+    }
+  }
+
+  noteNew(node, scope) {
+    const ts = this.ts;
+    const callee = this.bare(node.expression);
+    const symbol = this.symbolAt(this.named(callee));
+    const declaration = symbol?.declarations?.find(
+      (entry) => ts.isClassDeclaration(entry) || ts.isInterfaceDeclaration(entry) || ts.isVariableDeclaration(entry),
+    );
+    const raised = ts.isThrowStatement(node.parent);
+    if (declaration === undefined) {
+      this.calls.push(this.call(scope, node, "unresolved", callee.getText(this.file), null, { raised }));
+      return;
+    }
+    const place = this.place(declaration);
+    const signature = this.checker.getResolvedSignature(node);
+    if (place.module !== undefined) {
+      const target = this.typeName(declaration);
+      if (target !== undefined) {
+        const sent = this.sent(node, signature, scope);
+        this.calls.push(this.call(scope, node, "constructor", target, null, { raised, arguments: sent }));
+      }
+    } else if (place.library !== undefined) {
+      const target = `${place.library.name}.${this.qualified(declaration)}`;
+      const external = this.external(place.library, signature, node);
+      this.calls.push(this.call(scope, node, "constructor", target, null, { raised, external }));
+    } else if (place.builtin === true) {
+      const target = `${BUILTINS}.${this.qualified(declaration)}`;
+      this.calls.push(this.call(scope, node, "constructor", target, null, { raised }));
+    }
+  }
+
+  /** A read of a member that holds code counts as a call of it: `this.total` as `this.total()`. */
+  noteRead(node, scope) {
+    const ts = this.ts;
+    const parent = node.parent;
+    if (ts.isCallExpression(parent) && this.bare(parent.expression) === node) {
+      return;
+    }
+    const assigned =
+      ts.isBinaryExpression(parent) && parent.left === node && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken;
+    if (assigned) {
+      return;
+    }
+    const declaration = this.symbolAt(node.name)?.declarations?.find(
+      (entry) => this.isMemberProperty(entry) || this.isCallableField(entry),
+    );
+    const found = declaration === undefined ? undefined : this.internalTarget(declaration);
+    if (found !== undefined) {
+      const receiver = { path: node.expression.getText(this.file), type: this.typeOf(node.expression) };
+      this.calls.push(this.call(scope, node, found.kind, found.target, receiver));
+    }
+  }
+
+  /** The function of the packages an expression names, when it names one without calling it. */
+  functionAt(node) {
+    const ts = this.ts;
+    if (!ts.isIdentifier(node) && !ts.isPropertyAccessExpression(node)) {
+      return undefined;
+    }
+    const symbol = this.symbolAt(this.named(node));
+    for (const declaration of symbol?.declarations ?? []) {
+      const names =
+        ts.isFunctionDeclaration(declaration) ||
+        ts.isMethodDeclaration(declaration) ||
+        (ts.isVariableDeclaration(declaration) && this.isFunctionValue(declaration.initializer));
+      const name = names ? this.functionName(declaration) : undefined;
+      if (name !== undefined) {
+        return name;
+      }
+    }
+    return undefined;
+  }
+
+  /** The class or the `const` of a module that an expression names. */
+  valueAt(node) {
+    const ts = this.ts;
+    if (!ts.isIdentifier(node)) {
+      return undefined;
+    }
+    for (const declaration of this.symbolAt(node)?.declarations ?? []) {
+      if (ts.isClassDeclaration(declaration)) {
+        return this.typeName(declaration);
+      }
+      if (this.isTopLevelVariable(declaration)) {
+        const module = this.places.moduleOf(declaration.getSourceFile().fileName);
+        if (module !== undefined) {
+          return `${module.name}.${declaration.name.text}`;
+        }
+      }
+    }
+    return undefined;
+  }
+
+  /** The parameters of the function whose code a node is, by name. */
+  ownParameters(node) {
+    const ts = this.ts;
+    const found = new Set();
+    for (let outer = node.parent; outer !== undefined; outer = outer.parent) {
+      if (ts.isFunctionLike(outer)) {
+        for (const parameter of outer.parameters) {
+          if (ts.isIdentifier(parameter.name)) {
+            found.add(parameter.name.text);
+          }
+        }
+        if (this.functionName(outer) !== undefined || this.functionName(outer.parent) !== undefined) {
+          break;
+        }
+      }
+    }
+    return found;
+  }
+
+  /** The declaration of the packages a type is named by, when it is of one of the kinds asked for. */
+  declared(type, wanted) {
+    for (const declaration of type.getSymbol()?.declarations ?? []) {
+      if (this.typeName(declaration) !== undefined && wanted(this.kindsOf(declaration), declaration)) {
+        return this.typeName(declaration);
+      }
+    }
+    return undefined;
+  }
+
+  /** A class of the packages given where a contract of the packages is asked for is bound to it there. */
+  bind(formal, argument, node, scope) {
+    const ts = this.ts;
+    const contract = this.declared(this.checker.getTypeOfSymbolAtLocation(formal, node), (kinds) =>
+      kinds.includes("protocol"),
+    );
+    if (contract === undefined) {
+      return;
+    }
+    const given = this.declared(
+      this.checker.getTypeAtLocation(argument),
+      (kinds, declaration) => ts.isClassDeclaration(declaration) && !kinds.includes("protocol"),
+    );
+    if (given !== undefined) {
+      this.bindings.push({ protocol: contract, implementation: given, site: scope, line: this.line(node) });
+    }
+  }
+
+  /** What each parameter receives where the source says it plainly: a string, a name, a parameter passed on. */
+  sent(node, signature, scope) {
+    const ts = this.ts;
+    const formals = signature?.getParameters() ?? [];
+    const own = scope === this.module ? new Set() : this.ownParameters(node);
+    const rows = [];
+    (node.arguments ?? []).forEach((argument, index) => {
+      const formal = formals[Math.min(index, formals.length - 1)];
+      const value = this.bare(argument);
+      if (formal !== undefined) {
+        this.bind(formal, value, node, scope);
+      }
+      const row = {
+        literal: ts.isStringLiteralLike(value) ? value.text : null,
+        ref: this.functionAt(value) ?? this.valueAt(value) ?? null,
+        from_param: ts.isIdentifier(value) && own.has(value.text) ? value.text : null,
+      };
+      if (formal !== undefined && Object.values(row).some((found) => found !== null)) {
+        rows.push({ param: formal.getName(), ...row });
+      }
+    });
+    return rows;
+  }
+
+  /** A function of the packages named without being called: handed to whatever call it is an argument of. */
+  noteHandOff(node, scope) {
+    const ts = this.ts;
+    const parent = node.parent;
+    const top = ts.isPropertyAccessExpression(parent) && parent.name === node ? parent : node;
+    const user = top.parent;
+    const declares =
+      (ts.isFunctionDeclaration(user) ||
+        ts.isVariableDeclaration(user) ||
+        ts.isMethodDeclaration(user) ||
+        ts.isPropertyDeclaration(user) ||
+        ts.isParameter(user) ||
+        ts.isImportSpecifier(user) ||
+        ts.isImportClause(user) ||
+        ts.isExportSpecifier(user) ||
+        ts.isBindingElement(user) ||
+        ts.isPropertyAssignment(user)) &&
+      user.name === top;
+    if (declares || ts.isTypeNode(user) || ts.isPropertyAccessExpression(user)) {
+      return;
+    }
+    if ((ts.isCallExpression(user) || ts.isNewExpression(user)) && this.bare(user.expression) === top) {
+      return;
+    }
+    const target = this.functionAt(top);
+    if (target === undefined) {
+      return;
+    }
+    let via = "";
+    for (let outer = user; outer !== undefined && !ts.isFunctionLike(outer); outer = outer.parent) {
+      if (ts.isCallExpression(outer) || ts.isNewExpression(outer)) {
+        via = this.targetOf(outer);
+        break;
+      }
+    }
+    this.references.push({ caller: scope, line: this.line(node), target, via });
+  }
+
+  /** The name of what a call calls, as a call of it is recorded. */
+  targetOf(node) {
+    const ts = this.ts;
+    const callee = this.bare(node.expression);
+    const declaration = ts.isNewExpression(node)
+      ? this.symbolAt(this.named(callee))?.declarations?.[0]
+      : (this.callable(callee) ?? this.checker.getResolvedSignature(node)?.declaration);
+    if (declaration === undefined) {
+      return callee.getText(this.file);
+    }
+    const place = this.place(declaration);
+    if (place.module !== undefined) {
+      return this.functionName(declaration) ?? this.typeName(declaration) ?? callee.getText(this.file);
+    }
+    const prefix = place.library?.name ?? (place.builtin === true ? BUILTINS : undefined);
+    return prefix === undefined ? callee.getText(this.file) : `${prefix}.${this.qualified(declaration)}`;
+  }
+}
+
+function main(argv) {
+  const [output, ...named] = argv;
+  if (output === undefined || named.length === 0) {
+    fail("usage: typescript_scan.mjs <output.json> <name>=<folder>...");
+  }
+  const packages = named.map((argument) => {
+    const at = argument.indexOf("=");
+    if (at < 1) {
+      fail(`a package is given as <name>=<folder>, not ${argument}`);
+    }
+    return { name: argument.slice(0, at), folder: path.resolve(argument.slice(at + 1)) };
+  });
+  const ts = loadTypescript(packages[0].folder);
+  const scan = new Scan(ts, new Places(ts, packages));
+  for (const pkg of packages) {
+    scan.scan(pkg);
+  }
+  writeFileSync(output, JSON.stringify(scan.result(packages)));
+}
+
+main(process.argv.slice(2));

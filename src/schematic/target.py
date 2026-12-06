@@ -1,8 +1,10 @@
+import json
 import os
 import re
+import shutil
 import subprocess
 import tomllib
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from importlib.resources import as_file, files
 from pathlib import Path
 from typing import NamedTuple
@@ -13,6 +15,11 @@ from schematic.revision import Repository, Revision
 from schematic.scan import Language, StaticScan
 
 INTERPRETERS = (Path(".venv/bin/python"), Path(".venv/Scripts/python.exe"))
+ANGULAR = "angular.json"
+# What says a folder holds TypeScript, where no Angular workspace names it.
+TYPESCRIPT_MARKS = ("tsconfig.json", "package.json")
+# The probe that scans the packages of each language.
+PROBES = {Language.PYTHON: "static_scan.py", Language.TYPESCRIPT: "typescript_scan.mjs"}
 
 
 class Package(NamedTuple):
@@ -27,40 +34,81 @@ class Package(NamedTuple):
         """A Python package, which goes by the name of its folder, as it is imported."""
         return cls(name=directory.name, directory=directory, language=Language.PYTHON)
 
+    @classmethod
+    def typescript(cls, name: str, directory: Path) -> Package:
+        """A TypeScript package: the sources in a folder, by the name of their project, written as one word."""
+        return cls(name=re.sub(r"[^\w-]+", "-", name).strip("-"), directory=directory, language=Language.TYPESCRIPT)
+
 
 class Target:
-    """The project under analysis: the probes run in its own interpreter, so they see its types and its tests."""
+    """The project under analysis, scanned by what it is built with itself.
 
-    def __init__(self, *, root: Path, packages: Sequence[Package], interpreter: Path, project: str = "") -> None:
+    The probes for Python run in the project's own interpreter, so they see its types and its tests. The probe for
+    TypeScript runs in Node with the `typescript` of the project's own `node_modules`.
+    """
+
+    def __init__(
+        self,
+        *,
+        root: Path,
+        packages: Sequence[Package],
+        interpreter: Path | None,
+        node: Path | None = None,
+        project: str = "",
+    ) -> None:
         self.root = root
         self.packages = tuple(packages)
         self.interpreter = interpreter
+        self.node = node
         self.project = project or project_name(root)
 
     @classmethod
     def at(cls, root: Path, *, packages: Sequence[str] = ()) -> Target:
-        """The project at `root`, with the packages named, each as `name` or as a folder such as `server/api`."""
+        """The project at `root`, with the packages named.
+
+        A package is named as `name`, as a folder such as `server/api`, or as `name=folder` to give a TypeScript
+        folder a name of its own. A folder with an `angular.json` names every project of that workspace.
+        """
         # Not resolve(): that turns a mapped drive into its UNC share, and Python names the files it runs by the drive.
         root = Path(os.path.abspath(root))  # noqa: PTH100
-        found = tuple(Package.python(package_dir(root, name)) for name in packages or (project_package(root),))
+        found = tuple(package for name in packages for package in packages_named(root, name)) or project_packages(root)
         names = [package.name for package in found]
         if len(set(names)) < len(names):
             raise TargetError(f"two packages have one name: {', '.join(sorted(names))}")
+        languages = {package.language for package in found}
         interpreter = next((root / path for path in INTERPRETERS if (root / path).is_file()), None)
-        if interpreter is None:
+        if Language.PYTHON in languages and interpreter is None:
             raise TargetError(f"no virtual environment in {root / '.venv'}")
-        return cls(root=root, packages=found, interpreter=interpreter)
+        node = shutil.which("node")
+        if Language.TYPESCRIPT in languages and node is None:
+            raise TargetError("TypeScript is scanned with Node.js, and there is no `node` on the PATH")
+        return cls(root=root, packages=found, interpreter=interpreter, node=Path(node) if node else None)
 
     @property
     def sources(self) -> tuple[str, ...]:
         """The package folders, relative to the project root."""
         return tuple(package.directory.relative_to(self.root).as_posix() for package in self.packages)
 
+    def of(self, language: Language) -> tuple[Package, ...]:
+        """The packages written in a language."""
+        return tuple(package for package in self.packages if package.language is language)
+
     def scan(self, *, output: Path) -> StaticScan:
-        self._run("static_scan.py", output)
-        scan = StaticScan.model_validate_json(output.read_bytes()).model_copy(
+        """Scan the packages of each language with its probe, and keep what they found as one scan."""
+        found: StaticScan | None = None
+        for language in Language:
+            if self.of(language):
+                part = output.with_name(f"{output.stem}.{language.value}{output.suffix}")
+                self._run(language, part)
+                scanned = StaticScan.model_validate_json(part.read_bytes())
+                part.unlink()
+                found = scanned if found is None else found.joined(scanned)
+        if found is None:
+            raise TargetError(f"no package to scan in {self.root}")
+        scan = found.model_copy(
             update={
                 "project": self.project,
+                "packages": tuple(package.name for package in self.packages),
                 "sources": self.sources,
                 "languages": tuple(package.language for package in self.packages),
             }
@@ -80,6 +128,7 @@ class Target:
                 for package, source in zip(self.packages, self.sources, strict=True)
             ),
             interpreter=self.interpreter,
+            node=self.node,
             project=self.project,
         )
         scan = exported.scan(output=results.revision_scan_file(revision.sha))
@@ -87,26 +136,35 @@ class Target:
         return scan
 
     def record(self, pytest_args: tuple[str, ...], *, output: Path) -> Recording:
-        self._run("flow_recorder.py", output, *pytest_args)
+        """Run the tests of the Python packages with pytest, and keep the path each one took."""
+        self._python("flow_recorder.py", output, *pytest_args)
         return Recording.model_validate_json(output.read_bytes())
 
-    def _run(self, probe: str, output: Path, *arguments: str) -> None:
+    def _run(self, language: Language, output: Path) -> None:
+        if language is Language.PYTHON:
+            self._python(PROBES[language], output)
+        else:
+            self._node(PROBES[language], output)
+
+    def _python(self, probe: str, output: Path, *arguments: str) -> None:
+        if self.interpreter is None:
+            raise TargetError(f"no virtual environment in {self.root / '.venv'}")
+        folders = os.pathsep.join(str(package.directory) for package in self.of(Language.PYTHON))
+        # -I keeps the target's PYTHONPATH and user site out; -B keeps .pyc files out of its tree.
+        self._probe(
+            probe, output, lambda script: [str(self.interpreter), "-I", "-B", script, folders, str(output), *arguments]
+        )
+
+    def _node(self, probe: str, output: Path) -> None:
+        if self.node is None:
+            raise TargetError("TypeScript is scanned with Node.js, and there is no `node` on the PATH")
+        named = [f"{package.name}={package.directory}" for package in self.of(Language.TYPESCRIPT)]
+        self._probe(probe, output, lambda script: [str(self.node), script, str(output), *named])
+
+    def _probe(self, probe: str, output: Path, command: Callable[[str], list[str]]) -> None:
         output.parent.mkdir(parents=True, exist_ok=True)
         with as_file(files("schematic.probes") / probe) as script:
-            # -I keeps the target's PYTHONPATH and user site out; -B keeps .pyc files out of its tree.
-            finished = subprocess.run(
-                [
-                    str(self.interpreter),
-                    "-I",
-                    "-B",
-                    str(script),
-                    os.pathsep.join(str(package.directory) for package in self.packages),
-                    str(output),
-                    *arguments,
-                ],
-                cwd=self.root,
-                check=False,
-            )
+            finished = subprocess.run(command(str(script)), cwd=self.root, check=False)
         if finished.returncode != 0:
             raise ProbeFailedError(f"{probe} stopped with exit code {finished.returncode} in {self.root}")
 
@@ -124,6 +182,66 @@ def package_dir(root: Path, name: str) -> Path:
     if found is None:
         raise TargetError(f"no package {name!r} in {root} or {root / 'src'}")
     return found
+
+
+def angular_packages(workspace: Path) -> tuple[Package, ...]:
+    """The projects of an Angular workspace, each by its name, with the folder of its sources."""
+    projects = json.loads((workspace / ANGULAR).read_text(encoding="utf-8")).get("projects", {})
+    found = []
+    for name, project in projects.items():
+        folder = project.get("sourceRoot") or f"{project.get('root', '')}/src".lstrip("/")
+        directory = Path(os.path.normpath(workspace / folder))
+        if directory.is_dir():
+            found.append(Package.typescript(name, directory))
+    return tuple(found)
+
+
+def has_typescript(path: Path) -> bool:
+    """Whether a folder holds TypeScript of its own, beside what is installed into it."""
+    return any("node_modules" not in found.parts for found in path.rglob("*.ts"))
+
+
+def packages_in(root: Path, directory: Path) -> tuple[Package, ...]:
+    """The packages a folder is: a Python package, the projects of an Angular workspace, or TypeScript sources."""
+    if (directory / "__init__.py").is_file():
+        return (Package.python(directory),)
+    if (directory / ANGULAR).is_file():
+        return angular_packages(directory)
+    # The folder of an Angular project's sources goes by the name of its project.
+    for above in directory.parents:
+        if (above / ANGULAR).is_file():
+            return tuple(package for package in angular_packages(above) if package.directory == directory)
+        if above == root:
+            break
+    if any((directory / mark).is_file() for mark in TYPESCRIPT_MARKS):
+        return (Package.typescript(directory.name, directory),)
+    if is_package(directory):
+        return (Package.python(directory),)
+    return (Package.typescript(directory.name, directory),) if has_typescript(directory) else ()
+
+
+def packages_named(root: Path, named: str) -> tuple[Package, ...]:
+    """The packages an argument names: `name`, a folder, or `name=folder` for TypeScript that goes by another name."""
+    name, _, folder = named.rpartition("=")
+    if name:
+        directory = Path(os.path.normpath(root / folder))
+        if not directory.is_dir():
+            raise TargetError(f"no folder {folder!r} in {root}")
+        if (directory / "__init__.py").is_file() or not has_typescript(directory):
+            raise TargetError(f"only TypeScript is named apart from its folder, and {directory} holds none")
+        return (Package.typescript(name, directory),)
+    for directory in (root / "src" / folder, root / folder):
+        if directory.is_dir() and (found := packages_in(root, Path(os.path.normpath(directory)))):
+            return found
+    raise TargetError(f"no package {folder!r} in {root} or {root / 'src'}")
+
+
+def project_packages(root: Path) -> tuple[Package, ...]:
+    """The packages of a project that names none: the one its pyproject.toml names, and its Angular projects."""
+    angular = angular_packages(root) if (root / ANGULAR).is_file() else ()
+    if angular and not (root / "pyproject.toml").is_file():
+        return angular
+    return (Package.python(package_dir(root, project_package(root))), *angular)
 
 
 def project_name(root: Path) -> str:

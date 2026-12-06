@@ -92,15 +92,18 @@ class Commands:
 
 
 def parser() -> argparse.ArgumentParser:
-    root = argparse.ArgumentParser(prog="schematic", description="Map the architecture of a Python application.")
+    root = argparse.ArgumentParser(prog="schematic", description="Map the architecture of an application.")
     root.add_argument("--project", type=Path, default=Path.cwd(), help="root of the project (default: here)")
     verbs = root.add_subparsers(dest="verb", required=True)
-    scan = verbs.add_parser("scan", help="resolve every call of the packages with the project's own mypy")
+    scan = verbs.add_parser(
+        "scan", help="resolve every call of the packages with the project's own mypy, and its own TypeScript"
+    )
     scan.add_argument(
         "--package",
         action="append",
-        help="a package to scan, by name or folder such as server/api; repeat it for several "
-        "(default: the project's name)",
+        help="a package to scan: a name, a folder such as server/api, the folder of an Angular workspace, or "
+        "name=folder for TypeScript named apart from its folder; repeat it for several "
+        "(default: the project's name, and the Angular projects at its root)",
     )
     scan.add_argument("--revision", help="a commit, tag or branch to scan instead of the working tree")
     verbs.add_parser("routes", help="list the HTTP routes and their handlers")

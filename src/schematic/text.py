@@ -3,10 +3,12 @@ from collections.abc import Iterable
 
 from schematic.board import Board, LinkKind
 from schematic.recording import Flow, Recording
-from schematic.scan import CallKind, ClassKind
+from schematic.scan import CallKind, ClassKind, Language
 from schematic.trace import FlowCoverage, TraceNode
 
 RESOLVED_KINDS = frozenset({CallKind.FUNCTION, CallKind.CONSTRUCTOR, CallKind.PROTOCOL})
+# What checks the types of each language, and so counts its type errors.
+CHECKERS = {Language.PYTHON: "mypy", Language.TYPESCRIPT: "tsc"}
 
 
 class TextView:
@@ -26,6 +28,7 @@ class TextView:
         resolved = sum(kinds[kind] for kind in RESOLVED_KINDS)
         protocols = self._board.protocols()
         unbound = [found.fullname for found in protocols if not self._board.implementations(found.fullname)]
+        checkers = " + ".join(CHECKERS[language] for language in Language if scan.sources_of(language))
         lines = [
             f"{', '.join(scan.packages)}: {len(scan.modules)} modules, {len(scan.classes)} classes, "
             f"{len(scan.functions)} functions",
@@ -34,7 +37,7 @@ class TextView:
             f"{kinds[CallKind.UNRESOLVED]} unresolved",
             f"protocols  {len(protocols)}: {len(protocols) - len(unbound)} bound to an implementation",
             f"routes     {len(self._board.routes.all())}",
-            f"mypy       {scan.type_errors} error lines",
+            f"{checkers:<10} {scan.type_errors} error lines",
         ]
         lines.extend(f"unbound    {self.short(name)}" for name in unbound)
         return lines
