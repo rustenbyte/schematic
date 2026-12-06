@@ -171,8 +171,8 @@ has one. A test that opens no page records nothing.
 - **Errors.** An error is told where it is thrown, passed on and caught.
 
 The flows of the browser are kept beside those of pytest, and `flows`, `flow` and the sheets show both; each
-`record` replaces the flows of its own runner. What Playwright keeps of a failed test goes to a temporary folder,
-unless `--output` names one.
+`record` replaces the flows of its own runner. Playwright runs as it does without schematic: it starts the servers
+its configuration names, and keeps its results in its own output folder (`test-results`), which it empties first.
 
 Not recorded: the code of a module that runs as it loads, the read of a signal that no code computes, a script a test
 answers itself or passes on with `route.continue()`, and what runs in a worker of the browser.

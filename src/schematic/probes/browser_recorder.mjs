@@ -91,10 +91,9 @@ function main() {
     // Node reads the option as a command line: a path with a space in it is quoted, with its slashes forward.
     const required = `--require "${HOOK.split(path.sep).join('/')}"`;
     const options = [process.env.NODE_OPTIONS, required].filter(Boolean).join(' ');
-    // What Playwright keeps of a failed test is kept with the flows, not in the folder of the tests.
-    const asked = given.some((argument) => argument === '--output' || argument.startsWith('--output='));
-    const results = asked ? [] : [`--output=${path.join(kept, 'test-results')}`];
-    const ran = spawnSync(process.execPath, [playwright, 'test', ...results, ...given], {
+    // Playwright runs as it does without the hook, and keeps its results in its own output folder: the setup of
+    // a run may count on that folder, and on Playwright emptying it as the run starts.
+    const ran = spawnSync(process.execPath, [playwright, 'test', ...given], {
       stdio: 'inherit',
       env: { ...process.env, NODE_OPTIONS: options, SCHEMATIC_FLOWS: settings },
     });

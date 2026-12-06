@@ -190,6 +190,12 @@ def test_a_detour_of_a_flow_in_the_browser_stands_at_the_part_that_made_it(
     assert (FunctionRef(part=API, method="keep"), "@angular/core", "WritableSignal.update") in made
 
 
+def test_playwright_keeps_its_results_in_its_own_folder(shopfront: Target, browsed: Recording) -> None:
+    # The setup of a run may keep what it needs there, and count on Playwright emptying the folder first.
+    assert browsed.flows
+    assert (shopfront.root / "web" / "test-results" / ".last-run.json").is_file()
+
+
 def test_a_test_that_is_tried_again_keeps_the_flow_of_its_last_try() -> None:
     # A test that failed is tried again in a new worker, which keeps a flow of its own.
     tries = [
