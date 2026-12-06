@@ -631,13 +631,15 @@ class Flows {
     if (found === undefined || found.retry !== info.retry) {
       const file = found?.file ?? path.join(this.settings.out, `${process.pid}-${this.byTest.size}.flow.json`);
       const kept = { edges: new Map(), raised: new Map(), handled: new Map(), asked: new Map(), library: new Map() };
-      found = { info, retry: info.retry, file, started: Date.now(), ...kept };
+      found = { info, retry: info.retry, file, started: Date.now(), ended: Date.now(), ...kept };
       this.byTest.set(info.testId, found);
     }
     return found;
   }
 
+  /** What a page of a flow told since it last did: the flow lasted until now at least. */
   add(flow, taken) {
+    flow.ended = Date.now();
     for (const [from, to, times] of [...taken.edges].sort((one, other) => one[3] - other[3])) {
       const key = `${from},${to}`;
       const found = flow.edges.get(key);
@@ -669,11 +671,13 @@ class Flows {
     const titles = [info.project?.name ?? '', ...info.titlePath.slice(1)].filter((title) => title !== '');
     const test = `${file}::${titles.join(' › ')}`;
     const named = (info.annotations ?? []).find((note) => note.type === 'flow' && note.description);
+    // Playwright tells how long a test took once it is over; until then it took as long as its pages were heard.
+    const took = info.duration > 0 ? info.duration : flow.ended - flow.started;
     return {
       name: named === undefined ? test : named.description,
       test,
       outcome: { passed: 'passed', skipped: 'skipped' }[info.status] ?? (info.status === undefined ? 'unknown' : 'failed'),
-      seconds: Math.round(Date.now() - flow.started) / 1000,
+      seconds: Math.round(took) / 1000,
       started: flow.started,
       edges: [...flow.edges].map(([key, [count, order]]) => {
         const [from, to] = key.split(',').map(Number);
@@ -915,4 +919,4 @@ if (process.env.SCHEMATIC_FLOWS !== undefined) {
   });
 }
 
-module.exports = { Table, instrument, page, RECORDER };
+module.exports = { Table, Flows, instrument, page, RECORDER };

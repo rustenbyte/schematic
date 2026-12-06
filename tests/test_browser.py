@@ -215,6 +215,31 @@ def test_playwright_keeps_its_results_in_its_own_folder(shopfront: Target, brows
     assert (shopfront.root / "web" / "test-results" / ".last-run.json").is_file()
 
 
+def test_a_flow_lasts_as_long_as_its_test(tmp_path: Path) -> None:
+    # A worker writes its flows again as each test ends: a flow does not last until the last of them is written.
+    spec = tmp_path / "e2e" / "a.spec.ts"
+    spec.parent.mkdir()
+    spec.write_text("", encoding="utf-8")
+    with as_file(files("schematic.probes")) as probes:
+        script = f"""
+const {{ Flows, Table }} = require({json.dumps(str(probes / "browser_hook.cjs"))});
+const settings = {{ root: {json.dumps(str(tmp_path))}, out: {json.dumps(str(tmp_path / "out"))} }};
+const flows = new Flows(settings, new Table({{ files: {{}}, templates: {{}} }}));
+const test = (testId, duration) => ({{
+  testId, retry: 0, file: {json.dumps(str(spec))}, titlePath: ['a.spec.ts', testId], status: 'passed', duration,
+}});
+const over = flows.of(test('over', 1200));
+const running = flows.of(test('running', 0));
+setTimeout(() => console.log(JSON.stringify([over, running].map((flow) => flows.json(flow).seconds))), 200);
+"""
+        done = subprocess.run([str(node()), "-e", script], capture_output=True, text=True, check=False)
+    assert done.returncode == 0, done.stderr
+    over, running = json.loads(done.stdout)
+    # Playwright tells how long a test took once it is over; a test that still runs lasted until its page was heard.
+    assert over == 1.2
+    assert running < 0.1
+
+
 def test_a_test_that_is_tried_again_keeps_the_flow_of_its_last_try() -> None:
     # A test that failed is tried again in a new worker, which keeps a flow of its own.
     tries = [
