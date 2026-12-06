@@ -114,16 +114,21 @@ test("a part with no call is drawn too, as a folder holds it whether or not it c
   assert.equal(boundary?.children?.some((node) => node.id === "p5"), true);
 });
 
-test("grouping by role frames the parts inside the boundary, in the order services, internal classes, modules", () => {
-  const graph = elkGraph(drawing(SHEET, state({ grouping: "role" }), FUNCTIONS), state({ grouping: "role" }), new Map());
+test("grouping by role frames the parts inside the boundary, in the order views, services, internal classes, modules", () => {
+  const page = part({ id: "shop.store.Page", title: "Page", kind: "class", role: "view", file: "page.ts", path: "/shop/page.ts", service: "Orders" });
+  const shown: Sheet = { ...SHEET, parts: [...SHEET.parts, page] };
+  const graph = elkGraph(drawing(shown, state({ grouping: "role" }), FUNCTIONS), state({ grouping: "role" }), new Map());
   const boundary = graph.root.children?.find((node) => node.id === BOUNDARY);
-  assert.deepEqual(boundary?.children?.map((node) => [node.id, node.layoutOptions?.["elk.partitioning.partition"]]), [
-    ["g:service", "0"],
-    ["g:internal", "1"],
-    ["g:module", "2"],
+  const groups = boundary?.children?.map((node) => [node.id, node.layoutOptions?.["elk.partitioning.partition"]]);
+  assert.deepEqual(groups?.sort(), [
+    ["g:internal", "2"],
+    ["g:module", "3"],
+    ["g:service", "1"],
+    ["g:view", "0"],
   ]);
   assert.equal(boundary?.layoutOptions?.["elk.partitioning.activate"], "true");
   assert.equal(graph.titles.get("g:internal"), "Internal classes");
+  assert.equal(graph.titles.get("g:view"), "Views");
 });
 
 /** The shop folder at the Container level: app, store and ports in three layers, and a library outside. */
@@ -176,7 +181,7 @@ test("groups take the place of the layers", () => {
   const graph = elkGraph(drawing(LAYERED, state({ grouping: "role" }), []), state({ grouping: "role" }), new Map());
   assert.equal(graph.frame, null);
   const boundary = graph.root.children?.find((node) => node.id === BOUNDARY);
-  assert.deepEqual(boundary?.children?.map((node) => [node.id, node.layoutOptions?.["elk.partitioning.partition"]]), [["g:module", "2"]]);
+  assert.deepEqual(boundary?.children?.map((node) => [node.id, node.layoutOptions?.["elk.partitioning.partition"]]), [["g:module", "3"]]);
   assert.deepEqual(boundary?.children?.[0]?.children?.map((node) => node.layoutOptions?.["elk.partitioning.partition"]), [undefined, undefined, undefined]);
 });
 

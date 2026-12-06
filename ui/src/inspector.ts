@@ -43,6 +43,7 @@ export interface PanelEvents {
 }
 
 const ROLE_NAMES: Readonly<Record<string, string>> = {
+  view: "View",
   service: "Service",
   internal: "Internal class",
   module: "Module",
@@ -118,6 +119,7 @@ export class Inspector {
     const sum = (calls: readonly Call[]): string => String(calls.reduce((total, call) => total + call.count, 0));
     const inside = present([
       ["Folders", tally(false, "package")],
+      ["Views", tally(false, "view")],
       ["Services", tally(false, "service")],
       ["Internal classes", tally(false, "internal")],
       ["Modules", tally(false, "module")],

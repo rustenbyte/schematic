@@ -269,9 +269,10 @@ export interface Group {
 }
 
 const ROLE_GROUPS: Record<string, Group> = {
-  service: { key: "service", title: "Services", order: 0 },
-  internal: { key: "internal", title: "Internal classes", order: 1 },
-  module: { key: "module", title: "Modules", order: 2 },
+  view: { key: "view", title: "Views", order: 0 },
+  service: { key: "service", title: "Services", order: 1 },
+  internal: { key: "internal", title: "Internal classes", order: 2 },
+  module: { key: "module", title: "Modules", order: 3 },
 };
 
 /** The group a part inside the boundary is drawn in; a folder's box and anything outside are in none. */

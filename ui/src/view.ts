@@ -216,7 +216,7 @@ export class SheetView {
     const change = d.comparison?.parts[index];
     const status = change?.status ?? "same";
     const g = element("g", {
-      class: `part ${part.kind} ${status}${warm ? " warm" : ""}`,
+      class: `part ${part.kind} ${status}${part.role === "view" ? " shown" : ""}${warm ? " warm" : ""}`,
       "data-part": index,
       tabindex: 0,
       role: "button",
@@ -260,7 +260,10 @@ export class SheetView {
       element("rect", { x: 0.6, y: 0.6, width: w - 9, height: rows === null ? h - 1.2 : 25, class: "band" }, g);
     } else {
       element("rect", { x: 0, y: 0, width: w, height: h, rx: 1.5, class: "body" }, g);
-      if (part.kind === "class") {
+      if (part.role === "view") {
+        // A view is what a user sees: a screen, with a bezel inside its edge.
+        element("rect", { x: 3, y: 3, width: w - 6, height: h - 6, rx: 0.8, class: "bezel" }, g);
+      } else if (part.kind === "class") {
         element("path", { d: `M${w / 2 - 6} 0A6 6 0 0 0 ${w / 2 + 6} 0`, class: "body" }, g);
       }
     }
