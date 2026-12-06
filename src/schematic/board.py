@@ -206,6 +206,8 @@ class Board:
         no function of the flow names comes from the one sending it, or from outside. A request that no route
         answers is not one of the flow's.
         """
+        if not flow.requests:
+            return ()
         ran = flow.functions()
         found: dict[tuple[str | None, str, str], int] = {}
         for request in flow.requests:
