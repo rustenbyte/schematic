@@ -263,12 +263,14 @@ export class Inspector {
           node("code", [`${mark}${name}`], status),
           node("span", [call.lines.length ? "" : `×${call.count}`, ...call.lines.flatMap((line, n) => [n ? " " : "", this.link(c, source.path, line, `:${line}`)])], "n"),
         ], "call-head"),
+        call.requests.length ? node("ul", call.requests.map((route) => node("li", [node("code", [route])])), "routes") : null,
         signature === null ? null : this.carries(signature, types, c),
       ], "call");
     });
     const status = combine(wire.statuses);
     const marks: Mark[] = [
       { text: wire.detour ? "Detour" : "Wire" },
+      ...(wire.http ? [{ text: "Over HTTP" }] : []),
       ...(status !== "same" ? [{ text: STATUS_NAMES[status], kind: status }] : []),
       ...(wire.lit > 0 ? [{ text: `${wire.lit} calls in this flow`, kind: "current" }] : []),
       ...(wire.rises ? [{ text: "Up a layer" }] : []),
@@ -280,6 +282,7 @@ export class Inspector {
     this.replace(
       this.head(marks, wire.detour ? `${source.title} out to ${target.title} and back` : `${source.title} to ${target.title}`, null),
       wire.detour ? node("p", [`Each call runs in ${target.title} and comes back to ${source.title}, with what it returns or the exception it raises.`], "quiet") : null,
+      wire.http ? node("p", [`${source.title} asks ${target.title} over HTTP: each request leaves the program that sends it, and the route it names is answered where ${target.title} runs.`], "quiet") : null,
       wire.rises && from !== null && to !== null
         ? node("p", [`Goes up from layer ${from} to layer ${to}. The code of ${source.title} does not name ${target.title}: the calls reach it through a protocol or a value handed over at run time.`], "quiet")
         : null,

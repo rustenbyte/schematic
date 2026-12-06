@@ -143,6 +143,8 @@ export interface Wire {
   readonly statuses: Status[];
   /** The wire runs from a lower layer up to a higher one, which the code of its source does not name. */
   readonly rises: boolean;
+  /** The wire carries requests over HTTP: what it reaches answers them in a program of its own. */
+  http: boolean;
 }
 
 export function wireKey(wire: Pick<Wire, "sourcePort" | "targetPort">): string {
@@ -203,6 +205,7 @@ export function drawing(sheet: Sheet, state: ViewState, functions: readonly Func
     if (call !== null) {
       found.calls.push(call);
       found.statuses.push(status);
+      found.http ||= call.requests.length > 0;
     }
     wires.set(wireKey(found), found);
   };
@@ -214,13 +217,13 @@ export function drawing(sheet: Sheet, state: ViewState, functions: readonly Func
     const from = at(layers, source);
     const to = at(layers, target);
     const rises = from !== null && to !== null && from > to;
-    const found = wires.get(wireKey({ sourcePort, targetPort })) ?? { id: `w${wires.size}`, source, target, sourcePort, targetPort, detour: false, count: 0, lit: 0, methods: new Set<string>(), calls: [], statuses: [], rises };
+    const found = wires.get(wireKey({ sourcePort, targetPort })) ?? { id: `w${wires.size}`, source, target, sourcePort, targetPort, detour: false, count: 0, lit: 0, methods: new Set<string>(), calls: [], statuses: [], rises, http: false };
     add(found, targetMethod, count, lit, call, status);
   };
   // One detour per part and library: it leaves from the top of the part, not from a row.
   const detour = (source: number, target: number, targetMethod: string, count: number, call: Call | null, status: Status): void => {
     const ends = { sourcePort: `${source}|n|${target}`, targetPort: `${target}|s|${source}` };
-    const found = wires.get(wireKey(ends)) ?? { id: `w${wires.size}`, source, target, ...ends, detour: true, count: 0, lit: 0, methods: new Set<string>(), calls: [], statuses: [], rises: false };
+    const found = wires.get(wireKey(ends)) ?? { id: `w${wires.size}`, source, target, ...ends, detour: true, count: 0, lit: 0, methods: new Set<string>(), calls: [], statuses: [], rises: false, http: false };
     add(found, targetMethod, count, 0, call, status);
   };
   const library = (part: number): boolean => at(sheet.parts, part).kind === "library";

@@ -114,7 +114,7 @@ export class SheetView {
       if (lit) {
         element("path", { d: line, class: "halo" }, wires);
       }
-      element("path", { d: line, class: `wire ${status}${lit ? " lit" : ""}${wire.rises ? " rises" : ""}`, "data-wire": wire.id }, wires);
+      element("path", { d: line, class: `wire ${status}${lit ? " lit" : ""}${wire.rises ? " rises" : ""}${wire.http ? " http" : ""}`, "data-wire": wire.id }, wires);
       const hit = element("path", { d: line, class: "hit" }, wires);
       hit.addEventListener("mouseenter", () => this.focus({ wire }));
       hit.addEventListener("mouseleave", () => this.focus(null));

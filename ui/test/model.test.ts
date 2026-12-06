@@ -23,11 +23,11 @@ const SHEET: Sheet = {
     part({ id: "library:pyoxigraph", title: "pyoxigraph", kind: "library", role: "library", outside: true }),
   ],
   calls: [
-    { source: 0, source_method: "run", target: 1, target_method: "read", count: 2, lines: [4, 6] },
-    { source: 0, source_method: "run", target: 1, target_method: "write", count: 1, lines: [7] },
-    { source: 1, source_method: "read", target: 2, target_method: "helper", count: 1, lines: [12] },
-    { source: 3, source_method: "", target: 0, target_method: "run", count: 1, lines: [] },
-    { source: 1, source_method: "write", target: 4, target_method: "", count: 1, lines: [] },
+    { source: 0, source_method: "run", target: 1, target_method: "read", count: 2, lines: [4, 6], requests: [] },
+    { source: 0, source_method: "run", target: 1, target_method: "write", count: 1, lines: [7], requests: [] },
+    { source: 1, source_method: "read", target: 2, target_method: "helper", count: 1, lines: [12], requests: [] },
+    { source: 3, source_method: "", target: 0, target_method: "run", count: 1, lines: [], requests: [] },
+    { source: 1, source_method: "write", target: 4, target_method: "", count: 1, lines: [], requests: [] },
   ],
 };
 const FUNCTIONS: FunctionRef[] = [
@@ -100,7 +100,7 @@ test("at the context level the folder is a part of its own, with no boundary", (
     title: "shop",
     level: "context",
     parts: [part({ id: "shop", title: "shop", kind: "package", role: "package" }), part({ id: "library:fastapi", title: "fastapi", kind: "library", role: "library", outside: true })],
-    calls: [{ source: 0, source_method: "", target: 1, target_method: "", count: 7, lines: [] }],
+    calls: [{ source: 0, source_method: "", target: 1, target_method: "", count: 7, lines: [], requests: [] }],
   };
   const graph = elkGraph(drawing(context, state(), []), state(), new Map());
   assert.deepEqual(graph.root.children?.map((node) => node.id), ["p0"]);
@@ -144,10 +144,10 @@ const LAYERED: Sheet = {
     part({ id: "library:fastapi", title: "fastapi", kind: "library", role: "library", outside: true }),
   ],
   calls: [
-    { source: 0, source_method: "", target: 1, target_method: "", count: 3, lines: [] },
-    { source: 2, source_method: "", target: 1, target_method: "", count: 1, lines: [] },
-    { source: 3, source_method: "", target: 0, target_method: "", count: 1, lines: [] },
-    { source: 0, source_method: "", target: 4, target_method: "", count: 2, lines: [] },
+    { source: 0, source_method: "", target: 1, target_method: "", count: 3, lines: [], requests: [] },
+    { source: 2, source_method: "", target: 1, target_method: "", count: 1, lines: [], requests: [] },
+    { source: 3, source_method: "", target: 0, target_method: "", count: 1, lines: [], requests: [] },
+    { source: 0, source_method: "", target: 4, target_method: "", count: 2, lines: [], requests: [] },
   ],
 };
 
@@ -185,6 +185,19 @@ test("groups take the place of the layers", () => {
   assert.deepEqual(boundary?.children?.[0]?.children?.map((node) => node.layoutOptions?.["elk.partitioning.partition"]), [undefined, undefined, undefined]);
 });
 
+test("a wire that carries a request goes over HTTP, and a wire of calls within a program does not", () => {
+  const asked: Sheet = {
+    ...LAYERED,
+    calls: [
+      { source: 3, source_method: "", target: 0, target_method: "", count: 2, lines: [], requests: ["GET /orders", "POST /orders/{item}"] },
+      { source: 0, source_method: "", target: 1, target_method: "", count: 3, lines: [], requests: [] },
+    ],
+  };
+  const d = drawing(asked, state(), []);
+  assert.deepEqual(d.wires.map((wire) => [wire.source, wire.target, wire.http]), [[3, 0, true], [0, 1, false]]);
+  assert.deepEqual(d.wires[0]?.calls[0]?.requests, ["GET /orders", "POST /orders/{item}"]);
+});
+
 test("a wire knows the calls it carries, so the panel can list them", () => {
   const d = drawing(SHEET, state(), FUNCTIONS);
   assert.deepEqual(d.wires[0]?.calls.map((call) => `${call.source_method}>${call.target_method} ${call.lines.join(",")}`), ["run>read 4,6", "run>write 7"]);
@@ -218,8 +231,8 @@ const CONTAINER: Sheet = {
     part({ id: "api", title: "api", kind: "package", role: "package", outside: true }),
   ],
   calls: [
-    { source: 2, source_method: "", target: 0, target_method: "", count: 1, lines: [] },
-    { source: 0, source_method: "", target: 1, target_method: "", count: 2, lines: [] },
+    { source: 2, source_method: "", target: 0, target_method: "", count: 1, lines: [], requests: [] },
+    { source: 0, source_method: "", target: 1, target_method: "", count: 2, lines: [], requests: [] },
   ],
 };
 const COMPONENT: Sheet = {
@@ -233,8 +246,8 @@ const COMPONENT: Sheet = {
     part({ id: "api", title: "api", kind: "package", role: "package", outside: true }),
   ],
   calls: [
-    { source: 3, source_method: "", target: 0, target_method: "add", count: 1, lines: [] },
-    { source: 0, source_method: "add", target: 2, target_method: "word", count: 2, lines: [3] },
+    { source: 3, source_method: "", target: 0, target_method: "add", count: 1, lines: [], requests: [] },
+    { source: 0, source_method: "add", target: 2, target_method: "word", count: 2, lines: [3], requests: [] },
   ],
 };
 

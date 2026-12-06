@@ -299,6 +299,8 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .fade { opacity: 0; transition: opacity 220ms ease 240ms; }
 .fade.shown { opacity: 1; }
 .wire { fill: none; stroke: var(--ink); stroke-width: 1.1; stroke-linejoin: round; }
+/* a request over HTTP leaves its program: a chain line, as a drawing marks what runs outside the part */
+.wire.http { stroke-dasharray: 11 3 2 3; }
 .hit { fill: none; stroke: transparent; stroke-width: 9; cursor: pointer; }
 .junction { fill: var(--ink); }
 .halo { fill: none; stroke: var(--current-halo); stroke-width: 6; stroke-linejoin: round; pointer-events: none; }
@@ -436,6 +438,8 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .inspector .wire-calls > li { display: block; padding: 8px 0; }
 .inspector .wire-calls > li + li { border-top: 1px solid var(--rule); }
 .inspector .call-head { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
+.inspector .wire-calls .routes { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; max-height: 14em; overflow-y: auto; }
+.inspector .wire-calls .routes li { display: block; padding: 0; border: 0; font-size: var(--t-sm); overflow-wrap: anywhere; }
 .inspector .carries { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 7px 0 0; padding: 8px 10px; border-left: 2px solid var(--rule-strong); background: var(--surface-raised); border-radius: 0 6px 6px 0; }
 .inspector .carries dt { color: var(--ink-2); font-size: var(--t-sm); padding-top: 1px; }
 .inspector .carries dd { margin: 0; display: flex; flex-direction: column; gap: 3px; min-width: 0; }

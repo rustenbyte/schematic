@@ -37,6 +37,11 @@ export interface Call {
   readonly target_method: string;
   readonly count: number;
   readonly lines: readonly number[];
+  /**
+   * The routes the calls ask for over HTTP, such as `GET /api/tasks`, when they are requests of an API: the
+   * target is then what answers them, in a program of its own. Empty for calls within one program.
+   */
+  readonly requests: readonly string[];
 }
 
 /** One folder at one C4 level: the elements inside it and outside it, and the calls between them. */
