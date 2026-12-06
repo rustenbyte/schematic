@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import tomllib
 from collections.abc import Callable, Sequence
+from functools import reduce
 from importlib.resources import as_file, files
 from pathlib import Path
 from typing import NamedTuple
@@ -312,7 +313,13 @@ class Results:
 
     @property
     def recording_file(self) -> Path:
+        """Where the flows of the tests that pytest ran are kept."""
         return self.directory / "recording.json"
+
+    @property
+    def browser_recording_file(self) -> Path:
+        """Where the flows of the tests that Playwright ran in the browser are kept."""
+        return self.directory / "recording.browser.json"
 
     def scan(self) -> StaticScan:
         if not self.scan_file.is_file():
@@ -356,9 +363,18 @@ class Results:
         return self.scan_file.is_file()
 
     def has_recording(self) -> bool:
-        return self.recording_file.is_file()
+        return self.recording_file.is_file() or self.browser_recording_file.is_file()
+
+    def recordings(self) -> tuple[Recording, ...]:
+        """What each runner recorded when it last ran: pytest, then Playwright."""
+        if not self.has_recording():
+            raise MissingResultError("no recording yet: run `schematic record` first")
+        return tuple(
+            Recording.model_validate_json(path.read_bytes())
+            for path in (self.recording_file, self.browser_recording_file)
+            if path.is_file()
+        )
 
     def recording(self) -> Recording:
-        if not self.recording_file.is_file():
-            raise MissingResultError("no recording yet: run `schematic record` first")
-        return Recording.model_validate_json(self.recording_file.read_bytes())
+        """The flows of every runner as one recording."""
+        return reduce(Recording.joined, self.recordings())

@@ -82,7 +82,7 @@ class TextView:
         return lines
 
     def flows(self, recording: Recording) -> list[str]:
-        lines = [f"{len(recording.flows)} flows, pytest exit code {recording.pytest_exit_code}"]
+        lines = [f"{len(recording.flows)} flows, {recording.runner} exit code {recording.exit_code}"]
         for flow in recording.flows:
             routes = [route.label for name in sorted(flow.functions()) for route in self._board.routes.of_handler(name)]
             raised = sorted({self.short(step.exception) for step in flow.raises if step.origin})

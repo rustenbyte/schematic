@@ -410,7 +410,8 @@ def main() -> None:
         json.dumps(
             {
                 "packages": [package_dir.name for package_dir in package_dirs],
-                "pytest_exit_code": int(exit_code),
+                "exit_code": int(exit_code),
+                "runner": "pytest",
                 "flows": [flow.as_json() for flow in recorder.flows],
             }
         ),

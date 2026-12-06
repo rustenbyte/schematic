@@ -61,7 +61,8 @@ class Commands:
         return [*TextView(board=board).flows(recording), f"saved {self._results.recording_file}"]
 
     def flows(self, arguments: argparse.Namespace) -> list[str]:
-        return TextView(board=self._board()).flows(self._results.recording())
+        view = TextView(board=self._board())
+        return [line for recording in self._results.recordings() for line in view.flows(recording)]
 
     def flow(self, arguments: argparse.Namespace) -> list[str]:
         board = self._board()

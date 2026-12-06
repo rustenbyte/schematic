@@ -3,8 +3,8 @@ from pathlib import Path
 import pytest
 
 from schematic.board import Board
-from schematic.errors import ProbeFailedError, TargetError
-from schematic.recording import RaiseStep, Recording
+from schematic.errors import MissingResultError, ProbeFailedError, TargetError
+from schematic.recording import PLAYWRIGHT, PYTEST, Flow, RaiseStep, Recording
 from schematic.target import Results, Target, is_package
 from schematic.trace import flow_coverage
 
@@ -49,6 +49,35 @@ def test_results_are_kept_in_the_home_cache_whatever_the_project_path(home: Path
     directory = Results.of(sample).directory
     assert directory.parent == home / ".cache" / "schematic"
     assert directory.name.endswith("sample0")
+
+
+def test_a_recording_written_when_pytest_was_the_only_runner_is_still_read() -> None:
+    recording = Recording.model_validate({"package": "shop", "pytest_exit_code": 1, "flows": []})
+    assert (recording.packages, recording.runner, recording.exit_code) == (("shop",), PYTEST, 1)
+
+
+def test_the_flows_of_both_runners_are_read_as_one_recording(tmp_path: Path) -> None:
+    results = Results(directory=tmp_path)
+    placed = Flow(name="place an order", test="tests/test_orders.py::test_place", outcome="passed", seconds=0.1,
+                  edges=(), raises=(), handled=())  # fmt: skip
+    opened = Flow(name="open the basket", test="web/e2e/basket.spec.ts::opens the basket", outcome="failed",
+                  seconds=0.2, edges=(), raises=(), handled=())  # fmt: skip
+    by_pytest = Recording(packages=("shop",), exit_code=0, flows=(placed,))
+    in_browser = Recording(packages=("storefront",), exit_code=1, flows=(opened,), runner=PLAYWRIGHT)
+    results.recording_file.write_text(by_pytest.model_dump_json(), encoding="utf-8")
+    assert results.recording() == by_pytest
+    results.browser_recording_file.write_text(in_browser.model_dump_json(), encoding="utf-8")
+    assert results.recordings() == (by_pytest, in_browser)
+    assert results.recording() == Recording(
+        packages=("shop", "storefront"), exit_code=1, flows=(placed, opened), runner="pytest, Playwright"
+    )
+
+
+def test_without_a_recording_there_are_no_flows_to_read(tmp_path: Path) -> None:
+    results = Results(directory=tmp_path)
+    assert not results.has_recording()
+    with pytest.raises(MissingResultError, match="no recording yet"):
+        results.recording()
 
 
 def test_a_namespace_package_is_a_package(tmp_path: Path) -> None:
