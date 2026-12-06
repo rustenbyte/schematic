@@ -270,8 +270,13 @@ export class SheetView {
     const ref = reference(part, index);
     const titleX = 9 + ref.length * REF_CHAR + 6;
     if (rows === null) {
-      text(g, 9, h / 2 + 4, ref, "ref");
-      text(g, titleX, h / 2 + 4.3, part.title, "title");
+      const named = part.kind === "package" && part.technology !== "";
+      const y = named ? h / 2 - 2.5 : h / 2 + 4.3;
+      text(g, 9, y - 0.3, ref, "ref");
+      text(g, titleX, y, part.title, "title");
+      if (named) {
+        text(g, titleX, y + 14.5, part.technology, "owner");
+      }
     } else {
       element("line", { x1: 0, y1: 26, x2: w, y2: 26, class: "rule" }, g);
       text(g, 9, 17.3, ref, "ref");

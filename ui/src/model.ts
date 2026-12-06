@@ -456,7 +456,10 @@ function shape(part: Part, index: number, sides: Sides, rows: readonly string[] 
   let width = Math.max(96, part.title.length * (part.kind === "package" ? 10 : 7.2) + reference(part, index).length * 5.5 + 46);
   const ports: ElkPort[] = [];
   if (rows === null) {
-    const height = Math.max(30, 10 + Math.max(sides.west.size, sides.east.size) * 11);
+    // A folder's box names under its title what the folder is made with.
+    const named = part.kind === "package" && part.technology !== "";
+    width = Math.max(width, named ? part.technology.length * 5.6 + reference(part, index).length * 5.5 + 34 : 0);
+    const height = Math.max(named ? 44 : 30, 10 + Math.max(sides.west.size, sides.east.size) * 11);
     for (const id of sides.west) {
       ports.push({ id, width: 1, height: 1, layoutOptions: { "elk.port.side": "WEST" } });
     }

@@ -418,6 +418,22 @@ def test_the_frontend_stands_a_layer_above_the_api_it_requests(sheets: Sheets) -
     assert (asked.count, asked.requests) == (2, ("GET /orders/status/health", "POST /orders/{item}"))
 
 
+def test_an_element_names_the_language_and_the_framework_it_is_made_with(sheets: Sheets) -> None:
+    top = {part.title: part.technology for part in sheets.sheet(ROOT, Level.CONTAINER).parts}
+    assert (top["shop"], top["storefront"]) == ("Python, FastAPI", "TypeScript, Angular")
+    # A library is what it is: its owner says which.
+    assert top["@angular/core"] == ""
+    orders = {part.title: part.technology for part in sheets.sheet("storefront.app.orders", Level.COMPONENT).parts}
+    # A pipe is built on Angular by what its decorator makes of it, though its code calls nothing of Angular.
+    assert (orders["OrdersPage"], orders["AmountPipe"], orders["totals"]) == (
+        "TypeScript, Angular",
+        "TypeScript, Angular",
+        "TypeScript",
+    )
+    (whole,) = (part for part in sheets.sheet(ROOT, Level.CONTEXT).parts if part.kind is PartKind.PACKAGE)
+    assert whole.technology == "Python, TypeScript, FastAPI, Angular"
+
+
 def test_a_call_into_an_npm_package_names_the_package_and_what_it_calls(system: StaticScan) -> None:
     calls = {call.target: call for call in system.calls if call.caller == f"{HTTP_API}.place" and call.external}
     assert set(calls) == {"rxjs.firstValueFrom", "@angular/common.HttpClient.post"}

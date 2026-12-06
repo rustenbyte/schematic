@@ -231,7 +231,7 @@ export class Inspector {
     const change = c.comparison?.parts[index];
     const status: Mark[] = change && change.status !== "same" ? [{ text: STATUS_NAMES[change.status], kind: change.status }] : [];
     this.replace(
-      this.head([{ text: reference(part, index), kind: "ref" }, { text: ROLE_NAMES[part.role] ?? part.role }, ...status], part.title, part.path ? this.link(c, part.path, where) : null),
+      this.head([{ text: reference(part, index), kind: "ref" }, { text: ROLE_NAMES[part.role] ?? part.role }, ...(part.technology ? [{ text: part.technology }] : []), ...status], part.title, part.path ? this.link(c, part.path, where) : null),
       detail?.doc ? prose(detail.doc) : null,
       this.changes(c, index, before),
       detail && detail.kinds.length ? node("div", detail.kinds.map((kind) => node("span", [kind], "tag")), "tags") : null,

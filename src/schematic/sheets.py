@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from schematic.board import Board, LinkKind
 from schematic.errors import UnknownNameError
 from schematic.recording import Recording
-from schematic.scan import FROZEN, CallKind, CallSite, ClassKind, ClassScan, ParamKind
+from schematic.scan import FROZEN, CallKind, CallSite, ClassKind, ClassScan, Language, ParamKind
 
 VALUE_KINDS = frozenset(
     {
@@ -34,10 +34,18 @@ DATA_KINDS = frozenset(
         ClassKind.INTERFACE,
     }
 )
+# What a decorator of Angular makes of a class: the class is built on Angular, whatever its code calls.
+ANGULAR_KINDS = frozenset(
+    {ClassKind.COMPONENT, ClassKind.DIRECTIVE, ClassKind.PIPE, ClassKind.INJECTABLE, ClassKind.NGMODULE}
+)
 VIEW_KINDS = frozenset({ClassKind.COMPONENT, ClassKind.DIRECTIVE, ClassKind.PIPE})
 SHAPELESS_KINDS = frozenset({ClassKind.ENUM, ClassKind.PROTOCOL})
 MODULE_SCOPE = "<module>"
 BUILD = "new"
+# What a language is called, and the frameworks a sheet names after it: those whose routes and pages are read.
+LANGUAGE_NAMES = {Language.PYTHON: "Python", Language.TYPESCRIPT: "TypeScript"}
+ANGULAR = "@angular/core"
+FRAMEWORKS = {"fastapi": "FastAPI", ANGULAR: "Angular"}
 ROOT = "*"
 LIBRARY = "library:"
 INIT = "__init__"
@@ -106,6 +114,7 @@ class Part(BaseModel):
     methods: tuple[str, ...]
     owner: str = ""
     layer: int | None = None
+    technology: str = ""
 
 
 class Collaborator(BaseModel):
@@ -426,6 +435,16 @@ class Sheets:
             if call.external is not None or library_of(call.target) not in STANDARD_LIBRARY:
                 self._outbound[call.caller].append(call)
         self._owners = {found.name: f"{found.distribution} {found.version}" for found in scan.libraries}
+        # The frameworks the code of each module calls, and what each element is made with, once it is asked.
+        self._built_on: dict[str, set[str]] = defaultdict(set)
+        for caller, calls in self._outbound.items():
+            self._built_on[self.module_of(outer(caller))].update(
+                FRAMEWORKS[library] for call in calls if (library := library_of(call.target)) in FRAMEWORKS
+            )
+        for found in scan.classes:
+            if ANGULAR_KINDS.intersection(found.kinds):
+                self._built_on[found.module].add(FRAMEWORKS[ANGULAR])
+        self._technologies: dict[str, str] = {}
         self._top = "" if len(board.packages) > 1 else board.packages[0]
         self._folders, self._children, self._files, self._folder_paths = self._tree()
         # Which module's code names which other module, as the layers are made of.
@@ -814,6 +833,7 @@ class Sheets:
             path=self._paths[module],
             service=services[element],
             methods=tuple(sorted(methods, key=lambda method: (self._line(element, method), method))),
+            technology=self.technology(element),
         )
 
     def _box(self, element: str, title: str, kind: PartKind, *, outside: bool, layer: int | None = None) -> Part:
@@ -831,7 +851,25 @@ class Sheets:
             service="",
             methods=(),
             layer=layer,
+            technology=self.technology(element),
         )
+
+    def technology(self, element: str) -> str:
+        """What an element is made with: the languages of its files, then the frameworks their code calls.
+
+        A folder is made with what the files in it and below it are, a class with what its file is:
+        `TypeScript, Angular`.
+        """
+        found = self._technologies.get(element)
+        if found is None:
+            name = "" if element == ROOT else element
+            folder = not name or name in self._folders
+            modules = [module for module in self._modules if within(module, name)] if folder else [self.module_of(name)]
+            languages = dict.fromkeys(LANGUAGE_NAMES[self._board.language(module)] for module in modules)
+            built_on = set().union(*(self._built_on.get(module, ()) for module in modules))
+            frameworks = [framework for framework in FRAMEWORKS.values() if framework in built_on]
+            found = self._technologies[element] = ", ".join((*languages, *frameworks))
+        return found
 
     def _contained(self, folder: str) -> set[str]:
         """The folder's elements at the Container level: its subfolders, and its own files that define something."""

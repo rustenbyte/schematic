@@ -122,6 +122,7 @@ def test_at_the_component_level_the_folder_holds_the_parts_of_all_its_files(shee
         path=store_path(scan),
         service="MemoryOrders",
         methods=("new", "place"),
+        technology="Python",
     )
 
 

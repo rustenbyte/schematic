@@ -8,7 +8,7 @@ import { RAIL_TOP, STUB, railLayout } from "../src/rail.ts";
 import { detourTotal } from "../src/view.ts";
 
 function part(changes: Partial<Part> & Pick<Part, "id" | "title" | "kind" | "role">): Part {
-  return { outside: false, file: "", path: "", service: "", methods: [], owner: "", layer: null, ...changes };
+  return { outside: false, file: "", path: "", service: "", methods: [], owner: "", layer: null, technology: "", ...changes };
 }
 
 const SHEET: Sheet = {
@@ -183,6 +183,16 @@ test("groups take the place of the layers", () => {
   const boundary = graph.root.children?.find((node) => node.id === BOUNDARY);
   assert.deepEqual(boundary?.children?.map((node) => [node.id, node.layoutOptions?.["elk.partitioning.partition"]]), [["g:module", "3"]]);
   assert.deepEqual(boundary?.children?.[0]?.children?.map((node) => node.layoutOptions?.["elk.partitioning.partition"]), [undefined, undefined, undefined]);
+});
+
+test("a folder that names what it is made with has room for it under its title", () => {
+  const made: Sheet = { ...LAYERED, parts: LAYERED.parts.map((found) => (found.id === "api" ? { ...found, technology: "TypeScript, Angular" } : found)) };
+  const sizes = (sheet: Sheet): (readonly [number, number])[] => {
+    const graph = elkGraph(drawing(sheet, state(), []), state(), new Map());
+    return (graph.root.children ?? []).filter((node) => node.id === "p3").map((node) => [node.width ?? 0, node.height ?? 0] as const);
+  };
+  assert.deepEqual(sizes(LAYERED), [[96, 30]]);
+  assert.deepEqual(sizes(made), [[151, 44]]);
 });
 
 test("a wire that carries a request goes over HTTP, and a wire of calls within a program does not", () => {

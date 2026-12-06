@@ -28,6 +28,11 @@ export interface Part {
    * elements its code names, and shares a layer with those that name it back.
    */
   readonly layer: number | null;
+  /**
+   * What the part is made with: the languages of its files, then the frameworks their code is built on, such as
+   * `TypeScript, Angular`; "" for a library.
+   */
+  readonly technology: string;
 }
 
 export interface Call {
