@@ -5,14 +5,15 @@ from typing import NamedTuple
 from pydantic import BaseModel
 
 from schematic.errors import UnknownNameError
+from schematic.language import CONVENTIONS
 from schematic.scan import (
-    CONSTRUCTORS,
     FROZEN,
     Argument,
     CallSite,
     DecoratorUse,
     FunctionScan,
     Language,
+    MountScan,
     RequestScan,
     StaticScan,
 )
@@ -31,6 +32,10 @@ PAGE = "PAGE"
 # What a URL names before its path: the server it is asked of, and a start that is known only where the code runs.
 HOST = re.compile(r"^[A-Za-z][\w+.-]*://[^/]*")
 LEAD = re.compile(r"^(?:⟨\w+⟩)+(?=/|$)")
+EXTRACTORS = {
+    "axum_core.extract.FromRequestParts": "from_request_parts",
+    "axum_core.extract.FromRequest": "from_request",
+}
 
 
 class Route(BaseModel):
@@ -145,6 +150,77 @@ class FastApiRoutes:
         )
 
 
+class AxumRoutes:
+    """The routes of an axum application, from the `route`, `nest` and `merge` calls the scan read.
+
+    A function's routes are served under every prefix it is mounted under, and as written where it is mounted
+    nowhere. A handler depends on the extractors among its parameters: the types the crate implements
+    `FromRequestParts` or `FromRequest` for, each by the method that reads it from the request.
+    """
+
+    def __init__(self, *, scan: StaticScan) -> None:
+        self._mounts: dict[str, list[MountScan]] = defaultdict(list)
+        for mount in scan.mounts:
+            self._mounts[mount.routes_of].append(mount)
+        functions = {function.fullname: function for function in scan.functions}
+        extractors = {
+            binding.implementation: f"{binding.implementation}.{EXTRACTORS[binding.protocol]}"
+            for binding in scan.bindings
+            if binding.protocol in EXTRACTORS
+        }
+        self._dependencies: dict[str, tuple[str, ...]] = {}
+        for handler in dict.fromkeys(route.handler for route in scan.routes):
+            types = (
+                [name for param in functions[handler].params for name in param.type.refs]
+                if handler in functions
+                else []
+            )
+            found = (extractors[name] for name in types if name in extractors)
+            self._dependencies[handler] = tuple(dict.fromkeys(name for name in found if name in functions))
+        routes = [
+            Route(
+                method=route.method,
+                path=joined(prefix, route.path),
+                handler=route.handler,
+                operation=None,
+                dependencies=self._dependencies[route.handler],
+            )
+            for route in scan.routes
+            for prefix in self._prefixes(route.declared_in, seen=frozenset())
+        ]
+        self._routes = tuple(sorted(dict.fromkeys(routes), key=lambda route: (route.path, route.method)))
+        self._by_handler: dict[str, list[Route]] = defaultdict(list)
+        for route in self._routes:
+            self._by_handler[route.handler].append(route)
+
+    def all(self) -> tuple[Route, ...]:
+        return self._routes
+
+    def of_handler(self, function: str) -> tuple[Route, ...]:
+        return tuple(self._by_handler.get(function, ()))
+
+    def dependencies(self, function: str) -> tuple[str, ...]:
+        return self._dependencies.get(function, ())
+
+    def _prefixes(self, function: str, *, seen: frozenset[str]) -> list[str]:
+        """Every prefix the routes a function declares are served under."""
+        mounts = self._mounts.get(function)
+        if not mounts or function in seen:
+            return [""]
+        return [
+            outer + mount.prefix.rstrip("/")
+            for mount in mounts
+            for outer in self._prefixes(mount.declared_in, seen=seen | {function})
+        ]
+
+
+def joined(prefix: str, path: str) -> str:
+    """A path under the prefix it is mounted at; the `/` of a mounted router is the prefix itself."""
+    if not prefix:
+        return path
+    return prefix if path == "/" else prefix + path
+
+
 def bind(arguments: tuple[Argument, ...], outer: Environment) -> Environment:
     environment: Environment = {}
     for argument in arguments:
@@ -184,7 +260,7 @@ class PageRoutes:
         functions = {function.fullname for function in scan.functions}
         routes: dict[Route, None] = {}
         for page in scan.pages:
-            built = f"{page.component}.{CONSTRUCTORS[Language.TYPESCRIPT]}"
+            built = f"{page.component}.{CONVENTIONS[Language.TYPESCRIPT].constructor}"
             handler = built if built in functions else page.component
             routes[Route(method=PAGE, path=page.path, handler=handler, operation=None, dependencies=page.guards)] = None
         self._routes = tuple(sorted(routes, key=lambda route: route.path))
@@ -334,7 +410,7 @@ class Routes:
     """Every route of the packages, whatever framework declares it."""
 
     def __init__(self, *, scan: StaticScan) -> None:
-        self._declared = (FastApiRoutes(scan=scan), PageRoutes(scan=scan))
+        self._declared = (FastApiRoutes(scan=scan), AxumRoutes(scan=scan), PageRoutes(scan=scan))
         found = (route for declared in self._declared for route in declared.all())
         self._routes = tuple(sorted(found, key=lambda route: (route.path, route.method)))
         self._answers = Answers(routes=tuple(route for route in self._routes if route.method != PAGE), scan=scan)

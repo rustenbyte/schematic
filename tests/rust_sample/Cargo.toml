@@ -1,0 +1,11 @@
+[package]
+name = "rust-sample"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+axum = { path = "stubs/axum" }
+serde_derive = { path = "stubs/serde_derive" }
+
+[features]
+seed = []

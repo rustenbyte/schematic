@@ -74,6 +74,8 @@ export interface SheetIndex {
   readonly project: string;
   readonly root: string;
   readonly top: string;
+  /** The kind of a type that others implement, as the project's language names it: `protocol`, `trait`. */
+  readonly interface: string;
   readonly sheets: readonly SheetSummary[];
 }
 

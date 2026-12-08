@@ -17,10 +17,7 @@ def one_package(data: object) -> object:
 class Language(StrEnum):
     PYTHON = "python"
     TYPESCRIPT = "typescript"
-
-
-# The method that builds a class, as each language names it.
-CONSTRUCTORS = {Language.PYTHON: "__init__", Language.TYPESCRIPT: "constructor"}
+    RUST = "rust"
 
 
 class CallKind(StrEnum):
@@ -32,10 +29,12 @@ class CallKind(StrEnum):
 
 
 class ClassKind(StrEnum):
-    """What a class is, beyond a class: how Python builds it, or what Angular makes of a TypeScript one.
+    """What a class is, beyond a class: how Python builds it, what Angular makes of a TypeScript one, or what a
+    Rust type is.
 
     An `interface` is a TypeScript shape of fields; one of methods that classes implement is a `protocol`. An
-    `injectable` is a class the injector hands out, declared with `@Injectable` or `@Service`.
+    `injectable` is a class the injector hands out, declared with `@Injectable` or `@Service`. A `trait` is a Rust
+    trait, and `data` a Rust struct that only holds values.
     """
 
     PROTOCOL = "protocol"
@@ -51,6 +50,8 @@ class ClassKind(StrEnum):
     PIPE = "pipe"
     INJECTABLE = "injectable"
     NGMODULE = "ngmodule"
+    TRAIT = "trait"
+    DATA = "data"
 
 
 class ParamKind(StrEnum):
@@ -274,11 +275,35 @@ class ModuleScan(BaseModel):
     doc: str | None
 
 
+class RouteScan(BaseModel):
+    """A route as the function that declares it writes it: `path` is without what the function is mounted under."""
+
+    model_config = FROZEN
+
+    method: str
+    path: str
+    handler: str
+    declared_in: str
+    line: int
+
+
+class MountScan(BaseModel):
+    """The routes that the function `routes_of` declares, served under `prefix` by the function `declared_in`."""
+
+    model_config = FROZEN
+
+    prefix: str
+    routes_of: str
+    declared_in: str
+    line: int
+
+
 class StaticScan(BaseModel):
     """What the probe resolved in the scanned packages.
 
     `project` names the whole, `sources` are the package folders relative to the project root, and `languages`
-    the language of each package; results written when every package was Python name none.
+    the language of each package; results written when every package was Python name none. `routes` and `mounts`
+    are the routes of a framework that declares them by calls, where a scan can read them itself.
     """
 
     model_config = FROZEN
@@ -296,6 +321,8 @@ class StaticScan(BaseModel):
     constructions: tuple[Construction, ...]
     pages: tuple[PageScan, ...] = ()
     libraries: tuple[LibraryScan, ...] = ()
+    routes: tuple[RouteScan, ...] = ()
+    mounts: tuple[MountScan, ...] = ()
     type_errors: int
 
     _one_package = model_validator(mode="before")(one_package)
@@ -314,6 +341,8 @@ class StaticScan(BaseModel):
                 "bindings": self.bindings + other.bindings,
                 "constructions": self.constructions + other.constructions,
                 "pages": self.pages + other.pages,
+                "routes": self.routes + other.routes,
+                "mounts": self.mounts + other.mounts,
                 "libraries": tuple(libraries[name] for name in sorted(libraries)),
                 "type_errors": self.type_errors + other.type_errors,
             }

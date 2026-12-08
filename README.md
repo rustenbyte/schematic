@@ -2,9 +2,10 @@
 
 Reads an application and maps its architecture: components, the wires between them, the HTTP routes, every path a
 call may take, and the path each test actually takes. The application is a Python package, an Angular frontend, or
-both as one system: the frontend asking the API.
+both as one system: the frontend asking the API. A Rust crate is read too, on its own and without flows.
 
-The probes run with what the target itself is built with, so they see exactly the types and tests the target sees:
+The code is read by what the target itself is built with, never by schematic itself, so the probes see exactly the
+types and tests the target sees:
 
 - `static_scan.py` resolves every call of a Python package with the target's own mypy, in its virtual environment
   (the target must have mypy installed). It does not import or run the application.
@@ -18,6 +19,8 @@ The probes run with what the target itself is built with, so they see exactly th
 
 A Python package needs a `.venv` in the root of the target, and stands in `src/<name>` or `<name>`. Nothing is written
 into the target: results are kept in `~/.cache/schematic/<project path>/`.
+
+A Rust crate is read through the rust-analyzer of its own toolchain: see [Rust](#rust).
 
 ## Use
 
@@ -78,6 +81,46 @@ own `tsconfig`, so specs and test helpers stay out, and path aliases and barrels
 
 Not read: the templates of components that an NgModule declares (standalone components are), `host` bindings, and a
 contract that only an object literal implements.
+## Rust
+
+```bash
+rustup component add rust-analyzer rust-src   # once, for the toolchain of the crate
+schematic scan                                # in the folder of a Cargo.toml, or one above the only crate
+schematic scan --package backend              # one crate of several, by its folder
+schematic routes                              # every axum route and its handler
+schematic serve
+```
+
+`schematic scan` runs `rust-analyzer scip` on the crate and reads the index it writes together with the crate's
+sources. The analyser builds what the crate's macros and build scripts need, as `cargo check` does, so a first
+scan takes as long as a first build. What it builds, the index and what the analyser said are kept in `work/` of
+the results folder: nothing is written into the crate. A `pyproject.toml` at the root makes a project Python, also
+beside a crate; name the crate's folder with `--package` then.
+
+How a crate is drawn:
+
+- A source file is a module, and a folder of them a folder: `mod.rs`, `main.rs` and `lib.rs` are a folder's own.
+- A struct with methods of its own is a part. An enum, a trait, and a struct that only holds values are data: a
+  struct is one when it derives a trait of serde or Diesel, or has no method of its own.
+- A method is named under the type its impl is for, in the module of that impl. Several impls of one trait for a
+  type, as of `From`, have the trait in the name: `AppError.from[From<io::Error>]`.
+- A call through a trait counts for the trait, and reaches every type the crate implements it for.
+- A type named in a function counts as used there, for the layers: a model, an error, a column of a Diesel table.
+- The routes are axum's: `.route` with its method routers, under every `.nest` above it, and beside a `.merge`. A
+  handler depends on its extractors: the parameters whose type the crate implements `FromRequestParts` or
+  `FromRequest` for.
+- Tests are left out, and so is code behind a feature that is off by default.
+
+What a drawing of a crate lacks:
+
+- Flows: `schematic record` runs the tests of a Python project only.
+- What a call sends: its arguments, its receiver, and what it raises. A library on the rail lists the functions
+  called, without what they take and return.
+- Calls the compiler writes: the conversion of an error at a `?`, `into_response` on what a handler returns, `drop`.
+- A call the analyser does not resolve counts as unresolved. Most of these are methods at the end of a long
+  builder chain, as of a Diesel query.
+- Not tried: a workspace of several crates, and a crate that is both a library and a binary.
+- A system of a crate and a frontend: a crate is scanned on its own, not beside Python or TypeScript packages.
 
 ## Draw
 
@@ -183,8 +226,8 @@ answers itself or passes on with `route.continue()`, and what runs in a worker o
 
 | Symbol | Meaning |
 | --- | --- |
-| `⇐ P` | dispatch through Protocol `P` to the class wired to it |
-| `◇` | a FastAPI dependency (`Depends`, also on the router) |
+| `⇐ P` | dispatch through Protocol or trait `P` to the class wired to it, or the types that implement it |
+| `◇` | a FastAPI dependency (`Depends`, also on the router), or an axum extractor |
 | `⇢ GET /orders` | a request over HTTP, into the handler of the route that answers it |
 | `↪` | a function handed off as a value |
 | `new` / `raises` | a class built, or built and raised |

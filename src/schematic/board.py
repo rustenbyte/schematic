@@ -6,10 +6,10 @@ from functools import cached_property
 from pydantic import BaseModel
 
 from schematic.errors import AmbiguousNameError, UnknownNameError
+from schematic.language import CONVENTIONS, Conventions
 from schematic.recording import Flow, FlowEdge
 from schematic.routes import Routes
 from schematic.scan import (
-    CONSTRUCTORS,
     FROZEN,
     CallKind,
     CallSite,
@@ -20,6 +20,8 @@ from schematic.scan import (
     RequestScan,
     StaticScan,
 )
+
+INTERFACE_KINDS = frozenset({ClassKind.PROTOCOL, ClassKind.TRAIT})
 
 
 class LinkKind(StrEnum):
@@ -106,19 +108,36 @@ class Board:
         package = next((found for found in self.packages if name == found or name.startswith(f"{found}.")), "")
         return self.scan.language_of(package)
 
-    def builder(self, component: str) -> str:
-        """What the method that builds a component is called in its language: `__init__`, `constructor`."""
-        return CONSTRUCTORS[self.language(component)]
+    def conventions(self, name: str) -> Conventions:
+        """The conventions of the language of the package that holds what `name` names."""
+        return CONVENTIONS[self.language(name)]
+
+    @cached_property
+    def languages(self) -> tuple[Conventions, ...]:
+        """The conventions of every language the packages are written in, in a fixed order."""
+        found = {self.scan.language_of(package) for package in self.packages} or {Language.PYTHON}
+        return tuple(CONVENTIONS[language] for language in Language if language in found)
+
+    @cached_property
+    def quiet(self) -> frozenset[str]:
+        """The top-level names whose calls a trace leaves out, in every language of the scan."""
+        return frozenset().union(*(found.quiet for found in self.languages))
+
+    def builder(self, component: str) -> str | None:
+        """What the method that builds a component is called in its language: `__init__`, `constructor`, or None
+        in a language where building is no method, as Rust."""
+        return self.conventions(component).constructor
 
     def constructor(self, component: str) -> str | None:
         """The method that builds a component, its own or the one of a base within the packages."""
-        return self.method(component, self.builder(component))
+        builder = self.builder(component)
+        return self.method(component, builder) if builder else None
 
     def components(self) -> tuple[ClassScan, ...]:
         return tuple(self._classes.values())
 
     def protocols(self) -> tuple[ClassScan, ...]:
-        return tuple(found for found in self._classes.values() if ClassKind.PROTOCOL in found.kinds)
+        return tuple(found for found in self._classes.values() if INTERFACE_KINDS.intersection(found.kinds))
 
     def component(self, query: str) -> ClassScan:
         return self._classes[find(query, self._classes)]
@@ -128,6 +147,9 @@ class Board:
 
     def has_function(self, name: str) -> bool:
         return name in self._functions
+
+    def has_component(self, name: str) -> bool:
+        return name in self._classes
 
     def owner(self, function: str) -> ClassScan | None:
         return self._classes.get(function.rpartition(".")[0])

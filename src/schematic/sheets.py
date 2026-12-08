@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from schematic.board import Board, LinkKind
 from schematic.errors import UnknownNameError
 from schematic.recording import Recording
-from schematic.scan import FROZEN, CallKind, CallSite, ClassKind, ClassScan, Language, ParamKind
+from schematic.scan import FROZEN, CallKind, CallSite, ClassKind, ClassScan, ParamKind
 
 VALUE_KINDS = frozenset(
     {
@@ -21,9 +21,10 @@ VALUE_KINDS = frozenset(
         ClassKind.NAMEDTUPLE,
         ClassKind.PROTOCOL,
         ClassKind.INTERFACE,
+        ClassKind.TRAIT,
+        ClassKind.DATA,
     }
 )
-STANDARD_LIBRARY = frozenset(sys.stdlib_module_names) | {"builtins"}
 DATA_KINDS = frozenset(
     {
         ClassKind.PYDANTIC,
@@ -32,6 +33,7 @@ DATA_KINDS = frozenset(
         ClassKind.ENUM,
         ClassKind.EXCEPTION,
         ClassKind.INTERFACE,
+        ClassKind.DATA,
     }
 )
 # What a decorator of Angular makes of a class: the class is built on Angular, whatever its code calls.
@@ -39,16 +41,14 @@ ANGULAR_KINDS = frozenset(
     {ClassKind.COMPONENT, ClassKind.DIRECTIVE, ClassKind.PIPE, ClassKind.INJECTABLE, ClassKind.NGMODULE}
 )
 VIEW_KINDS = frozenset({ClassKind.COMPONENT, ClassKind.DIRECTIVE, ClassKind.PIPE})
-SHAPELESS_KINDS = frozenset({ClassKind.ENUM, ClassKind.PROTOCOL})
+SHAPELESS_KINDS = frozenset({ClassKind.ENUM, ClassKind.PROTOCOL, ClassKind.TRAIT})
 MODULE_SCOPE = "<module>"
 BUILD = "new"
 # What a language is called, and the frameworks a sheet names after it: those whose routes and pages are read.
-LANGUAGE_NAMES = {Language.PYTHON: "Python", Language.TYPESCRIPT: "TypeScript"}
 ANGULAR = "@angular/core"
-FRAMEWORKS = {"fastapi": "FastAPI", ANGULAR: "Angular"}
+FRAMEWORKS = {"fastapi": "FastAPI", ANGULAR: "Angular", "axum": "axum"}
 ROOT = "*"
 LIBRARY = "library:"
-INIT = "__init__"
 SHARED = "Shared by services"
 DIRECT = "Reached from outside only"
 
@@ -217,7 +217,8 @@ class Layer(BaseModel):
 class SheetIndex(BaseModel):
     """The folders, `top` first, each after the folder that holds it and the subfolders of a folder by layer.
 
-    `root` is where the top folder is on disk.
+    `root` is where the top folder is on disk. `interface` is the kind of a class that others implement, which
+    is what the language of the project calls one: `protocol`, or `trait`.
     """
 
     model_config = FROZEN
@@ -225,6 +226,7 @@ class SheetIndex(BaseModel):
     project: str
     root: str
     top: str
+    interface: str
     sheets: tuple[SheetSummary, ...]
 
 
@@ -432,7 +434,8 @@ class Sheets:
                 continue
             # The scan marks a call into a library, whatever its name: an npm package can be named as a module of
             # Python's standard library is. A scan written before it marked them tells a library by that name.
-            if call.external is not None or library_of(call.target) not in STANDARD_LIBRARY:
+            standard = self._board.conventions(call.caller).standard_library
+            if call.external is not None or library_of(call.target) not in standard:
                 self._outbound[call.caller].append(call)
         self._owners = {found.name: f"{found.distribution} {found.version}" for found in scan.libraries}
         # The frameworks the code of each module calls, and what each element is made with, once it is asked.
@@ -471,6 +474,7 @@ class Sheets:
             project=self._title(self._top),
             root=self._root(),
             top=self.top,
+            interface="/".join(dict.fromkeys(found.interface.lower() for found in self._board.languages)),
             sheets=tuple(self.summary(sheet_id) for sheet_id in self.ids),
         )
 
@@ -543,7 +547,8 @@ class Sheets:
                         raises=call.raises,
                     )
                     for call in flow.library_calls
-                    if call.library not in STANDARD_LIBRARY and self.place(folder, level, call.caller).inside
+                    if call.library not in self._board.conventions(call.caller).standard_library
+                    and self.place(folder, level, call.caller).inside
                 ),
             )
             for flow in self._recording.flows
@@ -867,7 +872,7 @@ class Sheets:
             name = "" if element == ROOT else element
             folder = not name or name in self._folders
             modules = [module for module in self._modules if within(module, name)] if folder else [self.module_of(name)]
-            languages = dict.fromkeys(LANGUAGE_NAMES[self._board.language(module)] for module in modules)
+            languages = dict.fromkeys(self._board.conventions(module).name for module in modules)
             built_on = set().union(*(self._built_on.get(module, ()) for module in modules))
             frameworks = [framework for framework in FRAMEWORKS.values() if framework in built_on]
             found = self._technologies[element] = ", ".join((*languages, *frameworks))
@@ -911,7 +916,7 @@ class Sheets:
         for module, path in self._paths.items():
             source = Path(path)
             names = module.split(".")
-            depth = len(names) if source.stem == INIT else len(names) - 1
+            depth = len(names) if source.stem in self._board.conventions(module).own_modules else len(names) - 1
             depths[module] = depth
             ancestors = (source.parent, *source.parent.parents)
             holders.add(str(ancestors[depth]))
@@ -957,7 +962,7 @@ class Sheets:
     def _name(self, part: str) -> str:
         """What a part is titled: a file as it is named on disk, where its id may spell that otherwise."""
         path = self._paths.get(part)
-        if path is not None and (stem := Path(path).stem) != INIT:
+        if path is not None and (stem := Path(path).stem) not in self._board.conventions(part).own_modules:
             return stem
         return part.rpartition(".")[2]
 
@@ -975,7 +980,8 @@ class Sheets:
     def _line(self, part: str, method: str) -> int:
         if method == MODULE_SCOPE:
             return 0
-        name = f"{part}.{self._board.builder(part) if method == BUILD else method}"
+        builder = self._board.builder(part)
+        name = f"{part}.{builder}" if method == BUILD and builder else f"{part}.{method}"
         return self._lines.get(name, sys.maxsize)
 
     def _signature(self, part: str, method: str = "", *caller: str) -> Signature:
@@ -983,7 +989,9 @@ class Sheets:
             return self._library_signature(part.removeprefix(LIBRARY), method, caller)
         label = f"{part}.{method}"
         built = self._classes.get(part)
-        if method == BUILD and built is not None:
+        # Where building is no method, a class may have a method named as a construction is: that one is asked for.
+        written = self._board.builder(part) is None and self._board.method(part, method) is not None
+        if method == BUILD and built is not None and not written:
             # A view is built by a template, which sets its inputs; what it is built with, the injector gives.
             sent = built.inputs if VIEW_KINDS.intersection(built.kinds) else built.init
             return Signature(

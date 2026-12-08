@@ -284,7 +284,7 @@ export class Inspector {
       wire.detour ? node("p", [`Each call runs in ${target.title} and comes back to ${source.title}, with what it returns or the exception it raises.`], "quiet") : null,
       wire.http ? node("p", [`${source.title} asks ${target.title} over HTTP: each request leaves the program that sends it, and the route it names is answered where ${target.title} runs.`], "quiet") : null,
       wire.rises && from !== null && to !== null
-        ? node("p", [`Goes up from layer ${from} to layer ${to}. The code of ${source.title} does not name ${target.title}: the calls reach it through a protocol or a value handed over at run time.`], "quiet")
+        ? node("p", [`Goes up from layer ${from} to layer ${to}. The code of ${source.title} does not name ${target.title}: the calls reach it through a ${c.index.interface} or a value handed over at run time.`], "quiet")
         : null,
       taken.length ? this.section("In this flow", this.measured(c, taken, false)) : null,
       calls.length
@@ -348,7 +348,7 @@ export class Inspector {
   private typeCard(found: DataType, types: ReadonlyMap<string, DataType>, c: PanelContext): HTMLDetailsElement {
     const kind = found.kinds[0] ?? (found.data ? "data" : "part");
     const card = node("details", [
-      node("summary", [node("span", [found.title], "type-title"), node("span", [found.data ? kind : found.kinds.includes("protocol") ? "protocol" : "part"], "mark-chip")]),
+      node("summary", [node("span", [found.title], "type-title"), node("span", [found.data ? kind : found.kinds.includes(c.index.interface) ? c.index.interface : "part"], "mark-chip")]),
       node("div", [shortName(c.index.project, found.id)], "type-id"),
       found.doc ? node("p", [firstParagraph(found.doc)], "type-doc") : null,
       found.fields.length

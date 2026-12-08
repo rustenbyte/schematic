@@ -8,14 +8,16 @@ from collections.abc import Callable, Sequence
 from functools import reduce
 from importlib.resources import as_file, files
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, Protocol
 
 from schematic.errors import MissingResultError, ProbeFailedError, TargetError
 from schematic.recording import Recording
 from schematic.revision import Repository, Revision
+from schematic.rust.target import MANIFEST, RustTarget
 from schematic.scan import Language, StaticScan
 
 INTERPRETERS = (Path(".venv/bin/python"), Path(".venv/Scripts/python.exe"))
+PYPROJECT = "pyproject.toml"
 ANGULAR = "angular.json"
 # What says a folder holds TypeScript, where no Angular workspace names it.
 TYPESCRIPT_MARKS = ("tsconfig.json", "package.json")
@@ -43,6 +45,18 @@ class Package(NamedTuple):
     def typescript(cls, name: str, directory: Path) -> Package:
         """A TypeScript package: the sources in a folder, by the name of their project, written as one word."""
         return cls(name=re.sub(r"[^\w-]+", "-", name).strip("-"), directory=directory, language=Language.TYPESCRIPT)
+
+
+class ScanTarget(Protocol):
+    """A project under analysis, in whatever language it is written: what the command line asks of one."""
+
+    root: Path
+
+    def scan(self, *, output: Path) -> StaticScan: ...
+
+    def scan_revision(self, revision: Revision, *, results: Results) -> StaticScan: ...
+
+    def record(self, pytest_args: tuple[str, ...], *, output: Path) -> Recording: ...
 
 
 class Target:
@@ -235,6 +249,32 @@ class Target:
             raise ProbeFailedError(f"{probe} stopped with exit code {finished.returncode} in {folder or self.root}")
 
 
+def target_at(root: Path, *, packages: Sequence[str] = (), work: Path) -> ScanTarget:
+    """The project at `root`, as a target of the language it is written in.
+
+    A folder named as a package that holds a `Cargo.toml` is a Rust crate. With no such folder, a `pyproject.toml`
+    at the root makes it a Python project, a `Cargo.toml` there a crate, and so does the one `Cargo.toml` a folder
+    below the root. `work` is where a crate's index and what its analyser builds are kept.
+    """
+    root = Path(os.path.abspath(root))  # noqa: PTH100
+    crates = [name for name in packages if (root / name / MANIFEST).is_file()]
+    if crates:
+        if len(packages) > 1:
+            raise TargetError(f"{crates[0]} is a Rust crate, and a crate is scanned on its own: name it alone")
+        return RustTarget(root=root, crate_dir=Path(os.path.abspath(root / crates[0])), work=work)  # noqa: PTH100
+    if packages or (root / PYPROJECT).is_file():
+        return Target.at(root, packages=packages)
+    if (root / MANIFEST).is_file():
+        return RustTarget(root=root, crate_dir=root, work=work)
+    below = sorted(found.parent for found in root.glob(f"*/{MANIFEST}") if not found.parent.name.startswith("."))
+    if len(below) > 1:
+        names = ", ".join(found.name for found in below)
+        raise TargetError(f"several crates in {root}: name one with --package ({names})")
+    if below:
+        return RustTarget(root=root, crate_dir=below[0], work=work)
+    return Target.at(root)
+
+
 def is_package(path: Path) -> bool:
     """A regular package, or a namespace package: a folder without `__init__.py` that holds Python modules."""
     if (path / "__init__.py").is_file():
@@ -355,6 +395,11 @@ class Results:
     def browser_recording_file(self) -> Path:
         """Where the flows of the tests that Playwright ran in the browser are kept."""
         return self.directory / "recording.browser.json"
+
+    @property
+    def work_dir(self) -> Path:
+        """Where an analyser keeps what it builds between scans."""
+        return self.directory / "work"
 
     def scan(self) -> StaticScan:
         if not self.scan_file.is_file():

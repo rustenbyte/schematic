@@ -7,7 +7,6 @@ from schematic.recording import Flow, FlowEdge
 from schematic.scan import FROZEN
 
 LEAF_KINDS = frozenset({LinkKind.TERMINAL, LinkKind.VALUE})
-QUIET_MODULES = frozenset({"builtins"})
 
 
 class TraceNode(BaseModel):
@@ -26,7 +25,11 @@ class TraceNode(BaseModel):
 
 
 class StaticTrace:
-    """Every path a call can take, as the types resolve it: what a function may reach."""
+    """Every path a call can take, as the types resolve it: what a function may reach.
+
+    What a function builds is shown where the scan holds the class. A type that a macro makes, as each column of
+    a Diesel table is, is named by the code and is no class: it counts for the layers, and has no line here.
+    """
 
     def __init__(self, *, board: Board) -> None:
         self._board = board
@@ -62,10 +65,13 @@ class StaticTrace:
         children = [
             self._node(child, expanded=expanded, path=path | {name})
             for child in first_per_target(links)
-            if child.kind not in LEAF_KINDS
+            if child.kind not in LEAF_KINDS and self._shown(child)
         ]
-        children.extend(terminal_groups(links))
+        children.extend(terminal_groups(links, quiet=self._board.quiet))
         return TraceNode(name=name, kind=link.kind, line=link.line, via=link.via, children=tuple(children))
+
+    def _shown(self, link: Link) -> bool:
+        return link.kind is not LinkKind.CONSTRUCT or self._board.has_component(link.via or link.target)
 
 
 def first_per_target(links: tuple[Link, ...]) -> tuple[Link, ...]:
@@ -75,14 +81,17 @@ def first_per_target(links: tuple[Link, ...]) -> tuple[Link, ...]:
     return tuple(seen.values())
 
 
-def terminal_groups(links: tuple[Link, ...]) -> list[TraceNode]:
-    """Group the calls that leave the package by their top-level module: the terminals at the edge of the board."""
+def terminal_groups(links: tuple[Link, ...], *, quiet: frozenset[str]) -> list[TraceNode]:
+    """Group the calls that leave the package by their top-level module: the terminals at the edge of the board.
+
+    The `quiet` modules are left out: what every function calls, such as the builtins.
+    """
     grouped: dict[str, set[str]] = defaultdict(set)
     for link in links:
         if link.kind is not LinkKind.TERMINAL:
             continue
         module, _, rest = link.target.partition(".")
-        if module not in QUIET_MODULES:
+        if module not in quiet:
             grouped[module].add(rest or module)
     return [
         TraceNode(name=module, kind=LinkKind.TERMINAL, detail=tuple(sorted(names)))

@@ -1,15 +1,13 @@
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 
-from schematic.board import Board, LinkKind
+from schematic.board import INTERFACE_KINDS, Board, LinkKind
 from schematic.recording import Flow, Recording
 from schematic.routes import PAGE, Route
-from schematic.scan import CallKind, ClassKind, Language
+from schematic.scan import CallKind
 from schematic.trace import FlowCoverage, TraceNode
 
 RESOLVED_KINDS = frozenset({CallKind.FUNCTION, CallKind.CONSTRUCTOR, CallKind.PROTOCOL})
-# What checks the types of each language, and so counts its type errors.
-CHECKERS = {Language.PYTHON: "mypy", Language.TYPESCRIPT: "tsc"}
 
 
 class TextView:
@@ -29,17 +27,21 @@ class TextView:
         resolved = sum(kinds[kind] for kind in RESOLVED_KINDS)
         protocols = self._board.protocols()
         unbound = [found.fullname for found in protocols if not self._board.implementations(found.fullname)]
-        checkers = " + ".join(CHECKERS[language] for language in Language if scan.sources_of(language))
+        conventions = self._board.languages
+        interfaces = tuple(dict.fromkeys(found.interface for found in conventions))
+        checkers = " + ".join(found.analyser for found in conventions if found.counts_errors)
         lines = [
             f"{', '.join(scan.packages)}: {len(scan.modules)} modules, {len(scan.classes)} classes, "
             f"{len(scan.functions)} functions",
             f"calls      {len(scan.calls)}: {resolved} resolved ({percent(resolved, len(scan.calls))}), "
-            f"{kinds[CallKind.PROTOCOL]} through a Protocol, {kinds[CallKind.VALUE]} to callables passed as values, "
-            f"{kinds[CallKind.UNRESOLVED]} unresolved",
-            f"protocols  {len(protocols)}: {len(protocols) - len(unbound)} bound to an implementation",
+            f"{kinds[CallKind.PROTOCOL]} through a {' or '.join(interfaces)}, "
+            f"{kinds[CallKind.VALUE]} to callables passed as values, {kinds[CallKind.UNRESOLVED]} unresolved",
+            f"{'/'.join(found.lower() + 's' for found in interfaces):<10} {len(protocols)}: "
+            f"{len(protocols) - len(unbound)} bound to an implementation",
             f"routes     {len(self._board.routes.all())}",
-            f"{checkers:<10} {scan.type_errors} error lines",
         ]
+        if checkers:
+            lines.append(f"{checkers:<10} {scan.type_errors} error lines")
         lines.extend(f"unbound    {self.short(name)}" for name in unbound)
         return lines
 
@@ -63,7 +65,7 @@ class TextView:
         found = board.component(component)
         kinds = f"  [{', '.join(found.kinds)}]" if found.kinds else ""
         lines = [f"{self.short(found.fullname)}  {found.module}:{found.line}{kinds}"]
-        if ClassKind.PROTOCOL in found.kinds:
+        if INTERFACE_KINDS.intersection(found.kinds):
             lines.extend(f"bound to     {self.short(name)}" for name in board.implementations(found.fullname))
         lines.extend(f"implements   {self.short(name)}" for name in board.protocols_of(found.fullname))
         for wire in board.wires(found.fullname):

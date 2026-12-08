@@ -8,8 +8,13 @@ from storefront import node, write, write_storefront
 from schematic.board import Board
 from schematic.recording import Recording
 from schematic.routes import Routes
+from schematic.rust.crate import Crate
+from schematic.rust.scan import Reading
 from schematic.scan import StaticScan
+from schematic.scip import read_index
 from schematic.target import Package, Results, Target
+
+RUST_SAMPLE = Path(__file__).parent / "rust_sample"
 
 SAMPLE = {
     "pyproject.toml": """
@@ -276,6 +281,19 @@ def recording(target: Target, tmp_path_factory: pytest.TempPathFactory) -> Recor
 @pytest.fixture(scope="session")
 def board(scan: StaticScan) -> Board:
     return Board(scan=scan, routes=Routes(scan=scan))
+
+
+@pytest.fixture(scope="session")
+def rust_scan() -> StaticScan:
+    """The scan of the Rust sample, from the index rust-analyzer made of it: see tests/rust_sample/README.md."""
+    index = read_index((RUST_SAMPLE / "index.scip").read_bytes())
+    scan = Reading(Crate(index=index, directory=RUST_SAMPLE, package="rust-sample")).scan()
+    return scan.model_copy(update={"project": "rust-sample", "sources": (".",)})
+
+
+@pytest.fixture(scope="session")
+def rust_board(rust_scan: StaticScan) -> Board:
+    return Board(scan=rust_scan, routes=Routes(scan=rust_scan))
 
 
 @pytest.fixture
