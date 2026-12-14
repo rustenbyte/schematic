@@ -55,9 +55,9 @@ const OPEN_KEY = 'ci.sidebar.open';
             } @else if (project.running) {
               <span class="dot busy" [title]="project.running + ' running'"></span>
             }
-            <a class="new" [routerLink]="['/p', project.id]" [queryParams]="{ new: 1 }" title="New chat" [attr.aria-label]="'New chat in ' + project.name">
+            <button type="button" class="new" [class.busy]="workspace.starting() === project.id" (click)="workspace.newChat(project.id)" title="New chat" [attr.aria-label]="'New chat in ' + project.name">
               <app-icon name="plus" [size]="14" />
-            </a>
+            </button>
           </div>
           @if (isOpen(project.id)) {
             <div class="chats">
@@ -68,7 +68,7 @@ const OPEN_KEY = 'ci.sidebar.open';
                   <span class="when">{{ ago(chat.updatedAt) }}</span>
                 </a>
               } @empty {
-                <a class="chat-row quiet" [routerLink]="['/p', project.id]" [queryParams]="{ new: 1 }"><app-icon name="plus" [size]="12" /> Start a chat</a>
+                <button type="button" class="chat-row quiet" (click)="workspace.newChat(project.id)"><app-icon name="plus" [size]="12" /> Start a chat</button>
               }
               @if (project.recent.length > 12) {
                 <a class="chat-row quiet" [routerLink]="['/p', project.id]">All {{ project.recent.length }} chats</a>
@@ -114,8 +114,9 @@ const OPEN_KEY = 'ci.sidebar.open';
     .project-name { flex: 1; min-width: 0; align-self: stretch; display: flex; align-items: center; color: var(--text); text-decoration: none; font-weight: 500; font-size: var(--fs-ui); border-radius: var(--r-sm); }
     .project-row .badge { height: 18px; padding: 0 6px; }
     .project-row .dot { margin: 0 6px; }
-    .new { width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; flex: none; border-radius: var(--r-sm); color: var(--muted); text-decoration: none; opacity: 0; transition: opacity var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease); }
-    .project-row:hover .new, .project-row.current .new, .new:focus-visible { opacity: 1; }
+    .new { width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; flex: none; padding: 0; border: 0; background: none; border-radius: var(--r-sm); color: var(--muted); text-decoration: none; opacity: 0; transition: opacity var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease); }
+    .project-row:hover .new, .project-row.current .new, .new:focus-visible, .new.busy { opacity: 1; }
+    .new.busy { color: var(--accent); }
     .new:hover { background: var(--surface-3); color: var(--text); }
     .chats { position: relative; display: flex; flex-direction: column; gap: 1px; margin: 1px 0 var(--s2); padding-left: 14px; }
     .chats::before { content: ''; position: absolute; left: 13px; top: 2px; bottom: 2px; width: 1px; background: var(--border); }
@@ -128,6 +129,7 @@ const OPEN_KEY = 'ci.sidebar.open';
     .chat-title { flex: 1; min-width: 0; }
     .when { flex: none; color: var(--faint); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
     .chat-row.quiet { color: var(--faint); gap: 6px; }
+    button.chat-row { width: 100%; border: 0; background: none; text-align: left; }
     .chat-row.quiet:hover { color: var(--text); }
     .none { margin: var(--s2) var(--s3); color: var(--faint); font-size: var(--fs-ui); }
     .foot { flex: none; border-top: 1px solid var(--border); padding: var(--s2) var(--s2) calc(var(--s2) + var(--bottom)); }
@@ -136,7 +138,7 @@ const OPEN_KEY = 'ci.sidebar.open';
 })
 export class Sidebar {
   protected readonly live = inject(Live);
-  private readonly workspace = inject(Workspace);
+  protected readonly workspace = inject(Workspace);
   private readonly router = inject(Router);
   private readonly search = viewChild.required<ElementRef<HTMLInputElement>>('search');
   protected readonly query = signal('');

@@ -36,6 +36,15 @@ export function plain(text: string): string {
   return text.replace(/`+|\*\*|__|^#+\s*/gm, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1');
 }
 
+/** A model as people say it: `claude-opus-5-5[1m]` is Opus 5.5 (1M), `sonnet` is Sonnet. Others stay as given. */
+export function modelName(model: string): string {
+  const match = /^(?:claude-)?([a-z]+)(?:-(\d+)(?:-(\d{1,2}))?)?(?:-\d{8})?(\[1m\])?$/i.exec(model);
+  if (match === null) return model;
+  const [, family = '', major, minor, wide] = match;
+  const version = major === undefined ? '' : ` ${major}${minor === undefined ? '' : `.${minor}`}`;
+  return `${family.charAt(0).toUpperCase()}${family.slice(1)}${version}${wide ? ' (1M)' : ''}`;
+}
+
 export const STATUS_LABEL: Record<ChatStatus, string> = {
   stopped: 'Stopped',
   starting: 'Starting',

@@ -76,9 +76,9 @@ test('a tailnet request needs an allowed login', async () => {
 test('a user mistake is a 400 with its reason', async () => {
   const [alpha] = (await call({ path: '/api/projects' })).body as { id: string }[]
   const chat = (await call({ method: 'POST', path: `/api/projects/${alpha!.id}/chats`, headers: app, body: {} })).body as { id: string }
-  const refused = await call({ method: 'POST', path: `/api/chats/${chat.id}/send`, headers: app, body: { text: '/model opus' } })
+  const refused = await call({ method: 'POST', path: `/api/chats/${chat.id}/send`, headers: app, body: { text: '/effort extreme' } })
   assert.equal(refused.status, 400)
-  assert.match((refused.body as { error: string }).error, /default/)
+  assert.match((refused.body as { error: string }).error, /low, medium, high/)
 })
 
 test('verbose is a setting of each chat: quiet at first, kept once changed, and the title stays', async () => {

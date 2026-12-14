@@ -3,8 +3,49 @@ import { Api, type Command } from '../api';
 import { Icon } from '../icon';
 import { Layout } from '../layout';
 
-/** Commands the hub refuses: /model would change the default of every new session. */
-const HIDDEN = new Set(['model', 'login', 'logout']);
+/** ⏸ as text: some systems draw it as an emoji otherwise. */
+const PAUSE = '⏸︎';
+
+/** The permission modes Shift+Tab steps through, as the terminal's footer shows them; another shows under its own name. */
+const MODES: Record<string, { glyph: string; label: string }> = {
+  default: { glyph: PAUSE, label: 'manual mode' },
+  acceptEdits: { glyph: '⏵⏵', label: 'accept edits' },
+  plan: { glyph: PAUSE, label: 'plan mode' },
+  auto: { glyph: '⏵⏵', label: 'auto mode' },
+  bypassPermissions: { glyph: '⏵⏵', label: 'bypass permissions' },
+  dontAsk: { glyph: '⏵⏵', label: "don't ask" },
+};
+
+/** Commands the hub refuses. */
+const HIDDEN = new Set(['login', 'logout']);
+
+/** The hub's own commands, listed even before claude has said which it has: they set this chat's alone. */
+const OWN: Record<string, string> = {
+  model: "This chat's model; Claude restarts with it and the conversation goes on",
+  effort: "This chat's effort; Claude restarts with it and the conversation goes on",
+};
+
+/** What `/model` and `/effort` take. */
+const VALUES: Record<string, { value: string; description: string }[]> = {
+  model: [
+    { value: 'opus', description: 'The latest Opus' },
+    { value: 'sonnet', description: 'The latest Sonnet' },
+    { value: 'haiku', description: 'The latest Haiku' },
+    { value: 'fable', description: 'The latest Fable' },
+    { value: 'default', description: 'Your default model' },
+  ],
+  effort: [
+    { value: 'low', description: 'Least thinking, fastest' },
+    { value: 'medium', description: 'Some thinking' },
+    { value: 'high', description: 'More thinking' },
+    { value: 'xhigh', description: 'Much more thinking' },
+    { value: 'max', description: 'The most thinking, slowest' },
+    { value: 'default', description: 'Your default effort' },
+  ],
+};
+
+/** A line of the list above the box: a command, or a value for the command typed. */
+type Suggestion = { key: string; label: string; description: string; fill: string };
 
 const DRAFT = (chatId: string) => `ci.draft.${chatId}`;
 
@@ -28,10 +69,10 @@ const DRAFT = (chatId: string) => `ci.draft.${chatId}`;
       }
       @if (suggestions().length) {
         <ul class="suggest" role="listbox" aria-label="Commands">
-          @for (command of suggestions(); track command.name) {
-            <li role="option" [class.active]="$index === picked()" [attr.aria-selected]="$index === picked()" (mousedown)="$event.preventDefault(); pick(command)" (mouseenter)="picked.set($index)">
-              <span class="cmd">/{{ command.name }}</span>
-              <span class="desc ellipsis">{{ command.description }}</span>
+          @for (item of suggestions(); track item.key) {
+            <li role="option" [class.active]="$index === picked()" [attr.aria-selected]="$index === picked()" (mousedown)="$event.preventDefault(); pick(item)" (mouseenter)="picked.set($index)">
+              <span class="cmd">{{ item.label }}</span>
+              <span class="desc ellipsis">{{ item.description }}</span>
               @if ($index === picked() && layout.desktop()) {
                 <kbd>Tab</kbd>
               }
@@ -59,12 +100,25 @@ const DRAFT = (chatId: string) => `ci.draft.${chatId}`;
           </button>
         </div>
       </div>
-      @if (layout.desktop()) {
-        <div class="tips">
-          <span><kbd>↵</kbd> send</span>
-          <span><kbd>⇧↵</kbd> new line</span>
-          <span><kbd>/</kbd> commands</span>
-          <span><kbd>esc</kbd> stop</span>
+      @if (shownMode() || layout.desktop()) {
+        <div class="foot">
+          @if (shownMode(); as m) {
+            <!-- The terminal's footer line: manual mode in grey alone, any other in its colour with the hint after. -->
+            <button type="button" class="mode" [attr.data-mode]="m.id" (click)="cycleMode.emit()" title="Next permission mode">
+              <span class="on"><span aria-hidden="true">{{ m.glyph }} </span>{{ m.label }} on</span>
+              @if (m.id !== 'default' || !layout.desktop()) {
+                <span class="hint"> ({{ layout.desktop() ? 'shift+tab' : 'tap' }} to cycle)</span>
+              }
+            </button>
+          }
+          @if (layout.desktop()) {
+            <div class="tips">
+              <span><kbd>↵</kbd> send</span>
+              <span><kbd>⇧↵</kbd> new line</span>
+              <span><kbd>/</kbd> commands</span>
+              <span><kbd>esc</kbd> stop</span>
+            </div>
+          }
         </div>
       }
     </div>
@@ -82,7 +136,18 @@ const DRAFT = (chatId: string) => `ci.draft.${chatId}`;
     .send:disabled { background: var(--surface-3); color: var(--faint); }
     .stop { height: 32px; border-radius: 10px; }
     @media (pointer: coarse) { .send, .stop { width: 40px; height: 40px; } .stop { width: auto; } }
-    .tips { display: flex; flex-wrap: wrap; gap: var(--s4); padding: var(--s2) var(--s2) 0; font-size: var(--fs-xs); color: var(--faint); }
+    /* The mode on its own line under the box, as in the terminal, so the box keeps its place as the mode changes. */
+    .foot { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s1); padding: var(--s1) var(--s2) 0; }
+    .tips { display: flex; flex-wrap: wrap; gap: var(--s4); font-size: var(--fs-xs); color: var(--faint); }
+    /* Claude Code's own colours for each mode: its dark theme as the terminal draws it, and its light theme. */
+    .mode { --tone: var(--faint); display: inline-block; padding: 2px 0; border: 0; background: none; font-family: var(--mono); font-size: var(--fs-sm); line-height: 1.5; color: var(--tone); white-space: nowrap; cursor: pointer; }
+    .mode .hint { color: var(--faint); }
+    .mode:hover .on { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, var(--tone) 50%, transparent); }
+    .mode[data-mode='acceptEdits'] { --tone: light-dark(#8700ff, #afafff); }
+    .mode[data-mode='plan'] { --tone: light-dark(#006666, #5fafaf); }
+    .mode[data-mode='auto'] { --tone: light-dark(#966c1e, #ffd700); }
+    .mode[data-mode='bypassPermissions'] { --tone: light-dark(#ab2b3f, #ff6b80); }
+    @media (pointer: coarse) { .mode { padding: 6px 0; } }
     .tips span { display: inline-flex; align-items: center; gap: 5px; }
     .queue { display: flex; flex-direction: column; gap: var(--s1); margin-bottom: var(--s2); }
     .queued { display: flex; align-items: center; gap: 10px; padding: 3px var(--s1) 3px var(--s3); border-radius: var(--r); background: var(--surface-2); border: 1px dashed var(--border-strong); font-size: var(--fs-ui); animation: rise var(--t) var(--ease-out); }
@@ -103,9 +168,13 @@ export class Composer {
   readonly busy = input(false);
   readonly queue = input<readonly string[]>([]);
   readonly placeholder = input('Message Claude');
+  /** The chat's permission mode (`default`, `acceptEdits`, `plan`, …), once claude has said it. */
+  readonly mode = input<string | null>(null);
   readonly send = output<string>();
   readonly interrupt = output<void>();
   readonly unqueue = output<number>();
+  /** Shift+Tab, or a click on the mode line: the next permission mode, as at the terminal. */
+  readonly cycleMode = output<void>();
 
   private readonly api = inject(Api);
   protected readonly layout = inject(Layout);
@@ -116,15 +185,39 @@ export class Composer {
   protected readonly picked = signal(0);
   private readonly dismissed = signal(false);
 
-  /** While the box holds only `/word`, the commands that start with it, or else hold it. */
-  protected readonly suggestions = computed(() => {
+  /**
+   * While the box holds only `/word`, the commands that start with it, or else hold it; after `/model ` or
+   * `/effort `, the values that start with what follows.
+   */
+  protected readonly suggestions = computed<Suggestion[]>(() => {
+    if (this.dismissed()) return [];
+    const setting = /^\/(model|effort)\s+(\S*)$/.exec(this.text());
+    if (setting !== null) {
+      const [, name = '', typed = ''] = setting;
+      return (VALUES[name] ?? [])
+        .filter((option) => option.value.startsWith(typed.toLowerCase()))
+        .map((option) => ({ key: option.value, label: option.value, description: option.description, fill: `/${name} ${option.value}` }));
+    }
     const match = /^\/(\S*)$/.exec(this.text());
-    if (match === null || this.dismissed()) return [];
+    if (match === null) return [];
     const query = (match[1] ?? '').toLowerCase();
-    const shown = this.commands().filter((command) => !HIDDEN.has(command.name));
+    const listed = this.commands()
+      .filter((command) => !HIDDEN.has(command.name))
+      .map((command) => (OWN[command.name] === undefined ? command : { ...command, description: OWN[command.name] }));
+    const missing = Object.entries(OWN)
+      .filter(([name]) => !listed.some((command) => command.name === name))
+      .map(([name, description]) => ({ name, description }));
+    const shown = [...listed, ...missing];
     const starts = shown.filter((command) => command.name.toLowerCase().startsWith(query));
     const contains = shown.filter((command) => !command.name.toLowerCase().startsWith(query) && command.name.toLowerCase().includes(query));
-    return [...starts, ...contains].slice(0, 40);
+    return [...starts, ...contains]
+      .slice(0, 40)
+      .map((command) => ({ key: command.name, label: `/${command.name}`, description: command.description, fill: `/${command.name} ` }));
+  });
+
+  protected readonly shownMode = computed(() => {
+    const id = this.mode();
+    return id ? { id, ...(MODES[id] ?? { glyph: '⏵⏵', label: id }) } : null;
   });
 
   constructor() {
@@ -143,6 +236,15 @@ export class Composer {
 
   focus(): void {
     this.area().nativeElement.focus();
+  }
+
+  /** Puts `text` in the box, such as `/model ` to pick a value for, with the caret at its end. */
+  insert(text: string): void {
+    const area = this.area().nativeElement;
+    area.value = text;
+    this.setText(text);
+    area.focus();
+    area.setSelectionRange(text.length, text.length);
   }
 
   protected onInput(): void {
@@ -177,13 +279,20 @@ export class Composer {
     area.style.height = `${area.scrollHeight}px`;
   }
 
-  protected pick(command: Command): void {
-    this.setText(`/${command.name} `);
-    this.dismissed.set(true);
+  protected pick(suggestion: Suggestion): void {
+    this.setText(suggestion.fill);
+    // `/model ` and `/effort ` go on to list their values.
+    if (!/^\/(model|effort) $/.test(suggestion.fill)) this.dismissed.set(true);
     this.area().nativeElement.focus();
   }
 
   protected onKey(event: KeyboardEvent): void {
+    // Shift+Tab steps through the permission modes, as at the terminal, rather than moving the focus back.
+    if (event.key === 'Tab' && event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey && !event.isComposing) {
+      event.preventDefault();
+      this.cycleMode.emit();
+      return;
+    }
     const suggestions = this.suggestions();
     if (suggestions.length > 0) {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -193,11 +302,11 @@ export class Composer {
         return;
       }
       if (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey)) {
-        const command = suggestions[this.picked()];
-        // Enter on a command typed out in full sends it; otherwise it completes the name first.
-        if (command !== undefined && (event.key === 'Tab' || this.text() !== `/${command.name}`)) {
+        const suggestion = suggestions[this.picked()];
+        // Enter on a command (or value) typed out in full sends it; otherwise it completes it first.
+        if (suggestion !== undefined && (event.key === 'Tab' || this.text() !== suggestion.fill.trimEnd())) {
           event.preventDefault();
-          this.pick(command);
+          this.pick(suggestion);
           return;
         }
       }

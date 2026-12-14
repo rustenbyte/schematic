@@ -10,8 +10,8 @@ When these variables are missing, the plugin does nothing.
 
 What it does:
 
-- Posts the session's events to the hub: state, prompts, streamed text and thinking, tool calls and their results with
-  diffs, turn ends with usage, `/clear`, and the subscription's limits.
+- Posts the session's events to the hub: state, the permission mode, prompts, streamed text and thinking, tool calls and
+  their results with diffs, turn ends with usage, `/clear`, and the subscription's limits.
 - Long-polls the hub for requests: a resync, usage, the command list.
 - Sends each permission request to the hub while the terminal also shows it. Whichever is answered first wins.
 

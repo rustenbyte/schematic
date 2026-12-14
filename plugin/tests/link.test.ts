@@ -161,3 +161,26 @@ test('without schematic the tools are not there', async ($, on) => {
   await $.session.start(start)
   expect(w.registered).toEqual([])
 })
+
+test('hello carries the permission mode', async ($, on) => {
+  const w = world(on)
+  on('state.get', (_$, e) => ({ value: e.plugin === 'engine' && e.key === 'mode' ? { value: 'acceptEdits', version: 1 } : { value: undefined, version: 0 } }) as never)
+  await $.session.start(start)
+  expect(w.posted[0]).toEqual({ type: 'hello', sessionId: 'session-1', state: { status: 'idle' }, mode: 'acceptEdits' })
+})
+
+test('hello carries the model; a main-loop request posts its model and effort when they change', async ($, on) => {
+  const w = world(on)
+  on('session.model', () => ({ value: 'claude-opus-5-5' }))
+  await $.session.start(start)
+  expect(w.posted[0]).toEqual({ type: 'hello', sessionId: 'session-1', state: { status: 'idle' }, model: 'claude-opus-5-5' })
+  const step = async (input: Record<string, unknown>) => {
+    for await (const _chunk of $.turn.step({ turnId: 't1', index: 0, messageCount: 1, ...input } as never)) {
+      // drain the stream as the engine does
+    }
+  }
+  await step({ model: 'claude-opus-5-5', effort: 'xhigh' })
+  await step({ model: 'claude-opus-5-5', effort: 'xhigh', index: 1 })
+  await step({ model: 'claude-haiku-5-5', agentId: 'a1' })
+  expect(w.posted.filter((event) => event.type === 'model')).toEqual([{ type: 'model', model: 'claude-opus-5-5', effort: 'xhigh' }])
+})

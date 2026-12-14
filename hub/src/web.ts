@@ -118,6 +118,7 @@ export class Web {
         projectPath: project.path,
         title: typeof body.title === 'string' ? body.title : undefined,
         model: typeof body.model === 'string' ? body.model : undefined,
+        effort: typeof body.effort === 'string' ? body.effort : undefined,
         permissionMode: typeof body.permissionMode === 'string' ? body.permissionMode : undefined,
       })
     })
@@ -166,6 +167,10 @@ export class Web {
       const body = await this.body(context)
       if (!Array.isArray(body.keys)) throw new UserError('keys must be a list')
       await chats.keys(param(context, 0), body.keys.map((key) => text(key, 'key')))
+      return null
+    })
+    this.route('POST', '/api/chats/:id/mode', async (context) => {
+      await chats.cycleMode(param(context, 0))
       return null
     })
     this.route('POST', '/api/chats/:id/start', async (context) => {
