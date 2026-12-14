@@ -60,16 +60,19 @@ export function diffStats(lines: readonly DiffLine[]): { added: number; removed:
     </div>
   `,
   styles: `
-    .diff { overflow-x: auto; font: 12px/1.5 var(--mono); background: var(--surface); }
+    .diff { overflow-x: auto; font: var(--fs-sm)/1.6 var(--mono); background: var(--surface); }
     table { border-collapse: collapse; min-width: 100%; }
-    td { padding: 0 8px; vertical-align: top; }
-    .num { width: 1%; color: var(--muted); text-align: right; user-select: none; white-space: nowrap; opacity: 0.7; }
-    .code { white-space: pre; }
-    .mark { display: inline-block; width: 1.2em; user-select: none; opacity: 0.7; }
+    td { padding: 0 var(--s2); vertical-align: top; }
+    .num { width: 1%; min-width: 36px; color: var(--faint); text-align: right; user-select: none; white-space: nowrap; font-size: var(--fs-xs); opacity: 0.8; }
+    tr:not(.gap) .num + .num { border-right: 1px solid var(--border); }
+    .code { white-space: pre; padding-left: 0; }
+    .mark { display: inline-block; width: 1.6em; text-align: center; user-select: none; opacity: 0.75; }
     tr.add { background: var(--add); color: var(--add-text); }
+    tr.add .num { background: var(--add-strong); color: var(--add-text); opacity: 0.75; }
     tr.del { background: var(--del); color: var(--del-text); }
-    .gap { color: var(--muted); background: var(--surface-2); padding: 2px 8px; }
-    .more { padding: 4px 8px; color: var(--muted); font-family: var(--sans); }
+    tr.del .num { background: var(--del-strong); color: var(--del-text); opacity: 0.75; }
+    .gap { color: var(--faint); background: var(--surface-2); padding: 3px var(--s3); font-size: var(--fs-xs); }
+    .more { padding: 6px var(--s3); color: var(--faint); font: var(--fs-xs) var(--sans); border-top: 1px solid var(--border); }
   `,
 })
 export class Diff {

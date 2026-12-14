@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, effect, ElementRef, inject, input, output, signal, viewChild } from '@angular/core';
 import { Api, type Command } from '../api';
+import { Icon } from '../icon';
 import { Layout } from '../layout';
 
 /** Commands the hub refuses: /model would change the default of every new session. */
@@ -10,31 +11,35 @@ const DRAFT = (chatId: string) => `ci.draft.${chatId}`;
 /** The message box: Enter sends on a keyboard, `/` lists the chat's commands, Esc stops Claude. */
 @Component({
   selector: 'app-composer',
+  imports: [Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="composer">
       @if (queue().length) {
-        <div class="queue">
+        <div class="queue" aria-label="Queued messages">
           @for (queued of queue(); track $index) {
             <div class="queued">
-              <span class="small muted">Queued</span>
+              <span class="tag">Queued</span>
               <span class="ellipsis grow">{{ queued }}</span>
-              <button class="icon-btn small-x" (click)="unqueue.emit($index)" aria-label="Remove from the queue">×</button>
+              <button class="icon-btn small-x" (click)="unqueue.emit($index)" aria-label="Remove from the queue"><app-icon name="x" [size]="14" /></button>
             </div>
           }
         </div>
       }
       @if (suggestions().length) {
-        <ul class="suggest" role="listbox">
+        <ul class="suggest" role="listbox" aria-label="Commands">
           @for (command of suggestions(); track command.name) {
-            <li role="option" [class.active]="$index === picked()" [attr.aria-selected]="$index === picked()" (mousedown)="$event.preventDefault(); pick(command)">
+            <li role="option" [class.active]="$index === picked()" [attr.aria-selected]="$index === picked()" (mousedown)="$event.preventDefault(); pick(command)" (mouseenter)="picked.set($index)">
               <span class="cmd">/{{ command.name }}</span>
               <span class="desc ellipsis">{{ command.description }}</span>
+              @if ($index === picked() && layout.desktop()) {
+                <kbd>Tab</kbd>
+              }
             </li>
           }
         </ul>
       }
-      <div class="box">
+      <div class="box" [class.busy]="busy()">
         <textarea
           #area
           rows="1"
@@ -45,34 +50,52 @@ const DRAFT = (chatId: string) => `ci.draft.${chatId}`;
           enterkeyhint="send"
           aria-label="Message"
         ></textarea>
-        @if (busy()) {
-          <button class="btn small stop" (click)="interrupt.emit()" title="Stop (Esc)">Stop</button>
-        }
-        <button class="send" [disabled]="!text().trim()" (click)="submit()" aria-label="Send">↑</button>
+        <div class="actions">
+          @if (busy()) {
+            <button class="btn small stop" (click)="interrupt.emit()" title="Stop Claude (Esc)"><app-icon name="stop" [size]="10" /> Stop</button>
+          }
+          <button class="send" [disabled]="!text().trim()" (click)="submit()" [attr.aria-label]="busy() ? 'Queue' : 'Send'" [title]="busy() ? 'Queue (Enter)' : 'Send (Enter)'">
+            <app-icon name="arrow-up" [size]="16" [stroke]="2.4" />
+          </button>
+        </div>
       </div>
       @if (layout.desktop()) {
-        <div class="tips small muted">Enter sends · Shift+Enter new line · / commands · Esc stops</div>
+        <div class="tips">
+          <span><kbd>↵</kbd> send</span>
+          <span><kbd>⇧↵</kbd> new line</span>
+          <span><kbd>/</kbd> commands</span>
+          <span><kbd>esc</kbd> stop</span>
+        </div>
       }
     </div>
   `,
   styles: `
-    .composer { position: relative; padding: 8px 12px calc(10px + var(--bottom)); max-width: 820px; margin: 0 auto; width: 100%; }
-    .box { display: flex; align-items: flex-end; gap: 6px; padding: 6px 6px 6px 12px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
-    .box:focus-within { border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); }
-    textarea { flex: 1; resize: none; border: 0; outline: 0; background: transparent; padding: 6px 0; max-height: 40vh; line-height: 1.45; }
-    .send { flex: none; width: 34px; height: 34px; border-radius: 10px; border: 0; background: var(--accent); color: var(--accent-text); font-size: 18px; font-weight: 700; }
-    .send:disabled { opacity: 0.35; cursor: default; }
-    .stop { flex: none; }
-    .tips { padding: 4px 4px 0; font-size: 11.5px; }
-    .queue { display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px; }
-    .queued { display: flex; align-items: center; gap: 8px; padding: 2px 4px 2px 10px; border-radius: 8px; background: var(--surface-2); font-size: 13px; }
+    .composer { position: relative; padding: 0 var(--s5) calc(var(--s3) + var(--bottom)); max-width: var(--measure); margin: 0 auto; width: 100%; }
+    @media (max-width: 640px) { .composer { padding: 0 var(--s3) calc(var(--s3) + var(--bottom)); } }
+    .box { display: flex; align-items: flex-end; gap: var(--s2); padding: var(--s2) var(--s2) var(--s2) var(--s4); border: 1px solid var(--border-strong); border-radius: var(--r-xl); background: var(--surface); box-shadow: 0 8px 24px rgb(0 0 0 / 12%), var(--shadow-sm); transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease); }
+    .box:focus-within { border-color: var(--accent-line); box-shadow: 0 0 0 3px var(--accent-soft), 0 8px 24px rgb(0 0 0 / 12%); }
+    textarea { flex: 1; resize: none; border: 0; outline: 0; background: transparent; padding: 6px 0; min-height: 32px; max-height: 40vh; font-size: var(--fs-body); line-height: 1.5; }
+    .actions { display: flex; align-items: center; gap: 6px; flex: none; }
+    .send { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px; border-radius: 10px; border: 0; background: var(--accent); color: var(--accent-text); transition: background-color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease), transform var(--t-fast) var(--ease); }
+    .send:hover:not(:disabled) { background: var(--accent-strong); }
+    .send:active:not(:disabled) { transform: scale(0.94); }
+    .send:disabled { background: var(--surface-3); color: var(--faint); }
+    .stop { height: 32px; border-radius: 10px; }
+    @media (pointer: coarse) { .send, .stop { width: 40px; height: 40px; } .stop { width: auto; } }
+    .tips { display: flex; flex-wrap: wrap; gap: var(--s4); padding: var(--s2) var(--s2) 0; font-size: var(--fs-xs); color: var(--faint); }
+    .tips span { display: inline-flex; align-items: center; gap: 5px; }
+    .queue { display: flex; flex-direction: column; gap: var(--s1); margin-bottom: var(--s2); }
+    .queued { display: flex; align-items: center; gap: 10px; padding: 3px var(--s1) 3px var(--s3); border-radius: var(--r); background: var(--surface-2); border: 1px dashed var(--border-strong); font-size: var(--fs-ui); animation: rise var(--t) var(--ease-out); }
+    .tag { flex: none; font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--accent); }
     .grow { flex: 1; min-width: 0; }
-    .small-x { width: 28px; height: 28px; font-size: 16px; }
-    .suggest { position: absolute; left: 12px; right: 12px; bottom: 100%; margin: 0 0 -4px; padding: 4px; list-style: none; max-height: 300px; overflow-y: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 8px 28px rgb(0 0 0 / 16%); z-index: 5; }
-    .suggest li { display: flex; gap: 10px; align-items: baseline; padding: 6px 10px; border-radius: 8px; cursor: pointer; }
+    .small-x { width: 26px; height: 26px; }
+    .suggest { position: absolute; left: var(--s5); right: var(--s5); bottom: calc(100% + 6px); margin: 0; padding: var(--s1); list-style: none; max-height: 320px; overflow-y: auto; background: var(--surface); border-radius: var(--r-lg); box-shadow: var(--shadow-lg); z-index: 5; animation: rise var(--t) var(--ease-out); }
+    @media (max-width: 640px) { .suggest { left: var(--s3); right: var(--s3); } }
+    .suggest li { display: flex; gap: var(--s3); align-items: center; height: 34px; padding: 0 10px; border-radius: var(--r-sm); cursor: pointer; }
     .suggest li.active { background: var(--accent-soft); }
-    .cmd { font-family: var(--mono); font-size: 13px; flex: none; }
-    .desc { color: var(--muted); font-size: 12.5px; min-width: 0; }
+    .suggest li.active .cmd { color: var(--accent); }
+    .cmd { font-family: var(--mono); font-size: var(--fs-ui); font-weight: 500; flex: none; color: var(--text-strong); }
+    .desc { flex: 1; color: var(--muted); font-size: var(--fs-sm); min-width: 0; }
   `,
 })
 export class Composer {

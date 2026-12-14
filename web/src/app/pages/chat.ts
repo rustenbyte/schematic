@@ -18,6 +18,7 @@ import { AskCard } from '../chat/ask-card';
 import { Changes, fileChanges } from '../chat/changes';
 import { Composer } from '../chat/composer';
 import { Console } from '../chat/console';
+import { Icon } from '../icon';
 import { ToolRow } from '../chat/tool-row';
 import { ChatModel, type Item } from '../chat-model';
 import { seconds, STATUS_LABEL, tokens } from '../format';
@@ -40,15 +41,15 @@ function isTyping(target: EventTarget | null): boolean {
 
 @Component({
   selector: 'app-chat',
-  imports: [RouterLink, Markdown, ToolRow, AskCard, Composer, Changes, Console],
+  imports: [RouterLink, Markdown, ToolRow, AskCard, Composer, Changes, Console, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'onKey($event)' },
   template: `
     <header class="topbar">
       @if (!layout.wide()) {
-        <a class="icon-btn" [routerLink]="chat() ? ['/p', chat()!.projectId] : ['/']" aria-label="Back">‹</a>
+        <a class="icon-btn" [routerLink]="chat() ? ['/p', chat()!.projectId] : ['/']" aria-label="Back"><app-icon name="chevron-left" [size]="20" /></a>
       }
-      <div class="title" [style.padding-left.px]="layout.wide() ? 8 : 0">
+      <div class="title" [class.pad]="layout.wide()">
         @if (renaming()) {
           <input
             class="rename"
@@ -63,70 +64,106 @@ function isTyping(target: EventTarget | null): boolean {
           <button class="title-btn ellipsis" (click)="startRename()" title="Rename">{{ chat()?.title ?? '…' }}</button>
         }
         <span class="sub">
-          <span class="dot" [class]="chat()?.status ?? 'stopped'"></span>
-          {{ projectName() }} · {{ statusLabel() }}{{ chat()?.model ? ' · ' + chat()?.model : '' }}
+          <span class="status" [class.attention]="needsYou()">
+            <span class="dot" [class]="chat()?.status ?? 'stopped'" [class.waiting]="needsYou()"></span>
+            {{ statusLabel() }}
+          </span>
+          @if (layout.wide()) {
+            @if (projectName()) {
+              <span class="sep" aria-hidden="true">/</span>
+              <span class="ellipsis">{{ projectName() }}</span>
+            }
+            @if (chat()?.model) {
+              <span class="badge mono model">{{ chat()?.model }}</span>
+            }
+          }
         </span>
       </div>
       @if (context(); as ctx) {
-        <span class="ctx" [title]="ctx.title">
+        <span class="ctx" [title]="ctx.title" role="meter" [attr.aria-valuenow]="ctx.percent" aria-valuemin="0" aria-valuemax="100" aria-label="Context used">
+          @if (layout.wide()) {
+            <span class="ctx-label">Context</span>
+          }
           <span class="meter" [class.hot]="ctx.percent >= 80"><span [style.width.%]="ctx.percent"></span></span>
-          <span class="small muted">{{ ctx.percent }}%</span>
+          <span class="ctx-pct">{{ ctx.percent }}%</span>
         </span>
       }
       @if (layout.wide()) {
         @if (cost(); as usd) {
-          <span class="small muted cost" title="What this session would cost on the API. Your subscription covers it.">{{ usd }}</span>
+          <span class="cost" title="What this session would cost on the API. Your subscription covers it.">{{ usd }}</span>
         }
-        <div class="seg">
-          <button [class.on]="panel() === 'changes'" (click)="togglePanel('changes')">Changes{{ changeCount() ? ' ' + changeCount() : '' }}</button>
-          <button [class.on]="panel() === 'console'" (click)="togglePanel('console')">Console</button>
+        <div class="seg" role="group" aria-label="Side panel">
+          <button [class.on]="panel() === 'changes'" [attr.aria-pressed]="panel() === 'changes'" (click)="togglePanel('changes')">
+            <app-icon name="diff" [size]="14" /> Changes
+            @if (changeCount()) {
+              <span class="count">{{ changeCount() }}</span>
+            }
+          </button>
+          <button [class.on]="panel() === 'console'" [attr.aria-pressed]="panel() === 'console'" (click)="togglePanel('console')">
+            <app-icon name="terminal" [size]="14" /> Console
+          </button>
         </div>
       }
-      <button class="icon-btn" (click)="menu.set(!menu())" aria-label="More">⋯</button>
-      @if (menu()) {
-        <div class="menu-backdrop" (click)="menu.set(false)"></div>
-        <div class="menu card">
-          @if (running()) {
-            <button (click)="menu.set(false); stop()">Stop session</button>
-          } @else {
-            <button (click)="menu.set(false); start()">Start session</button>
-          }
-          <button (click)="menu.set(false); startRename()">Rename</button>
-          <button (click)="menu.set(false); copy('claude --resume ' + chat()?.sessionId)">Copy resume command</button>
-          <button (click)="menu.set(false); copy('tmux -L claude-interface attach -t ci-' + chat()?.id)">Copy terminal attach command</button>
-          <button class="danger" (click)="menu.set(false); archive()">Archive</button>
-        </div>
-      }
+      <div class="menu-anchor">
+        <button class="icon-btn" [class.on]="menu()" (click)="menu.set(!menu())" aria-label="More" aria-haspopup="menu" [attr.aria-expanded]="menu()"><app-icon name="more" [size]="18" /></button>
+        @if (menu()) {
+          <div class="menu-backdrop" (click)="menu.set(false)"></div>
+          <div class="menu" role="menu">
+            @if (running()) {
+              <button role="menuitem" (click)="menu.set(false); stop()"><app-icon name="power" /> Stop session</button>
+            } @else {
+              <button role="menuitem" (click)="menu.set(false); start()"><app-icon name="play" [size]="14" /> Start session</button>
+            }
+            <button role="menuitem" (click)="menu.set(false); startRename()"><app-icon name="pencil" /> Rename</button>
+            <hr />
+            <button role="menuitem" (click)="menu.set(false); copy('claude --resume ' + chat()?.sessionId)"><app-icon name="copy" /> Copy resume command</button>
+            <button role="menuitem" (click)="menu.set(false); copy('tmux -L claude-interface attach -t ci-' + chat()?.id)"><app-icon name="terminal" /> Copy terminal attach command</button>
+            <hr />
+            <button role="menuitem" class="danger" (click)="menu.set(false); archive()"><app-icon name="archive" /> Archive</button>
+          </div>
+        }
+      </div>
     </header>
 
     @if (!layout.wide()) {
-      <nav class="tabs">
-        <button [class.on]="view() === 'chat'" (click)="view.set('chat')">Chat</button>
-        <button [class.on]="view() === 'changes'" (click)="view.set('changes')">Changes{{ changeCount() ? ' ' + changeCount() : '' }}</button>
-        <button [class.on]="view() === 'console'" (click)="view.set('console')">Console</button>
+      <nav class="tabs" aria-label="View">
+        <div class="seg">
+          <button [class.on]="view() === 'chat'" [attr.aria-pressed]="view() === 'chat'" (click)="view.set('chat')"><app-icon name="chat" [size]="14" /> Chat</button>
+          <button [class.on]="view() === 'changes'" [attr.aria-pressed]="view() === 'changes'" (click)="view.set('changes')">
+            <app-icon name="diff" [size]="14" /> Changes
+            @if (changeCount()) {
+              <span class="count">{{ changeCount() }}</span>
+            }
+          </button>
+          <button [class.on]="view() === 'console'" [attr.aria-pressed]="view() === 'console'" (click)="view.set('console')"><app-icon name="terminal" [size]="14" /> Console</button>
+        </div>
       </nav>
     }
 
     <div class="work" [class.split]="layout.wide() && panel() !== null" [style.--panel-width.px]="panelWidth()">
       <section class="conversation" [hidden]="!layout.wide() && view() !== 'chat'">
         <div class="scroller" #scroller (scroll)="onScroll()">
-          <div class="items">
+          <div class="items" [attr.aria-busy]="!loaded()">
             @if (partial()) {
-              <button class="btn small earlier" (click)="loadAll()">Show earlier messages</button>
+              <button class="btn small earlier" (click)="loadAll()"><app-icon name="chevron-down" [size]="14" /> Show earlier messages</button>
             }
             @for (item of items(); track item.key) {
               @if (item.kind === 'prompt') {
                 <div class="prompt" [class.command]="item.command">
-                  <div class="bubble">{{ item.text }}</div>
+                  @if (item.command) {
+                    <div class="bubble"><app-icon name="terminal" [size]="13" /> {{ item.text }}</div>
+                  } @else {
+                    <div class="bubble">{{ item.text }}</div>
+                  }
                   @if (item.origin !== 'composer') {
-                    <span class="origin small muted">from {{ item.origin }}</span>
+                    <span class="origin">from {{ item.origin }}</span>
                   }
                 </div>
               } @else if (item.kind === 'text') {
                 <div class="answer" [class.agent]="item.agent" [class.streaming]="item.streaming"><app-markdown [text]="item.text" /></div>
               } @else if (item.kind === 'thinking') {
                 <details class="thinking" [class.agent]="item.agent">
-                  <summary>Thinking</summary>
+                  <summary><app-icon name="sparkle" [size]="14" /> Thinking <app-icon class="chev" name="chevron-right" [size]="12" [stroke]="2.2" /></summary>
                   <div class="think-text">{{ item.text }}</div>
                 </details>
               } @else if (item.kind === 'tool') {
@@ -134,58 +171,77 @@ function isTyping(target: EventTarget | null): boolean {
               } @else if (item.kind === 'ask') {
                 <app-ask [item]="item" [root]="root()" [keys]="layout.desktop() && item.askId === openAsk()" (answer)="answer(item.askId, $event)" />
               } @else if (item.kind === 'end') {
-                <div class="end small muted">{{ endLabel(item) }}</div>
+                <div class="end" [class.stopped]="item.reason === 'aborted'">
+                  <app-icon [name]="item.reason === 'aborted' ? 'stop' : 'check'" [size]="12" [stroke]="2.2" />
+                  {{ endLabel(item) }}
+                </div>
               } @else if (item.kind === 'cleared') {
-                <div class="divider"><span>Context cleared</span></div>
+                <div class="divider" role="separator"><span>Context cleared</span></div>
               } @else if (item.kind === 'notice') {
-                <div class="notice small" [class.warn]="item.level === 'warning' || item.level === 'error'">{{ item.text }}</div>
+                <div class="notice" [class.warn]="item.level === 'warning' || item.level === 'error'">
+                  <app-icon [name]="item.level === 'warning' || item.level === 'error' ? 'alert' : 'info'" [size]="13" />
+                  {{ item.text }}
+                </div>
               }
             } @empty {
               @if (loaded()) {
-                <div class="empty muted">
-                  <p>A new chat in <b>{{ projectName() }}</b>. It is its own claude session, in <code>{{ root() }}</code>.</p>
-                  <p class="small">Type <code>/</code> for commands such as <code>/clear</code> or <code>/compact</code>.</p>
+                <div class="empty-state intro">
+                  <span class="glyph"><app-icon name="chat" [size]="20" /></span>
+                  <h2>New chat in {{ projectName() }}</h2>
+                  <p>Its own claude session, in <code>{{ root() }}</code>.</p>
+                  <p class="hint">Type <kbd>/</kbd> for commands such as <code>/clear</code> or <code>/compact</code>.</p>
+                </div>
+              } @else {
+                <div class="skeleton" aria-hidden="true">
+                  <span class="line r w40"></span>
+                  <span class="line w90"></span>
+                  <span class="line w75"></span>
+                  <span class="line w60"></span>
                 </div>
               }
             }
             @if (working()) {
-              <div class="working small muted"><span class="dot busy"></span> Working…</div>
+              <div class="working" role="status"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span> Working</div>
             }
           </div>
         </div>
 
-        @if (banner(); as b) {
-          <div class="banner" [class.warn]="b.warn">
-            <span class="grow">{{ b.text }}</span>
-            @if (b.console) {
-              <button class="btn small" (click)="showConsole()">Open Console</button>
-            }
-            @if (b.start) {
-              <button class="btn small" (click)="start()">Start now</button>
-            }
-          </div>
-        }
-        @if (error()) {
-          <div class="banner warn">
-            <span class="grow">{{ error() }}</span>
-            <button class="icon-btn" (click)="error.set('')" aria-label="Dismiss">×</button>
-          </div>
-        }
-        <app-composer
-          [chatId]="chatId()"
-          [busy]="chat()?.status === 'busy'"
-          [queue]="chat()?.queue ?? []"
-          [placeholder]="chat()?.status === 'busy' ? 'Queue a message' : 'Message Claude'"
-          (send)="send($event)"
-          (interrupt)="interrupt()"
-          (unqueue)="unqueue($event)"
-        />
+        <div class="dock">
+          @if (banner(); as b) {
+            <div class="banner" [class.warn]="b.warn" role="status">
+              <app-icon [name]="b.warn ? 'alert' : 'info'" [size]="15" />
+              <span class="grow">{{ b.text }}</span>
+              @if (b.console) {
+                <button class="btn small" (click)="showConsole()"><app-icon name="terminal" [size]="13" /> Open Console</button>
+              }
+              @if (b.start) {
+                <button class="btn small" (click)="start()"><app-icon name="play" [size]="12" /> Start now</button>
+              }
+            </div>
+          }
+          @if (error()) {
+            <div class="banner error-banner" role="alert">
+              <app-icon name="x-circle" [size]="15" />
+              <span class="grow">{{ error() }}</span>
+              <button class="icon-btn small-x" (click)="error.set('')" aria-label="Dismiss"><app-icon name="x" [size]="14" /></button>
+            </div>
+          }
+          <app-composer
+            [chatId]="chatId()"
+            [busy]="chat()?.status === 'busy'"
+            [queue]="chat()?.queue ?? []"
+            [placeholder]="chat()?.status === 'busy' ? 'Queue a message for when Claude is done' : 'Message Claude'"
+            (send)="send($event)"
+            (interrupt)="interrupt()"
+            (unqueue)="unqueue($event)"
+          />
+        </div>
       </section>
 
       @if (layout.wide() ? panel() !== null : view() !== 'chat') {
-        <aside class="panel">
+        <aside class="panel" [attr.aria-label]="(layout.wide() ? panel() : view()) === 'changes' ? 'Changes' : 'Console'">
           @if (layout.wide()) {
-            <div class="resize" (pointerdown)="startResize($event)" title="Drag to resize"></div>
+            <div class="resize" (pointerdown)="startResize($event)" title="Drag to resize" aria-hidden="true"></div>
           }
           <div class="panel-body">
             @if ((layout.wide() ? panel() : view()) === 'changes') {
@@ -200,57 +256,86 @@ function isTyping(target: EventTarget | null): boolean {
   `,
   styles: `
     :host { display: flex; flex-direction: column; height: 100dvh; }
-    .topbar { position: relative; }
-    .title { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-    .title-btn { border: 0; background: none; padding: 0; font-weight: 600; text-align: left; max-width: 100%; }
-    .rename { font-weight: 600; padding: 2px 6px; border: 1px solid var(--accent); border-radius: 6px; background: var(--surface); }
-    .sub { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; }
-    .sub .dot { width: 7px; height: 7px; }
-    .ctx { display: flex; align-items: center; gap: 6px; }
-    .ctx .meter { width: 52px; }
-    .cost { font-variant-numeric: tabular-nums; }
-    .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 9px; overflow: hidden; }
-    .seg button { border: 0; background: var(--surface); padding: 5px 11px; font-size: 13px; }
-    .seg button + button { border-left: 1px solid var(--border); }
-    .seg button.on { background: var(--accent-soft); color: var(--accent); }
+    .topbar { position: relative; gap: var(--s3); }
+    .title { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+    .title.pad { padding-left: var(--s2); }
+    .title-btn { border: 0; background: none; padding: 0; font-size: var(--fs-md); font-weight: 600; color: var(--text-strong); text-align: left; max-width: 100%; border-radius: var(--r-sm); }
+    .title-btn:hover { color: var(--accent); }
+    .rename { font-size: var(--fs-md); font-weight: 600; height: 24px; padding: 0 6px; margin-left: -7px; border: 1px solid var(--accent); border-radius: var(--r-sm); background: var(--surface); box-shadow: 0 0 0 3px var(--accent-soft); outline: none; }
+    .sub { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; }
+    .sub .status { gap: 6px; }
+    .sub .status.attention { color: var(--waiting); font-weight: 500; }
+    .sub .dot { width: 6px; height: 6px; }
+    .sep { color: var(--border-strong); }
+    .model { height: 18px; padding: 0 6px; }
+    .ctx { display: flex; align-items: center; gap: var(--s2); font-size: var(--fs-sm); color: var(--muted); }
+    .ctx .meter { width: 56px; height: 5px; }
+    .ctx-label { color: var(--faint); }
+    .ctx-pct { font-variant-numeric: tabular-nums; min-width: 28px; }
+    .cost { font-size: var(--fs-sm); color: var(--muted); font-variant-numeric: tabular-nums; padding: 0 var(--s1); }
+    .menu-anchor { position: relative; }
     .menu-backdrop { position: fixed; inset: 0; z-index: 20; }
-    .menu { position: absolute; right: 8px; top: calc(100% - 4px); z-index: 21; display: flex; flex-direction: column; padding: 4px; min-width: 230px; box-shadow: 0 10px 30px rgb(0 0 0 / 18%); }
-    .menu button { border: 0; background: none; text-align: left; padding: 8px 10px; border-radius: 8px; }
-    .menu button:hover { background: var(--surface-2); }
-    .menu .danger { color: var(--danger); }
-    .tabs { display: flex; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--border); background: var(--bg); }
-    .tabs button { flex: 1; border: 0; border-radius: 8px; padding: 6px; background: none; color: var(--muted); font-size: 14px; }
-    .tabs button.on { background: var(--surface); color: var(--text); box-shadow: 0 0 0 1px var(--border); }
+    .menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 21; }
+    .tabs { padding: var(--s2) var(--s3); border-bottom: 1px solid var(--border); background: var(--bg); }
+    .tabs .seg { display: flex; }
+    .tabs .seg button { flex: 1; height: 32px; font-size: var(--fs-ui); }
     .work { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; }
     .work.split { grid-template-columns: minmax(0, 1fr) var(--panel-width, 460px); }
     .conversation { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
     .conversation[hidden] { display: none; }
-    .scroller { flex: 1; overflow-y: auto; overscroll-behavior: contain; }
-    .items { max-width: 820px; margin: 0 auto; padding: 16px 14px 8px; display: flex; flex-direction: column; gap: 10px; }
-    .earlier { align-self: center; }
-    .prompt { display: flex; flex-direction: column; align-items: flex-end; margin-top: 8px; }
-    .bubble { max-width: 85%; padding: 8px 12px; border-radius: 14px 14px 4px 14px; background: var(--accent-soft); white-space: pre-wrap; overflow-wrap: anywhere; }
-    .prompt.command .bubble { font-family: var(--mono); font-size: 13px; background: var(--surface-2); }
-    .origin { margin-top: 2px; }
-    .answer.agent, .thinking.agent { margin-left: 18px; padding-left: 10px; border-left: 2px solid var(--border); }
-    .answer.streaming::after { content: ''; display: inline-block; width: 7px; height: 15px; margin-left: 2px; background: var(--accent); vertical-align: text-bottom; animation: pulse 1s infinite; }
-    .thinking { color: var(--muted); font-size: 13.5px; }
-    .thinking summary { cursor: pointer; }
-    .think-text { white-space: pre-wrap; padding: 6px 0 0 14px; }
-    .end { align-self: flex-end; font-size: 11.5px; }
-    .divider { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; margin: 10px 0; }
-    .divider::before, .divider::after { content: ''; flex: 1; border-top: 1px dashed var(--border); }
-    .notice { align-self: center; color: var(--muted); }
-    .notice.warn { color: var(--waiting); }
-    .working { display: flex; align-items: center; gap: 8px; }
-    .empty { text-align: center; padding: 40px 10px; }
-    .banner { display: flex; align-items: center; gap: 8px; max-width: 820px; width: calc(100% - 24px); margin: 0 auto 4px; padding: 6px 6px 6px 12px; border-radius: 10px; background: var(--surface-2); font-size: 13.5px; }
-    .banner.warn { background: var(--waiting-soft); color: var(--waiting); }
+    .scroller { flex: 1; overflow-y: auto; overscroll-behavior: contain; scroll-padding-bottom: var(--s6); }
+    .items { max-width: var(--measure); margin: 0 auto; padding: var(--s6) var(--s5) var(--s4); display: flex; flex-direction: column; gap: var(--s3); font-size: var(--fs-body); line-height: 1.65; }
+    @media (max-width: 640px) { .items { padding: var(--s4) var(--s3) var(--s3); } }
+    .earlier { align-self: center; margin-bottom: var(--s2); }
+    .prompt { display: flex; flex-direction: column; align-items: flex-end; margin-top: var(--s4); }
+    .prompt:first-child, .earlier + .prompt { margin-top: 0; }
+    .bubble { max-width: min(85%, 620px); padding: 10px var(--s4); border-radius: var(--r-xl) var(--r-xl) var(--r-sm) var(--r-xl); background: var(--surface-2); border: 1px solid var(--border); color: var(--text-strong); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; animation: rise var(--t) var(--ease-out); }
+    .prompt.command .bubble { display: inline-flex; align-items: center; gap: var(--s2); padding: 6px var(--s3); font-family: var(--mono); font-size: var(--fs-ui); color: var(--muted); background: transparent; border-style: dashed; border-radius: var(--r); }
+    .origin { margin-top: var(--s1); font-size: var(--fs-xs); color: var(--faint); }
+    .answer { color: var(--text); }
+    .answer.agent, .thinking.agent { margin-left: var(--s5); padding-left: var(--s3); border-left: 2px solid var(--border-strong); font-size: var(--fs-md); }
+    .answer.streaming ::ng-deep .md > :last-child::after { content: ''; display: inline-block; width: 7px; height: 1em; margin-left: 3px; border-radius: 1px; background: var(--accent); vertical-align: -0.15em; animation: pulse 1s infinite; }
+    .thinking { color: var(--muted); font-size: var(--fs-ui); }
+    .thinking summary { display: inline-flex; align-items: center; gap: 6px; padding: 2px var(--s2) 2px 6px; margin-left: -6px; border-radius: var(--r-sm); cursor: pointer; list-style: none; color: var(--muted); user-select: none; transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
+    .thinking summary::-webkit-details-marker { display: none; }
+    .thinking summary:hover { background: var(--surface-2); color: var(--text); }
+    .thinking .chev { color: var(--faint); transition: transform var(--t) var(--ease); }
+    .thinking[open] .chev { transform: rotate(90deg); }
+    .think-text { white-space: pre-wrap; margin: var(--s1) 0 0 7px; padding: var(--s1) 0 var(--s1) var(--s3); border-left: 2px solid var(--border); line-height: 1.6; font-style: italic; }
+    .end { display: flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--faint); font-variant-numeric: tabular-nums; margin-top: calc(var(--s1) * -1); }
+    .end app-icon { color: var(--idle); }
+    .end.stopped app-icon { color: var(--faint); }
+    .divider { display: flex; align-items: center; gap: var(--s3); color: var(--faint); font-size: var(--fs-xs); font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; margin: var(--s3) 0; }
+    .divider::before, .divider::after { content: ''; flex: 1; border-top: 1px dashed var(--border-strong); }
+    .notice { align-self: center; display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); color: var(--muted); font-size: var(--fs-sm); line-height: 1.5; }
+    .notice.warn { background: var(--waiting-soft); border-color: var(--waiting-line); color: var(--waiting); }
+    .working { display: flex; align-items: center; gap: 10px; font-size: var(--fs-ui); color: var(--muted); }
+    .dots { display: inline-flex; gap: 3px; }
+    .dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); animation: blink 1.2s infinite ease-in-out both; }
+    .dots i:nth-child(2) { animation-delay: 0.15s; }
+    .dots i:nth-child(3) { animation-delay: 0.3s; }
+    @keyframes blink { 0%, 80%, 100% { opacity: 0.25; transform: scale(0.8); } 40% { opacity: 1; transform: scale(1); } }
+    .intro { padding-top: 12vh; }
+    .intro code { font-size: var(--fs-sm); }
+    .intro .hint { margin-top: var(--s2); color: var(--faint); }
+    .skeleton { display: flex; flex-direction: column; gap: var(--s3); padding-top: var(--s2); }
+    .skeleton .line { height: 12px; border-radius: 6px; background: linear-gradient(90deg, var(--surface-2), var(--surface-3), var(--surface-2)); background-size: 200% 100%; animation: shimmer 1.4s linear infinite; }
+    .skeleton .r { align-self: flex-end; height: 36px; border-radius: var(--r-xl); }
+    .w40 { width: 40%; } .w60 { width: 60%; } .w75 { width: 75%; } .w90 { width: 90%; }
+    @keyframes shimmer { to { background-position: -200% 0; } }
+    .dock { flex: none; }
+    .banner { display: flex; align-items: center; gap: 10px; max-width: var(--measure); width: calc(100% - 2 * var(--s5)); margin: 0 auto var(--s2); padding: 6px 6px 6px var(--s3); border-radius: var(--r-lg); background: var(--surface-2); border: 1px solid var(--border); color: var(--muted); font-size: var(--fs-ui); animation: rise var(--t) var(--ease-out); }
+    .banner app-icon { flex: none; }
+    .banner.warn { background: var(--waiting-soft); border-color: var(--waiting-line); color: var(--waiting); }
+    .error-banner { background: var(--danger-soft); border-color: color-mix(in srgb, var(--danger) 35%, transparent); color: var(--danger); }
+    .small-x { width: 28px; height: 28px; color: inherit; }
+    @media (max-width: 640px) { .banner { width: calc(100% - 2 * var(--s3)); } }
     .grow { flex: 1; min-width: 0; }
-    .panel { position: relative; border-left: 1px solid var(--border); background: var(--bg); min-height: 0; min-width: 0; display: flex; }
+    .panel { position: relative; border-left: 1px solid var(--border); background: var(--sidebar); min-height: 0; min-width: 0; display: flex; }
     .panel-body { flex: 1; min-width: 0; overflow-y: auto; }
-    .resize { position: absolute; left: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 2; }
-    .resize:hover { background: color-mix(in srgb, var(--accent) 30%, transparent); }
+    .resize { position: absolute; left: -4px; top: 0; bottom: 0; width: 8px; cursor: col-resize; z-index: 2; }
+    .resize::after { content: ''; position: absolute; left: 3px; top: 0; bottom: 0; width: 2px; background: transparent; transition: background-color var(--t) var(--ease); }
+    .resize:hover::after { background: var(--accent); }
   `,
 })
 export class ChatPage implements OnDestroy {
@@ -292,6 +377,7 @@ export class ChatPage implements OnDestroy {
     return chat === null ? '' : (this.workspace.project(chat.projectId)?.name ?? chat.projectPath.split('/').pop() ?? '');
   });
   protected readonly running = computed(() => (this.chat()?.status ?? 'stopped') !== 'stopped');
+  protected readonly needsYou = computed(() => (this.chat()?.asks.length ?? 0) > 0);
   protected readonly statusLabel = computed(() => {
     const chat = this.chat();
     if (chat === null) return '';

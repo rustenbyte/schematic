@@ -20,7 +20,7 @@ import { Sidebar } from './sidebar';
   `,
   styles: `
     .shell { height: 100dvh; }
-    .shell.wide { display: grid; grid-template-columns: 290px minmax(0, 1fr); }
+    .shell.wide { display: grid; grid-template-columns: 272px minmax(0, 1fr); }
     .main { height: 100dvh; overflow-y: auto; min-width: 0; }
   `,
 })

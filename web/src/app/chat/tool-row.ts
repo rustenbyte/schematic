@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, input, signal } from '@angular/core';
 import { toolSummary, type Item } from '../chat-model';
 import { Diff, diffLines, diffStats } from '../diff';
+import { Icon, toolIcon } from '../icon';
 
 type ToolItem = Extract<Item, { kind: 'tool' }>;
 
@@ -9,40 +10,43 @@ const EDITS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 /** One tool call: a line that opens to its output; an edit opens to its diff by itself. */
 @Component({
   selector: 'app-tool',
-  imports: [Diff],
+  imports: [Diff, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="tool" [class.agent]="item().agent" [class.failed]="item().result?.ok === false">
+    <div class="tool" [class.agent]="item().agent" [class.failed]="item().result?.ok === false" [class.open]="isOpen()">
       <button class="line" (click)="open.set(!isOpen())" [attr.aria-expanded]="isOpen()">
-        <span class="state">
-          @if (!item().result) {
-            <span class="spin"></span>
-          } @else if (item().result?.ok) {
-            ✓
-          } @else {
-            ✗
-          }
+        <span class="icon" [class.run]="!item().result">
+          <app-icon [name]="icon()" [size]="14" />
         </span>
         <span class="name">{{ item().tool }}</span>
         <span class="summary" [class.mono]="mono()">{{ summary() }}</span>
         @if (stats(); as s) {
-          <span class="stats"><span class="add">+{{ s.added }}</span> <span class="del">−{{ s.removed }}</span></span>
+          <span class="stats"><span class="add">+{{ s.added }}</span><span class="del">−{{ s.removed }}</span></span>
         }
-        <span class="caret">{{ isOpen() ? '▾' : '▸' }}</span>
+        <span class="state" [attr.aria-label]="!item().result ? 'Running' : item().result?.ok ? 'Done' : 'Failed'">
+          @if (!item().result) {
+            <span class="spin"></span>
+          } @else if (item().result?.ok) {
+            <app-icon name="check" [size]="13" [stroke]="2.4" />
+          } @else {
+            <app-icon name="x" [size]="13" [stroke]="2.4" />
+          }
+        </span>
+        <app-icon class="caret" name="chevron-right" [size]="12" [stroke]="2.2" />
       </button>
       @if (isOpen()) {
         <div class="body">
           @if (hasDiff()) {
             <app-diff [patch]="item().result?.patch" [created]="item().result?.content" [truncated]="item().result?.truncated ?? false" />
             @if (item().result?.ok === false) {
-              <pre class="out">{{ item().result?.text }}</pre>
+              <pre class="out err">{{ item().result?.text }}</pre>
             }
           } @else {
             @if (item().tool === 'Bash') {
-              <pre class="cmd">$ {{ item().input['command'] }}</pre>
+              <pre class="cmd"><span class="prompt-mark">$</span> {{ item().input['command'] }}</pre>
             }
             @if (item().result) {
-              <pre class="out">{{ item().result?.text || '(no output)' }}</pre>
+              <pre class="out" [class.err]="item().result?.ok === false">{{ item().result?.text || '(no output)' }}</pre>
             } @else if (item().tool !== 'Bash') {
               <pre class="out">{{ inputText() }}</pre>
             }
@@ -52,24 +56,31 @@ const EDITS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
     </div>
   `,
   styles: `
-    .tool { border: 1px solid var(--border); border-radius: 10px; background: var(--surface); overflow: hidden; }
-    .tool.agent { margin-left: 18px; opacity: 0.9; }
-    .tool.failed { border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); }
-    .line { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 10px; border: 0; background: none; text-align: left; font-size: 13px; min-height: 34px; }
-    .state { width: 14px; flex: none; color: var(--idle); text-align: center; }
-    .failed .state { color: var(--danger); }
-    .name { flex: none; font-weight: 600; }
+    .tool { border: 1px solid var(--border); border-radius: var(--r); background: var(--surface); overflow: hidden; font-size: var(--fs-ui); line-height: 1.5; transition: border-color var(--t-fast) var(--ease); }
+    .tool:hover { border-color: var(--border-strong); }
+    .tool.agent { margin-left: var(--s5); }
+    .tool.failed { border-color: color-mix(in srgb, var(--danger) 40%, var(--border)); }
+    .line { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 0 10px 0 var(--s2); border: 0; background: none; text-align: left; font-size: var(--fs-ui); transition: background-color var(--t-fast) var(--ease); }
+    .line:hover { background: var(--surface-2); }
+    .icon { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 24px; height: 24px; border-radius: var(--r-sm); background: var(--surface-2); color: var(--muted); }
+    .icon.run { color: var(--accent); background: var(--accent-soft); }
+    .failed .icon { color: var(--danger); background: var(--danger-soft); }
+    .name { flex: none; font-weight: 600; color: var(--text-strong); }
     .summary { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
-    .summary.mono { font-family: var(--mono); font-size: 12px; }
-    .stats { flex: none; font: 12px var(--mono); }
+    .summary.mono { font-family: var(--mono); font-size: var(--fs-sm); }
+    .stats { flex: none; display: inline-flex; gap: 6px; font: 500 var(--fs-xs) var(--mono); font-variant-numeric: tabular-nums; }
     .stats .add { color: var(--idle); } .stats .del { color: var(--danger); }
-    .caret { flex: none; color: var(--muted); font-size: 11px; }
-    .body { border-top: 1px solid var(--border); max-height: 420px; overflow: auto; }
-    pre { margin: 0; padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
-    .cmd { background: var(--surface-2); }
-    .out { color: var(--text); }
-    .spin { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--busy); border-right-color: transparent; animation: spin 0.8s linear infinite; }
-    @keyframes spin { to { transform: rotate(360deg); } }
+    .state { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 16px; color: var(--idle); }
+    .failed .state { color: var(--danger); }
+    .caret { flex: none; color: var(--faint); transition: transform var(--t) var(--ease); }
+    .open .caret { transform: rotate(90deg); }
+    .body { border-top: 1px solid var(--border); max-height: 420px; overflow: auto; background: var(--code-bg); }
+    pre { margin: 0; padding: 10px var(--s3); white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-sm); line-height: 1.55; }
+    .cmd { color: var(--text-strong); border-bottom: 1px solid var(--border); }
+    .prompt-mark { color: var(--accent); user-select: none; }
+    .out { color: var(--muted); }
+    .out.err { color: var(--danger); }
+    .spin { display: inline-block; width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--accent-soft); border-top-color: var(--accent); animation: spin 0.7s linear infinite; }
   `,
 })
 export class ToolRow {
@@ -82,6 +93,7 @@ export class ToolRow {
     return EDITS.has(this.item().tool) && result?.filePath !== undefined && ((result.patch?.length ?? 0) > 0 || result.content !== undefined);
   });
   protected readonly isOpen = computed(() => this.open() ?? this.hasDiff());
+  protected readonly icon = computed(() => toolIcon(this.item().tool));
   protected readonly summary = computed(() => toolSummary(this.item().tool, this.item().input, this.root()));
   protected readonly mono = computed(() => ['Bash', 'Read', 'Write', 'Edit', 'MultiEdit', 'Glob', 'Grep'].includes(this.item().tool));
   protected readonly stats = computed(() => {

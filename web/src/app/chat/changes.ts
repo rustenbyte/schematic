@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, input, signal } from '@angular/core';
 import { shortPath, type Hunk, type Item } from '../chat-model';
 import { Diff, diffLines, diffStats } from '../diff';
+import { Icon } from '../icon';
 
 export type FileChange = {
   path: string;
@@ -32,48 +33,69 @@ export function fileChanges(items: readonly Item[]): FileChange[] {
 /** The side panel's Changes: what this chat wrote, file by file. */
 @Component({
   selector: 'app-changes',
-  imports: [Diff],
+  imports: [Diff, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (files().length) {
-      <div class="summary small muted">
-        {{ files().length }} {{ files().length === 1 ? 'file' : 'files' }} ·
-        <span class="add">+{{ totals().added }}</span> <span class="del">−{{ totals().removed }}</span>
-        <button class="btn small" (click)="toggleAll()">{{ allOpen() ? 'Collapse all' : 'Expand all' }}</button>
+      <div class="summary">
+        <span class="count">{{ files().length }} {{ files().length === 1 ? 'file' : 'files' }} changed</span>
+        <span class="stats"><span class="add">+{{ totals().added }}</span><span class="del">−{{ totals().removed }}</span></span>
+        <button class="btn ghost small" (click)="toggleAll()">{{ allOpen() ? 'Collapse all' : 'Expand all' }}</button>
       </div>
-      @for (file of files(); track file.path) {
-        <div class="file">
-          <button class="head" (click)="toggle(file.path)" [attr.aria-expanded]="isOpen(file.path)">
-            <span class="caret">{{ isOpen(file.path) ? '▾' : '▸' }}</span>
-            <span class="path" [title]="file.path">{{ short(file.path) }}</span>
-            @if (file.created) {
-              <span class="badge">new</span>
+      <div class="files">
+        @for (file of files(); track file.path) {
+          <div class="file" [class.open]="isOpen(file.path)">
+            <button class="head" (click)="toggle(file.path)" [attr.aria-expanded]="isOpen(file.path)" [title]="file.path">
+              <app-icon class="caret" name="chevron-right" [size]="12" [stroke]="2.2" />
+              <app-icon class="ficon" name="file" [size]="14" />
+              <span class="path">
+                @if (dir(file.path)) {
+                  <span class="dir">{{ dir(file.path) }}</span><span class="slash">/</span>
+                }
+                <span class="base">{{ base(file.path) }}</span>
+              </span>
+              @if (file.created) {
+                <span class="badge accent">new</span>
+              }
+              <span class="stats"><span class="add">+{{ file.added }}</span><span class="del">−{{ file.removed }}</span></span>
+            </button>
+            @if (isOpen(file.path)) {
+              @for (edit of file.edits; track edit.key) {
+                <app-diff [patch]="edit.patch" [created]="edit.created ? edit.content : undefined" [truncated]="edit.truncated" />
+              }
             }
-            <span class="stats"><span class="add">+{{ file.added }}</span> <span class="del">−{{ file.removed }}</span></span>
-          </button>
-          @if (isOpen(file.path)) {
-            @for (edit of file.edits; track edit.key) {
-              <app-diff [patch]="edit.patch" [created]="edit.created ? edit.content : undefined" [truncated]="edit.truncated" />
-            }
-          }
-        </div>
-      }
+          </div>
+        }
+      </div>
     } @else {
-      <p class="muted empty">No changes yet. Files Claude edits in this chat show up here.</p>
+      <div class="empty-state">
+        <span class="glyph"><app-icon name="diff" [size]="20" /></span>
+        <h2>No changes yet</h2>
+        <p>Files Claude edits in this chat show up here, file by file.</p>
+      </div>
     }
   `,
   styles: `
-    :host { display: block; padding: 10px; }
-    .summary { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+    :host { display: block; }
+    .summary { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 var(--s2) 0 var(--s4); border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--sidebar) 90%, transparent); backdrop-filter: blur(10px); font-size: var(--fs-ui); }
+    .count { font-weight: 600; color: var(--text); }
     .summary .btn { margin-left: auto; }
-    .file { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; margin-bottom: 8px; background: var(--surface); }
-    .head { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 10px; border: 0; background: var(--surface-2); text-align: left; font-size: 13px; }
-    .caret { color: var(--muted); font-size: 11px; width: 10px; }
-    .path { flex: 1; min-width: 0; font-family: var(--mono); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
-    .stats { flex: none; font: 12px var(--mono); }
+    .files { display: flex; flex-direction: column; gap: var(--s2); padding: var(--s3); }
+    .file { border: 1px solid var(--border); border-radius: var(--r); overflow: hidden; background: var(--surface); }
+    .head { display: flex; align-items: center; gap: var(--s2); width: 100%; height: 36px; padding: 0 var(--s3) 0 10px; border: 0; background: var(--surface); text-align: left; font-size: var(--fs-ui); transition: background-color var(--t-fast) var(--ease); }
+    .head:hover { background: var(--surface-2); }
+    .file.open .head { border-bottom: 1px solid var(--border); }
+    .caret { color: var(--faint); transition: transform var(--t) var(--ease); }
+    .file.open .caret { transform: rotate(90deg); }
+    .ficon { color: var(--muted); }
+    .path { flex: 1; min-width: 0; display: flex; font-family: var(--mono); font-size: var(--fs-sm); white-space: nowrap; overflow: hidden; }
+    .dir { color: var(--faint); overflow: hidden; text-overflow: ellipsis; direction: rtl; flex-shrink: 1; min-width: 0; }
+    .slash { color: var(--faint); flex: none; }
+    .base { color: var(--text-strong); font-weight: 500; flex: none; }
+    .stats { flex: none; display: inline-flex; gap: 6px; font: 500 var(--fs-xs) var(--mono); font-variant-numeric: tabular-nums; }
     .add { color: var(--idle); } .del { color: var(--danger); }
-    app-diff + app-diff { display: block; border-top: 1px dashed var(--border); }
-    .empty { padding: 12px 4px; }
+    app-diff + app-diff { display: block; border-top: 1px dashed var(--border-strong); }
+    .empty-state { padding-top: 15vh; }
   `,
 })
 export class Changes {
@@ -86,8 +108,13 @@ export class Changes {
   private readonly closed = signal<ReadonlySet<string>>(new Set());
   protected readonly allOpen = computed(() => this.closed().size === 0);
 
-  protected short(path: string): string {
-    return shortPath(path, this.root());
+  protected dir(path: string): string {
+    const short = shortPath(path, this.root());
+    return short.includes('/') ? short.slice(0, short.lastIndexOf('/')) : '';
+  }
+
+  protected base(path: string): string {
+    return path.slice(path.lastIndexOf('/') + 1);
   }
 
   protected isOpen(path: string): boolean {

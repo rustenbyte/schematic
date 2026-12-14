@@ -1,8 +1,9 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, ElementRef, inject, signal, viewChild } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive } from '@angular/router';
 import { filter, map } from 'rxjs';
 import { ago } from './format';
+import { Icon } from './icon';
 import { Limits } from './limits';
 import { Live } from './live';
 import { Workspace } from './workspace';
@@ -12,81 +13,133 @@ const OPEN_KEY = 'ci.sidebar.open';
 /** The desktop's left column: every project, the open ones with their chats. */
 @Component({
   selector: 'app-sidebar',
-  imports: [RouterLink, RouterLinkActive, Limits],
+  imports: [RouterLink, RouterLinkActive, Limits, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { '(document:keydown)': 'onKey($event)' },
   template: `
     <div class="head">
-      <a class="brand" routerLink="/">claude-interface</a>
-      <span class="conn" [class.on]="live.connected()" [title]="live.connected() ? 'Connected to the hub' : 'Reconnecting…'"></span>
+      <a class="brand" routerLink="/">
+        <span class="mark"><app-icon name="logo" [size]="14" [stroke]="2.4" /></span>
+        <span>claude-interface</span>
+      </a>
+      <span class="conn" [class.on]="live.connected()" role="status" [attr.aria-label]="connLabel()" [title]="connLabel()"></span>
     </div>
-    <input class="search" type="search" placeholder="Find a project or chat" [value]="query()" (input)="query.set($any($event.target).value)" />
-    <nav class="tree">
+    <div class="search-box find">
+      <app-icon name="search" [size]="14" />
+      <input #search type="search" placeholder="Find a project or chat" aria-label="Find a project or chat" [value]="query()" (input)="query.set($any($event.target).value)" (keydown.escape)="query.set(''); search.blur()" />
+      @if (!query()) {
+        <kbd>⌘K</kbd>
+      }
+    </div>
+    <nav class="links" aria-label="Pages">
+      <a class="link" routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }">
+        <app-icon name="grid" /> Overview
+        @if (waitingCount()) {
+          <span class="badge waiting">{{ waitingCount() }}</span>
+        }
+      </a>
+      <a class="link" routerLink="/usage" routerLinkActive="active"><app-icon name="gauge" /> Usage</a>
+    </nav>
+    <div class="label">Projects</div>
+    <nav class="tree" aria-label="Projects">
       @for (project of shown(); track project.id) {
         <div class="project">
           <div class="project-row" [class.current]="project.id === currentProject()">
-            <button class="caret" (click)="toggle(project.id)" [attr.aria-expanded]="isOpen(project.id)" [attr.aria-label]="'Show chats of ' + project.name">
-              {{ isOpen(project.id) ? '▾' : '▸' }}
+            <button class="caret" [class.open]="isOpen(project.id)" (click)="toggle(project.id)" [attr.aria-expanded]="isOpen(project.id)" [attr.aria-label]="'Show chats of ' + project.name">
+              <app-icon name="chevron-right" [size]="12" [stroke]="2.2" />
             </button>
             <a class="project-name ellipsis" [routerLink]="['/p', project.id]">{{ project.name }}</a>
             @if (project.waiting) {
-              <span class="badge waiting">{{ project.waiting }}</span>
+              <span class="badge waiting" [title]="project.waiting + ' waiting for you'">{{ project.waiting }}</span>
             } @else if (project.running) {
-              <span class="dot busy" title="running"></span>
+              <span class="dot busy" [title]="project.running + ' running'"></span>
             }
-            <a class="new" [routerLink]="['/p', project.id]" [queryParams]="{ new: 1 }" title="New chat" aria-label="New chat">+</a>
+            <a class="new" [routerLink]="['/p', project.id]" [queryParams]="{ new: 1 }" title="New chat" [attr.aria-label]="'New chat in ' + project.name">
+              <app-icon name="plus" [size]="14" />
+            </a>
           </div>
           @if (isOpen(project.id)) {
-            @for (chat of project.recent.slice(0, 12); track chat.id) {
-              <a class="chat-row" [routerLink]="['/c', chat.id]" routerLinkActive="active">
-                <span class="dot" [class]="chat.status" [class.waiting]="chat.asks.length > 0"></span>
-                <span class="chat-title ellipsis">{{ chat.title }}</span>
-                <span class="when">{{ ago(chat.updatedAt) }}</span>
-              </a>
-            } @empty {
-              <a class="chat-row empty" [routerLink]="['/p', project.id]" [queryParams]="{ new: 1 }">Start a chat</a>
-            }
-            @if (project.recent.length > 12) {
-              <a class="chat-row more" [routerLink]="['/p', project.id]">All {{ project.recent.length }} chats</a>
-            }
+            <div class="chats">
+              @for (chat of project.recent.slice(0, 12); track chat.id) {
+                <a class="chat-row" [routerLink]="['/c', chat.id]" routerLinkActive="active">
+                  <span class="dot" [class]="chat.status" [class.waiting]="chat.asks.length > 0"></span>
+                  <span class="chat-title ellipsis">{{ chat.title }}</span>
+                  <span class="when">{{ ago(chat.updatedAt) }}</span>
+                </a>
+              } @empty {
+                <a class="chat-row quiet" [routerLink]="['/p', project.id]" [queryParams]="{ new: 1 }"><app-icon name="plus" [size]="12" /> Start a chat</a>
+              }
+              @if (project.recent.length > 12) {
+                <a class="chat-row quiet" [routerLink]="['/p', project.id]">All {{ project.recent.length }} chats</a>
+              }
+            </div>
           }
         </div>
+      } @empty {
+        @if (query()) {
+          <p class="none">Nothing matches “{{ query() }}”.</p>
+        }
       }
     </nav>
     <div class="foot">
-      <app-limits />
+      <app-limits [stacked]="true" />
     </div>
   `,
   styles: `
-    :host { display: flex; flex-direction: column; height: 100dvh; background: var(--surface); border-right: 1px solid var(--border); }
-    .head { display: flex; align-items: center; justify-content: space-between; padding: 14px 14px 8px; }
-    .brand { font-weight: 700; color: var(--text); text-decoration: none; letter-spacing: -0.01em; }
-    .conn { width: 8px; height: 8px; border-radius: 50%; background: var(--waiting); }
-    .conn.on { background: var(--idle); }
-    .search { margin: 0 10px 8px; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); }
-    .tree { flex: 1; overflow-y: auto; padding: 0 6px 12px; }
-    .project-row { display: flex; align-items: center; gap: 2px; padding: 2px 4px; border-radius: 8px; }
-    .project-row.current { background: var(--surface-2); }
-    .caret { width: 22px; height: 26px; border: 0; background: none; color: var(--muted); font-size: 11px; }
-    .project-name { flex: 1; min-width: 0; color: var(--text); text-decoration: none; font-weight: 600; font-size: 14px; padding: 3px 0; }
-    .new { width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; border-radius: 6px; color: var(--muted); text-decoration: none; font-size: 17px; visibility: hidden; }
-    .project-row:hover .new, .project-row.current .new { visibility: visible; }
-    .new:hover { background: var(--surface-2); color: var(--text); }
-    .chat-row { display: flex; align-items: center; gap: 8px; padding: 4px 8px 4px 28px; border-radius: 8px; color: var(--text); text-decoration: none; font-size: 13.5px; }
-    .chat-row:hover { background: var(--surface-2); }
-    .chat-row.active { background: var(--accent-soft); }
-    .chat-row .dot { width: 7px; height: 7px; }
+    :host { display: flex; flex-direction: column; height: 100dvh; background: var(--sidebar); border-right: 1px solid var(--border); }
+    .head { display: flex; align-items: center; justify-content: space-between; height: var(--topbar-h); padding: 0 var(--s4) 0 var(--s3); flex: none; }
+    .brand { display: flex; align-items: center; gap: 10px; font-size: var(--fs-ui); font-weight: 650; color: var(--text-strong); text-decoration: none; letter-spacing: -0.01em; border-radius: var(--r); }
+    .mark { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 7px; background: var(--accent); color: var(--accent-text); }
+    .conn { width: 8px; height: 8px; border-radius: 50%; background: var(--waiting); box-shadow: 0 0 0 3px var(--waiting-soft); }
+    .conn.on { background: var(--idle); box-shadow: 0 0 0 3px color-mix(in srgb, var(--idle) 16%, transparent); }
+    .find { margin: var(--s1) var(--s3) var(--s3); }
+    .find input { background: var(--bg); }
+    .links { display: flex; flex-direction: column; gap: 1px; padding: 0 var(--s2); }
+    .link { display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 10px; border-radius: var(--r); color: var(--muted); text-decoration: none; font-size: var(--fs-ui); font-weight: 500; transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
+    .link:hover { background: var(--surface-2); color: var(--text); }
+    .link.active { background: var(--surface-3); color: var(--text-strong); }
+    .link .badge { margin-left: auto; }
+    .label { padding: var(--s5) var(--s5) var(--s2); font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--faint); }
+    .tree { flex: 1; overflow-y: auto; padding: 0 var(--s2) var(--s3); }
+    .project + .project { margin-top: 1px; }
+    .project-row { display: flex; align-items: center; gap: 2px; height: 32px; padding: 0 var(--s1) 0 2px; border-radius: var(--r); transition: background-color var(--t-fast) var(--ease); }
+    .project-row:hover { background: var(--surface-2); }
+    .project-row.current .project-name { color: var(--text-strong); }
+    .caret { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; flex: none; border: 0; border-radius: var(--r-sm); background: none; color: var(--faint); }
+    .caret:hover { color: var(--text); }
+    .caret app-icon { transition: transform var(--t) var(--ease); }
+    .caret.open app-icon { transform: rotate(90deg); }
+    .project-name { flex: 1; min-width: 0; align-self: stretch; display: flex; align-items: center; color: var(--text); text-decoration: none; font-weight: 500; font-size: var(--fs-ui); border-radius: var(--r-sm); }
+    .project-row .badge { height: 18px; padding: 0 6px; }
+    .project-row .dot { margin: 0 6px; }
+    .new { width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; flex: none; border-radius: var(--r-sm); color: var(--muted); text-decoration: none; opacity: 0; transition: opacity var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease); }
+    .project-row:hover .new, .project-row.current .new, .new:focus-visible { opacity: 1; }
+    .new:hover { background: var(--surface-3); color: var(--text); }
+    .chats { position: relative; display: flex; flex-direction: column; gap: 1px; margin: 1px 0 var(--s2); padding-left: 14px; }
+    .chats::before { content: ''; position: absolute; left: 13px; top: 2px; bottom: 2px; width: 1px; background: var(--border); }
+    .chat-row { position: relative; display: flex; align-items: center; gap: var(--s2); height: 30px; padding: 0 var(--s2) 0 14px; border-radius: var(--r); color: var(--muted); text-decoration: none; font-size: var(--fs-ui); transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
+    .chat-row:hover { background: var(--surface-2); color: var(--text); }
+    .chat-row.active { background: var(--accent-soft); color: var(--text-strong); }
+    .chat-row.active::before { content: ''; position: absolute; left: -1px; top: 7px; bottom: 7px; width: 2px; border-radius: 2px; background: var(--accent); }
+    .chat-row .dot { width: 6px; height: 6px; }
+    .chat-row .dot.waiting { box-shadow: 0 0 0 2px var(--waiting-soft); }
     .chat-title { flex: 1; min-width: 0; }
-    .when { flex: none; color: var(--muted); font-size: 11px; }
-    .chat-row.empty, .chat-row.more { color: var(--muted); }
-    .foot { border-top: 1px solid var(--border); padding: 6px 8px calc(6px + var(--bottom)); }
+    .when { flex: none; color: var(--faint); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+    .chat-row.quiet { color: var(--faint); gap: 6px; }
+    .chat-row.quiet:hover { color: var(--text); }
+    .none { margin: var(--s2) var(--s3); color: var(--faint); font-size: var(--fs-ui); }
+    .foot { flex: none; border-top: 1px solid var(--border); padding: var(--s2) var(--s2) calc(var(--s2) + var(--bottom)); }
   `,
 })
 export class Sidebar {
   protected readonly live = inject(Live);
   private readonly workspace = inject(Workspace);
   private readonly router = inject(Router);
+  private readonly search = viewChild.required<ElementRef<HTMLInputElement>>('search');
   protected readonly query = signal('');
   protected readonly ago = ago;
+  protected readonly connLabel = computed(() => (this.live.connected() ? 'Connected to the hub' : 'Reconnecting to the hub…'));
+  protected readonly waitingCount = computed(() => this.workspace.chats().filter((chat) => chat.status === 'waiting' || chat.asks.length > 0).length);
   private readonly opened = signal<ReadonlySet<string>>(new Set(JSON.parse(localStorage.getItem(OPEN_KEY) ?? '[]') as string[]));
 
   private readonly url = toSignal(
@@ -121,6 +174,15 @@ export class Sidebar {
       const current = this.currentProject();
       if (current !== null && !this.opened().has(current)) this.setOpen(current, true);
     });
+  }
+
+  /** ⌘K (Ctrl+K elsewhere) finds a project or chat. */
+  protected onKey(event: KeyboardEvent): void {
+    if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'k') {
+      event.preventDefault();
+      this.search().nativeElement.focus();
+      this.search().nativeElement.select();
+    }
   }
 
   protected isOpen(id: string): boolean {

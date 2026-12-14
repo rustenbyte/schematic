@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, OnInit, signal } 
 import { RouterLink } from '@angular/router';
 import { Api, type UsageDay } from '../api';
 import { limitLabel, tokens, until } from '../format';
+import { Icon } from '../icon';
 import { Layout } from '../layout';
 import { Live } from '../live';
 import { Workspace } from '../workspace';
@@ -9,34 +10,39 @@ import { Workspace } from '../workspace';
 /** The subscription's limits, and the tokens of every turn, by day and by project. */
 @Component({
   selector: 'app-usage',
-  imports: [RouterLink],
+  imports: [RouterLink, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <header class="topbar">
       @if (!layout.wide()) {
-        <a class="icon-btn" routerLink="/" aria-label="Back">‹</a>
+        <a class="icon-btn" routerLink="/" aria-label="Back"><app-icon name="chevron-left" [size]="20" /></a>
       }
-      <span class="title" [style.padding-left.px]="layout.wide() ? 8 : 0">Usage</span>
+      <span class="title" [class.pad]="layout.wide()">Usage</span>
     </header>
     <main class="page">
-      <h3>Subscription limits</h3>
-      <div class="card limits">
+      <h2 class="section-title">Subscription limits</h2>
+      <div class="limits">
         @for (limit of limits(); track limit.kind) {
-          <div class="limit">
-            <div class="label">
-              <span>{{ label(limit) }}</span>
-              <span class="muted small">{{ limit.percentUsed }}% used{{ limit.resetsAt ? ' · resets in ' + until(limit.resetsAt) : '' }}</span>
+          <div class="card limit" [class.hot]="limit.percentUsed >= 80">
+            <div class="label">{{ label(limit) }}</div>
+            <div class="big"><span class="pct">{{ limit.percentUsed }}</span><span class="unit">% used</span></div>
+            <div class="meter big-meter" [class.hot]="limit.percentUsed >= 80" role="meter" [attr.aria-valuenow]="limit.percentUsed" aria-valuemin="0" aria-valuemax="100" [attr.aria-label]="label(limit)">
+              <span [style.width.%]="limit.percentUsed"></span>
             </div>
-            <div class="meter big" [class.hot]="limit.percentUsed >= 80"><span [style.width.%]="limit.percentUsed"></span></div>
+            <div class="reset">{{ limit.resetsAt ? 'Resets in ' + until(limit.resetsAt) : 'No reset time yet' }}</div>
           </div>
         } @empty {
-          <p class="muted small">No reading yet: limits show after a chat's first answer.</p>
+          <div class="card empty-state slim">
+            <span class="glyph"><app-icon name="gauge" [size]="20" /></span>
+            <h2>No reading yet</h2>
+            <p>Limits show after a chat's first answer.</p>
+          </div>
         }
       </div>
 
-      <h3>Tokens per day</h3>
+      <h2 class="section-title">Tokens per day <span class="n">last {{ days }} days</span></h2>
       @if (error()) {
-        <p class="error">{{ error() }}</p>
+        <p class="error"><app-icon name="x-circle" [size]="15" /> {{ error() }}</p>
       }
       <div class="card table-wrap">
         <table>
@@ -46,34 +52,48 @@ import { Workspace } from '../workspace';
           <tbody>
             @for (row of rows(); track row.day + row.projectPath) {
               <tr [class.first]="row.first">
-                <td>{{ row.first ? row.day : '' }}</td>
-                <td class="ellipsis">{{ project(row.projectPath) }}</td>
+                <td class="day">{{ row.first ? row.day : '' }}</td>
+                <td class="ellipsis proj">{{ project(row.projectPath) }}</td>
                 <td class="num">{{ row.turns }}</td>
-                <td class="num">{{ tokens(row.outputTokens) }}</td>
+                <td class="num strong">{{ tokens(row.outputTokens) }}</td>
                 <td class="num">{{ tokens(row.inputTokens + row.cacheCreationTokens) }}</td>
                 <td class="num">{{ tokens(row.cacheReadTokens) }}</td>
               </tr>
             } @empty {
-              <tr><td colspan="6" class="muted">No turns in the last {{ days }} days.</td></tr>
+              <tr><td colspan="6" class="none">No turns in the last {{ days }} days.</td></tr>
             }
           </tbody>
         </table>
       </div>
-      <p class="small muted">Counted from the turns of chats in this interface. Sessions you run in a terminal are not included.</p>
+      <p class="foot"><app-icon name="info" [size]="13" /> Counted from the turns of chats in this interface. Sessions you run in a terminal are not included.</p>
     </main>
   `,
   styles: `
-    h3 { margin: 18px 4px 8px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
-    .limits { padding: 12px 14px; display: flex; flex-direction: column; gap: 14px; }
-    .label { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
-    .meter.big { height: 8px; }
+    .title.pad { padding-left: var(--s2); }
+    .limits { display: grid; gap: var(--s3); grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+    .limit { padding: var(--s4) var(--s5); display: flex; flex-direction: column; gap: var(--s2); }
+    .label { font-size: var(--fs-ui); font-weight: 500; color: var(--muted); }
+    .big { display: flex; align-items: baseline; gap: 4px; }
+    .pct { font-size: 32px; line-height: 1.1; font-weight: 650; letter-spacing: -0.02em; color: var(--text-strong); font-variant-numeric: tabular-nums; }
+    .hot .pct { color: var(--waiting); }
+    .unit { font-size: var(--fs-ui); color: var(--muted); }
+    .big-meter { height: 8px; }
+    .reset { font-size: var(--fs-sm); color: var(--faint); font-variant-numeric: tabular-nums; }
+    .slim { grid-column: 1 / -1; padding: var(--s6); }
     .table-wrap { overflow-x: auto; }
-    table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
-    th, td { padding: 7px 12px; text-align: left; white-space: nowrap; }
-    th { color: var(--muted); font-weight: 500; border-bottom: 1px solid var(--border); }
+    table { width: 100%; border-collapse: collapse; font-size: var(--fs-ui); }
+    th, td { padding: 9px var(--s4); text-align: left; white-space: nowrap; }
+    th { position: sticky; top: 0; background: var(--surface-2); color: var(--muted); font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; border-bottom: 1px solid var(--border); }
+    tbody tr { transition: background-color var(--t-fast) var(--ease); }
+    tbody tr:hover { background: var(--surface-2); }
     tr.first td { border-top: 1px solid var(--border); }
     tbody tr:first-child td { border-top: 0; }
-    .num { text-align: right; font-variant-numeric: tabular-nums; }
+    .day { color: var(--text-strong); font-weight: 500; font-variant-numeric: tabular-nums; }
+    .proj { max-width: 260px; color: var(--text); }
+    .num { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+    .num.strong { color: var(--text-strong); font-weight: 500; }
+    .none { color: var(--faint); text-align: center; padding: var(--s6); }
+    .foot { display: flex; align-items: center; gap: 6px; margin: var(--s3) var(--s1) 0; font-size: var(--fs-sm); color: var(--faint); }
   `,
 })
 export class UsagePage implements OnInit {

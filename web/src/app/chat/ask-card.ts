@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import { toolSummary, type Hunk, type Item } from '../chat-model';
 import { Diff } from '../diff';
+import { Icon } from '../icon';
 
 type AskItem = Extract<Item, { kind: 'ask' }>;
 
@@ -19,48 +20,74 @@ function lines(text: unknown, mark: string): string[] {
 /** A permission request: what Claude wants to do, and Allow / Always / Deny. */
 @Component({
   selector: 'app-ask',
-  imports: [Diff],
+  imports: [Diff, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (item().state !== 'open') {
-      <div class="answered small muted" [class.denied]="item().state === 'denied'">
-        <span class="flex-none">{{ label() }}: {{ item().tool }}</span> <span class="ellipsis">{{ summary() }}</span>
+      <div class="answered" [class.denied]="item().state === 'denied'" [class.allowed]="item().state === 'allowed'">
+        <app-icon [name]="item().state === 'denied' ? 'x-circle' : item().state === 'allowed' ? 'check-circle' : 'info'" [size]="14" />
+        <span class="flex-none">{{ label() }}:</span>
+        <span class="tool-name flex-none">{{ item().tool }}</span>
+        <span class="ellipsis what-line">{{ summary() }}</span>
       </div>
     } @else {
-      <div class="ask">
-        <div class="head"><span class="dot waiting"></span> Claude wants to use <b>{{ item().tool }}</b></div>
-        <div class="what" [class.mono]="item().tool === 'Bash'">{{ summary() }}</div>
+      <div class="ask" role="group" [attr.aria-label]="'Permission request: ' + item().tool">
+        <div class="head">
+          <span class="shield"><app-icon name="shield" [size]="15" /></span>
+          <span class="grow">
+            <span class="title">Claude wants to use <b>{{ item().tool }}</b></span>
+            @if (description()) {
+              <span class="desc">{{ description() }}</span>
+            }
+          </span>
+        </div>
+        <div class="what" [class.mono]="mono()">{{ summary() }}</div>
         @if (preview(); as patch) {
           <div class="preview"><app-diff [patch]="patch" [numbers]="false" /></div>
         }
-        @if (description()) {
-          <div class="small muted">{{ description() }}</div>
-        }
         <div class="buttons">
-          <button class="btn primary" (click)="answer.emit({ allow: true, always: false })">Allow</button>
+          <button class="btn primary" (click)="answer.emit({ allow: true, always: false })">
+            Allow
+            @if (keys()) {
+              <kbd>Y</kbd>
+            }
+          </button>
           @if (item().canAlways) {
-            <button class="btn" (click)="answer.emit({ allow: true, always: true })" title="Allow, and don't ask again for this in this project">Always allow</button>
+            <button class="btn" (click)="answer.emit({ allow: true, always: true })" title="Allow, and don't ask again for this in this project">
+              Always allow
+              @if (keys()) {
+                <kbd>A</kbd>
+              }
+            </button>
           }
-          <button class="btn danger" (click)="answer.emit({ allow: false, always: false })">Deny</button>
-          @if (keys()) {
-            <span class="small muted keys">Y · A · N</span>
-          }
+          <button class="btn danger" (click)="answer.emit({ allow: false, always: false })">
+            Deny
+            @if (keys()) {
+              <kbd>N</kbd>
+            }
+          </button>
         </div>
       </div>
     }
   `,
   styles: `
-    .ask { border: 1px solid var(--waiting); border-radius: 12px; padding: 12px; background: var(--waiting-soft); font-size: 14px; }
-    .head { display: flex; align-items: center; gap: 8px; }
-    .what { margin-top: 4px; overflow-wrap: anywhere; }
-    .what.mono { font: 12.5px/1.5 var(--mono); white-space: pre-wrap; background: var(--surface); padding: 6px 8px; border-radius: 8px; border: 1px solid var(--border); }
-    .preview { margin-top: 8px; max-height: 260px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; }
-    .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; align-items: center; }
-    .keys { margin-left: auto; }
-    .answered { display: flex; gap: 4px; min-width: 0; padding: 0 2px; }
-    .answered.denied { color: var(--danger); }
+    .ask { border: 1px solid var(--waiting-line); border-radius: var(--r-lg); padding: var(--s4); background: linear-gradient(180deg, var(--waiting-soft), transparent 140%), var(--surface); font-size: var(--fs-md); line-height: 1.5; box-shadow: 0 0 0 4px var(--waiting-soft); animation: rise var(--t) var(--ease-out); }
+    .head { display: flex; align-items: flex-start; gap: var(--s3); }
+    .shield { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 30px; height: 30px; border-radius: var(--r); background: var(--waiting-soft); border: 1px solid var(--waiting-line); color: var(--waiting); }
+    .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; min-height: 30px; }
+    .title { color: var(--text); }
+    .title b { font-weight: 600; color: var(--text-strong); }
+    .desc { font-size: var(--fs-ui); color: var(--muted); }
+    .what { margin-top: var(--s3); overflow-wrap: anywhere; }
+    .what.mono { font: var(--fs-ui)/1.55 var(--mono); white-space: pre-wrap; background: var(--code-bg); padding: 10px var(--s3); border-radius: var(--r); border: 1px solid var(--border); color: var(--text-strong); }
+    .preview { margin-top: var(--s2); max-height: 260px; overflow: auto; border: 1px solid var(--border); border-radius: var(--r); }
+    .buttons { display: flex; flex-wrap: wrap; gap: var(--s2); margin-top: var(--s4); align-items: center; }
+    .answered { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--fs-sm); color: var(--faint); }
+    .answered.allowed app-icon { color: var(--idle); }
+    .answered.denied, .answered.denied app-icon { color: var(--danger); }
+    .tool-name { font-weight: 600; color: var(--muted); }
     .flex-none { flex: none; }
-    .answered .ellipsis { min-width: 0; font-family: var(--mono); font-size: 12px; }
+    .what-line { min-width: 0; font-family: var(--mono); font-size: var(--fs-xs); }
   `,
 })
 export class AskCard {
@@ -71,6 +98,7 @@ export class AskCard {
   readonly answer = output<{ allow: boolean; always: boolean }>();
 
   protected readonly summary = computed(() => toolSummary(this.item().tool, this.item().input, this.root()));
+  protected readonly mono = computed(() => ['Bash', 'Read', 'Write', 'Edit', 'MultiEdit', 'Glob', 'Grep'].includes(this.item().tool));
   protected readonly label = computed(() => STATE_LABEL[this.item().state] + (this.item().always ? ' (always)' : ''));
   protected readonly description = computed(() => {
     const value = this.item().input['description'];
