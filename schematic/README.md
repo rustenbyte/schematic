@@ -140,6 +140,11 @@ npm ci --prefix ui && npm run build --prefix ui   # once, and after a change in 
 schematic serve                                   # the sheets in the browser, on 127.0.0.1
 ```
 
+`schematic engine --socket <path>` answers what `serve` answers below `/api/`, as JSON, for any project named with
+`?project=<folder>`, on a Unix socket only its user can open; `/results` tells when the project's scan and recordings
+were written. It reads a project again once its scan or recording is written anew. claude-interface's hub runs one,
+with `--until-eof` so that it stops with the hub.
+
 Every folder has a sheet, from the folder that holds the scanned packages down, and every sheet is drawn at the
 four C4 levels:
 

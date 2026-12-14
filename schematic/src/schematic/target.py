@@ -478,6 +478,11 @@ class Results:
     def has_recording(self) -> bool:
         return self.recording_file.is_file() or self.browser_recording_file.is_file()
 
+    def stamp(self) -> tuple[int, ...]:
+        """When each result was last written: a scan, a recording or a revision scanned anew changes it."""
+        kept = (self.scan_file, self.recording_file, self.browser_recording_file, self.directory / "revisions")
+        return tuple(path.stat().st_mtime_ns if path.exists() else 0 for path in kept)
+
     def recordings(self) -> tuple[Recording, ...]:
         """What each runner recorded when it last ran: pytest, then Playwright."""
         if not self.has_recording():

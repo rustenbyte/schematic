@@ -6,6 +6,7 @@ from importlib.resources import files
 from pathlib import Path
 
 from schematic.board import Board
+from schematic.engine import serve_engine
 from schematic.errors import SchematicError, TargetError
 from schematic.revision import Repository
 from schematic.routes import Routes
@@ -105,6 +106,10 @@ class Commands:
             server.close()
         return []
 
+    def engine(self, arguments: argparse.Namespace) -> list[str]:
+        serve_engine(Path(arguments.socket), until_eof=bool(arguments.until_eof))
+        return []
+
     def _board(self) -> Board:
         scan = self._results.scan()
         return Board(scan=scan, routes=Routes(scan=scan))
@@ -145,6 +150,11 @@ def parser() -> argparse.ArgumentParser:
     flow = verbs.add_parser("flow", help="the path one recorded flow took, against the paths it may take")
     flow.add_argument("name", help="the flow's name, or its test id")
     verbs.add_parser("serve", help="draw the sheets in the browser")
+    engine = verbs.add_parser("engine", help="serve the sheets of any project as JSON on a Unix socket, for the hub")
+    engine.add_argument("--socket", required=True, help="the path of the socket to listen on")
+    engine.add_argument(
+        "--until-eof", action="store_true", help="stop when the standard input closes, as it does when the hub stops"
+    )
     return root
 
 
@@ -160,6 +170,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "flows": commands.flows,
         "flow": commands.flow,
         "serve": commands.serve,
+        "engine": commands.engine,
     }
     try:
         lines = verbs[arguments.verb](arguments)

@@ -11,7 +11,7 @@ from pydantic import BaseModel
 
 from schematic.changes import Comparison
 from schematic.errors import UiMissingError, UnknownNameError
-from schematic.sheets import Level
+from schematic.sheets import Level, Sheets
 from schematic.states import States
 
 STATIC = {
@@ -68,7 +68,8 @@ class SheetRequests(BaseHTTPRequestHandler):
             self._send(HTTPStatus.OK, content_type, self._web.joinpath(name).read_bytes())
             return
         try:
-            body = self._api([unquote(part) for part in path.strip("/").split("/")], parse_qs(address.query))
+            parts = [unquote(part) for part in path.strip("/").split("/")]
+            body = answer(self._states, parts[1:], parse_qs(address.query)) if parts[:1] == ["api"] else None
         except UnknownNameError as error:
             self._send(HTTPStatus.NOT_FOUND, JSON, json.dumps({"detail": str(error)}).encode())
             return
@@ -81,43 +82,6 @@ class SheetRequests(BaseHTTPRequestHandler):
         # One local viewer: a line per request would bury the URL in the terminal.
         return
 
-    def _api(self, parts: list[str], query: dict[str, list[str]]) -> BaseModel | None:
-        match parts:
-            case ["api", "states"]:
-                return self._states.index()
-            case ["api", "states", state, "data"]:
-                return self._states.sheets(state).data(query.get("call", []))
-            case ["api", "states", state, *rest]:
-                return self._state(state, rest, query)
-            case ["api", "compare", base, head, *rest]:
-                return self._compare(base, head, rest, query)
-        return None
-
-    def _state(self, state: str, rest: list[str], query: dict[str, list[str]]) -> BaseModel | None:
-        sheets = self._states.sheets(state)
-        match rest:
-            case ["sheets"]:
-                return sheets.index()
-            case ["sheets", sheet_id]:
-                return sheets.sheet(sheet_id, level_of(query))
-            case ["sheets", sheet_id, "flows"]:
-                return sheets.flows(sheet_id, level_of(query))
-            case ["parts", part_id]:
-                return sheets.detail(part_id, folder=query.get("kind") == ["package"])
-        return None
-
-    def _compare(self, base: str, head: str, rest: list[str], query: dict[str, list[str]]) -> BaseModel | None:
-        comparison = self._comparison(base, head)
-        match rest:
-            case []:
-                return comparison.index()
-            case ["sheets", sheet_id]:
-                return comparison.sheet(sheet_id, level_of(query))
-        return None
-
-    def _comparison(self, base: str, head: str) -> Comparison:
-        return Comparison(base=self._states.sheets(base), head=self._states.sheets(head), base_id=base, head_id=head)
-
     def _send(self, status: HTTPStatus, content_type: str, body: bytes) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
@@ -125,6 +89,43 @@ class SheetRequests(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
+
+
+def answer(states: States, parts: list[str], query: dict[str, list[str]]) -> BaseModel | None:
+    """What the API answers at a path (its parts, below `/api`) for one project's states; None where it has nothing."""
+    match parts:
+        case ["states"]:
+            return states.index()
+        case ["states", state, "data"]:
+            return states.sheets(state).data(query.get("call", []))
+        case ["states", state, *rest]:
+            return _state(states.sheets(state), rest, query)
+        case ["compare", base, head, *rest]:
+            comparison = Comparison(base=states.sheets(base), head=states.sheets(head), base_id=base, head_id=head)
+            return _compare(comparison, rest, query)
+    return None
+
+
+def _state(sheets: Sheets, rest: list[str], query: dict[str, list[str]]) -> BaseModel | None:
+    match rest:
+        case ["sheets"]:
+            return sheets.index()
+        case ["sheets", sheet_id]:
+            return sheets.sheet(sheet_id, level_of(query))
+        case ["sheets", sheet_id, "flows"]:
+            return sheets.flows(sheet_id, level_of(query))
+        case ["parts", part_id]:
+            return sheets.detail(part_id, folder=query.get("kind") == ["package"])
+    return None
+
+
+def _compare(comparison: Comparison, rest: list[str], query: dict[str, list[str]]) -> BaseModel | None:
+    match rest:
+        case []:
+            return comparison.index()
+        case ["sheets", sheet_id]:
+            return comparison.sheet(sheet_id, level_of(query))
+    return None
 
 
 def level_of(query: dict[str, list[str]]) -> Level:
