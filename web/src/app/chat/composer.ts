@@ -16,8 +16,36 @@ const MODES: Record<string, { glyph: string; label: string }> = {
   dontAsk: { glyph: '⏵⏵', label: "don't ask" },
 };
 
-/** Commands the hub refuses: /model would change the default of every new session. */
-const HIDDEN = new Set(['model', 'login', 'logout']);
+/** Commands the hub refuses. */
+const HIDDEN = new Set(['login', 'logout']);
+
+/** The hub's own commands, listed even before claude has said which it has: they set this chat's alone. */
+const OWN: Record<string, string> = {
+  model: "This chat's model; Claude restarts with it and the conversation goes on",
+  effort: "This chat's effort; Claude restarts with it and the conversation goes on",
+};
+
+/** What `/model` and `/effort` take. */
+const VALUES: Record<string, { value: string; description: string }[]> = {
+  model: [
+    { value: 'opus', description: 'The latest Opus' },
+    { value: 'sonnet', description: 'The latest Sonnet' },
+    { value: 'haiku', description: 'The latest Haiku' },
+    { value: 'fable', description: 'The latest Fable' },
+    { value: 'default', description: 'Your default model' },
+  ],
+  effort: [
+    { value: 'low', description: 'Least thinking, fastest' },
+    { value: 'medium', description: 'Some thinking' },
+    { value: 'high', description: 'More thinking' },
+    { value: 'xhigh', description: 'Much more thinking' },
+    { value: 'max', description: 'The most thinking, slowest' },
+    { value: 'default', description: 'Your default effort' },
+  ],
+};
+
+/** A line of the list above the box: a command, or a value for the command typed. */
+type Suggestion = { key: string; label: string; description: string; fill: string };
 
 const DRAFT = (chatId: string) => `ci.draft.${chatId}`;
 
@@ -41,10 +69,10 @@ const DRAFT = (chatId: string) => `ci.draft.${chatId}`;
       }
       @if (suggestions().length) {
         <ul class="suggest" role="listbox" aria-label="Commands">
-          @for (command of suggestions(); track command.name) {
-            <li role="option" [class.active]="$index === picked()" [attr.aria-selected]="$index === picked()" (mousedown)="$event.preventDefault(); pick(command)" (mouseenter)="picked.set($index)">
-              <span class="cmd">/{{ command.name }}</span>
-              <span class="desc ellipsis">{{ command.description }}</span>
+          @for (item of suggestions(); track item.key) {
+            <li role="option" [class.active]="$index === picked()" [attr.aria-selected]="$index === picked()" (mousedown)="$event.preventDefault(); pick(item)" (mouseenter)="picked.set($index)">
+              <span class="cmd">{{ item.label }}</span>
+              <span class="desc ellipsis">{{ item.description }}</span>
               @if ($index === picked() && layout.desktop()) {
                 <kbd>Tab</kbd>
               }
@@ -157,15 +185,34 @@ export class Composer {
   protected readonly picked = signal(0);
   private readonly dismissed = signal(false);
 
-  /** While the box holds only `/word`, the commands that start with it, or else hold it. */
-  protected readonly suggestions = computed(() => {
+  /**
+   * While the box holds only `/word`, the commands that start with it, or else hold it; after `/model ` or
+   * `/effort `, the values that start with what follows.
+   */
+  protected readonly suggestions = computed<Suggestion[]>(() => {
+    if (this.dismissed()) return [];
+    const setting = /^\/(model|effort)\s+(\S*)$/.exec(this.text());
+    if (setting !== null) {
+      const [, name = '', typed = ''] = setting;
+      return (VALUES[name] ?? [])
+        .filter((option) => option.value.startsWith(typed.toLowerCase()))
+        .map((option) => ({ key: option.value, label: option.value, description: option.description, fill: `/${name} ${option.value}` }));
+    }
     const match = /^\/(\S*)$/.exec(this.text());
-    if (match === null || this.dismissed()) return [];
+    if (match === null) return [];
     const query = (match[1] ?? '').toLowerCase();
-    const shown = this.commands().filter((command) => !HIDDEN.has(command.name));
+    const listed = this.commands()
+      .filter((command) => !HIDDEN.has(command.name))
+      .map((command) => (OWN[command.name] === undefined ? command : { ...command, description: OWN[command.name] }));
+    const missing = Object.entries(OWN)
+      .filter(([name]) => !listed.some((command) => command.name === name))
+      .map(([name, description]) => ({ name, description }));
+    const shown = [...listed, ...missing];
     const starts = shown.filter((command) => command.name.toLowerCase().startsWith(query));
     const contains = shown.filter((command) => !command.name.toLowerCase().startsWith(query) && command.name.toLowerCase().includes(query));
-    return [...starts, ...contains].slice(0, 40);
+    return [...starts, ...contains]
+      .slice(0, 40)
+      .map((command) => ({ key: command.name, label: `/${command.name}`, description: command.description, fill: `/${command.name} ` }));
   });
 
   protected readonly shownMode = computed(() => {
@@ -189,6 +236,15 @@ export class Composer {
 
   focus(): void {
     this.area().nativeElement.focus();
+  }
+
+  /** Puts `text` in the box, such as `/model ` to pick a value for, with the caret at its end. */
+  insert(text: string): void {
+    const area = this.area().nativeElement;
+    area.value = text;
+    this.setText(text);
+    area.focus();
+    area.setSelectionRange(text.length, text.length);
   }
 
   protected onInput(): void {
@@ -223,9 +279,10 @@ export class Composer {
     area.style.height = `${area.scrollHeight}px`;
   }
 
-  protected pick(command: Command): void {
-    this.setText(`/${command.name} `);
-    this.dismissed.set(true);
+  protected pick(suggestion: Suggestion): void {
+    this.setText(suggestion.fill);
+    // `/model ` and `/effort ` go on to list their values.
+    if (!/^\/(model|effort) $/.test(suggestion.fill)) this.dismissed.set(true);
     this.area().nativeElement.focus();
   }
 
@@ -245,11 +302,11 @@ export class Composer {
         return;
       }
       if (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey)) {
-        const command = suggestions[this.picked()];
-        // Enter on a command typed out in full sends it; otherwise it completes the name first.
-        if (command !== undefined && (event.key === 'Tab' || this.text() !== `/${command.name}`)) {
+        const suggestion = suggestions[this.picked()];
+        // Enter on a command (or value) typed out in full sends it; otherwise it completes it first.
+        if (suggestion !== undefined && (event.key === 'Tab' || this.text() !== suggestion.fill.trimEnd())) {
           event.preventDefault();
-          this.pick(command);
+          this.pick(suggestion);
           return;
         }
       }

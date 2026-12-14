@@ -30,6 +30,8 @@ export type ChatView = Omit<ChatRecord, 'secret'> & {
   usage?: Usage
   /** Permission requests waiting for an answer. */
   asks: string[]
+  /** The model and effort the running claude reports: the chat's own, or the user's defaults where it has none. */
+  reported: { model?: string; effort?: string }
 }
 
 /** What the web app hears. */
@@ -65,13 +67,58 @@ type Runtime = {
   startedAt: number
   /** When a message was typed that the session has not taken yet: nothing more is typed until it does. */
   typedAt?: number
+  /** The model and effort the plugin last reported. */
+  model?: string
+  effort?: string
 }
 
 /** Commands the web app does not send, and why. */
 const REFUSED: Record<string, string> = {
-  model: '/model also saves the model as your default for every new session. Choose the model when you start a chat.',
   login: 'Log in from a terminal on the Mac mini.',
   logout: 'Log out from a terminal on the Mac mini.',
+}
+
+/** The new chat's title until its first message names it. */
+export const UNTITLED = 'New chat'
+
+/** `--effort`'s levels. */
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
+
+/** What `/model` and `/effort` set, as typed: claude's own would save it as the default of every session. */
+type Setting = { key: 'model' | 'effort'; value: string | null } | { key: 'model' | 'effort'; value?: undefined }
+
+/**
+ * Reads `/model [name]` or `/effort [level]`: the hub's to handle, for this chat alone (`--model`, `--effort` at its
+ * next launch). `default` goes back to the user's own. Without an argument it only asks which is in use.
+ */
+export function setting(message: string): Setting | undefined {
+  const match = /^\/(model|effort)(?:\s+(.*))?$/s.exec(message.trim())
+  if (match === null) return undefined
+  const key = match[1] as 'model' | 'effort'
+  const argument = match[2]?.trim()
+  if (!argument) return { key }
+  if (argument === 'default') return { key, value: null }
+  if (key === 'effort') {
+    if (!EFFORTS.includes(argument)) throw new UserError(`/effort takes ${EFFORTS.join(', ')} or default`)
+    return { key, value: argument }
+  }
+  // An alias (`opus`, `sonnet[1m]`) or a full name (`claude-opus-5-5`).
+  if (!/^[\w.-]+(\[\w+\])?$/.test(argument)) throw new UserError('/model takes one name, such as opus, sonnet, haiku or default')
+  return { key, value: argument }
+}
+
+/** A title from a first message: its first line, cut at a word near 60 characters. */
+export function titleFrom(text: string): string {
+  const line =
+    text
+      .split('\n')
+      .map((part) => part.replace(/^\s*(?:[#>]+|[-*]|\d+\.)\s+/, '').replace(/\s+/g, ' ').trim())
+      .find((part) => part !== '') ?? ''
+  const capital = /^[a-z]+(?=[\s,]|$)/.test(line) ? line.charAt(0).toUpperCase() + line.slice(1) : line
+  if (capital.length <= 60) return capital
+  const cut = capital.slice(0, 60)
+  const space = cut.lastIndexOf(' ')
+  return `${(space > 30 ? cut.slice(0, space) : cut).replace(/[\s,.;:–-]+$/, '')}…`
 }
 
 /** Keys the console may press. */
@@ -164,6 +211,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
       queue: [...runtime.queue],
       usage: runtime.usage,
       asks: [...runtime.asks.keys()],
+      reported: { model: runtime.model, effort: runtime.effort },
     }
   }
 
@@ -200,15 +248,19 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     this.add(id, 'notice', { text, level })
   }
 
-  async create(input: { projectPath: string; title?: string; model?: string; permissionMode?: string }): Promise<ChatView> {
+  /** A new chat, its claude starting at once. Without a title its first message names it. */
+  async create(input: { projectPath: string; title?: string; model?: string; effort?: string; permissionMode?: string }): Promise<ChatView> {
+    const model = input.model ? setting(`/model ${input.model}`) : undefined
+    const effort = input.effort ? setting(`/effort ${input.effort}`) : undefined
     const now = Date.now()
     const chat: ChatRecord = {
       id: randomBytes(6).toString('base64url').replaceAll(/[-_]/g, 'x'),
       projectPath: input.projectPath,
-      title: input.title?.trim() || 'New chat',
+      title: input.title?.trim() || UNTITLED,
       sessionId: randomUUID(),
       launched: false,
-      model: input.model || null,
+      model: model?.value ?? null,
+      effort: effort?.value ?? null,
       permissionMode: input.permissionMode || null,
       secret: randomBytes(24).toString('base64url'),
       createdAt: now,
@@ -231,10 +283,15 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     const args = [this.config.claudeBin, '--plugin-dir', this.config.pluginDir]
     args.push(...(chat.launched ? ['--resume', chat.sessionId] : ['--session-id', chat.sessionId]))
     if (chat.model) args.push('--model', chat.model)
+    if (chat.effort) args.push('--effort', chat.effort)
     if (chat.permissionMode) args.push('--permission-mode', chat.permissionMode)
     // schematic's queries only read: asking before each would only be in the way.
     if (this.config.schematicBin) args.push('--allowedTools', SCHEMATIC_TOOLS.map((tool) => `mcp__hub-link__${tool}`).join(','))
-    const env = { CI_SOCKET: this.socketPath, CI_CHAT: id, CI_SECRET: chat.secret, CI_SCHEMATIC: this.config.schematicBin }
+    // A new secret for each launch: the claude a restart (/model, /effort) replaced lives on a moment, polls and says
+    // hello again, and must not pass for the new one.
+    const secret = randomBytes(24).toString('base64url')
+    this.store.updateChat(id, { secret })
+    const env = { CI_SOCKET: this.socketPath, CI_CHAT: id, CI_SECRET: secret, CI_SCHEMATIC: this.config.schematicBin }
     // The launcher holds the chat's secret, so it is the session's to read once: it removes itself first.
     const script = join(this.config.dataDir, 'run', `launch-${id}.sh`)
     await writeFile(
@@ -252,7 +309,6 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     )
     Object.assign(runtime, { status: 'starting', connected: false, hint: undefined, waitingFor: undefined, startedAt: Date.now(), lastActivity: Date.now(), typedAt: undefined })
     await this.terminal.start(this.terminalName(id), chat.projectPath, script)
-    this.store.updateChat(id, { launched: true })
     this.notice(id, chat.launched ? 'Resumed.' : 'Started.')
     this.changed(id)
   }
@@ -272,7 +328,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     }
     runtime.asks.clear()
     runtime.poll?.([])
-    Object.assign(runtime, { status: 'stopped', connected: false, waitingFor: undefined, hint: undefined, poll: undefined, inbox: [], typedAt: undefined })
+    Object.assign(runtime, { status: 'stopped', connected: false, waitingFor: undefined, hint: undefined, poll: undefined, inbox: [], typedAt: undefined, model: undefined, effort: undefined })
     this.notice(id, reason)
     this.changed(id)
   }
@@ -297,19 +353,71 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     this.changed(id)
   }
 
-  /** Queues a message (or a slash command) for the chat, starting its claude if it is stopped. */
+  /**
+   * Queues a message (or a slash command) for the chat, starting its claude if it is stopped. `/model` and `/effort`
+   * are the hub's: they apply at once unless claude is busy or messages wait, and then in their turn.
+   */
   async send(id: string, text: string): Promise<void> {
-    this.record(id)
+    const chat = this.record(id)
     const message = text.trim()
     if (!message) throw new UserError('the message is empty')
     const command = /^\/([\w:-]+)/.exec(message)?.[1]
     if (command !== undefined && REFUSED[command] !== undefined) throw new UserError(REFUSED[command])
     const runtime = this.runtime(id)
-    runtime.queue.push(message)
+    const asked = setting(message)
+    if (asked !== undefined && asked.value === undefined) {
+      this.notice(id, this.describe(id, asked.key))
+      return
+    }
+    if (asked === undefined) this.name(id, chat, message)
     runtime.lastActivity = Date.now()
+    const later = runtime.status === 'busy' || runtime.status === 'waiting' || runtime.queue.length > 0 || runtime.typedAt !== undefined
+    if (asked !== undefined && !later) {
+      await this.apply(id, asked.key, asked.value ?? null)
+      return
+    }
+    runtime.queue.push(message)
     this.changed(id)
     if (runtime.status === 'stopped') await this.start(id)
     await this.pump(id)
+  }
+
+  /** Names an untitled chat after its first message (a slash command does not count). */
+  private name(id: string, chat: ChatRecord, message: string): void {
+    if (chat.title !== UNTITLED || message.startsWith('/')) return
+    const title = titleFrom(message)
+    if (title) this.store.updateChat(id, { title })
+  }
+
+  /** What `/model` or `/effort` alone says: what the chat runs on, and how to change it. */
+  private describe(id: string, key: 'model' | 'effort'): string {
+    const chosen = this.record(id)[key]
+    const reported = this.runtime(id)[key]
+    const now = chosen ?? `your default${reported ? ` (${reported})` : ''}`
+    return key === 'model'
+      ? `Model: ${now}. /model opus, sonnet, haiku or default changes it for this chat alone.`
+      : `Effort: ${now}. /effort ${EFFORTS.join(', ')} or default changes it for this chat alone.`
+  }
+
+  /** Sets the chat's model or effort, and restarts its claude with it (the conversation resumes). */
+  private async apply(id: string, key: 'model' | 'effort', value: string | null): Promise<void> {
+    const chat = this.record(id)
+    const label = key === 'model' ? 'Model' : 'Effort'
+    if (chat[key] === value) {
+      this.notice(id, `${label} is already ${value ?? 'your default'} in this chat.`)
+      return
+    }
+    this.store.updateChat(id, { [key]: value })
+    const said = `${label} ${value === null ? 'back to your default' : `set to ${value}`} for this chat`
+    const runtime = this.runtime(id)
+    if (runtime.status === 'stopped') {
+      this.notice(id, `${said}. It applies when the chat starts.`)
+      this.changed(id)
+      return
+    }
+    await this.terminal.kill(this.terminalName(id))
+    this.stopped(id, `${said}. Restarting Claude with it.`)
+    await this.start(id)
   }
 
   /** Takes a queued message back. */
@@ -325,6 +433,13 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     if (!runtime.connected || runtime.status !== 'idle' || runtime.queue.length === 0) return
     if (runtime.typedAt !== undefined && Date.now() - runtime.typedAt < TYPED_TIMEOUT_MS) return
     const text = runtime.queue.shift() as string
+    const asked = setting(text)
+    if (asked?.value !== undefined) {
+      // A model or effort queued behind other messages: its turn has come. The restarted claude's hello goes on.
+      this.changed(id)
+      await this.apply(id, asked.key, asked.value)
+      return
+    }
     runtime.typedAt = Date.now()
     runtime.lastActivity = Date.now()
     setTimeout(() => {
@@ -464,6 +579,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
         const sessionId = str(event.sessionId)
         if (sessionId && sessionId !== this.record(id).sessionId) this.store.updateChat(id, { sessionId })
         this.mode(id, event.mode)
+        this.reported(id, event)
         this.tell(id, { type: 'commands' })
         this.tell(id, { type: 'usage' })
         this.changed(id)
@@ -484,6 +600,8 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
         const text = str(event.text)
         this.add(id, 'prompt', { text, origin: event.origin ?? null })
         if (!text.startsWith('/')) this.store.updateChat(id, { lastText: clip(text), updatedAt: Date.now() })
+        // Typed at the terminal: what the web app sends was named by then.
+        this.name(id, this.record(id), text)
         this.changed(id)
         return
       }
@@ -491,6 +609,11 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
         this.emit('hub', { kind: 'delta', chatId: id, turnId: str(event.turnId), step: num(event.step), index: num(event.index), text: str(event.text) })
         return
       case 'turn.start':
+        // The session has a conversation now, which the next start resumes. Until its first turn claude keeps no
+        // transcript, and `--resume` of it fails: such a chat starts anew.
+        if (event.agentId === undefined && !this.record(id).launched) this.store.updateChat(id, { launched: true })
+        this.add(id, type, this.data(event))
+        return
       case 'text':
       case 'thinking':
       case 'tool':
@@ -537,6 +660,11 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
         this.mode(id, event.mode)
         this.changed(id)
         return
+      case 'model':
+        runtime.effort = undefined // a model that takes no effort is sent none
+        this.reported(id, event)
+        this.changed(id)
+        return
       case 'session.end':
         if (event.reason === 'clear') this.add(id, 'cleared', { sessionId: str(event.sessionId) })
         else runtime.connected = false // claude is exiting: the terminal closing marks it stopped
@@ -558,6 +686,13 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
   private mode(id: string, value: unknown): void {
     const mode = str(value)
     if (mode && mode !== this.record(id).permissionMode) this.store.updateChat(id, { permissionMode: mode })
+  }
+
+  /** The model and effort claude says it runs on (at hello, and when the main loop's change). */
+  private reported(id: string, event: Record<string, unknown>): void {
+    const runtime = this.runtime(id)
+    if (str(event.model)) runtime.model = str(event.model)
+    if (typeof event.effort === 'string' || typeof event.effort === 'number') runtime.effort = String(event.effort)
   }
 
   private data(event: Record<string, unknown>): Record<string, unknown> {

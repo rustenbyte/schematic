@@ -18,7 +18,9 @@ export type Chat = {
   title: string;
   sessionId: string;
   launched: boolean;
+  /** The chat's own model and effort (`/model`, `/effort`); null takes the user's default. */
   model: string | null;
+  effort: string | null;
   permissionMode: string | null;
   createdAt: number;
   updatedAt: number;
@@ -32,6 +34,8 @@ export type Chat = {
   queue: string[];
   usage?: Usage;
   asks: string[];
+  /** The model and effort the running claude reports, defaults resolved. */
+  reported?: { model?: string; effort?: string };
 };
 
 export type Project = {
@@ -101,7 +105,7 @@ export class Api {
   chats(projectId: string, archived = false) {
     return this.call<Chat[]>('GET', `/api/projects/${projectId}/chats${archived ? '?archived=1' : ''}`);
   }
-  createChat(projectId: string, input: { title?: string; model?: string; permissionMode?: string }) {
+  createChat(projectId: string, input: { title?: string; model?: string; effort?: string; permissionMode?: string } = {}) {
     return this.call<Chat>('POST', `/api/projects/${projectId}/chats`, input);
   }
   allChats(archived = false) {

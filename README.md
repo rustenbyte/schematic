@@ -75,8 +75,10 @@ All settings live in `~/.claude-interface/config.json`. Everything is optional:
 | `claudeBin`, `tmuxBin` | `~/.local/bin/claude`, `/opt/homebrew/bin/tmux` | |
 | `schematicBin` | `~/dev/projects/schematic/.venv/bin/schematic` | `""` turns schematic off |
 
-Each chat picks its model when it starts (in New chat). The app never sends `/model`, because Claude Code would save
-that model as your default for every new session.
+New chat opens a chat at once, with nothing to fill in: its first message names it. The chat's header shows the model
+and effort it runs on. `/model opus` or `/effort high` (or `default`) changes them for that chat alone: the hub restarts
+its claude with `--model` and `--effort`, and the conversation goes on. The app never types Claude Code's own `/model`
+or `/effort` into a chat, because they would save the value as your default for every new session.
 
 ## Privacy and security
 

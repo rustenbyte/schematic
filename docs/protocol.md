@@ -18,8 +18,9 @@ The body is one event or a list of events, in order. The plugin posts:
 
 | type | when | fields |
 | --- | --- | --- |
-| `hello` | at session start, and on `sync` | `sessionId`, `state`, `mode`? (the permission mode) |
+| `hello` | at session start, and on `sync` | `sessionId`, `state`, `mode`? (the permission mode), `model`?, `effort`? (as the last request had them) |
 | `mode` | the permission mode changed (Shift+Tab, plan mode ending, …) | `mode` (`default`, `acceptEdits`, `plan`, …) |
+| `model` | a main-loop request names another model or effort than the last | `model` (a full id), `effort`? (absent where the model takes none) |
 | `state` | `session.state` | `state` (`busy`, `waiting` or `idle`), `waitingFor`? |
 | `prompt` | `prompt.submit` | `text`, `origin` (`{kind:'composer'}` for typed text) |
 | `turn.start` | a turn begins | `turnId`, `agentId`? |
@@ -41,7 +42,11 @@ plugin's events, the hub stores:
 - `permission.ask`, `permission.answer`, `permission.closed` (answered in the terminal) and `permission.expired`.
 
 The mode a `hello` or `mode` reports becomes the chat's `permissionMode`, so that a resume (after an idle stop, say)
-starts claude in it again.
+starts claude in it again. The model and effort a `hello` or `model` reports are only shown (the chat's `reported`);
+what the chat is launched with is its own `model` and `effort`, set by `/model` and `/effort` (below).
+
+The first main-loop `turn.start` marks the chat `launched`: from then on a start resumes the session. Until then claude
+keeps no transcript, and `--resume` would fail, so each start creates the session again.
 
 The hub ignores what a stopped chat's claude posts on its way out.
 
@@ -70,6 +75,18 @@ queued message only when the chat is connected and idle and no permission reques
 Shift+Tab (`BTab`) steps to the next permission mode, but only while the chat is connected and no question or permission
 dialog is open, where the key would answer it. The Console sends only the keys on a fixed list.
 
+Some commands are the hub's own and never typed in:
+
+- `/model <name>` and `/effort <level>` (`default` for the user's own) set the chat's `model` or `effort`, then restart
+  its claude with `--model` and `--effort`, resuming the conversation. Claude Code's own `/model` and `/effort` would
+  save the value as the default of every session. While claude works or other messages wait, the command waits its turn
+  in the queue; on a stopped chat it applies at the next start. Alone, either one only posts a `notice` saying what the
+  chat runs on.
+- `/login` and `/logout` are refused.
+
+A chat created without a title is `New chat` until its first message that is not a slash command: its first line,
+cut near 60 characters, becomes the title.
+
 ## Hub ↔ web app
 
 All routes live under `/api`. Every request that changes something needs `X-CI: 1`, a JSON body and a same-origin
@@ -79,7 +96,7 @@ All routes live under `/api`. Every request that changes something needs `X-CI: 
 | --- | --- |
 | `GET /api/me` | `{login, limits}` |
 | `GET /api/projects`, `GET /api/projects/:id` | projects with chat counts |
-| `GET /api/projects/:id/chats?archived=1`, `POST` the same path | list, create `{title?, model?, permissionMode?}` |
+| `GET /api/projects/:id/chats?archived=1`, `POST` the same path | list, create `{title?, model?, effort?, permissionMode?}` (the app sends `{}`) |
 | `GET /api/chats?archived=1` | every chat |
 | `GET` and `PATCH /api/chats/:id` | a chat; change `{title?, verbose?}` (rename, or every step shown) |
 | `GET /api/chats/:id/events?after=&last=` | stored events, oldest first |

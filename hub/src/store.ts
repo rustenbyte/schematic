@@ -7,9 +7,11 @@ export type ChatRecord = {
   title: string
   /** The claude session the chat continues; a /clear moves it to a new one. */
   sessionId: string
-  /** Whether claude ever ran with this session id: the next start resumes it rather than creating it. */
+  /** Whether the session has a conversation to resume (a turn ran in it); until then each start creates it anew. */
   launched: boolean
+  /** The chat's own model and effort, passed at launch (`--model`, `--effort`); null takes the user's default. */
   model: string | null
+  effort: string | null
   permissionMode: string | null
   /** The plugin's key for this chat's link. */
   secret: string
@@ -51,6 +53,7 @@ create table if not exists chats (
   session_id text not null,
   launched integer not null default 0,
   model text,
+  effort text,
   permission_mode text,
   secret text not null,
   created_at integer not null,
@@ -93,6 +96,7 @@ function chatOf(row: Row): ChatRecord {
     sessionId: String(row.session_id),
     launched: row.launched === 1,
     model: row.model === null ? null : String(row.model),
+    effort: row.effort === null || row.effort === undefined ? null : String(row.effort),
     permissionMode: row.permission_mode === null ? null : String(row.permission_mode),
     secret: String(row.secret),
     createdAt: Number(row.created_at),
@@ -109,6 +113,7 @@ const COLUMNS: Record<keyof Omit<ChatRecord, 'id'>, string> = {
   sessionId: 'session_id',
   launched: 'launched',
   model: 'model',
+  effort: 'effort',
   permissionMode: 'permission_mode',
   secret: 'secret',
   createdAt: 'created_at',
@@ -133,6 +138,7 @@ export class Store {
     this.db.exec(SCHEMA)
     // Columns added since the first release.
     const columns = new Set((this.db.prepare('pragma table_info(chats)').all() as Row[]).map((row) => String(row.name)))
+    if (!columns.has('effort')) this.db.exec('alter table chats add column effort text')
     if (!columns.has('verbose')) this.db.exec('alter table chats add column verbose integer not null default 0')
   }
 
@@ -143,8 +149,8 @@ export class Store {
   createChat(chat: ChatRecord): void {
     this.db
       .prepare(
-        `insert into chats (id, project_path, title, session_id, launched, model, permission_mode, secret,
-           created_at, updated_at, last_text, archived, verbose) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `insert into chats (id, project_path, title, session_id, launched, model, effort, permission_mode, secret,
+           created_at, updated_at, last_text, archived, verbose) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         chat.id,
@@ -153,6 +159,7 @@ export class Store {
         chat.sessionId,
         chat.launched ? 1 : 0,
         chat.model,
+        chat.effort,
         chat.permissionMode,
         chat.secret,
         chat.createdAt,

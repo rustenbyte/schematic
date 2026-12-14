@@ -115,6 +115,7 @@ export class Web {
         projectPath: project.path,
         title: typeof body.title === 'string' ? body.title : undefined,
         model: typeof body.model === 'string' ? body.model : undefined,
+        effort: typeof body.effort === 'string' ? body.effort : undefined,
         permissionMode: typeof body.permissionMode === 'string' ? body.permissionMode : undefined,
       })
     })

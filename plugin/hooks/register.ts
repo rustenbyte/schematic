@@ -101,9 +101,36 @@ async function mode($: EngineInterface): Promise<string | undefined> {
   return typeof value === 'string' && value !== '' ? value : undefined
 }
 
+/** The main loop's model and effort as its last request named them, and as last posted. */
+let ran: { model?: string; effort?: string } = {}
+
+/** The main loop's model, as `/model` shows it; undefined where the engine does not say. */
+async function model($: EngineInterface): Promise<string | undefined> {
+  try {
+    return (await $.session.model()) || undefined
+  } catch {
+    return undefined
+  }
+}
+
 async function hello($: EngineInterface): Promise<void> {
   const info = await $.session.info()
-  await post($, { type: 'hello', sessionId: await $.session.id(), state: info.state ?? { status: 'idle' }, mode: await mode($) })
+  await post($, {
+    type: 'hello',
+    sessionId: await $.session.id(),
+    state: info.state ?? { status: 'idle' },
+    mode: await mode($),
+    model: ran.model ?? (await model($)),
+    effort: ran.effort,
+  })
+}
+
+/** Posts the model and effort a main-loop request names, when they are not the ones the last named. */
+async function requested($: EngineInterface, step: { model: string; effort?: string | number }): Promise<void> {
+  const effort = step.effort === undefined ? undefined : String(step.effort)
+  if (step.model === ran.model && effort === ran.effort) return
+  ran = { model: step.model, effort }
+  await post($, { type: 'model', model: step.model, effort })
 }
 
 async function usage($: EngineInterface): Promise<void> {
@@ -223,6 +250,7 @@ function outcome(tool: string, result: unknown): Record<string, unknown> {
 export const register: Register = (on) => {
   on('session.start', async ($, e, next) => {
     const result = await next(e)
+    ran = {}
     socket = await $.env.get('CI_SOCKET')
     chat = await $.env.get('CI_CHAT')
     secret = await $.env.get('CI_SECRET')
@@ -281,6 +309,8 @@ export const register: Register = (on) => {
 
   on('turn.step', async function* ($, e, next) {
     const stream = next(e)
+    // What the request runs on, past `--model`, `--effort` and the user's defaults: the chat's header shows it.
+    if (e.agentId === undefined && linked()) await requested($, e)
     // The block streaming now, and the part of its text not yet sent as a delta.
     let block: { index: number; kind: 'text' | 'thinking'; text: string } | undefined
     let unsent = ''

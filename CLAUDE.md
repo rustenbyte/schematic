@@ -7,8 +7,9 @@ docs/protocol.md for the messages.
 
 - **Personal subscription only.** Chats are the unmodified interactive `claude` in tmux, connected through our own
   plugin. Don't use the Agent SDK, an API key, or code from other UIs (no ui-feedback, no CloudCLI).
-- **Never type `/model` into a chat**: Claude Code saves it as the default for every session. The model is chosen with
-  `--model` at launch. The hub refuses `/model`, `/login` and `/logout`.
+- **Never type `/model` or `/effort` into a chat**: Claude Code saves them as the default for every session. The hub
+  handles both itself: it stores them on the chat and restarts claude with `--model` and `--effort` (and `--resume`).
+  It refuses `/login` and `/logout`.
 - Prompts are typed into tmux (`paste-buffer`), not sent with `$.prompt.submit`. That way they reach Claude as the
   user's own words (origin `composer`).
 - Privacy: no telemetry and no third-party assets. Markdown escapes raw HTML and turns images into links.

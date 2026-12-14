@@ -27,6 +27,7 @@ test('a new chat starts its own claude with a new session id, and its launcher h
   const script = await readFile(started.script, 'utf8')
   assert.match(script, /'--session-id' '[0-9a-f-]{36}'/)
   assert.match(script, /'--model' 'sonnet' '--permission-mode' 'acceptEdits'/)
+  await assert.rejects(r.chats.create({ projectPath: project(), effort: 'huge' }), /effort/)
   assert.match(script, /export CI_SECRET='/)
   assert.match(script, /^rm -f -- "\$0"$/m)
   assert.equal(chat.status, 'starting')
@@ -63,9 +64,87 @@ test('a message waits until the plugin says the session is idle, then is typed i
   assert.deepEqual(r.terminal.typed.map((typed) => typed.text), ['hello there', 'second'])
 })
 
-test('/model is refused: it would change the default for every session', async () => {
+test('/model and /effort are the chat’s own: claude restarts with them, resuming its conversation', async () => {
   const chat = await r.chats.create({ projectPath: project() })
-  await assert.rejects(r.chats.send(chat.id, '/model haiku'), /default/)
+  r.chats.receive(chat.id, [
+    { type: 'hello', sessionId: chat.sessionId, state: { status: 'idle' }, model: 'claude-opus-5-5' },
+    { type: 'turn.start', turnId: 't1' },
+    { type: 'model', model: 'claude-opus-5-5', effort: 'xhigh' },
+  ])
+  assert.deepEqual(r.chats.get(chat.id).reported, { model: 'claude-opus-5-5', effort: 'xhigh' })
+  const replaced = r.store.chat(chat.id)!.secret
+  await r.chats.send(chat.id, '/model haiku')
+  assert.equal(r.terminal.typed.length, 0) // never typed: claude's own /model would make it every session's default
+  assert.equal(r.chats.get(chat.id).model, 'haiku')
+  assert.deepEqual(r.chats.get(chat.id).reported, { model: undefined, effort: undefined }) // until the new claude says
+  // the replaced claude lives on a moment and says hello again: it must not pass for the new one
+  assert.equal(r.chats.linked(chat.id, replaced), undefined)
+  const script = await readFile(r.terminal.started[1]!.script, 'utf8')
+  assert.ok(script.includes(`export CI_SECRET='${r.store.chat(chat.id)!.secret}'`))
+  assert.match(script, new RegExp(`'--resume' '${chat.sessionId}' '--model' 'haiku'`))
+  r.chats.receive(chat.id, [{ type: 'hello', sessionId: chat.sessionId, state: { status: 'idle' } }])
+  await r.chats.send(chat.id, '/effort low')
+  assert.match(await readFile(r.terminal.started[2]!.script, 'utf8'), /'--model' 'haiku' '--effort' 'low'/)
+  r.chats.receive(chat.id, [{ type: 'hello', sessionId: chat.sessionId, state: { status: 'idle' } }])
+  await r.chats.send(chat.id, '/model default')
+  assert.equal(r.chats.get(chat.id).model, null)
+  assert.doesNotMatch(await readFile(r.terminal.started[3]!.script, 'utf8'), /--model/)
+})
+
+test('/model before the first message starts the new session again, as there is none to resume', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  r.chats.receive(chat.id, [{ type: 'hello', sessionId: chat.sessionId, state: { status: 'idle' } }])
+  await r.chats.send(chat.id, '/model sonnet')
+  const script = await readFile(r.terminal.started[1]!.script, 'utf8')
+  assert.match(script, new RegExp(`'--session-id' '${chat.sessionId}' '--model' 'sonnet'`))
+})
+
+test('/model while claude works waits its turn in the queue; on a stopped chat it waits for the next start', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  r.chats.receive(chat.id, [{ type: 'hello', sessionId: chat.sessionId, state: { status: 'busy' } }])
+  await r.chats.send(chat.id, '/effort max')
+  assert.deepEqual(r.chats.get(chat.id).queue, ['/effort max'])
+  assert.equal(r.terminal.started.length, 1)
+  r.chats.receive(chat.id, [{ type: 'state', status: 'idle' }])
+  await settle()
+  assert.equal(r.chats.get(chat.id).effort, 'max')
+  assert.equal(r.terminal.started.length, 2)
+  assert.equal(r.terminal.typed.length, 0)
+
+  await r.chats.stop(chat.id)
+  await r.chats.send(chat.id, '/model opus')
+  assert.equal(r.chats.get(chat.id).status, 'stopped')
+  assert.equal(r.terminal.started.length, 2)
+  assert.match(String(r.chats.events(chat.id).at(-1)?.data.text), /applies when the chat starts/)
+})
+
+test('/model alone says what the chat runs on; a wrong value is refused', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  r.chats.receive(chat.id, [{ type: 'hello', sessionId: chat.sessionId, state: { status: 'idle' }, model: 'claude-opus-5-5' }])
+  await r.chats.send(chat.id, '/model')
+  assert.match(String(r.chats.events(chat.id).at(-1)?.data.text), /^Model: your default \(claude-opus-5-5\)/)
+  await assert.rejects(r.chats.send(chat.id, '/effort extreme'), /low, medium, high, xhigh, max/)
+  await assert.rejects(r.chats.send(chat.id, '/model opus; rm -rf ~'), /one name/)
+  assert.equal(r.terminal.started.length, 1)
+})
+
+test('a new chat is named after its first message, unless it was named already', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  assert.equal(chat.title, 'New chat')
+  await r.chats.send(chat.id, '/clear')
+  assert.equal(r.chats.get(chat.id).title, 'New chat')
+  await r.chats.send(chat.id, '\n## when starting a new chat, I don’t want the dialog and make a title and set model etc.\nMore.')
+  assert.equal(r.chats.get(chat.id).title, 'When starting a new chat, I don’t want the dialog and make…')
+  await r.chats.send(chat.id, 'something else')
+  assert.equal(r.chats.get(chat.id).title, 'When starting a new chat, I don’t want the dialog and make…')
+
+  const named = await r.chats.create({ projectPath: project(), title: 'Toolbar' })
+  await r.chats.send(named.id, 'fix it')
+  assert.equal(r.chats.get(named.id).title, 'Toolbar')
+
+  const typed = await r.chats.create({ projectPath: project() })
+  r.chats.receive(typed.id, [{ type: 'hello', sessionId: typed.sessionId, state: { status: 'idle' } }, { type: 'prompt', text: 'typed at the terminal' }])
+  assert.equal(r.chats.get(typed.id).title, 'Typed at the terminal')
 })
 
 test('what a stopped chat posts on its way out does not bring it back', async () => {
@@ -81,11 +160,26 @@ test('what a stopped chat posts on its way out does not bring it back', async ()
 
 test('a stopped chat resumes its session when a message comes', async () => {
   const chat = await r.chats.create({ projectPath: project() })
+  r.chats.receive(chat.id, [{ type: 'hello', sessionId: chat.sessionId, state: { status: 'idle' } }, { type: 'turn.start', turnId: 't1' }])
   await r.chats.stop(chat.id)
   assert.equal(r.chats.get(chat.id).status, 'stopped')
   await r.chats.send(chat.id, 'are you there')
   const script = await readFile(r.terminal.started[1]!.script, 'utf8')
   assert.match(script, new RegExp(`'--resume' '${chat.sessionId}'`))
+})
+
+test('a claude that ends before its first turn (an untrusted folder, an idle stop) starts a new session next time', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  await r.chats.stop(chat.id)
+  await r.chats.send(chat.id, 'try again')
+  const script = await readFile(r.terminal.started[1]!.script, 'utf8')
+  assert.match(script, new RegExp(`'--session-id' '${chat.sessionId}'`))
+  assert.doesNotMatch(script, /--resume/)
+  // connected, but no turn yet: claude keeps no transcript until then, and `--resume` of it would fail
+  r.chats.receive(chat.id, [{ type: 'hello', sessionId: chat.sessionId, state: { status: 'idle' } }, { type: 'turn.start', turnId: 's1', agentId: 'a1' }])
+  await r.chats.stop(chat.id)
+  await r.chats.start(chat.id)
+  assert.doesNotMatch(await readFile(r.terminal.started[2]!.script, 'utf8'), /--resume/)
 })
 
 test('a /clear moves the chat to the new session, so a resume continues there', async () => {

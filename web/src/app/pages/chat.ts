@@ -22,7 +22,7 @@ import { StepsLine } from '../chat/steps';
 import { Icon } from '../icon';
 import { ToolRow } from '../chat/tool-row';
 import { ChatModel, quiet, type Entry, type Item } from '../chat-model';
-import { seconds, STATUS_LABEL, tokens } from '../format';
+import { modelName, seconds, STATUS_LABEL, tokens } from '../format';
 import { Layout } from '../layout';
 import { Live } from '../live';
 import { Markdown } from '../markdown';
@@ -69,14 +69,24 @@ function isTyping(target: EventTarget | null): boolean {
             <span class="dot" [class]="chat()?.status ?? 'stopped'" [class.waiting]="needsYou()"></span>
             {{ statusLabel() }}
           </span>
-          @if (layout.wide()) {
-            @if (projectName()) {
-              <span class="sep" aria-hidden="true">/</span>
-              <span class="ellipsis">{{ projectName() }}</span>
-            }
-            @if (chat()?.model) {
-              <span class="badge mono model">{{ chat()?.model }}</span>
-            }
+          @if (layout.wide() && projectName()) {
+            <span class="sep" aria-hidden="true">/</span>
+            <span class="ellipsis">{{ projectName() }}</span>
+          }
+          @if (engine(); as e) {
+            <button
+              type="button"
+              class="badge engine"
+              [class.own]="e.own"
+              (click)="pickModel()"
+              [title]="e.title"
+              [attr.aria-label]="'Model ' + e.model + (e.effort ? ', ' + e.effort + ' effort' : '') + '. Change it with /model or /effort'"
+            >
+              {{ e.model }}
+              @if (e.effort) {
+                <span class="effort">· {{ e.effort }}</span>
+              }
+            </button>
           }
         </span>
       </div>
@@ -208,7 +218,7 @@ function isTyping(target: EventTarget | null): boolean {
                   <span class="glyph"><app-icon name="chat" [size]="20" /></span>
                   <h2>New chat in {{ projectName() }}</h2>
                   <p>Its own claude session, in <code>{{ root() }}</code>.</p>
-                  <p class="hint">Type <kbd>/</kbd> for commands such as <code>/clear</code> or <code>/compact</code>.</p>
+                  <p class="hint">Your first message names the chat. <code>/model</code> and <code>/effort</code> set its model and effort; <kbd>/</kbd> lists every command.</p>
                 </div>
               } @else {
                 <div class="skeleton" aria-hidden="true">
@@ -288,7 +298,11 @@ function isTyping(target: EventTarget | null): boolean {
     .sub .status.attention { color: var(--waiting); font-weight: 500; }
     .sub .dot { width: 6px; height: 6px; }
     .sep { color: var(--border-strong); }
-    .model { height: 18px; padding: 0 6px; }
+    .engine { display: inline-block; height: 18px; line-height: 16px; padding: 0 7px; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease); }
+    @media (max-width: 640px) { .engine .effort { display: none; } }
+    .engine:hover { color: var(--accent); border-color: var(--accent-line); }
+    .engine.own { color: var(--text); }
+    .engine .effort { color: var(--faint); }
     .ctx { display: flex; align-items: center; gap: var(--s2); font-size: var(--fs-sm); color: var(--muted); }
     .ctx .meter { width: 56px; height: 5px; }
     .ctx-label { color: var(--faint); }
@@ -403,6 +417,25 @@ export class ChatPage implements OnDestroy {
     return chat === null ? '' : (this.workspace.project(chat.projectId)?.name ?? chat.projectPath.split('/').pop() ?? '');
   });
   protected readonly running = computed(() => (this.chat()?.status ?? 'stopped') !== 'stopped');
+  /** The model and effort the chat runs on: as claude reports them, else as the chat sets them, else the defaults. */
+  protected readonly engine = computed(() => {
+    const chat = this.chat();
+    if (chat === null) return null;
+    const model = chat.reported?.model ?? chat.model;
+    const effort = chat.reported?.effort ?? chat.effort;
+    const own = chat.model !== null || chat.effort !== null;
+    return {
+      model: model ? modelName(model) : 'Default model',
+      effort,
+      own,
+      title: `${own ? 'Set for this chat' : 'Your defaults'}. /model and /effort change them for this chat alone.`,
+    };
+  });
+
+  /** The model chip: `/model ` in the box, its values listed. */
+  protected pickModel(): void {
+    this.composer()?.insert('/model ');
+  }
   protected readonly needsYou = computed(() => (this.chat()?.asks.length ?? 0) > 0);
   protected readonly statusLabel = computed(() => {
     const chat = this.chat();

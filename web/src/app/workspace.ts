@@ -1,4 +1,5 @@
 import { computed, effect, Injectable, inject, signal } from '@angular/core';
+import { Router } from '@angular/router';
 import { Api, type Chat, type Project } from './api';
 import { Live } from './live';
 
@@ -9,7 +10,12 @@ export type ProjectSummary = Project & { recent: Chat[] };
 export class Workspace {
   private readonly api = inject(Api);
   private readonly live = inject(Live);
+  private readonly router = inject(Router);
   readonly projects = signal<Project[]>([]);
+  /** The project a new chat is being started in, while it is. */
+  readonly starting = signal<string | null>(null);
+  /** Why the last new chat did not start; the project's page shows it. */
+  readonly startError = signal('');
   private readonly loaded = signal<ReadonlyMap<string, Chat>>(new Map());
   readonly error = signal('');
   readonly ready = signal(false);
@@ -63,6 +69,26 @@ export class Workspace {
       this.error.set((error as Error).message);
     } finally {
       this.ready.set(true);
+    }
+  }
+
+  /**
+   * Starts a chat in the project and opens it, with nothing to fill in: its first message names it, and `/model`
+   * and `/effort` set what it runs on. Claude starts while the first message is written.
+   */
+  async newChat(projectId: string): Promise<void> {
+    if (this.starting() !== null) return;
+    this.starting.set(projectId);
+    this.startError.set('');
+    try {
+      const chat = await this.api.createChat(projectId);
+      this.live.remember(chat);
+      await this.router.navigate(['/c', chat.id]);
+    } catch (error) {
+      this.startError.set((error as Error).message);
+      await this.router.navigate(['/p', projectId]);
+    } finally {
+      this.starting.set(null);
     }
   }
 
