@@ -26,6 +26,9 @@ tmux -L claude-interface   one session per chat: claude --plugin-dir plugin/ --s
   and every step stays stored either way.
 - **Permission requests** appear in the app and in the terminal at once. Whichever you answer first wins. With no answer
   from the app before the timeout, the terminal's question stays open.
+- **Permission modes**: Shift+Tab in the message box steps through them as it does in the terminal (manual, accept
+  edits, plan, auto…), and the line under the box shows the mode the way the terminal's footer does. Click it, or tap
+  it on the phone, for the next mode. A chat keeps its mode when it is stopped and resumed.
 - **The Console** shows a chat's live terminal and has the keys its dialogs need, such as the folder trust question.
   `tmux -L claude-interface attach -t ci-<chat id>` opens the same terminal on the Mac.
 - **Stopped chats** resume with `claude --resume`. Chats left idle for an hour are stopped to save memory, and your next

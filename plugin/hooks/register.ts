@@ -95,9 +95,15 @@ async function post($: EngineInterface, events: Event | Event[]): Promise<void> 
   }
 }
 
+/** The permission mode (`default`, `acceptEdits`, `plan`, …), which Shift+Tab cycles; undefined where none is served. */
+async function mode($: EngineInterface): Promise<string | undefined> {
+  const { value } = await $.state.get({ plugin: 'engine', key: 'mode' })
+  return typeof value === 'string' && value !== '' ? value : undefined
+}
+
 async function hello($: EngineInterface): Promise<void> {
   const info = await $.session.info()
-  await post($, { type: 'hello', sessionId: await $.session.id(), state: info.state ?? { status: 'idle' } })
+  await post($, { type: 'hello', sessionId: await $.session.id(), state: info.state ?? { status: 'idle' }, mode: await mode($) })
 }
 
 async function usage($: EngineInterface): Promise<void> {
@@ -243,6 +249,13 @@ export const register: Register = (on) => {
     await post($, { type: 'state', status: e.status, waitingFor: e.waitingFor })
     return next(e)
   })
+
+  // Shift+Tab at the terminal (the hub presses it for the web app), plan mode ending, and the like.
+  on('state.set', { plugin: 'engine', key: 'mode' }, async ($, e, next) => {
+    const result = await next(e)
+    if (typeof e.value === 'string' && e.value !== '') await post($, { type: 'mode', mode: e.value })
+    return result
+  }).catch(($, e, next) => next(e))
 
   on('session.end', async ($, e, next) => {
     await post($, { type: 'session.end', reason: e.reason, sessionId: e.sessionId })

@@ -358,6 +358,17 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     await this.terminal.keys(this.terminalName(id), keys)
   }
 
+  /** Presses Shift+Tab as at the terminal: the next permission mode (default, accept edits, plan, …). The plugin says which. */
+  async cycleMode(id: string): Promise<void> {
+    this.record(id)
+    const runtime = this.runtime(id)
+    if (runtime.status === 'stopped') throw new UserError('the chat is stopped')
+    if (!runtime.connected) throw new UserError('the chat is still starting')
+    // A dialog open in the terminal would take the key as its own answer: Shift+Tab there allows edits for the session.
+    if (runtime.status === 'waiting' || runtime.asks.size > 0) throw new UserError('answer the open question first')
+    await this.terminal.keys(this.terminalName(id), ['BTab'])
+  }
+
   async screen(id: string): Promise<string> {
     this.record(id)
     if (this.runtime(id).status === 'stopped') return ''
@@ -452,6 +463,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
         runtime.waitingFor = state?.waitingFor
         const sessionId = str(event.sessionId)
         if (sessionId && sessionId !== this.record(id).sessionId) this.store.updateChat(id, { sessionId })
+        this.mode(id, event.mode)
         this.tell(id, { type: 'commands' })
         this.tell(id, { type: 'usage' })
         this.changed(id)
@@ -521,6 +533,10 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
       case 'commands':
         runtime.commands = Array.isArray(event.list) ? (event.list as Command[]) : []
         return
+      case 'mode':
+        this.mode(id, event.mode)
+        this.changed(id)
+        return
       case 'session.end':
         if (event.reason === 'clear') this.add(id, 'cleared', { sessionId: str(event.sessionId) })
         else runtime.connected = false // claude is exiting: the terminal closing marks it stopped
@@ -536,6 +552,12 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
       default:
         return
     }
+  }
+
+  /** Keeps the permission mode claude reports as the chat's own, so that a resume (after an idle stop) starts in it. */
+  private mode(id: string, value: unknown): void {
+    const mode = str(value)
+    if (mode && mode !== this.record(id).permissionMode) this.store.updateChat(id, { permissionMode: mode })
   }
 
   private data(event: Record<string, unknown>): Record<string, unknown> {

@@ -18,7 +18,8 @@ The body is one event or a list of events, in order. The plugin posts:
 
 | type | when | fields |
 | --- | --- | --- |
-| `hello` | at session start, and on `sync` | `sessionId`, `state` |
+| `hello` | at session start, and on `sync` | `sessionId`, `state`, `mode`? (the permission mode) |
+| `mode` | the permission mode changed (Shift+Tab, plan mode ending, …) | `mode` (`default`, `acceptEdits`, `plan`, …) |
 | `state` | `session.state` | `state` (`busy`, `waiting` or `idle`), `waitingFor`? |
 | `prompt` | `prompt.submit` | `text`, `origin` (`{kind:'composer'}` for typed text) |
 | `turn.start` | a turn begins | `turnId`, `agentId`? |
@@ -38,6 +39,9 @@ plugin's events, the hub stores:
 - `notice{text, level}`: such as started, resumed, stopped or exited;
 - `cleared` after `/clear`;
 - `permission.ask`, `permission.answer`, `permission.closed` (answered in the terminal) and `permission.expired`.
+
+The mode a `hello` or `mode` reports becomes the chat's `permissionMode`, so that a resume (after an idle stop, say)
+starts claude in it again.
 
 The hub ignores what a stopped chat's claude posts on its way out.
 
@@ -63,7 +67,8 @@ holds the request until one of these:
 
 The hub types into the chat's tmux session: `load-buffer`, then `paste-buffer -p`, then `Enter`. It types the next
 queued message only when the chat is connected and idle and no permission request is open. Escape interrupts a turn.
-The Console sends only the keys on a fixed list.
+Shift+Tab (`BTab`) steps to the next permission mode, but only while the chat is connected and no question or permission
+dialog is open, where the key would answer it. The Console sends only the keys on a fixed list.
 
 ## Hub ↔ web app
 
@@ -79,7 +84,7 @@ All routes live under `/api`. Every request that changes something needs `X-CI: 
 | `GET` and `PATCH /api/chats/:id` | a chat; change `{title?, verbose?}` (rename, or every step shown) |
 | `GET /api/chats/:id/events?after=&last=` | stored events, oldest first |
 | `GET /api/chats/:id/commands`, `GET /api/chats/:id/screen` | slash commands; the terminal's text |
-| `POST /api/chats/:id/{send,unqueue,interrupt,keys,start,stop,archive}` | `{text}`, `{index}`, `{}`, `{keys}`, … |
+| `POST /api/chats/:id/{send,unqueue,interrupt,keys,mode,start,stop,archive}` | `{text}`, `{index}`, `{}`, `{keys}`, `{}` (Shift+Tab), … |
 | `POST /api/chats/:id/asks/:ask` | `{allow, always}` |
 | `GET /api/usage?days=` | `{limits, days: [{day, projectPath, turns, …tokens}]}` |
 | `GET /api/stream?chat=&after=` | server-sent events (below) |

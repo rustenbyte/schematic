@@ -3,6 +3,19 @@ import { Api, type Command } from '../api';
 import { Icon } from '../icon';
 import { Layout } from '../layout';
 
+/** ⏸ as text: some systems draw it as an emoji otherwise. */
+const PAUSE = '⏸︎';
+
+/** The permission modes Shift+Tab steps through, as the terminal's footer shows them; another shows under its own name. */
+const MODES: Record<string, { glyph: string; label: string }> = {
+  default: { glyph: PAUSE, label: 'manual mode' },
+  acceptEdits: { glyph: '⏵⏵', label: 'accept edits' },
+  plan: { glyph: PAUSE, label: 'plan mode' },
+  auto: { glyph: '⏵⏵', label: 'auto mode' },
+  bypassPermissions: { glyph: '⏵⏵', label: 'bypass permissions' },
+  dontAsk: { glyph: '⏵⏵', label: "don't ask" },
+};
+
 /** Commands the hub refuses: /model would change the default of every new session. */
 const HIDDEN = new Set(['model', 'login', 'logout']);
 
@@ -59,12 +72,25 @@ const DRAFT = (chatId: string) => `ci.draft.${chatId}`;
           </button>
         </div>
       </div>
-      @if (layout.desktop()) {
-        <div class="tips">
-          <span><kbd>↵</kbd> send</span>
-          <span><kbd>⇧↵</kbd> new line</span>
-          <span><kbd>/</kbd> commands</span>
-          <span><kbd>esc</kbd> stop</span>
+      @if (shownMode() || layout.desktop()) {
+        <div class="foot">
+          @if (shownMode(); as m) {
+            <!-- The terminal's footer line: manual mode in grey alone, any other in its colour with the hint after. -->
+            <button type="button" class="mode" [attr.data-mode]="m.id" (click)="cycleMode.emit()" title="Next permission mode">
+              <span class="on"><span aria-hidden="true">{{ m.glyph }} </span>{{ m.label }} on</span>
+              @if (m.id !== 'default' || !layout.desktop()) {
+                <span class="hint"> ({{ layout.desktop() ? 'shift+tab' : 'tap' }} to cycle)</span>
+              }
+            </button>
+          }
+          @if (layout.desktop()) {
+            <div class="tips">
+              <span><kbd>↵</kbd> send</span>
+              <span><kbd>⇧↵</kbd> new line</span>
+              <span><kbd>/</kbd> commands</span>
+              <span><kbd>esc</kbd> stop</span>
+            </div>
+          }
         </div>
       }
     </div>
@@ -82,7 +108,18 @@ const DRAFT = (chatId: string) => `ci.draft.${chatId}`;
     .send:disabled { background: var(--surface-3); color: var(--faint); }
     .stop { height: 32px; border-radius: 10px; }
     @media (pointer: coarse) { .send, .stop { width: 40px; height: 40px; } .stop { width: auto; } }
-    .tips { display: flex; flex-wrap: wrap; gap: var(--s4); padding: var(--s2) var(--s2) 0; font-size: var(--fs-xs); color: var(--faint); }
+    /* The mode on its own line under the box, as in the terminal, so the box keeps its place as the mode changes. */
+    .foot { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s1); padding: var(--s1) var(--s2) 0; }
+    .tips { display: flex; flex-wrap: wrap; gap: var(--s4); font-size: var(--fs-xs); color: var(--faint); }
+    /* Claude Code's own colours for each mode: its dark theme as the terminal draws it, and its light theme. */
+    .mode { --tone: var(--faint); display: inline-block; padding: 2px 0; border: 0; background: none; font-family: var(--mono); font-size: var(--fs-sm); line-height: 1.5; color: var(--tone); white-space: nowrap; cursor: pointer; }
+    .mode .hint { color: var(--faint); }
+    .mode:hover .on { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, var(--tone) 50%, transparent); }
+    .mode[data-mode='acceptEdits'] { --tone: light-dark(#8700ff, #afafff); }
+    .mode[data-mode='plan'] { --tone: light-dark(#006666, #5fafaf); }
+    .mode[data-mode='auto'] { --tone: light-dark(#966c1e, #ffd700); }
+    .mode[data-mode='bypassPermissions'] { --tone: light-dark(#ab2b3f, #ff6b80); }
+    @media (pointer: coarse) { .mode { padding: 6px 0; } }
     .tips span { display: inline-flex; align-items: center; gap: 5px; }
     .queue { display: flex; flex-direction: column; gap: var(--s1); margin-bottom: var(--s2); }
     .queued { display: flex; align-items: center; gap: 10px; padding: 3px var(--s1) 3px var(--s3); border-radius: var(--r); background: var(--surface-2); border: 1px dashed var(--border-strong); font-size: var(--fs-ui); animation: rise var(--t) var(--ease-out); }
@@ -103,9 +140,13 @@ export class Composer {
   readonly busy = input(false);
   readonly queue = input<readonly string[]>([]);
   readonly placeholder = input('Message Claude');
+  /** The chat's permission mode (`default`, `acceptEdits`, `plan`, …), once claude has said it. */
+  readonly mode = input<string | null>(null);
   readonly send = output<string>();
   readonly interrupt = output<void>();
   readonly unqueue = output<number>();
+  /** Shift+Tab, or a click on the mode line: the next permission mode, as at the terminal. */
+  readonly cycleMode = output<void>();
 
   private readonly api = inject(Api);
   protected readonly layout = inject(Layout);
@@ -125,6 +166,11 @@ export class Composer {
     const starts = shown.filter((command) => command.name.toLowerCase().startsWith(query));
     const contains = shown.filter((command) => !command.name.toLowerCase().startsWith(query) && command.name.toLowerCase().includes(query));
     return [...starts, ...contains].slice(0, 40);
+  });
+
+  protected readonly shownMode = computed(() => {
+    const id = this.mode();
+    return id ? { id, ...(MODES[id] ?? { glyph: '⏵⏵', label: id }) } : null;
   });
 
   constructor() {
@@ -184,6 +230,12 @@ export class Composer {
   }
 
   protected onKey(event: KeyboardEvent): void {
+    // Shift+Tab steps through the permission modes, as at the terminal, rather than moving the focus back.
+    if (event.key === 'Tab' && event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey && !event.isComposing) {
+      event.preventDefault();
+      this.cycleMode.emit();
+      return;
+    }
     const suggestions = this.suggestions();
     if (suggestions.length > 0) {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {

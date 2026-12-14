@@ -140,6 +140,10 @@ export class Api {
   keys(id: string, keys: string[]) {
     return this.call<null>('POST', `/api/chats/${id}/keys`, { keys });
   }
+  /** Shift+Tab in the chat's terminal: the next permission mode. The chat's `permissionMode` follows. */
+  cycleMode(id: string) {
+    return this.call<null>('POST', `/api/chats/${id}/mode`, {});
+  }
   start(id: string) {
     return this.call<Chat>('POST', `/api/chats/${id}/start`, {});
   }

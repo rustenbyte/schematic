@@ -152,6 +152,10 @@ export class Web {
       await chats.keys(param(context, 0), body.keys.map((key) => text(key, 'key')))
       return null
     })
+    this.route('POST', '/api/chats/:id/mode', async (context) => {
+      await chats.cycleMode(param(context, 0))
+      return null
+    })
     this.route('POST', '/api/chats/:id/start', async (context) => {
       await chats.start(param(context, 0))
       return chats.get(param(context, 0))

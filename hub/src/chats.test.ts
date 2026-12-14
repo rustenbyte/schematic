@@ -160,3 +160,27 @@ test('a plugin that polls after a hub restart is asked to sync', async () => {
   const messages = await r.chats.poll(chat.id, new AbortController().signal)
   assert.deepEqual(messages, [{ type: 'sync' }])
 })
+
+test('the permission mode claude reports is the chat’s, and the next start is in it', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  r.chats.receive(chat.id, [{ type: 'hello', sessionId: chat.sessionId, state: { status: 'idle' }, mode: 'default' }])
+  assert.equal(r.chats.get(chat.id).permissionMode, 'default')
+  r.chats.receive(chat.id, [{ type: 'mode', mode: 'plan' }])
+  assert.equal(r.chats.get(chat.id).permissionMode, 'plan')
+  await r.chats.stop(chat.id)
+  await r.chats.start(chat.id)
+  assert.match(await readFile(r.terminal.started[1]!.script, 'utf8'), /'--permission-mode' 'plan'/)
+})
+
+test('Shift+Tab is pressed for a connected chat, and never into an open question', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  await assert.rejects(r.chats.cycleMode(chat.id), /starting/)
+  r.chats.receive(chat.id, [{ type: 'hello', sessionId: chat.sessionId, state: { status: 'busy' } }])
+  await r.chats.cycleMode(chat.id)
+  assert.deepEqual(r.terminal.pressed, [{ name: `ci-${chat.id}`, keys: ['BTab'] }])
+  r.chats.receive(chat.id, [{ type: 'state', status: 'waiting', waitingFor: 'permission prompt' }])
+  await assert.rejects(r.chats.cycleMode(chat.id), /question/)
+  await r.chats.stop(chat.id)
+  await assert.rejects(r.chats.cycleMode(chat.id), /stopped/)
+  assert.equal(r.terminal.pressed.length, 1)
+})

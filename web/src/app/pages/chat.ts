@@ -251,8 +251,10 @@ function isTyping(target: EventTarget | null): boolean {
             [queue]="chat()?.queue ?? []"
             [placeholder]="chat()?.status === 'busy' ? 'Queue a message for when Claude is done' : 'Message Claude'"
             (send)="send($event)"
+            [mode]="chat()?.permissionMode ?? null"
             (interrupt)="interrupt()"
             (unqueue)="unqueue($event)"
+            (cycleMode)="cycleMode()"
           />
         </div>
       </section>
@@ -592,6 +594,11 @@ export class ChatPage implements OnDestroy {
 
   protected interrupt(): void {
     void this.act(() => this.api.interrupt(this.chatId()));
+  }
+
+  /** Shift+Tab in the terminal; the chat's mode changes once claude says where it landed. */
+  protected cycleMode(): void {
+    void this.act(() => this.api.cycleMode(this.chatId()));
   }
 
   protected unqueue(index: number): void {

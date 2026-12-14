@@ -161,3 +161,10 @@ test('without schematic the tools are not there', async ($, on) => {
   await $.session.start(start)
   expect(w.registered).toEqual([])
 })
+
+test('hello carries the permission mode', async ($, on) => {
+  const w = world(on)
+  on('state.get', (_$, e) => ({ value: e.plugin === 'engine' && e.key === 'mode' ? { value: 'acceptEdits', version: 1 } : { value: undefined, version: 0 } }) as never)
+  await $.session.start(start)
+  expect(w.posted[0]).toEqual({ type: 'hello', sessionId: 'session-1', state: { status: 'idle' }, mode: 'acceptEdits' })
+})
