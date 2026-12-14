@@ -1,0 +1,17 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# UI build
+ui/node_modules/
+
+# What the Angular samples of the tests are scanned against
+tests/angular/node_modules/
+src/schematic/web/app.js
