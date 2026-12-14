@@ -69,6 +69,20 @@ export type UsageDay = {
   cacheCreationTokens: number;
 };
 
+/** One run of a project's scan: `finishedAt` and `ok` are null while it runs. */
+export type ScanRun = { startedAt: number; finishedAt: number | null; ok: boolean | null; output: string[] };
+
+/** A project's map: whether schematic is set up, how it scans, its last scan, and what changed since. */
+export type MapView = {
+  enabled: boolean;
+  reason?: string;
+  packages: string[];
+  scan: ScanRun | null;
+  /** When the scan the sheets come from was written; null before the first. */
+  scannedAt: number | null;
+  changed: { count: number; files: string[] };
+};
+
 export class ApiError extends Error {}
 
 /** The hub's API. Every change carries `X-CI`, which another site's page cannot send. */
@@ -97,6 +111,18 @@ export class Api {
   }
   project(id: string) {
     return this.call<Project>('GET', `/api/projects/${id}`);
+  }
+  map(projectId: string) {
+    return this.call<MapView>('GET', `/api/projects/${projectId}/map`);
+  }
+  setPackages(projectId: string, packages: string[]) {
+    return this.call<MapView>('PATCH', `/api/projects/${projectId}/map`, { packages });
+  }
+  scan(projectId: string) {
+    return this.call<MapView>('POST', `/api/projects/${projectId}/map/scan`, {});
+  }
+  stopScan(projectId: string) {
+    return this.call<MapView>('POST', `/api/projects/${projectId}/map/scan/stop`, {});
   }
   chats(projectId: string, archived = false) {
     return this.call<Chat[]>('GET', `/api/projects/${projectId}/chats${archived ? '?archived=1' : ''}`);

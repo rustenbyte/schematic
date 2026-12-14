@@ -44,6 +44,7 @@ import { Workspace } from '../workspace';
             <span class="path">{{ project()?.path }}</span>
           </p>
         </div>
+        <a class="btn" [routerLink]="['/p', projectId(), 'map']"><app-icon name="grid" [size]="15" /> Map</a>
         <button class="btn primary" (click)="creating.set(true)"><app-icon name="plus" [size]="15" [stroke]="2.2" /> New chat</button>
       </div>
       <div class="toolbar">

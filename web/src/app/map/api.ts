@@ -186,14 +186,37 @@ export interface SheetFlows {
   readonly flows: readonly FlowPath[];
 }
 
-export async function fetchJson<T>(path: string): Promise<T> {
-  const response = await fetch(path);
-  if (!response.ok) {
-    throw new Error(`${path} answered ${response.status}: ${await response.text()}`);
+/** Reads one of a map's answers, by its path below the map (`states/working/sheets`). */
+export type Fetch = <T>(path: string) => Promise<T>;
+
+/**
+ * Why a map's request failed, as the hub tells it: `missing` (no scan yet), `unknown` (no such state, sheet or part),
+ * `off` (schematic is not set up) or `failed`.
+ */
+export class MapError extends Error {
+  readonly kind: string;
+
+  constructor(message: string, kind: string) {
+    super(message);
+    this.kind = kind;
   }
-  // The server writes these shapes from its Pydantic models; this is the one place they enter untyped.
-  const body: T = await response.json();
-  return body;
+}
+
+/** The answers of one project's map, from the hub below `base` (`/api/projects/<id>/map/`). */
+export function mapFetch(base: string): Fetch {
+  return async <T>(path: string): Promise<T> => {
+    const response = await fetch(`${base}${path}`);
+    if (!response.ok) {
+      const said = (await response.json().catch(() => ({}))) as { error?: string; kind?: string };
+      throw new MapError(
+        said.error ?? `${path} answered ${response.status}`,
+        said.kind ?? 'failed',
+      );
+    }
+    // schematic writes these shapes from its Pydantic models; this is the one place they enter untyped.
+    const body: T = await response.json();
+    return body;
+  };
 }
 
 export interface Field {

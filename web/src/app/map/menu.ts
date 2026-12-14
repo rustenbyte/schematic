@@ -7,9 +7,11 @@ export interface MenuItem {
 /** The menu a right-click opens at the pointer; it closes when an item runs, on Escape, or on a click elsewhere. */
 export class Menu {
   private readonly box = document.createElement('div');
+  private readonly listening = new AbortController();
 
   constructor(parent: HTMLElement) {
-    this.box.className = 'toolbar menu';
+    const signal = this.listening.signal;
+    this.box.className = 'toolbar map-menu';
     this.box.setAttribute('role', 'menu');
     this.box.hidden = true;
     parent.append(this.box);
@@ -23,18 +25,32 @@ export class Menu {
           this.close();
         }
       },
-      true,
+      { capture: true, signal },
     );
-    document.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape' && !this.box.hidden) {
-        // Escape closes the menu only; the selection it was opened on stays.
-        event.stopImmediatePropagation();
-        this.close();
-      }
+    document.addEventListener(
+      'keydown',
+      (event) => {
+        if (event.key === 'Escape' && !this.box.hidden) {
+          // Escape closes the menu only; the selection it was opened on stays.
+          event.stopImmediatePropagation();
+          this.close();
+        }
+      },
+      { signal },
+    );
+    window.addEventListener('blur', () => this.close(), { signal });
+    window.addEventListener('resize', () => this.close(), { signal });
+    document.addEventListener('wheel', () => this.close(), {
+      passive: true,
+      capture: true,
+      signal,
     });
-    window.addEventListener('blur', () => this.close());
-    window.addEventListener('resize', () => this.close());
-    document.addEventListener('wheel', () => this.close(), { passive: true, capture: true });
+  }
+
+  /** Takes the menu away with what it listens to, as its page goes. */
+  dispose(): void {
+    this.listening.abort();
+    this.box.remove();
   }
 
   get open(): boolean {

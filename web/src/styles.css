@@ -799,7 +799,8 @@ textarea::placeholder {
   animation: fade var(--t) var(--ease);
 }
 
-.sheet {
+/* Not an SVG's: the map draws its sheets with a rect of this class. */
+.sheet:not(svg *) {
   width: 100%;
   max-width: 520px;
   max-height: 92dvh;
@@ -815,7 +816,7 @@ textarea::placeholder {
   .sheet-backdrop {
     align-items: center;
   }
-  .sheet {
+  .sheet:not(svg *) {
     border-radius: var(--r-xl);
     padding: var(--s6);
   }

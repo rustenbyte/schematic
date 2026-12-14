@@ -1,5 +1,5 @@
 import type { FlowPath, FunctionRef, Level, Sheet, SheetComparison, SheetFlows } from './api';
-import { LEVELS, fetchJson } from './api';
+import { LEVELS, type Fetch } from './api';
 import { LayoutEngine } from './layout';
 import type { Drawing, Grouping, Highlight, Choice, Point } from './model';
 import { at, drawing, elkGraph, highlight, pickPart, pickWire } from './model';
@@ -159,7 +159,10 @@ export class SidePane {
   private size = { width: 0, height: 0 };
   private run = 0;
 
-  constructor(stage: HTMLElement, source: () => PaneSource, events: PaneEvents) {
+  private readonly fetch: Fetch;
+
+  constructor(stage: HTMLElement, source: () => PaneSource, events: PaneEvents, fetch: Fetch) {
+    this.fetch = fetch;
     this.source = source;
     this.events = events;
     this.box.hidden = true;
@@ -240,21 +243,17 @@ export class SidePane {
     const level = `?level=${target.level}`;
     if (source.base === null) {
       this.comparison = null;
-      this.sheet = await fetchJson<Sheet>(
-        `/api/states/${head}/sheets/${part(target.sheet)}${level}`,
-      );
+      this.sheet = await this.fetch<Sheet>(`states/${head}/sheets/${part(target.sheet)}${level}`);
     } else {
-      this.comparison = await fetchJson<SheetComparison>(
-        `/api/compare/${part(source.base)}/${head}/sheets/${part(target.sheet)}${level}`,
+      this.comparison = await this.fetch<SheetComparison>(
+        `compare/${part(source.base)}/${head}/sheets/${part(target.sheet)}${level}`,
       );
       this.sheet = this.comparison.sheet;
     }
     const inHead = source.nodes.some((node) => node.id === target.sheet);
     this.flows =
       source.recorded && inHead
-        ? await fetchJson<SheetFlows>(
-            `/api/states/${head}/sheets/${part(target.sheet)}/flows${level}`,
-          )
+        ? await this.fetch<SheetFlows>(`states/${head}/sheets/${part(target.sheet)}/flows${level}`)
         : NO_FLOWS;
     if (this.sheet.id !== this.current?.sheet.id) {
       this.pick = null;
