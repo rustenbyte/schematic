@@ -1,6 +1,6 @@
-import type { Layout, PlacedPart, Route, Stub } from "./layout.ts";
-import type { Point, Rail } from "./model.ts";
-import { at } from "./model.ts";
+import type { Layout, PlacedPart, Route, Stub } from "./layout";
+import type { Point, Rail } from "./model";
+import { at } from "./model";
 
 /** Where the libraries stand, from the top of the sheet. */
 export const RAIL_TOP = 44;

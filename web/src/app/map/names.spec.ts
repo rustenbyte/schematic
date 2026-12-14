@@ -1,6 +1,5 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
-import { QUALIFIED, isNothing, lastName, readableTest, testFile } from "../src/names.ts";
+import { assert, test } from "vitest";
+import { QUALIFIED, isNothing, lastName, readableTest, testFile } from "./names";
 
 function qualified(text: string): string[] {
   return [...text.matchAll(QUALIFIED)].map((match) => match[0]);
@@ -15,7 +14,7 @@ test("a qualified name is found whole inside a type, in Python and in TypeScript
 test("a file named with a dash is part of the name of what it holds", () => {
   const line = "storefront.app.orders.order-line.OrderLine";
   assert.deepEqual(qualified(`Signal<${line} | undefined>`), [line]);
-  assert.equal(lastName(line), "OrderLine");
+  assert.strictEqual(lastName(line), "OrderLine");
 });
 
 test("a pytest test reads as its sentence and what it is tried with, a Playwright test as its titles", () => {

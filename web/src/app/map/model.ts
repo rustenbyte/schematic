@@ -1,5 +1,5 @@
 import type { ElkNode, ElkPort, LayoutOptions } from "elkjs/lib/elk-api.js";
-import type { Call, Detour, FlowPath, FunctionRef, Part, Sheet, SheetComparison, Status } from "./api.ts";
+import type { Call, Detour, FlowPath, FunctionRef, Part, Sheet, SheetComparison, Status } from "./api";
 
 export const ROW = 14;
 export const ROWS_TOP = 34;

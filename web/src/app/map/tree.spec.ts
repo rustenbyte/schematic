@@ -1,6 +1,5 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
-import { besideOf, childrenOf, nearestSheet, parentOf, pathTo } from "../src/tree.ts";
+import { assert, test } from "vitest";
+import { besideOf, childrenOf, nearestSheet, parentOf, pathTo } from "./tree";
 
 const NODES = [
   { id: "*", parent: null },
@@ -16,7 +15,7 @@ test("each folder holds its own subfolders, in the order given", () => {
   assert.deepEqual(children.get(null)?.map((node) => node.id), ["*"]);
   assert.deepEqual(children.get("*")?.map((node) => node.id), ["api", "backend"]);
   assert.deepEqual(children.get("backend")?.map((node) => node.id), ["backend.controllers", "backend.services"]);
-  assert.equal(children.get("api"), undefined);
+  assert.strictEqual(children.get("api"), undefined);
 });
 
 test("the path to a sheet runs from the top sheet down to it", () => {
@@ -26,16 +25,16 @@ test("the path to a sheet runs from the top sheet down to it", () => {
 });
 
 test("a flag that names a file opens the nearest folder that holds it", () => {
-  assert.equal(nearestSheet(NODES, "backend.services"), "backend.services");
-  assert.equal(nearestSheet(NODES, "backend.vocabulary"), "backend");
-  assert.equal(nearestSheet(NODES, "backend.controllers.importing.single_run"), "backend.controllers.importing");
-  assert.equal(nearestSheet(NODES, "common"), "*");
+  assert.strictEqual(nearestSheet(NODES, "backend.services"), "backend.services");
+  assert.strictEqual(nearestSheet(NODES, "backend.vocabulary"), "backend");
+  assert.strictEqual(nearestSheet(NODES, "backend.controllers.importing.single_run"), "backend.controllers.importing");
+  assert.strictEqual(nearestSheet(NODES, "common"), "*");
 });
 
 test("the sheet above is the parent, and the top sheet has none", () => {
-  assert.equal(parentOf(NODES, "backend.services"), "backend");
-  assert.equal(parentOf(NODES, "backend"), "*");
-  assert.equal(parentOf(NODES, "*"), null);
+  assert.strictEqual(parentOf(NODES, "backend.services"), "backend");
+  assert.strictEqual(parentOf(NODES, "backend"), "*");
+  assert.strictEqual(parentOf(NODES, "*"), null);
 });
 
 test("a folder opens its own sheet beside, at the same level", () => {
@@ -51,9 +50,9 @@ test("a file or a component opens the folder that holds it", () => {
 test("what stands on its own folder's sheet opens that folder one level deeper, and Code has none deeper", () => {
   assert.deepEqual(besideOf({ id: "backend", kind: "package" }, { sheet: "backend", level: "context" }, NODES), { sheet: "backend", level: "container" });
   assert.deepEqual(besideOf({ id: "backend.vocabulary", kind: "module" }, { sheet: "backend", level: "container" }, NODES), { sheet: "backend", level: "component" });
-  assert.equal(besideOf({ id: "backend.Store", kind: "class" }, { sheet: "backend", level: "code" }, NODES), null);
+  assert.strictEqual(besideOf({ id: "backend.Store", kind: "class" }, { sheet: "backend", level: "code" }, NODES), null);
 });
 
 test("a library opens no sheet", () => {
-  assert.equal(besideOf({ id: "library:pymongo", kind: "library" }, { sheet: "backend", level: "container" }, NODES), null);
+  assert.strictEqual(besideOf({ id: "library:pymongo", kind: "library" }, { sheet: "backend", level: "container" }, NODES), null);
 });

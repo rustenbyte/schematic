@@ -1,4 +1,4 @@
-import type { Level, Part } from "./api.ts";
+import type { Level, Part } from "./api";
 
 /** A sheet in the folder tree: its id, and the id of the sheet of the folder that holds it. */
 export interface Node {

@@ -1,8 +1,8 @@
 import ELK from "elkjs/lib/elk.bundled.js";
 import type { ElkNode } from "elkjs/lib/elk-api.js";
-import type { Graph, Point } from "./model.ts";
-import { BOUNDARY, BOUNDARY_PADDING } from "./model.ts";
-import { railLayout } from "./rail.ts";
+import type { Graph, Point } from "./model";
+import { BOUNDARY, BOUNDARY_PADDING } from "./model";
+import { railLayout } from "./rail";
 
 export interface Box {
   readonly x: number;

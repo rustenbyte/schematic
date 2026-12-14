@@ -1,8 +1,8 @@
-import type { Detour, Part, Status } from "./api.ts";
-import type { Layout, PlacedPart, Stub } from "./layout.ts";
-import type { Drawing, Highlight, Point, Wire } from "./model.ts";
-import { BOUNDARY, OTHER, ROW, ROWS_TOP, at, combine, detourKey, reference, wireKey } from "./model.ts";
-import { cloud, element, path, text } from "./svg.ts";
+import type { Detour, Part, Status } from "./api";
+import type { Layout, PlacedPart, Stub } from "./layout";
+import type { Drawing, Highlight, Point, Wire } from "./model";
+import { BOUNDARY, OTHER, ROW, ROWS_TOP, at, combine, detourKey, reference, wireKey } from "./model";
+import { cloud, element, path, text } from "./svg";
 
 const ZONE = 260;
 const REF_CHAR = 5.6;

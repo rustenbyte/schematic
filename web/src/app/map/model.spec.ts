@@ -1,11 +1,10 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
-import type { FlowPath, FunctionRef, Part, Sheet, SheetComparison } from "../src/api.ts";
-import type { Layout } from "../src/layout.ts";
-import { BOUNDARY, OTHER, ROWS_TOP, ROW, at, combine, detourKey, drawing, elkGraph, highlight, pickPart, pickWire, reference, standIns, wireKey } from "../src/model.ts";
-import type { Drawing, ViewState } from "../src/model.ts";
-import { RAIL_TOP, STUB, railLayout } from "../src/rail.ts";
-import { detourTotal } from "../src/view.ts";
+import { assert, test } from "vitest";
+import type { FlowPath, FunctionRef, Part, Sheet, SheetComparison } from "./api";
+import type { Layout } from "./layout";
+import { BOUNDARY, OTHER, ROWS_TOP, ROW, at, combine, detourKey, drawing, elkGraph, highlight, pickPart, pickWire, reference, standIns, wireKey } from "./model";
+import type { Drawing, ViewState } from "./model";
+import { RAIL_TOP, STUB, railLayout } from "./rail";
+import { detourTotal } from "./view";
 
 function part(changes: Partial<Part> & Pick<Part, "id" | "title" | "kind" | "role">): Part {
   return { outside: false, file: "", path: "", service: "", methods: [], owner: "", layer: null, technology: "", ...changes };
@@ -73,7 +72,7 @@ test("a flow details only its own calls, and gathers the others on the other-met
   const d = drawing(SHEET, state({ flow: FLOW }), FUNCTIONS);
   assert.deepEqual(d.rows.slice(0, 3), [["run", OTHER], ["read", OTHER], ["helper"]]);
   assert.deepEqual(wires(d).slice(0, 3), ["0|e|run > 1|w|read lit", `0|e|${OTHER} > 1|w|${OTHER}`, "1|e|read > 2|w|helper lit"]);
-  assert.equal(d.facts?.entries.has("0|run"), true);
+  assert.strictEqual(d.facts?.entries.has("0|run"), true);
 });
 
 test("a part with rows fixes each port at the height of its row", () => {
@@ -91,7 +90,7 @@ test("the folder is a boundary round the parts inside it, and what is outside st
   const graph = elkGraph(drawing(SHEET, state(), FUNCTIONS), state(), new Map());
   assert.deepEqual(graph.root.children?.map((node) => node.id), [BOUNDARY, "p3"]);
   assert.deepEqual(graph.root.children?.[0]?.children?.map((node) => node.id), ["p0", "p1", "p2"]);
-  assert.equal(graph.titles.get(BOUNDARY), "store");
+  assert.strictEqual(graph.titles.get(BOUNDARY), "store");
 });
 
 test("at the context level the folder is a part of its own, with no boundary", () => {
@@ -111,7 +110,7 @@ test("at the context level the folder is a part of its own, with no boundary", (
 test("a part with no call is drawn too, as a folder holds it whether or not it calls", () => {
   const lone: Sheet = { ...SHEET, level: "container", parts: [...SHEET.parts, part({ id: "shop.store.idle", title: "idle", kind: "module", role: "module" })] };
   const boundary = elkGraph(drawing(lone, state(), FUNCTIONS), state(), new Map()).root.children?.find((node) => node.id === BOUNDARY);
-  assert.equal(boundary?.children?.some((node) => node.id === "p5"), true);
+  assert.strictEqual(boundary?.children?.some((node) => node.id === "p5"), true);
 });
 
 test("grouping by role frames the parts inside the boundary, in the order views, services, internal classes, modules", () => {
@@ -126,9 +125,9 @@ test("grouping by role frames the parts inside the boundary, in the order views,
     ["g:service", "1"],
     ["g:view", "0"],
   ]);
-  assert.equal(boundary?.layoutOptions?.["elk.partitioning.activate"], "true");
-  assert.equal(graph.titles.get("g:internal"), "Internal classes");
-  assert.equal(graph.titles.get("g:view"), "Views");
+  assert.strictEqual(boundary?.layoutOptions?.["elk.partitioning.activate"], "true");
+  assert.strictEqual(graph.titles.get("g:internal"), "Internal classes");
+  assert.strictEqual(graph.titles.get("g:view"), "Views");
 });
 
 /** The shop folder at the Container level: app, store and ports in three layers, and a library outside. */
@@ -155,7 +154,7 @@ test("each layer inside the folder is a partition, so the layers stand as column
   const d = drawing(LAYERED, state(), []);
   assert.deepEqual(d.layers, [1, 2, 3, null, null]);
   const graph = elkGraph(d, state(), new Map());
-  assert.equal(graph.root.layoutOptions?.["elk.partitioning.activate"], "true");
+  assert.strictEqual(graph.root.layoutOptions?.["elk.partitioning.activate"], "true");
   // ELK keeps partitions only without hierarchy: the page draws the boundary round the parts inside.
   assert.deepEqual(graph.root.children?.map((node) => [node.id, node.layoutOptions?.["elk.partitioning.partition"]]), [
     ["p0", "1"],
@@ -164,7 +163,7 @@ test("each layer inside the folder is a partition, so the layers stand as column
     ["p3", "0"],
   ]);
   assert.deepEqual(graph.frame?.members, [0, 1, 2]);
-  assert.equal(graph.titles.get(BOUNDARY), "shop");
+  assert.strictEqual(graph.titles.get(BOUNDARY), "shop");
 });
 
 test("a wire up a layer says so, and a wire to or from outside the folder goes up none", () => {
@@ -179,7 +178,7 @@ test("a wire up a layer says so, and a wire to or from outside the folder goes u
 
 test("groups take the place of the layers", () => {
   const graph = elkGraph(drawing(LAYERED, state({ grouping: "role" }), []), state({ grouping: "role" }), new Map());
-  assert.equal(graph.frame, null);
+  assert.strictEqual(graph.frame, null);
   const boundary = graph.root.children?.find((node) => node.id === BOUNDARY);
   assert.deepEqual(boundary?.children?.map((node) => [node.id, node.layoutOptions?.["elk.partitioning.partition"]]), [["g:module", "3"]]);
   assert.deepEqual(boundary?.children?.[0]?.children?.map((node) => node.layoutOptions?.["elk.partitioning.partition"]), [undefined, undefined, undefined]);
@@ -290,7 +289,7 @@ test("a wire whose ends one part holds stays lit as that part, and a selection w
   const context: Sheet = { ...CONTAINER, level: "context", parts: [part({ id: "backend", title: "backend", kind: "package", role: "package" })], calls: [] };
   const d = drawing(context, state(), []);
   assert.deepEqual(highlight({ wire: ["backend.services.store.Store", "backend.vocabulary"] }, d), { parts: [0], wires: [] });
-  assert.equal(highlight({ part: "common.clock" }, d), null);
+  assert.strictEqual(highlight({ part: "common.clock" }, d), null);
   assert.deepEqual(pickPart(d, 0), { part: "backend" });
 });
 
@@ -298,16 +297,16 @@ test("a call into a library is a detour from the top of its part, which the layo
   const d = drawing(SHEET, state({ expanded: new Set([1]) }), FUNCTIONS);
   const detour = d.wires.find((w) => w.detour);
   assert.deepEqual([detour?.source, detour?.target, [...(detour?.methods ?? [])]], [1, 4, [""]]);
-  assert.equal(d.sides[1]?.east.has("1|e|write"), false);
+  assert.strictEqual(d.sides[1]?.east.has("1|e|write"), false);
   const graph = elkGraph(d, state({ expanded: new Set([1]) }), new Map());
-  assert.equal(graph.root.edges?.some((edge) => edge.id === detour?.id), false);
+  assert.strictEqual(graph.root.edges?.some((edge) => edge.id === detour?.id), false);
   assert.deepEqual(graph.rail.detours.map((w) => w.id), [detour?.id]);
   assert.deepEqual(graph.rail.parts.map((found) => found.index), [4]);
 });
 
 test("a library shows no rows, though it has the functions the sheet calls", () => {
   const sheet: Sheet = { ...SHEET, parts: SHEET.parts.map((found) => (found.kind === "library" ? { ...found, methods: ["Store.query"] } : found)) };
-  assert.equal(drawing(sheet, state({ expanded: new Set([4]) }), FUNCTIONS).rows[4], null);
+  assert.strictEqual(drawing(sheet, state({ expanded: new Set([4]) }), FUNCTIONS).rows[4], null);
 });
 
 test("a flow lights a detour with what it measured, and warms the library", () => {
@@ -322,10 +321,10 @@ test("a flow lights a detour with what it measured, and warms the library", () =
   };
   const d = drawing(SHEET, state({ flow }), FUNCTIONS);
   const detour = d.wires.find((w) => w.detour);
-  assert.equal(detour?.lit, 4);
+  assert.strictEqual(detour?.lit, 4);
   assert.deepEqual(d.facts?.detours.get(detourKey(1, 4))?.map((found) => found.function), ["Store.query", "Store.add"]);
   assert.deepEqual([...(d.facts?.rows.get(4) ?? [])], ["Store.query", "Store.add"]);
-  assert.equal(detourTotal(d.facts?.detours.get(detourKey(1, 4)) ?? []), "×4 · 4.00 ms");
+  assert.strictEqual(detourTotal(d.facts?.detours.get(detourKey(1, 4)) ?? []), "×4 · 4.00 ms");
 });
 
 test("the rail puts each library above the parts that call it, and moves the rest down below it", () => {
@@ -345,13 +344,13 @@ test("the rail puts each library above the parts that call it, and moves the res
   const library = laid.parts.get(4);
   const ledger = laid.parts.get(1);
   const detour = at(graph.rail.detours, 0);
-  assert.equal(library?.y, RAIL_TOP);
+  assert.strictEqual(library?.y, RAIL_TOP);
   assert.ok(ledger !== undefined && library !== undefined && ledger.y > library.y + library.h);
   const centre = Math.round((library?.x ?? 0) + (library?.w ?? 0) / 2);
   assert.ok(Math.abs(centre - 360) <= 1);
   assert.deepEqual(laid.stubs.get(detour.id), { anchor: { x: 360, y: ledger?.y }, knee: { x: 360, y: (ledger?.y ?? 0) - STUB } });
-  assert.equal(laid.routes.get("w0")?.sections[0]?.[0]?.y, 65 + ((ledger?.y ?? 0) - 50));
-  assert.equal(laid.height, 300 + ((ledger?.y ?? 0) - 50));
+  assert.strictEqual(laid.routes.get("w0")?.sections[0]?.[0]?.y, 65 + ((ledger?.y ?? 0) - 50));
+  assert.strictEqual(laid.height, 300 + ((ledger?.y ?? 0) - 50));
   assert.deepEqual(laid.routes.get(detour.id)?.sections[0]?.at(-1), { x: centre, y: (library?.y ?? 0) + (library?.h ?? 0) });
 });
 
@@ -359,5 +358,5 @@ test("a sheet without libraries has no rail", () => {
   const plain: Sheet = { ...SHEET, parts: SHEET.parts.slice(0, 4), calls: SHEET.calls.slice(0, 4) };
   const graph = elkGraph(drawing(plain, state(), FUNCTIONS), state(), new Map());
   const base: Layout = { width: 10, height: 10, parts: new Map(), groups: new Map(), routes: new Map(), stubs: new Map(), rail: null };
-  assert.equal(railLayout(base, graph.rail), base);
+  assert.strictEqual(railLayout(base, graph.rail), base);
 });

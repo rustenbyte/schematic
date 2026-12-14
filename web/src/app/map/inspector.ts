@@ -1,9 +1,9 @@
-import type { Call, DataType, Detour, FlowPath, FunctionRef, Level, Part, PartDetail, Sheet, SheetComparison, SheetIndex, Signature, State, Status } from "./api.ts";
-import type { Drawing, Wire } from "./model.ts";
-import { at, combine, detourKey, reference } from "./model.ts";
-import { QUALIFIED, isNothing, lastName, readableTest, relativePath, shortName } from "./names.ts";
-import { besideOf } from "./tree.ts";
-import { duration } from "./view.ts";
+import type { Call, DataType, Detour, FlowPath, FunctionRef, Level, Part, PartDetail, Sheet, SheetComparison, SheetIndex, Signature, State, Status } from "./api";
+import type { Drawing, Wire } from "./model";
+import { at, combine, detourKey, reference } from "./model";
+import { QUALIFIED, isNothing, lastName, readableTest, relativePath, shortName } from "./names";
+import { besideOf } from "./tree";
+import { duration } from "./view";
 
 export interface PanelContext {
   readonly index: SheetIndex;
