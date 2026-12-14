@@ -31,6 +31,9 @@ def _state(sheets: Sheets, rest: list[str], query: dict[str, list[str]]) -> Base
             return sheets.sheet(sheet_id, level_of(query))
         case ["sheets", sheet_id, "flows"]:
             return sheets.flows(sheet_id, level_of(query))
+        case ["point"]:
+            sheet = query.get("sheet", [None])[-1]
+            return sheets.point(query.get("name", []), sheet=sheet, level=level_of(query) if "level" in query else None)
         case ["parts", part_id]:
             return sheets.detail(part_id, folder=query.get("kind") == ["package"])
     return None

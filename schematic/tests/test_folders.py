@@ -12,7 +12,7 @@ from schematic.errors import UnknownNameError
 from schematic.recording import Recording
 from schematic.routes import Routes
 from schematic.scan import StaticScan
-from schematic.sheets import ROOT, Call, FunctionRef, Level, PartKind, Sheets, SheetSummary
+from schematic.sheets import ROOT, Call, FunctionRef, Level, PartKind, Sheets, SheetSummary, Unknown
 from schematic.target import Package, Target
 
 LAYERS = {
@@ -282,3 +282,81 @@ def test_a_change_in_a_folder_shows_on_its_sheet_and_on_the_box_of_each_folder_a
         ("backend.services", "backend", Status.CHANGED, 3),
         ("common", ROOT, Status.SAME, 0),
     ]
+
+
+def pointed(sheets: Sheets, *names: str, sheet: str | None = None) -> tuple[str, Level, list[str]]:
+    pointing = sheets.point(names, sheet=sheet)
+    return pointing.sheet, pointing.level, [found.id for found in pointing.found]
+
+
+def test_named_parts_are_shown_on_the_sheet_of_the_nearest_folder_that_holds_them_all(sheets: Sheets) -> None:
+    assert pointed(sheets, "backend.vocabulary", "backend.controllers.orders") == (
+        "backend",
+        Level.CONTAINER,
+        ["backend.vocabulary", "backend.controllers.orders"],
+    )
+    assert pointed(sheets, "backend.controllers.orders") == (
+        "backend.controllers",
+        Level.CONTAINER,
+        ["backend.controllers.orders"],
+    )
+    assert pointed(sheets, "api.routes", "common.clock") == (ROOT, Level.CONTAINER, ["api.routes", "common.clock"])
+
+
+def test_a_folder_is_shown_as_a_box_on_the_sheet_of_the_folder_above(sheets: Sheets) -> None:
+    assert pointed(sheets, "backend.services") == ("backend", Level.CONTAINER, ["backend.services"])
+    assert pointed(sheets, "api") == (ROOT, Level.CONTAINER, ["api"])
+    assert pointed(sheets, ROOT) == (ROOT, Level.CONTAINER, [ROOT])
+
+
+def test_a_class_or_function_is_shown_at_the_component_level_as_its_part(sheets: Sheets) -> None:
+    assert pointed(sheets, "backend.services.store.Store.add") == (
+        "backend.services",
+        Level.COMPONENT,
+        ["backend.services.store.Store"],
+    )
+    assert pointed(sheets, "place_order") == ("backend.controllers", Level.CONTAINER, ["backend.controllers.orders"])
+
+
+def test_files_folders_and_unique_ends_name_their_elements(sheets: Sheets, layers: Target) -> None:
+    store = sheets.point(["src/backend/services/store.py"]).found[0]
+    assert (store.id, store.kind, store.title) == ("backend.services.store", PartKind.MODULE, "store")
+    assert Path(store.path) == layers.root / "src" / "backend" / "services" / "store.py"
+    assert pointed(sheets, str(layers.root / "src" / "common"), "./src/backend/controllers/") == (
+        ROOT,
+        Level.CONTAINER,
+        ["common", "backend.controllers"],
+    )
+    assert pointed(sheets, "Store", "clock.now") == (
+        ROOT,
+        Level.COMPONENT,
+        ["backend.services.store.Store", "common.clock"],
+    )
+
+
+def test_a_name_of_nothing_is_told_with_what_it_may_mean(sheets: Sheets) -> None:
+    pointing = sheets.point(["vocab", "basket", "word", "library:basket"])
+    assert pointing.unknown == (
+        Unknown(name="vocab", candidates=("backend.vocabulary",)),
+        Unknown(name="basket", candidates=()),
+        Unknown(name="library:basket", candidates=()),
+    )
+    assert [found.id for found in pointing.found] == ["backend.vocabulary"]
+
+
+def test_the_sheet_and_level_can_be_chosen(sheets: Sheets) -> None:
+    pointing = sheets.point(["backend.vocabulary"], sheet=ROOT, level=Level.COMPONENT)
+    assert (pointing.sheet, pointing.level) == (ROOT, Level.COMPONENT)
+    with pytest.raises(UnknownNameError, match="no sheet 'basket'"):
+        sheets.point(["backend"], sheet="basket")
+
+
+def test_a_class_on_a_sheet_too_large_at_the_component_level_is_shown_by_its_file(
+    sheets: Sheets, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("schematic.sheets.READABLE_PARTS", 2)
+    assert pointed(sheets, "Store", "clock.now") == (
+        ROOT,
+        Level.CONTAINER,
+        ["backend.services.store.Store", "common.clock"],
+    )

@@ -14,5 +14,7 @@ What it does:
   their results with diffs, turn ends with usage, `/clear`, and the subscription's limits.
 - Long-polls the hub for requests: a resync, usage, the command list.
 - Sends each permission request to the hub while the terminal also shows it. Whichever is answered first wins.
+- With `CI_SCHEMATIC`, gives Claude schematic's read-only queries as tools, and the project's map in the app:
+  `map_show` shows the person parts of it, `map_view` tells what they have in sight there. The hub answers both.
 
 Checks: `claude plugin validate . && claude plugin test .`

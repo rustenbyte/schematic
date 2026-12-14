@@ -48,6 +48,8 @@ BUILD = "new"
 ANGULAR = "@angular/core"
 FRAMEWORKS = {"fastapi": "FastAPI", ANGULAR: "Angular", "axum": "axum"}
 ROOT = "*"
+# The parts a sheet may draw at the Component level for a class named on it to be shown there rather than its file.
+READABLE_PARTS = 40
 LIBRARY = "library:"
 SHARED = "Shared by services"
 DIRECT = "Reached from outside only"
@@ -228,6 +230,43 @@ class SheetIndex(BaseModel):
     top: str
     interface: str
     sheets: tuple[SheetSummary, ...]
+
+
+class Pointed(BaseModel):
+    """A name as it was asked, and the element of the sheets it names."""
+
+    model_config = FROZEN
+
+    name: str
+    id: str
+    title: str
+    kind: PartKind
+    path: str
+
+
+class Unknown(BaseModel):
+    """A name that names no element, and those it may have meant."""
+
+    model_config = FROZEN
+
+    name: str
+    candidates: tuple[str, ...]
+
+
+class Pointing(BaseModel):
+    """Where named elements stand: the sheet of the nearest folder that holds them all, at a level that draws them.
+
+    A folder is held by the folder above it, so a folder named alone is shown as a box on that folder's sheet. The
+    level is Component where a class is named and the sheet stays readable there, as Container draws the file around
+    the class; on a larger sheet the file stands for it.
+    """
+
+    model_config = FROZEN
+
+    sheet: str
+    level: Level
+    found: tuple[Pointed, ...]
+    unknown: tuple[Unknown, ...]
 
 
 class FunctionRef(BaseModel):
@@ -625,6 +664,100 @@ class Sheets:
             raises=tuple(raises),
             types=tuple(c.fullname for c in self._board.scan.classes if c.module == part_id and not behaves(c)),
         )
+
+    def point(self, names: Sequence[str], *, sheet: str | None = None, level: Level | None = None) -> Pointing:
+        """Where the elements `names` name stand, on `sheet` when it is given.
+
+        A name is an element's id, a function's (which names its class or module), a library's name, a file or
+        folder path (whole, or relative to any folder above it), or a unique end of an id.
+        """
+        found: list[Pointed] = []
+        unknown: list[Unknown] = []
+        for name in dict.fromkeys(name.strip() for name in names if name.strip()):
+            element = self._named_element(name)
+            if isinstance(element, str):
+                found.append(self._pointed(name, element))
+            else:
+                unknown.append(Unknown(name=name, candidates=element))
+        if sheet is None:
+            holders = [self._holder(pointed.id) for pointed in found if pointed.kind is not PartKind.LIBRARY]
+            common = holders[0] if holders else self._top
+            for holder in holders[1:]:
+                while common != self._top and not within(holder, common):
+                    common = parent_of(common)
+            folder = common
+        else:
+            folder = self._folder(sheet)
+        if level is None:
+            classes = any(pointed.kind is PartKind.CLASS for pointed in found)
+            readable = classes and len(self.sheet(self._public(folder), Level.COMPONENT).parts) <= READABLE_PARTS
+            level = Level.COMPONENT if readable else Level.CONTAINER
+        return Pointing(sheet=self._public(folder), level=level, found=tuple(found), unknown=tuple(unknown))
+
+    def _named_element(self, name: str) -> str | tuple[str, ...]:
+        """The element a name names, or what it may have meant when it names none or several."""
+        bare = name.removesuffix("()")
+        if bare == ROOT or bare in self._folders:
+            return ROOT if bare == ROOT else bare
+        if bare in self._modules or bare in self._classes or bare in self._functions:
+            return self.part_of(bare)
+        library = bare.removeprefix(LIBRARY)
+        if library in self._owners or any(library_of(call.target) == library for call in self._calls_out()):
+            return f"{LIBRARY}{library}"
+        relative = bare.removeprefix("./").rstrip("/")
+        by_path = [
+            element
+            for element, path in (*self._paths.items(), *self._folder_paths.items())
+            if element and (path == relative or path.endswith(f"/{relative}"))
+        ]
+        ends = by_path or sorted(
+            {
+                self.part_of(element) if element not in self._folders else element
+                for element in (*self._folders, *self._modules, *self._classes, *self._functions)
+                if element.endswith(f".{bare}") or element == bare
+            }
+        )
+        if len(set(ends)) == 1:
+            return ends[0]
+        if ends:
+            return tuple(sorted(set(ends)))[:8]
+        lower = bare.lower().rpartition(".")[2]
+        return tuple(
+            sorted(
+                element
+                for element in (*self._folders, *self._modules, *self._classes)
+                if element and lower in element.lower().rpartition(".")[2]
+            )
+        )[:8]
+
+    def _calls_out(self) -> Iterator[CallSite]:
+        """Every call into a library that a sheet draws."""
+        for calls in self._outbound.values():
+            yield from calls
+
+    def _pointed(self, name: str, element: str) -> Pointed:
+        if element.startswith(LIBRARY):
+            title = element.removeprefix(LIBRARY)
+            return Pointed(name=name, id=element, title=title, kind=PartKind.LIBRARY, path="")
+        folder = "" if element == ROOT else element
+        if folder in self._folders:
+            return Pointed(
+                name=name, id=element, title=self._title(folder), kind=PartKind.PACKAGE, path=self._folder_paths[folder]
+            )
+        kind = PartKind.CLASS if element in self._classes else PartKind.MODULE
+        path = self._paths[self.module_of(element)]
+        return Pointed(name=name, id=element, title=self._name(element), kind=kind, path=path)
+
+    def _holder(self, element: str) -> str:
+        """The nearest folder that holds an element and is not the element itself, unless it is the top folder."""
+        folder = "" if element == ROOT else element
+        if folder == self._top:
+            return folder
+        # A folder's own module (its `__init__`) is the folder: what it defines is drawn inside the folder.
+        holder = parent_of(folder) if folder in self._folders else self.module_of(folder)
+        while holder != self._top and holder not in self._folders:
+            holder = parent_of(holder)
+        return holder
 
     def data(self, calls: Sequence[str]) -> CallData:
         """The data that calls move, each named `<part>|<method>`, with every class of the packages it is made of.

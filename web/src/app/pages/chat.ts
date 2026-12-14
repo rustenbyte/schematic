@@ -21,7 +21,10 @@ import { Console } from '../chat/console';
 import { StepsLine } from '../chat/steps';
 import { Icon } from '../icon';
 import { ToolRow } from '../chat/tool-row';
-import { ChatModel, quiet, type Entry, type Item } from '../chat-model';
+import { MapCard } from '../chat/map-card';
+import { ChatModel, isMapShow, quiet, type Entry, type Item } from '../chat-model';
+import { addToDraft, draftKey } from '../drafts';
+import { besideChatKey } from '../map/shows';
 import { modelName, seconds, STATUS_LABEL, tokens } from '../format';
 import { Layout } from '../layout';
 import { Live } from '../live';
@@ -42,10 +45,11 @@ function isTyping(target: EventTarget | null): boolean {
 
 @Component({
   selector: 'app-chat',
-  imports: [RouterLink, Markdown, ToolRow, AskCard, Composer, Changes, Console, StepsLine, Icon],
+  imports: [RouterLink, Markdown, ToolRow, MapCard, AskCard, Composer, Changes, Console, StepsLine, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { '(document:keydown)': 'onKey($event)' },
+  host: { '(document:keydown)': 'onKey($event)', '[class.embedded]': 'embedded()' },
   template: `
+    @if (!embedded()) {
     <header class="topbar">
       @if (!layout.wide()) {
         <a class="icon-btn" [routerLink]="chat() ? ['/p', chat()!.projectId] : ['/']" aria-label="Back"><app-icon name="chevron-left" [size]="20" /></a>
@@ -103,6 +107,11 @@ function isTyping(target: EventTarget | null): boolean {
         @if (cost(); as usd) {
           <span class="cost" title="What this session would cost on the API. Your subscription covers it.">{{ usd }}</span>
         }
+        @if (chat(); as c) {
+          <a class="btn small" [routerLink]="['/p', c.projectId, 'map']" (click)="besideMap()" title="The project's map, with this chat beside it: Claude shows you there what it talks about">
+            <app-icon name="sheet" [size]="14" /> Map
+          </a>
+        }
         <button
           class="icon-btn"
           [class.on]="verbose()"
@@ -151,8 +160,9 @@ function isTyping(target: EventTarget | null): boolean {
         }
       </div>
     </header>
+    }
 
-    @if (!layout.wide()) {
+    @if (!layout.wide() && !embedded()) {
       <nav class="tabs" aria-label="View">
         <div class="seg">
           <button [class.on]="view() === 'chat'" [attr.aria-pressed]="view() === 'chat'" (click)="view.set('chat')"><app-icon name="chat" [size]="14" /> Chat</button>
@@ -167,8 +177,8 @@ function isTyping(target: EventTarget | null): boolean {
       </nav>
     }
 
-    <div class="work" [class.split]="layout.wide() && panel() !== null" [style.--panel-width.px]="panelWidth()">
-      <section class="conversation" [hidden]="!layout.wide() && view() !== 'chat'">
+    <div class="work" [class.split]="layout.wide() && panel() !== null && !embedded()" [style.--panel-width.px]="panelWidth()">
+      <section class="conversation" [hidden]="!embedded() && !layout.wide() && view() !== 'chat'">
         <div class="scroller" #scroller (scroll)="onScroll()">
           <div class="items" [attr.aria-busy]="!loaded()">
             @if (partial()) {
@@ -196,7 +206,11 @@ function isTyping(target: EventTarget | null): boolean {
                   <div class="think-text">{{ item.text }}</div>
                 </details>
               } @else if (item.kind === 'tool') {
-                <app-tool [item]="item" [root]="root()" />
+                @if (isMapShow(item.tool)) {
+                  <app-map-card [item]="item" [projectId]="chat()?.projectId ?? ''" />
+                } @else {
+                  <app-tool [item]="item" [root]="root()" />
+                }
               } @else if (item.kind === 'ask') {
                 <app-ask [item]="item" [root]="root()" [keys]="layout.desktop() && item.askId === openAsk()" (answer)="answer(item.askId, $event)" />
               } @else if (item.kind === 'end') {
@@ -213,7 +227,14 @@ function isTyping(target: EventTarget | null): boolean {
                 </div>
               }
             } @empty {
-              @if (loaded()) {
+              @if (loaded() && embedded()) {
+                <div class="empty-state intro beside">
+                  <span class="glyph"><app-icon name="sheet" [size]="20" /></span>
+                  <h2>Talk about the map</h2>
+                  <p>Claude sees what you select on it, and shows you the parts it talks about.</p>
+                  <p class="hint">Press <kbd>A</kbd> on the map to ask about what is selected.</p>
+                </div>
+              } @else if (loaded()) {
                 <div class="empty-state intro">
                   <span class="glyph"><app-icon name="chat" [size]="20" /></span>
                   <h2>New chat in {{ projectName() }}</h2>
@@ -269,7 +290,7 @@ function isTyping(target: EventTarget | null): boolean {
         </div>
       </section>
 
-      @if (layout.wide() ? panel() !== null : view() !== 'chat') {
+      @if (!embedded() && (layout.wide() ? panel() !== null : view() !== 'chat')) {
         <aside class="panel" [attr.aria-label]="(layout.wide() ? panel() : view()) === 'changes' ? 'Changes' : 'Console'">
           @if (layout.wide()) {
             <div class="resize" (pointerdown)="startResize($event)" title="Drag to resize" aria-hidden="true"></div>
@@ -287,6 +308,8 @@ function isTyping(target: EventTarget | null): boolean {
   `,
   styles: `
     :host { display: flex; flex-direction: column; height: 100dvh; }
+    :host(.embedded) { height: auto; flex: 1; min-height: 0; }
+    .intro.beside { padding-top: 6vh; }
     .topbar { position: relative; gap: var(--s3); }
     .title { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
     .title.pad { padding-left: var(--s2); }
@@ -376,6 +399,10 @@ function isTyping(target: EventTarget | null): boolean {
 })
 export class ChatPage implements OnDestroy {
   readonly chatId = input.required<string>();
+  /** Beside the map, in its panel: no header or panel of its own, and Esc stops Claude only from within it. */
+  readonly embedded = input(false);
+  private readonly host: ElementRef<HTMLElement> = inject(ElementRef);
+  protected readonly isMapShow = isMapShow;
   private readonly api = inject(Api);
   private readonly live = inject(Live);
   private readonly router = inject(Router);
@@ -499,7 +526,7 @@ export class ChatPage implements OnDestroy {
     });
     effect(() => {
       const title = this.chat()?.title;
-      if (title) document.title = title;
+      if (title && !this.embedded()) document.title = title;
     });
     // Stay at the bottom while the conversation grows, unless scrolled up to read. Read where verbose mode changed,
     // and what was in sight stays where it was.
@@ -599,6 +626,8 @@ export class ChatPage implements OnDestroy {
       return;
     }
     if (event.key === 'Escape') {
+      // Beside the map, Esc there is the map's.
+      if (this.embedded() && !this.host.nativeElement.contains(event.target as Node | null)) return;
       if (this.menu()) {
         this.menu.set(false);
         return;
@@ -618,6 +647,23 @@ export class ChatPage implements OnDestroy {
         void this.answer(ask, { allow: key !== 'n', always: key === 'a' });
       }
     }
+  }
+
+  /** Whether a key is this chat's to take: y, a or n while it asks to be answered and no text field has the keys. */
+  wantsKey(event: KeyboardEvent): boolean {
+    return this.openAsk() !== null && !isTyping(event.target) && ['y', 'a', 'n'].includes(event.key.toLowerCase());
+  }
+
+  /** Adds `text` to what is in the chat's box, as "Ask about this" on the map does, with the caret at its end. */
+  draft(text: string): void {
+    addToDraft(this.chatId(), text);
+    this.composer()?.insert(localStorage.getItem(draftKey(this.chatId())) ?? text);
+  }
+
+  /** The map opens with this chat beside it. */
+  protected besideMap(): void {
+    const chat = this.chat();
+    if (chat !== null) localStorage.setItem(besideChatKey(chat.projectId), chat.id);
   }
 
   protected async send(text: string): Promise<void> {

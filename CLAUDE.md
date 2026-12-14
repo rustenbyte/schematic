@@ -23,7 +23,8 @@ docs/protocol.md for the messages.
   - `chats.ts`: chat lifecycle and the events coming from the plugin.
   - `web.ts`: the REST API and SSE.
   - `link.ts`: the plugin's Unix socket.
-  - `maps.ts`: each project's map: the schematic engine it asks for sheets, and the scans it runs.
+  - `maps.ts`: each project's map: the schematic engine it asks for sheets, the scans it runs, what Claude shows on it
+    and what the person has in sight there.
   - `auth.ts`: Tailscale identity checks and CSRF.
 - `plugin/`: the `hub-link` mod (`hooks/register.ts`). `$` may be passed only to functions declared at the top level of
   the file, and never in a spread call. Test stand-ins return `{ value }`.

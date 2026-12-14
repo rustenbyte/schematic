@@ -1,4 +1,4 @@
-import type { ChatEvent, Delta } from './api';
+import type { ChatEvent, Delta, MapShow } from './api';
 
 export type Hunk = { oldStart: number; oldLines: number; newStart: number; newLines: number; lines: string[] };
 
@@ -10,6 +10,8 @@ export type ToolResult = {
   patch?: Hunk[];
   content?: string;
   truncated?: boolean;
+  /** What map_show showed on the map. */
+  show?: MapShow;
 };
 
 export type AskState = 'open' | 'allowed' | 'denied' | 'closed' | 'expired';
@@ -187,13 +189,18 @@ export type Entry = Item | Steps;
 /** Tools that are Claude talking to you, not working: a question, a plan. They stay in sight. */
 const SAYING = new Set(['AskUserQuestion', 'ExitPlanMode']);
 
+/** Whether a tool is map_show: Claude showing you something on the map, which is said to you, not work. */
+export function isMapShow(tool: string): boolean {
+  return /(^|__)map_show$/.test(tool);
+}
+
 /** Whether a quiet chat folds the item away: the work, not what Claude says to you or asks of you. */
 export function isStep(item: Item): boolean {
   switch (item.kind) {
     case 'thinking':
       return true;
     case 'tool':
-      return !SAYING.has(item.tool);
+      return !SAYING.has(item.tool) && !isMapShow(item.tool);
     case 'text':
       return item.agent; // a subagent's text is its own work, never the answer
     case 'ask':

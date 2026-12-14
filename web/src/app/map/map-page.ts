@@ -16,12 +16,13 @@ import {
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
-import { Api, type Chat, type MapView } from '../api';
+import { Api, type MapElement, type MapShow, type MapSight, type MapView } from '../api';
 import { addToDraft } from '../drafts';
 import { ago } from '../format';
 import { Icon, type IconName } from '../icon';
 import { Layout } from '../layout';
 import { Live } from '../live';
+import { ChatPage } from '../pages/chat';
 import { Workspace } from '../workspace';
 import {
   LEVELS,
@@ -32,6 +33,7 @@ import {
   type Fetch,
   type FlowPath,
   type Level,
+  type Part,
   type PartDetail,
   type Sheet,
   type SheetComparison,
@@ -42,9 +44,10 @@ import {
 } from './api';
 import { aboutFlow, aboutPart, aboutSheet, aboutWire } from './ask';
 import { Inspector, type PanelContext, type WireData } from './inspector';
-import { LayoutEngine } from './layout';
+import { LayoutEngine, type PlacedPart } from './layout';
 import { Menu, type MenuItem } from './menu';
 import { MapNav, type SheetLink } from './map-nav';
+import { besideChatKey, Shows } from './shows';
 import {
   at,
   drawing,
@@ -56,6 +59,7 @@ import {
   type Choice,
   type Drawing,
   type Grouping,
+  type Highlight,
   type Point,
   type ViewState,
   type Wire,
@@ -90,13 +94,17 @@ const LEVEL_LABELS: Readonly<Record<Level, string>> = {
 /** The open sheet's pane, or the pane beside it. */
 type PaneName = 'main' | 'side';
 
-/** What the side panel shows on a wide screen; on a phone each is a view of its own, as the drawing is. */
-type Panel = 'details' | 'flows';
+/**
+ * What the side panel shows on a wide screen: the chat beside the map, the details of what is selected, or the flows.
+ * On a phone each is a view of its own, as the drawing is.
+ */
+type Panel = 'chat' | 'details' | 'flows';
 type View = 'map' | 'sheets' | Panel;
 const PANEL_KEY = 'ci.map.panel';
 const PANEL_WIDTH_KEY = 'ci.map.panel.width';
 const VIEWS: readonly { id: View; label: string; icon: IconName }[] = [
   { id: 'map', label: 'Map', icon: 'sheet' },
+  { id: 'chat', label: 'Chat', icon: 'chat' },
   { id: 'sheets', label: 'Sheets', icon: 'folder' },
   { id: 'details', label: 'Details', icon: 'info' },
   { id: 'flows', label: 'Flows', icon: 'branch' },
@@ -141,7 +149,7 @@ function part(value: string): string {
  */
 @Component({
   selector: 'app-map',
-  imports: [NgTemplateOutlet, RouterLink, FormsModule, Icon],
+  imports: [NgTemplateOutlet, RouterLink, FormsModule, Icon, ChatPage],
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,
   styleUrl: './map.css',
@@ -242,6 +250,15 @@ function part(value: string): string {
       </button>
       @if (layout.wide()) {
         <div class="seg" role="group" aria-label="Side panel">
+          <button
+            type="button"
+            [class.on]="panel() === 'chat'"
+            [attr.aria-pressed]="panel() === 'chat'"
+            (click)="togglePanel('chat')"
+            title="A chat beside the map: Claude shows you here what it talks about"
+          >
+            <app-icon name="chat" [size]="14" /> Chat
+          </button>
           <button
             type="button"
             [class.on]="panel() === 'details'"
@@ -366,30 +383,31 @@ function part(value: string): string {
             <ng-container *ngTemplateOutlet="scanForm" />
           </div>
         }
-        @if (asking(); as about) {
-          <div class="ask-sheet toolbar" role="dialog" aria-label="Ask about this">
-            <p class="ask-label">Ask in a chat of {{ projectName() }}</p>
-            <p class="ask-about">{{ about }}</p>
-            <div class="ask-chats" role="list">
-              <button type="button" class="ask-chat new" role="listitem" (click)="askIn(null)">
-                <span class="ask-title">New chat</span>
-                <span class="ask-when">starts one with this</span>
-              </button>
-              @for (chat of projectChats(); track chat.id) {
-                <button type="button" class="ask-chat" role="listitem" (click)="askIn(chat)">
-                  <span
-                    class="ask-state"
-                    [class]="'ask-state ' + chat.status"
-                    [title]="chat.status"
-                  ></span>
-                  <span class="ask-title">{{ chat.title || 'Untitled chat' }}</span>
-                  <span class="ask-when">{{ when(chat.updatedAt) }}</span>
-                </button>
+        @if (pointer(); as p) {
+          <div class="toolbar pointer" role="status">
+            <span class="pointer-mark" aria-hidden="true"
+              ><app-icon name="sheet" [size]="14"
+            /></span>
+            <div class="pointer-text">
+              <span class="pointer-from"
+                >Claude showed you this {{ p.from ? 'in ' + p.from : '' }}</span
+              >
+              @if (p.note) {
+                <span class="pointer-note">{{ p.note }}</span>
+              }
+              @if (p.what) {
+                <span class="pointer-what">{{ p.what }}</span>
               }
             </div>
-            <p class="ask-hint">
-              It goes into the chat's box, for your question to follow. Esc closes this.
-            </p>
+            <button
+              type="button"
+              class="icon-btn"
+              (click)="clearShown()"
+              title="Clear what Claude showed"
+              aria-label="Clear what Claude showed"
+            >
+              <app-icon name="x" [size]="14" />
+            </button>
           </div>
         }
       </main>
@@ -398,9 +416,8 @@ function part(value: string): string {
         class="panel"
         id="map-panel"
         [hidden]="layout.wide() ? panel() === null : phoneView() === 'map'"
-        [attr.aria-label]="
-          shownPanel() === 'flows' ? 'Flows' : shownPanel() === 'sheets' ? 'Sheets' : 'Details'
-        "
+        [class.chatting]="shownPanel() === 'chat'"
+        [attr.aria-label]="panelLabel()"
       >
         @if (layout.wide()) {
           <div
@@ -411,6 +428,75 @@ function part(value: string): string {
           ></div>
         }
         <div class="panel-body">
+          @if (shownPanel() === 'chat') {
+            <section class="beside" aria-label="Chat beside the map">
+              <div class="beside-head">
+                @if (besideChat(); as c) {
+                  <span [class]="'dot ' + c.status" aria-hidden="true"></span>
+                  <select
+                    class="inline-select beside-pick"
+                    aria-label="The chat beside the map"
+                    (change)="chooseChat($any($event.target).value)"
+                  >
+                    @for (one of projectChats(); track one.id) {
+                      <option [value]="one.id" [selected]="one.id === c.id">
+                        {{ one.title || 'New chat' }}
+                      </option>
+                    }
+                  </select>
+                  <a
+                    class="icon-btn"
+                    [routerLink]="['/c', c.id]"
+                    title="Open the chat on its own"
+                    aria-label="Open the chat on its own"
+                    ><app-icon name="open" [size]="15"
+                  /></a>
+                } @else {
+                  <span class="beside-title">Chat</span>
+                }
+                <button
+                  type="button"
+                  class="icon-btn"
+                  (click)="go(newBesideChat())"
+                  [disabled]="workspace.starting() !== null"
+                  title="A new chat beside the map"
+                  aria-label="A new chat beside the map"
+                >
+                  <app-icon name="plus" [size]="16" />
+                </button>
+              </div>
+              @if (selection(); as picked) {
+                <div class="beside-context">
+                  <span class="ellipsis"
+                    >Claude sees <b>{{ picked }}</b> selected</span
+                  >
+                  <button type="button" class="btn small ghost" (click)="askAbout(subject())">
+                    Ask about it <kbd>A</kbd>
+                  </button>
+                </div>
+              }
+              @if (besideChat(); as c) {
+                <app-chat [chatId]="c.id" [embedded]="true" />
+              } @else {
+                <div class="beside-empty empty-state">
+                  <span class="glyph"><app-icon name="sheet" [size]="20" /></span>
+                  <h2>Talk about the map</h2>
+                  <p>
+                    A chat beside the map: Claude sees what you select here, and shows you on the
+                    map the parts it talks about.
+                  </p>
+                  <button
+                    type="button"
+                    class="btn primary"
+                    (click)="go(newBesideChat())"
+                    [disabled]="workspace.starting() !== null"
+                  >
+                    <app-icon name="plus" [size]="15" /> Start a chat
+                  </button>
+                </div>
+              }
+            </section>
+          }
           <div class="inspector" #inspector [hidden]="shownPanel() !== 'details'"></div>
           @if (shownPanel() === 'flows') {
             <section class="flows">
@@ -524,8 +610,9 @@ export class MapPage implements OnDestroy {
 
   private readonly api = inject(Api);
   private readonly live = inject(Live);
-  private readonly workspace = inject(Workspace);
+  protected readonly workspace = inject(Workspace);
   private readonly router = inject(Router);
+  private readonly shows = inject(Shows);
   private readonly host: ElementRef<HTMLElement> = inject(ElementRef);
   protected readonly layout = inject(Layout);
   private readonly nav = inject(MapNav);
@@ -537,6 +624,7 @@ export class MapPage implements OnDestroy {
   private readonly titleBlock = viewChild.required<ElementRef<HTMLDivElement>>('titleBlock');
   private readonly inspectorBox = viewChild.required<ElementRef<HTMLDivElement>>('inspector');
   private readonly outputBox = viewChild<ElementRef<HTMLPreElement>>('log');
+  private readonly besideChatPage = viewChild(ChatPage);
 
   protected readonly views = VIEWS;
   protected readonly phoneView = signal<View>('map');
@@ -545,6 +633,9 @@ export class MapPage implements OnDestroy {
   /** What the side panel, or the phone's view, shows. */
   protected readonly shownPanel = computed<View | null>(() =>
     this.layout.wide() ? this.panel() : this.phoneView(),
+  );
+  protected readonly panelLabel = computed(
+    () => VIEWS.find((one) => one.id === this.shownPanel())?.label ?? 'Details',
   );
   protected readonly levels = LEVELS;
   protected readonly levelLabel = LEVEL_LABELS;
@@ -566,15 +657,37 @@ export class MapPage implements OnDestroy {
   });
   protected readonly output = computed(() => this.map()?.scan?.output ?? []);
   protected readonly scanOpen = signal(false);
-  /** What a question will be about while its chat is chosen; null when no one is asking. */
-  protected readonly asking = signal<string | null>(null);
-  /** The project's chats a question can go to, the latest first. */
+  /** The project's chats, the latest first: one of them is beside the map. */
   protected readonly projectChats = computed(() =>
-    this.workspace
-      .chats()
-      .filter((chat) => chat.projectId === this.projectId())
-      .slice(0, 8),
+    this.workspace.chats().filter((chat) => chat.projectId === this.projectId()),
   );
+  /** The chat chosen to be beside the map, as kept for the project. */
+  private readonly chosenChat = signal<string | null>(null);
+  /** The chat beside the map: the one chosen, else the project's latest. */
+  protected readonly besideChat = computed(() => {
+    const chats = this.projectChats();
+    return chats.find((chat) => chat.id === this.chosenChat()) ?? chats[0] ?? null;
+  });
+  /** What is selected on the open sheet, by its title, as Claude sees it there. */
+  protected readonly selection = signal<string | null>(null);
+  /** What a chat's Claude last showed on this map; it is lit while its sheet is open. */
+  protected readonly shown = signal<MapShow | null>(null);
+  /** What Claude showed, told on the open sheet: from which chat, what it said, and what it lit. */
+  protected readonly pointer = computed(() => {
+    const show = this.shown();
+    if (show === null || show.sheet !== this.sheet()?.id) return null;
+    const title = new Map(show.elements.map((element) => [element.id, element.title]));
+    const name = (id: string) => title.get(id) ?? id;
+    const from = this.workspace.chat(show.chatId)?.title ?? '';
+    return {
+      from: from === '' ? '' : `“${from}”`,
+      note: show.note,
+      what: [
+        ...show.parts.map(name),
+        ...show.wires.map(([source, target]) => `${name(source)} → ${name(target)}`),
+      ].join(', '),
+    };
+  });
   protected readonly projectName = computed(
     () => this.workspace.project(this.projectId())?.name ?? 'the project',
   );
@@ -743,6 +856,8 @@ export class MapPage implements OnDestroy {
   private side: SidePane | null = null;
   private menu: Menu | null = null;
   protected size = { width: 0, height: 0 };
+  /** Where each part of the open sheet stands in its drawing. */
+  private laidOut: ReadonlyMap<number, PlacedPart> = new Map();
   private readonly expanded = new Set<number>();
   private placed = new Map<string, Point>();
   private run = 0;
@@ -758,6 +873,11 @@ export class MapPage implements OnDestroy {
   private shownScan: number | null = null;
   /** The project's chats at work when last looked, as their ids. */
   private working: string | null = null;
+  /** A show that came before the map was drawn, to show once it is. */
+  private pendingShow: { show: MapShow; reveal: boolean } | null = null;
+  /** The last show the stream told of: the one before the page opened is not shown again. */
+  private lastTold: MapShow | null = inject(Live).shown()?.show ?? null;
+  private sightTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor() {
     // The app's sidebar lists this map's sheets under its project, and opens the one chosen there.
@@ -782,6 +902,30 @@ export class MapPage implements OnDestroy {
     effect(() => {
       const id = this.projectId();
       if (untracked(() => this.mounted)) untracked(() => this.go(this.start(id)));
+    });
+    // The chat beside the map, as chosen for the project.
+    effect(() => {
+      const id = this.projectId();
+      untracked(() => this.chosenChat.set(localStorage.getItem(besideChatKey(id))));
+    });
+    // What a chat's Claude shows on this project's map, as it shows it.
+    effect(() => {
+      const told = this.live.shown();
+      const path = this.project()?.path;
+      if (told === null || path === undefined || told.projectPath !== path) return;
+      if (told.show === this.lastTold) return;
+      this.lastTold = told.show;
+      untracked(() => this.go(this.showOnMap(told.show, false)));
+    });
+    // "Show on the map" in a chat: once the map is drawn.
+    effect(() => {
+      const asked = this.shows.asked();
+      if (asked === null || asked.projectId !== this.projectId()) return;
+      untracked(() => {
+        if (this.phase() !== 'ready') return;
+        const show = this.shows.take(this.projectId());
+        if (show !== null) this.go(this.showOnMap(show, true));
+      });
     });
     // What the stream tells of this project's map.
     effect(() => {
@@ -842,6 +986,8 @@ export class MapPage implements OnDestroy {
 
   ngOnDestroy(): void {
     this.nav.detach(this.openChosen);
+    clearTimeout(this.sightTimer);
+    this.api.setSight(this.projectId(), null).catch(() => undefined);
     clearInterval(this.ticking);
     this.menu?.dispose();
     this.run++;
@@ -928,6 +1074,10 @@ export class MapPage implements OnDestroy {
         nearestSheet(this.nodes(), hash.get('sheet') ?? this.index()?.top ?? ''),
         hash,
       );
+      const asked = this.shows.take(projectId);
+      const pending = asked === null ? this.pendingShow : { show: asked, reveal: true };
+      this.pendingShow = null;
+      if (pending !== null) await this.showOnMap(pending.show, pending.reveal);
     } catch (error) {
       if (run !== this.loads) return;
       this.clearDrawing();
@@ -955,7 +1105,162 @@ export class MapPage implements OnDestroy {
 
   private storedPanel(): Panel | null {
     const stored = localStorage.getItem(PANEL_KEY);
-    return stored === 'none' ? null : stored === 'flows' ? 'flows' : 'details';
+    return stored === 'none' ? null : stored === 'flows' || stored === 'details' ? stored : 'chat';
+  }
+
+  /** Shows a panel beside the drawing, or on a phone as the view. */
+  private showPanel(panel: Panel): void {
+    if (!this.layout.wide()) {
+      this.phoneView.set(panel);
+      return;
+    }
+    this.panel.set(panel);
+    localStorage.setItem(PANEL_KEY, panel);
+  }
+
+  /** Puts this chat beside the map, for the project. */
+  protected chooseChat(id: string): void {
+    this.chosenChat.set(id);
+    localStorage.setItem(besideChatKey(this.projectId()), id);
+  }
+
+  /** Starts a chat beside the map, with `draft` in its box. */
+  protected async newBesideChat(draft = ''): Promise<void> {
+    const chat = await this.workspace.newChat(this.projectId(), draft, false);
+    if (chat === null) {
+      this.notice.set(this.workspace.startError() || 'The chat could not start.');
+      return;
+    }
+    this.chooseChat(chat.id);
+    this.showPanel('chat');
+  }
+
+  /**
+   * Shows what a chat's Claude showed: opens its sheet at its level and lights its parts and calls. `reveal` brings
+   * the drawing into sight on a phone, as when it was asked for from the chat.
+   */
+  private async showOnMap(show: MapShow, reveal: boolean): Promise<void> {
+    this.shown.set(show);
+    if (this.phase() !== 'ready') {
+      this.pendingShow = { show, reveal };
+      return;
+    }
+    if (reveal) this.phoneView.set('map');
+    this.pick = null;
+    if (show.state !== this.head() && this.states().states.some((s) => s.id === show.state)) {
+      this.head.set(show.state);
+      this.base.set(null);
+      await this.loadIndex();
+    }
+    const level = LEVELS.find((found) => found === show.level) ?? this.level();
+    const target = nearestSheet(this.nodes(), show.sheet);
+    if (target !== this.sheet()?.id || level !== this.level()) {
+      history.pushState(history.state, '', location.href);
+      this.level.set(level);
+      await this.open(target);
+    } else {
+      const d = this.current;
+      this.view?.select(null);
+      this.view?.point(d === null ? null : this.pointedOn(d));
+      this.selection.set(null);
+      this.renderPanel();
+      this.reportSight();
+    }
+    this.bringIntoSight();
+  }
+
+  /** Shows the whole sheet, or zooms to what Claude lit where the whole sheet is too small to read it at. */
+  private bringIntoSight(): void {
+    const d = this.current;
+    const lit = d === null ? null : this.pointedOn(d);
+    const viewport = this.viewport;
+    if (d === null || lit === null || viewport === null) return;
+    const shown = new Set(lit.parts);
+    for (const wire of d.wires) {
+      if (lit.wires.includes(wireKey(wire))) shown.add(wire.source).add(wire.target);
+    }
+    const boxes = [...shown].flatMap((index) => this.laidOut.get(index) ?? []);
+    viewport.fit(this.size.width, this.size.height);
+    if (boxes.length === 0 || viewport.scale >= 0.6) return;
+    const left = Math.min(...boxes.map((box) => box.x));
+    const top = Math.min(...boxes.map((box) => box.y));
+    viewport.show({
+      x: left,
+      y: top,
+      width: Math.max(...boxes.map((box) => box.x + box.w)) - left,
+      height: Math.max(...boxes.map((box) => box.y + box.h)) - top,
+    });
+  }
+
+  /** The parts and wires of a drawing that what Claude showed stands for; null on another sheet. */
+  private pointedOn(d: Drawing): Highlight | null {
+    const show = this.shown();
+    if (show === null || show.sheet !== d.sheet.id) return null;
+    const parts = new Set<number>();
+    const wires = new Set<string>();
+    const add = (lit: Highlight | null) => {
+      lit?.parts.forEach((index) => parts.add(index));
+      lit?.wires.forEach((key) => wires.add(key));
+    };
+    show.parts.forEach((id) => add(highlight({ part: id }, d)));
+    show.wires.forEach((wire) => add(highlight({ wire }, d)));
+    return parts.size + wires.size > 0 ? { parts: [...parts], wires: [...wires] } : null;
+  }
+
+  protected clearShown(): void {
+    this.shown.set(null);
+    this.view?.point(null);
+  }
+
+  /** Tells the hub what the person has in sight here, a moment after it changes, for Claude to ask about. */
+  private reportSight(): void {
+    clearTimeout(this.sightTimer);
+    this.sightTimer = setTimeout(() => void this.sendSight(), 300);
+  }
+
+  private async sendSight(): Promise<void> {
+    const sheet = this.sheet();
+    if (sheet === null || this.current === null) return;
+    const root = this.project()?.path ?? '';
+    const element = (found: Part): MapElement => ({
+      id: found.id,
+      title: found.title,
+      kind: found.kind,
+      path:
+        root !== '' && found.path.startsWith(`${root}/`)
+          ? found.path.slice(root.length + 1)
+          : found.path,
+    });
+    const pick = this.pick;
+    const named = (id: string) => sheet.parts.find((found) => found.id === id);
+    const selected = (pick === null ? [] : 'part' in pick ? [pick.part] : [...pick.wire])
+      .flatMap((id) => named(id) ?? [])
+      .map(element);
+    const base = this.base();
+    const sight: MapSight = {
+      state: this.state(this.head())?.label ?? this.head(),
+      base: base === null ? null : (this.state(base)?.label ?? base),
+      sheet: sheet.id,
+      sheetTitle: this.crumbs().at(-1)?.title ?? sheet.title,
+      level: this.level(),
+      selected,
+      parts: sheet.parts.map(element),
+      flow: this.flow()?.test ?? null,
+    };
+    try {
+      await this.api.setSight(this.projectId(), sight);
+    } catch {
+      // The hub is away: Claude hears of the map again with the next change.
+    }
+  }
+
+  /** What is selected on the open sheet, by its title: a part, or a wire from one part to another. */
+  private pickTitle(): string | null {
+    const pick = this.pick;
+    const sheet = this.sheet();
+    if (pick === null || sheet === null) return null;
+    const title = (id: string) => sheet.parts.find((found) => found.id === id)?.title ?? id;
+    return 'part' in pick ? title(pick.part) : `${title(pick.wire[0])} → ${title(pick.wire[1])}`;
   }
 
   /** Shows a panel beside the drawing, or closes it when it is the one shown. */
@@ -1004,26 +1309,19 @@ export class MapPage implements OnDestroy {
     return aboutSheet(drawn.sheet.id, drawn.sheet.level);
   }
 
-  /** Offers the project's chats to ask about `about` in. */
-  private askAbout(about: string | null): void {
+  /** Puts what is asked about into the box of the chat beside the map, starting one when there is none. */
+  protected askAbout(about: string | null): void {
     if (about === null) return;
     this.scanOpen.set(false);
-    this.asking.set(about);
-    // The first choice takes the keyboard once it is drawn.
-    setTimeout(() => this.host.nativeElement.querySelector<HTMLElement>('.ask-chat')?.focus());
-  }
-
-  /** Puts what is asked about into a chat's box and opens the chat; a new chat when `chat` is null. */
-  protected askIn(chat: Chat | null): void {
-    const about = this.asking();
-    if (about === null) return;
-    this.asking.set(null);
+    this.showPanel('chat');
+    const chat = this.besideChat();
     if (chat === null) {
-      void this.workspace.newChat(this.projectId(), about);
+      this.go(this.newBesideChat(about));
       return;
     }
-    addToDraft(chat.id, about);
-    void this.router.navigate(['/c', chat.id]);
+    const page = this.besideChatPage();
+    if (page !== undefined && page.chatId() === chat.id) page.draft(about);
+    else addToDraft(chat.id, about);
   }
 
   protected key(event: KeyboardEvent): void {
@@ -1035,17 +1333,18 @@ export class MapPage implements OnDestroy {
       target?.isContentEditable === true;
     if (typing || event.metaKey || event.ctrlKey || event.altKey || this.phase() !== 'ready')
       return;
+    // The chat beside asks to be answered: y, a and n are its.
+    if (this.besideChatPage()?.wantsKey(event)) return;
     // The open menu takes its own keys.
     if (this.menu?.open) return;
     if (event.key === 'Escape') {
-      if (this.asking() !== null) this.asking.set(null);
-      else if (this.scanOpen()) this.scanOpen.set(false);
+      if (this.scanOpen()) this.scanOpen.set(false);
       else this.select(this.focused, null);
     } else if (event.key === 'a' || event.key === 'A') {
       event.preventDefault();
       this.askAbout(this.subject());
     } else if (event.key === ']') {
-      this.togglePanel(this.panel() ?? 'details');
+      this.togglePanel(this.panel() ?? 'chat');
     } else if (event.key === 'Backspace') {
       const open = this.sheet();
       const up = open === null ? null : parentOf(this.nodes(), open.id);
@@ -1213,7 +1512,9 @@ export class MapPage implements OnDestroy {
     this.busy.set(false);
     viewport.attach(view.draw(d, layout, this.placed));
     view.select(highlight(this.pick, d));
+    view.point(this.pointedOn(d));
     this.size = { width: layout.width, height: layout.height };
+    this.laidOut = layout.parts;
     if (fit) viewport.fit(layout.width, layout.height);
     this.placed = new Map(
       [...layout.parts].map(([index, placed]) => [
@@ -1225,6 +1526,8 @@ export class MapPage implements OnDestroy {
     this.renderTitleBlock(d, layout.parts.size);
     this.renderPanel();
     this.writeHash();
+    this.selection.set(this.pickTitle());
+    this.reportSight();
   }
 
   private clearDrawing(): void {
@@ -1243,6 +1546,8 @@ export class MapPage implements OnDestroy {
     } else {
       this.pick = pick;
       this.view?.select(this.current === null ? null : highlight(pick, this.current));
+      this.selection.set(this.pickTitle());
+      this.reportSight();
     }
     this.renderPanel();
   }

@@ -62,6 +62,27 @@ export class Viewport {
     this.apply();
   }
 
+  /** How large the drawing is shown: 1 is its own size. */
+  get scale(): number {
+    return this.k;
+  }
+
+  /** Bring a region of the drawing into the middle of the stage, as large as it fits, at most a little over its size. */
+  show(region: { x: number; y: number; width: number; height: number }): void {
+    const box = this.stage.getBoundingClientRect();
+    const room = { top: 64, right: 18, bottom: 96, left: 18 };
+    const pad = 48;
+    const across = box.width - room.left - room.right;
+    const down = box.height - room.top - room.bottom;
+    this.k = Math.max(
+      0.05,
+      Math.min(across / (region.width + 2 * pad), down / (region.height + 2 * pad), 1.2),
+    );
+    this.x = room.left + (across - region.width * this.k) / 2 - region.x * this.k;
+    this.y = room.top + (down - region.height * this.k) / 2 - region.y * this.k;
+    this.apply();
+  }
+
   /** Move the drawing on screen, as when the stage's left edge moves and the drawing should stay where it was. */
   pan(dx: number): void {
     this.x += dx;

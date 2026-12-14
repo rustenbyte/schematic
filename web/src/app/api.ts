@@ -87,6 +87,34 @@ export type MapView = {
   changed: { count: number; files: string[] };
 };
 
+/** An element of a project's sheets: a folder, file, class or library. */
+export type MapElement = { id: string; title: string; kind: string; path: string };
+
+/** What a chat's Claude showed the person on the project's map: a sheet, and the parts and calls it lit there. */
+export type MapShow = {
+  chatId: string;
+  state: string;
+  sheet: string;
+  level: string;
+  parts: string[];
+  wires: [string, string][];
+  note: string;
+  elements: MapElement[];
+  at: number;
+};
+
+/** What the person has in sight on a project's map, for Claude to ask about. */
+export type MapSight = {
+  state: string;
+  base: string | null;
+  sheet: string;
+  sheetTitle: string;
+  level: string;
+  selected: MapElement[];
+  parts: MapElement[];
+  flow: string | null;
+};
+
 export class ApiError extends Error {}
 
 /** The hub's API. Every change carries `X-CI`, which another site's page cannot send. */
@@ -127,6 +155,12 @@ export class Api {
   }
   stopScan(projectId: string) {
     return this.call<MapView>('POST', `/api/projects/${projectId}/map/scan/stop`, {});
+  }
+  /** Tells the hub what the person has in sight on the map; null once they leave it. */
+  setSight(projectId: string, sight: MapSight | null) {
+    return sight === null
+      ? this.call<object>('DELETE', `/api/projects/${projectId}/map/sight`)
+      : this.call<object>('PUT', `/api/projects/${projectId}/map/sight`, sight);
   }
   chats(projectId: string, archived = false) {
     return this.call<Chat[]>('GET', `/api/projects/${projectId}/chats${archived ? '?archived=1' : ''}`);

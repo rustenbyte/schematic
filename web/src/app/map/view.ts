@@ -58,6 +58,8 @@ export class SheetView {
   private adjacency = new Map<number, Wire[]>();
   private wires = new Map<string, Wire>();
   private selection: Highlight | null = null;
+  /** What Claude showed on this sheet: lit while nothing is hovered or selected, marked always. */
+  private pointing: Highlight | null = null;
 
   constructor(svg: SVGSVGElement, events: SheetEvents) {
     this.svg = svg;
@@ -241,6 +243,12 @@ export class SheetView {
   /** Light the selected parts and wires, with the parts and wires next to them. */
   select(selection: Highlight | null): void {
     this.selection = selection;
+    this.focus(null);
+  }
+
+  /** Mark the parts and wires Claude showed, and light them alone while nothing else is chosen. */
+  point(pointing: Highlight | null): void {
+    this.pointing = pointing;
     this.focus(null);
   }
 
@@ -534,6 +542,14 @@ export class SheetView {
     const selectedWires = new Set(
       (selected?.wires ?? []).flatMap((key) => this.wires.get(key)?.id ?? []),
     );
+    const pointedParts = new Set(this.pointing?.parts ?? []);
+    const pointedWires = new Set(
+      (this.pointing?.wires ?? []).flatMap((key) => this.wires.get(key)?.id ?? []),
+    );
+    // The calls between two parts shown are shown with them.
+    for (const wire of this.wires.values()) {
+      if (pointedParts.has(wire.source) && pointedParts.has(wire.target)) pointedWires.add(wire.id);
+    }
     const parts = new Set<number>();
     const wires = new Set<string>();
     const nearPart = (part: number): void => {
@@ -555,11 +571,18 @@ export class SheetView {
       } else {
         nearWire(hovered.wire);
       }
-    } else {
+    } else if (selected !== null) {
       selectedParts.forEach(nearPart);
-      for (const key of selected?.wires ?? []) {
+      for (const key of selected.wires) {
         const wire = this.wires.get(key);
         if (wire !== undefined) {
+          nearWire(wire);
+        }
+      }
+    } else {
+      pointedParts.forEach((part) => parts.add(part));
+      for (const wire of this.wires.values()) {
+        if (pointedWires.has(wire.id)) {
           nearWire(wire);
         }
       }
@@ -569,11 +592,13 @@ export class SheetView {
       const index = Number(node.getAttribute('data-part'));
       node.classList.toggle('near', parts.has(index));
       node.classList.toggle('selected', selectedParts.has(index));
+      node.classList.toggle('pointed', pointedParts.has(index));
     }
     for (const node of this.svg.querySelectorAll('[data-wire]')) {
       const id = node.getAttribute('data-wire') ?? '';
       node.classList.toggle('near', wires.has(id));
       node.classList.toggle('selected', selectedWires.has(id));
+      node.classList.toggle('pointed', pointedWires.has(id));
     }
   }
 }

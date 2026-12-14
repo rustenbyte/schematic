@@ -97,6 +97,17 @@ if (args[0] === 'engine') {
     const project = url.searchParams.get('project')
     response.setHeader('content-type', 'application/json')
     if (url.pathname === '/results') return response.end(JSON.stringify({ scanned_at: 1000, recorded_at: null }))
+    if (url.pathname === '/states') return response.end(JSON.stringify({ current: 'working', states: [{ id: 'working' }] }))
+    if (url.pathname === '/states/working/point') {
+      // Names that begin with "no" are not on the map; the rest are modules of shop.
+      const names = url.searchParams.getAll('name')
+      return response.end(JSON.stringify({
+        sheet: url.searchParams.get('sheet') ?? 'shop',
+        level: url.searchParams.get('level') ?? 'container',
+        found: names.filter((name) => !name.startsWith('no')).map((name) => ({ name, id: 'shop.' + name, title: name, kind: 'module', path: project + '/shop/' + name + '.py' })),
+        unknown: names.filter((name) => name.startsWith('no')).map((name) => ({ name, candidates: name === 'nope' ? ['shop.hope'] : [] })),
+      }))
+    }
     if (url.pathname.startsWith('/states/missing')) {
       response.statusCode = 404
       return response.end(JSON.stringify({ detail: 'no scan yet: run \`schematic scan\`', kind: 'missing' }))

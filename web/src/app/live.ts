@@ -1,5 +1,5 @@
 import { Injectable, signal } from '@angular/core';
-import type { Chat, ChatEvent, Delta, Limits, MapView } from './api';
+import type { Chat, ChatEvent, Delta, Limits, MapShow, MapView } from './api';
 
 type Listener = { onEvent: (event: ChatEvent) => void; onDelta: (delta: Delta) => void };
 
@@ -14,6 +14,8 @@ export class Live {
   readonly limits = signal<Limits | null>(null);
   /** The latest of each project's map the stream told of, by the project's folder. */
   readonly maps = signal<ReadonlyMap<string, MapView>>(new Map());
+  /** The latest thing a chat's Claude showed on a project's map, with the project's folder. */
+  readonly shown = signal<{ projectPath: string; show: MapShow } | null>(null);
   readonly connected = signal(false);
 
   private source: EventSource | null = null;
@@ -46,6 +48,10 @@ export class Live {
     source.addEventListener('map', (message) => {
       const { projectPath, map } = JSON.parse((message as MessageEvent).data) as { projectPath: string; map: MapView };
       this.maps.update((maps) => new Map(maps).set(projectPath, map));
+    });
+    source.addEventListener('show', (message) => {
+      const { projectPath, show } = JSON.parse((message as MessageEvent).data) as { projectPath: string; show: MapShow };
+      this.shown.set({ projectPath, show });
     });
     source.addEventListener('event', (message) => {
       if (this.source === source) this.listener?.onEvent(JSON.parse((message as MessageEvent).data) as ChatEvent);

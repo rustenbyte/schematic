@@ -92,3 +92,15 @@ def test_a_folder_box_is_detailed_as_a_folder_when_asked(states: States) -> None
 
 def test_a_path_with_nothing_there_has_no_answer(states: States) -> None:
     assert answer(states, ["sheets"], {}) is None
+
+
+def test_named_elements_are_pointed_at_on_a_sheet(states: States) -> None:
+    pointing = json.loads(ask(states, "states/working/point?name=MemoryOrders&name=fastapi&name=basket"))
+    assert (pointing["sheet"], pointing["level"]) == ("shop", "component")
+    assert [(found["name"], found["id"], found["kind"]) for found in pointing["found"]] == [
+        ("MemoryOrders", "shop.store.MemoryOrders", "class"),
+        ("fastapi", "library:fastapi", "library"),
+    ]
+    assert pointing["unknown"] == [{"name": "basket", "candidates": []}]
+    chosen = json.loads(ask(states, "states/working/point?name=shop.store&sheet=shop&level=context"))
+    assert (chosen["sheet"], chosen["level"]) == ("shop", "context")

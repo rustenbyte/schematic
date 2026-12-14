@@ -5,7 +5,7 @@ import { access, fromApp } from './auth.ts'
 import { type Chats, type HubEvent, UserError } from './chats.ts'
 import type { Config } from './config.ts'
 import { readJson } from './link.ts'
-import type { MapEvent, Maps } from './maps.ts'
+import { type MapEvent, type Maps, readSight, type ShowEvent } from './maps.ts'
 import { type Project, scanProjects } from './projects.ts'
 import type { Store } from './store.ts'
 
@@ -134,6 +134,16 @@ export class Web {
       const project = await this.project(param(context, 0))
       this.maps.stopScan(project.path)
       return this.maps.view(project.path)
+    })
+    // What the person has in sight on the map, for Claude to ask about; none once they leave it.
+    this.route('PUT', '/api/projects/:id/map/sight', async (context) => {
+      const project = await this.project(param(context, 0))
+      this.maps.setSight(project.path, readSight(await this.body(context)))
+      return {}
+    })
+    this.route('DELETE', '/api/projects/:id/map/sight', async (context) => {
+      this.maps.setSight((await this.project(param(context, 0))).path, null)
+      return {}
     })
     this.route('GET', '/api/chats', async (context) => chats.list(undefined, context.url.searchParams.get('archived') === '1'))
     this.route('GET', '/api/chats/:id', async (context) => chats.get(param(context, 0)))
@@ -300,6 +310,8 @@ export class Web {
     this.chats.on('hub', listener)
     const mapped = (event: MapEvent) => write('map', event)
     this.maps.on('map', mapped)
+    const shown = (event: ShowEvent) => write('show', event)
+    this.maps.on('show', shown)
     if (chatId !== null) {
       try {
         for (const event of this.chats.events(chatId, sent)) deliver({ kind: 'event', event })
@@ -315,6 +327,7 @@ export class Web {
       clearInterval(ping)
       this.chats.off('hub', listener)
       this.maps.off('map', mapped)
+      this.maps.off('show', shown)
     })
   }
 

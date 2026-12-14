@@ -9,7 +9,8 @@ import type { EngineInterface, Register } from 'claude-code'
  *   turn's end and usage) to the hub over the Unix socket;
  * - long-polls the hub for requests (usage, commands, a sync after the hub restarts);
  * - puts permission requests to the phone, while the terminal dialog stays open: whichever answers first wins;
- * - with `CI_SCHEMATIC` set, gives Claude schematic's read-only queries as tools.
+ * - with `CI_SCHEMATIC` set, gives Claude schematic's read-only queries as tools, and the project's map in the app
+ *   beside the chat: `map_show` shows the person parts of it, `map_view` tells what they have in sight there.
  *
  * Prompts and slash commands do not come through here: the hub types them into the terminal, so they are the
  * person's own input, as at the keyboard.
@@ -63,7 +64,56 @@ const SCHEMATIC_TOOLS = [
   },
 ] as const
 
+/** The map beside the chat, as tools: the hub places what Claude names and the app shows it. */
+const MAP_TOOLS = [
+  {
+    name: 'map_show',
+    description:
+      "Shows the person what you are talking about on this project's architecture map, which claude-interface draws beside this chat: schematic's sheets, each folder drawn as a C4 diagram of its parts and the calls between them. It opens the sheet of the nearest folder that holds everything you name and lights those parts and calls. Use it whenever you explain how the code is built, where a change goes or went, or how a call travels: point at the parts instead of only naming them, one sheet for each point you make. Name a part by its element id (as map_view and schematic's tools give them, such as `hub.chats`), its file or folder path, or a class or function name. It answers with what it showed and what it could not find.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        parts: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'The parts to light: element ids, file or folder paths, class or function names.',
+        },
+        wires: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: { from: { type: 'string' }, to: { type: 'string' } },
+            required: ['from', 'to'],
+            additionalProperties: false,
+          },
+          description: 'Calls to light, each from the part that calls to the part it calls.',
+        },
+        sheet: {
+          type: 'string',
+          description: 'The folder whose sheet to open, by element id (`*` for the top). By default, the nearest folder that holds everything named.',
+        },
+        level: {
+          type: 'string',
+          enum: ['context', 'container', 'component', 'code'],
+          description: "container draws a folder's subfolders and files, component its classes and modules, code their methods too. By default component when a class is named, else container.",
+        },
+        note: { type: 'string', description: 'One sentence the person reads with it: what to look at.' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'map_view',
+    description:
+      "What the person has in sight on this project's architecture map beside the chat: the sheet and its level, the part or call they selected, and every part on the sheet with its element id. Call it before you answer when they refer to the map: \"this\", \"here\", \"the selected part\", \"what I'm looking at\".",
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+] as const
+
 let schematicBin: string | undefined
+let mapping = false
+/** What each map_show call showed, by its tool call: it goes to the hub with the call's result, for the chat. */
+const shownBy = new Map<string, unknown>()
 
 function linked(): boolean {
   return socket !== undefined && chat !== undefined && secret !== undefined
@@ -206,6 +256,45 @@ async function registerSchematic($: EngineInterface, bin: string): Promise<void>
   }
 }
 
+async function registerMap($: EngineInterface): Promise<void> {
+  for (const spec of MAP_TOOLS) {
+    await $.tool.register({
+      name: spec.name,
+      description: spec.description,
+      inputSchema: spec.inputSchema,
+      isReadOnly: true,
+      isConcurrencySafe: true,
+      searchHint: 'architecture map sheet show highlight point',
+    })
+  }
+}
+
+/** Shows the person parts of the map, or tells what they have in sight on it: the hub answers both. */
+async function map($: EngineInterface, name: string, input: Record<string, unknown>) {
+  if (!linked()) return { deny: 'the map is in claude-interface, which this session is not linked to' }
+  const show = name.endsWith('map_show')
+  const asked = Object.fromEntries(['parts', 'wires', 'sheet', 'level', 'note'].filter((key) => input[key] !== undefined).map((key) => [key, input[key]]))
+  let response: { ok: boolean; status: number; text: string }
+  try {
+    response = await $.http.fetch(`http://hub/link/${chat}/${show ? 'show' : 'sight'}`, {
+      method: show ? 'POST' : 'GET',
+      socketPath: socket,
+      headers: { 'content-type': 'application/json', 'x-ci-secret': secret as string },
+      body: show ? JSON.stringify(asked) : undefined,
+      timeoutMs: 300_000,
+    })
+  } catch (error) {
+    return { deny: `claude-interface did not answer: ${(error as Error).message}` }
+  }
+  const answered = JSON.parse(response.text || '{}') as { text?: string; error?: string; show?: unknown; sight?: unknown }
+  if (!response.ok) return { deny: answered.error ?? `claude-interface answered ${response.status}` }
+  const text = answered.text ?? ''
+  const id = input.tool_use_id
+  if (show && typeof id === 'string' && answered.show !== null && typeof answered.show === 'object') shownBy.set(id, answered.show)
+  // A tool's result is text: what it showed goes to the hub beside it, from tool.call.
+  return { result: text, content: [{ type: 'text' as const, text }] }
+}
+
 /** Runs one schematic query for the model. */
 async function schematic($: EngineInterface, name: string, input: Record<string, unknown>) {
   const spec = SCHEMATIC_TOOLS.find((tool) => name === tool.name || name.endsWith(`__${tool.name}`))
@@ -262,6 +351,10 @@ export const register: Register = (on) => {
       await registerSchematic($, bin)
     }
     if (!linked()) return result
+    if (schematicBin !== undefined && !mapping) {
+      mapping = true
+      await registerMap($)
+    }
     await hello($)
     if (!polling) {
       polling = true
@@ -274,6 +367,9 @@ export const register: Register = (on) => {
   on('tool.run', { tool: /^(mcp__hub-link__)?schematic_(routes|trace|chip|flows|flow)$/ }, async ($, e) =>
     schematic($, e.tool, e as Record<string, unknown>),
   ).catch(($, e, next) => next(e))
+  on('tool.run', { tool: /^(mcp__hub-link__)?map_(show|view)$/ }, async ($, e) => map($, e.tool, e as Record<string, unknown>)).catch(
+    ($, e, next) => next(e),
+  )
 
   on('session.state', async ($, e, next) => {
     await post($, { type: 'state', status: e.status, waitingFor: e.waitingFor })
@@ -358,7 +454,10 @@ export const register: Register = (on) => {
     const agentId = (e as { agentId?: string }).agentId
     await post($, { type: 'tool', id, tool, input: trim(input), agentId })
     const result = await next(e)
-    await post($, { type: 'tool.result', id, tool, agentId, ...outcome(tool, result) })
+    // What map_show showed, for the chat to show it again.
+    const shown = id === undefined ? undefined : shownBy.get(id)
+    if (id !== undefined) shownBy.delete(id)
+    await post($, { type: 'tool.result', id, tool, agentId, ...outcome(tool, result), ...(shown === undefined ? {} : { show: shown }) })
     return result
   }).catch(($, e, next) => next(e))
 

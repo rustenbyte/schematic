@@ -40,6 +40,52 @@ export type MapView = {
 
 export type MapEvent = { kind: 'map'; projectPath: string; map: MapView }
 
+export const LEVELS = ['context', 'container', 'component', 'code'] as const
+
+/** An element of the sheets, as the engine names it. */
+export type Element = { id: string; title: string; kind: string; path: string }
+
+/** What a chat's Claude shows the person on a project's map: a sheet, and the parts and wires lit on it. */
+export type MapShow = {
+  chatId: string
+  /** The state of the code the sheet is drawn from. */
+  state: string
+  sheet: string
+  level: string
+  parts: string[]
+  wires: [string, string][]
+  /** What Claude says about it, shown with it. */
+  note: string
+  /** Each element shown, by its id, to name it where the show is told. */
+  elements: Element[]
+  at: number
+}
+
+export type ShowEvent = { kind: 'show'; projectPath: string; show: MapShow }
+
+/** What the person has in sight on a project's map, as the app last told the hub. */
+export type MapSight = {
+  state: string
+  base: string | null
+  sheet: string
+  sheetTitle: string
+  level: string
+  /** The part chosen, or the two ends of the wire chosen. */
+  selected: Element[]
+  /** The parts the sheet draws, the first of them. */
+  parts: Element[]
+  flow: string | null
+  at: number
+}
+
+/** What Claude asks to show: names as the engine reads them (ids, files, classes, functions). */
+export type ShowRequest = { sheet?: string; level?: string; parts?: string[]; wires?: { from: string; to: string }[]; note?: string }
+
+type Pointing = { sheet: string; level: string; found: (Element & { name: string })[]; unknown: { name: string; candidates: string[] }[] }
+
+const SHOWN_NAMES = 40
+const SIGHT_PARTS = 120
+
 /** What the engine answered: its status and its JSON, as it sent them. */
 export type EngineReply = { status: number; body: Buffer }
 
@@ -50,12 +96,14 @@ export type EngineReply = { status: number; body: Buffer }
  * and stops with the hub: it ends when its standard input closes. A scan is `schematic scan` in the project's folder;
  * one runs per project at a time, and its output reaches the app as it goes.
  */
-export class Maps extends EventEmitter<{ map: [MapEvent] }> {
+export class Maps extends EventEmitter<{ map: [MapEvent]; show: [ShowEvent] }> {
   private readonly store: Store
   private readonly config: Config
   readonly socketPath: string
   private engine: { child: ChildProcess; ready: Promise<void> } | undefined
   private readonly scans = new Map<string, { child: ChildProcess; run: ScanRun; timer?: ReturnType<typeof setTimeout> }>()
+  /** What the person has in sight on each project's map, by the project's folder; none while no map is open. */
+  private readonly sights = new Map<string, MapSight>()
 
   constructor(store: Store, config: Config) {
     super()
@@ -137,6 +185,111 @@ export class Maps extends EventEmitter<{ map: [MapEvent] }> {
     child.on('error', (error) => finish(false, `schematic did not start: ${error.message}`))
     child.on('close', (code, signal) => finish(code === 0, signal ? `stopped (${signal})` : undefined))
     return this.announce(projectPath)
+  }
+
+  /**
+   * Shows the person what a chat's Claude names, on the project's map: the engine places the names on the sheet that
+   * holds them all, the app opens that sheet and lights them. What is said back tells Claude what it showed, and
+   * what it named that the map does not have.
+   */
+  async show(projectPath: string, chatId: string, asked: ShowRequest): Promise<{ text: string; show: MapShow | null }> {
+    const reason = await this.unavailable()
+    if (reason !== undefined) throw new UserError(reason)
+    const parts = names(asked.parts, 'parts')
+    const wires = (Array.isArray(asked.wires) ? asked.wires : []).slice(0, SHOWN_NAMES).map((wire) => {
+      if (typeof wire?.from !== 'string' || typeof wire.to !== 'string') throw new UserError('each wire is { from, to }')
+      return wire
+    })
+    if (asked.level !== undefined && !LEVELS.includes(asked.level as (typeof LEVELS)[number])) {
+      throw new UserError(`level is one of ${LEVELS.join(', ')}`)
+    }
+    if (parts.length === 0 && wires.length === 0 && asked.sheet === undefined) throw new UserError('name a sheet, parts or wires to show')
+    const state = await this.current(projectPath)
+    const query = new URLSearchParams()
+    for (const name of [...parts, ...wires.flatMap((wire) => [wire.from, wire.to])]) query.append('name', name)
+    if (typeof asked.sheet === 'string' && asked.sheet !== '') query.set('sheet', asked.sheet)
+    if (asked.level !== undefined) query.set('level', asked.level)
+    const pointing = await this.engineJson<Pointing>(projectPath, `states/${encodeURIComponent(state)}/point`, query)
+    const named = new Map(pointing.found.map((found) => [found.name, found]))
+    const shownParts = [...new Set(parts.flatMap((name) => named.get(name)?.id ?? []))]
+    const shownWires = wires.flatMap((wire): [string, string][] => {
+      const from = named.get(wire.from)?.id
+      const to = named.get(wire.to)?.id
+      return from === undefined || to === undefined ? [] : [[from, to]]
+    })
+    const unknown = pointing.unknown.map(({ name, candidates }) =>
+      candidates.length === 0 ? `\`${name}\`` : `\`${name}\` (did you mean ${candidates.map((found) => `\`${found}\``).join(', ')}?)`,
+    )
+    const missing = unknown.length === 0 ? '' : `\nNot on the map: ${unknown.join('; ')}.`
+    if (shownParts.length === 0 && shownWires.length === 0 && asked.sheet === undefined) {
+      return { text: `Nothing was shown.${missing}`, show: null }
+    }
+    const elements = [...new Map(pointing.found.map(({ name: _name, ...element }) => [element.id, element])).values()]
+    const show: MapShow = {
+      chatId,
+      state,
+      sheet: pointing.sheet,
+      level: pointing.level,
+      parts: shownParts,
+      wires: shownWires,
+      note: typeof asked.note === 'string' ? asked.note.slice(0, 500) : '',
+      elements,
+      at: Date.now(),
+    }
+    this.emit('show', { kind: 'show', projectPath, show })
+    const title = new Map(elements.map((element) => [element.id, element.title]))
+    const lit = [
+      ...shownParts.map((id) => `${title.get(id)} (\`${id}\`)`),
+      ...shownWires.map(([from, to]) => `the wire ${title.get(from)} → ${title.get(to)}`),
+    ]
+    const open = this.sights.has(projectPath)
+      ? ''
+      : '\nThe map is not open now: the person sees this when they open it from your message.'
+    return {
+      text: `Shown on the map: the sheet \`${pointing.sheet}\` at the ${pointing.level} level${lit.length > 0 ? `, with ${lit.join(', ')} lit` : ''}.${missing}${open}`,
+      show,
+    }
+  }
+
+  /** Keeps what the person has in sight on the project's map; null when they leave it. */
+  setSight(projectPath: string, sight: MapSight | null): void {
+    if (sight === null) this.sights.delete(projectPath)
+    else this.sights.set(projectPath, { ...sight, parts: sight.parts.slice(0, SIGHT_PARTS), at: Date.now() })
+  }
+
+  /** What the person has in sight on the project's map, told for Claude. */
+  sight(projectPath: string): { text: string; sight: MapSight | null } {
+    const sight = this.sights.get(projectPath)
+    if (sight === undefined) {
+      return { text: 'The person does not have the map open. Show them something on it with map_show.', sight: null }
+    }
+    const element = (found: Element) => `${found.title} (\`${found.id}\`, ${found.kind}${found.path ? `, ${found.path}` : ''})`
+    const selected =
+      sight.selected.length === 0
+        ? 'Nothing is selected.'
+        : sight.selected.length === 1
+          ? `Selected: ${element(sight.selected[0] as Element)}.`
+          : `Selected: the wire ${sight.selected.map(element).join(' → ')}.`
+    const lines = [
+      `The person is looking at the sheet \`${sight.sheet}\` (${sight.sheetTitle}) at the ${sight.level} level, drawn from ${sight.state}${sight.base === null ? '' : `, compared with ${sight.base}`}.`,
+      selected,
+      ...(sight.flow === null ? [] : [`The recorded flow of the test ${sight.flow} is drawn on it.`]),
+      `On the sheet: ${sight.parts.map((found) => `${found.title} (\`${found.id}\`)`).join(', ')}.`,
+    ]
+    return { text: lines.join('\n'), sight }
+  }
+
+  /** The state the engine draws by default: the working tree, or the last commit scanned. */
+  private async current(projectPath: string): Promise<string> {
+    return (await this.engineJson<{ current: string }>(projectPath, 'states', new URLSearchParams())).current
+  }
+
+  /** The engine's JSON for a path; what it refuses, with its reason, as the person's error. */
+  private async engineJson<T>(projectPath: string, path: string, query: URLSearchParams): Promise<T> {
+    const reply = await this.ask(projectPath, path, query.toString())
+    const body = JSON.parse(reply.body.toString('utf8') || '{}') as T & { detail?: unknown }
+    if (reply.status !== 200) throw new UserError(typeof body.detail === 'string' ? body.detail : `schematic answered ${reply.status}`)
+    return body
   }
 
   /** Stops the project's running scan, with what it started. */
@@ -236,6 +389,41 @@ export class Maps extends EventEmitter<{ map: [MapEvent] }> {
     for (const job of this.scans.values()) killGroup(job.child)
     this.stopEngine()
   }
+}
+
+/** A sight as the app sends it, checked. */
+export function readSight(given: Record<string, unknown>): MapSight {
+  const line = (key: string, limit = 400): string => {
+    const found = given[key]
+    if (typeof found !== 'string') throw new UserError(`${key} must be text`)
+    return found.slice(0, limit)
+  }
+  const elements = (key: string, limit: number): Element[] => {
+    const found = given[key]
+    if (!Array.isArray(found)) throw new UserError(`${key} must be a list`)
+    return found.slice(0, limit).map((item: unknown) => {
+      const element = (item ?? {}) as Record<string, unknown>
+      const field = (name: string) => (typeof element[name] === 'string' ? (element[name] as string).slice(0, 400) : '')
+      return { id: field('id'), title: field('title'), kind: field('kind'), path: field('path') }
+    })
+  }
+  return {
+    state: line('state'),
+    base: typeof given.base === 'string' ? given.base.slice(0, 400) : null,
+    sheet: line('sheet'),
+    sheetTitle: line('sheetTitle'),
+    level: line('level', 20),
+    selected: elements('selected', 2),
+    parts: elements('parts', SIGHT_PARTS),
+    flow: typeof given.flow === 'string' ? given.flow.slice(0, 400) : null,
+    at: Date.now(),
+  }
+}
+
+function names(value: unknown, what: string): string[] {
+  if (value === undefined) return []
+  if (!Array.isArray(value) || value.some((name) => typeof name !== 'string')) throw new UserError(`${what} is a list of names`)
+  return [...new Set((value as string[]).map((name) => name.trim()).filter((name) => name !== ''))].slice(0, SHOWN_NAMES)
 }
 
 function killGroup(child: ChildProcess): void {

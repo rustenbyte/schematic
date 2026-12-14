@@ -3,7 +3,8 @@ import { request } from 'node:http'
 import type { Server } from 'node:http'
 import { afterEach, beforeEach, test } from 'node:test'
 import { serveLink } from './link.ts'
-import { type Rig, rig } from './testing.ts'
+import type { ShowEvent } from './maps.ts'
+import { fakeSchematic, type Rig, rig } from './testing.ts'
 import { Web } from './web.ts'
 
 let r: Rig
@@ -12,7 +13,7 @@ let link: Server
 beforeEach(async () => {
   r = await rig()
   web = await new Web(r.chats, r.store, r.config, r.maps).listen()
-  link = await serveLink(r.chats)
+  link = await serveLink(r.chats, r.maps)
 })
 afterEach(async () => {
   web.closeAllConnections()
@@ -115,4 +116,67 @@ test('the plugin link needs the chat secret, and its events reach the chat', asy
   assert.equal(r.chats.get(chat.id).status, 'idle')
   const inbox = await call({ socketPath, path: `/link/${chat.id}/inbox`, headers: { 'x-ci-secret': secret } })
   assert.deepEqual(inbox.body, [{ type: 'commands' }, { type: 'usage' }])
+})
+
+test('Claude shows the person parts of the map, and asks what they have in sight', async () => {
+  r.config.schematicBin = await fakeSchematic(r.dir)
+  const [alpha] = (await call({ path: '/api/projects' })).body as { id: string; path: string }[]
+  const chat = (await call({ method: 'POST', path: `/api/projects/${alpha!.id}/chats`, headers: app, body: {} })).body as { id: string; projectPath: string }
+  const link = { socketPath: r.chats.socketPath, headers: { 'x-ci-secret': r.store.chat(chat.id)!.secret } }
+  const none = await call({ ...link, path: `/link/${chat.id}/sight` })
+  assert.match((none.body as { text: string }).text, /does not have the map open/)
+
+  const shown: ShowEvent[] = []
+  r.maps.on('show', (event) => shown.push(event))
+  const show = await call({
+    ...link,
+    method: 'POST',
+    path: `/link/${chat.id}/show`,
+    body: { parts: ['orders', 'nope'], wires: [{ from: 'orders', to: 'store' }], note: 'Where an order goes' },
+  })
+  assert.equal(show.status, 200)
+  const said = (show.body as { text: string }).text
+  assert.match(said, /the sheet `shop` at the container level, with orders \(`shop.orders`\), the wire orders → store lit/)
+  assert.match(said, /Not on the map: `nope` \(did you mean `shop.hope`\?\)/)
+  assert.match(said, /The map is not open now/)
+  assert.equal(shown.length, 1)
+  assert.equal(shown[0]!.projectPath, chat.projectPath)
+  assert.deepEqual(
+    { chatId: shown[0]!.show.chatId, sheet: shown[0]!.show.sheet, parts: shown[0]!.show.parts, wires: shown[0]!.show.wires, note: shown[0]!.show.note },
+    { chatId: chat.id, sheet: 'shop', parts: ['shop.orders'], wires: [['shop.orders', 'shop.store']], note: 'Where an order goes' },
+  )
+
+  const nothing = await call({ ...link, method: 'POST', path: `/link/${chat.id}/show`, body: { parts: ['nothing'] } })
+  assert.match((nothing.body as { text: string }).text, /^Nothing was shown\.\nNot on the map: `nothing`\.$/)
+  assert.equal(shown.length, 1)
+  const wrong = await call({ ...link, method: 'POST', path: `/link/${chat.id}/show`, body: { parts: 'orders' } })
+  assert.deepEqual([wrong.status, wrong.body], [400, { error: 'parts is a list of names' }])
+
+  const sight = {
+    state: 'working',
+    base: null,
+    sheet: 'shop',
+    sheetTitle: 'shop',
+    level: 'container',
+    selected: [{ id: 'shop.orders', title: 'orders', kind: 'module', path: 'shop/orders.py' }],
+    parts: [
+      { id: 'shop.orders', title: 'orders', kind: 'module', path: 'shop/orders.py' },
+      { id: 'shop.store', title: 'store', kind: 'module', path: 'shop/store.py' },
+    ],
+    flow: null,
+  }
+  assert.equal((await call({ method: 'PUT', path: `/api/projects/${alpha!.id}/map/sight`, headers: app, body: sight })).status, 200)
+  const seen = (await call({ ...link, path: `/link/${chat.id}/sight` })).body as { text: string }
+  assert.equal(
+    seen.text,
+    [
+      'The person is looking at the sheet `shop` (shop) at the container level, drawn from working.',
+      'Selected: orders (`shop.orders`, module, shop/orders.py).',
+      'On the sheet: orders (`shop.orders`), store (`shop.store`).',
+    ].join('\n'),
+  )
+  const again = await call({ ...link, method: 'POST', path: `/link/${chat.id}/show`, body: { parts: ['store'] } })
+  assert.doesNotMatch((again.body as { text: string }).text, /not open/)
+  assert.equal((await call({ method: 'DELETE', path: `/api/projects/${alpha!.id}/map/sight`, headers: app })).status, 200)
+  assert.match(((await call({ ...link, path: `/link/${chat.id}/sight` })).body as { text: string }).text, /does not have the map open/)
 })

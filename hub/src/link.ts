@@ -1,7 +1,8 @@
 import { chmod, mkdir, rm } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { dirname } from 'node:path'
-import type { Chats } from './chats.ts'
+import { type Chats, UserError } from './chats.ts'
+import type { Maps, ShowRequest } from './maps.ts'
 
 const MAX_BODY = 8 * 1024 * 1024
 
@@ -26,13 +27,13 @@ function send(response: ServerResponse, status: number, body: unknown): void {
  * The plugin's way in: a Unix socket in the hub's private run folder (0700), so only this user's processes reach it,
  * and each chat's secret on every request.
  */
-export async function serveLink(chats: Chats): Promise<Server> {
+export async function serveLink(chats: Chats, maps: Maps): Promise<Server> {
   const path = chats.socketPath
   await mkdir(dirname(path), { recursive: true, mode: 0o700 })
   await chmod(dirname(path), 0o700)
   await rm(path, { force: true })
   const server = createServer((request, response) => {
-    void handle(chats, request, response).catch((error: unknown) => {
+    void handle(chats, maps, request, response).catch((error: unknown) => {
       if (!response.headersSent) send(response, 500, { error: (error as Error).message })
       else response.end()
     })
@@ -42,12 +43,23 @@ export async function serveLink(chats: Chats): Promise<Server> {
   return server
 }
 
-async function handle(chats: Chats, request: IncomingMessage, response: ServerResponse): Promise<void> {
-  const match = /^\/link\/([\w-]+)\/(events|inbox|permission)$/.exec(new URL(request.url ?? '/', 'http://hub').pathname)
+async function handle(chats: Chats, maps: Maps, request: IncomingMessage, response: ServerResponse): Promise<void> {
+  const match = /^\/link\/([\w-]+)\/(events|inbox|permission|show|sight)$/.exec(new URL(request.url ?? '/', 'http://hub').pathname)
   if (match === null) return send(response, 404, { error: 'not found' })
   const [, id, what] = match as unknown as [string, string, string]
   const secret = request.headers['x-ci-secret']
-  if (chats.linked(id, Array.isArray(secret) ? secret[0] : secret) === undefined) return send(response, 403, { error: 'unknown chat or wrong secret' })
+  const chat = chats.linked(id, Array.isArray(secret) ? secret[0] : secret)
+  if (chat === undefined) return send(response, 403, { error: 'unknown chat or wrong secret' })
+  // The map of the chat's project: what Claude shows on it, and what the person has in sight there.
+  if (what === 'sight' && request.method === 'GET') return send(response, 200, maps.sight(chat.projectPath))
+  if (what === 'show' && request.method === 'POST') {
+    try {
+      return send(response, 200, await maps.show(chat.projectPath, id, (await readJson(request)) as ShowRequest))
+    } catch (error) {
+      if (error instanceof UserError || error instanceof SyntaxError) return send(response, 400, { error: error.message })
+      throw error
+    }
+  }
   const closed = new AbortController()
   response.on('close', () => {
     if (!response.writableFinished) closed.abort()
