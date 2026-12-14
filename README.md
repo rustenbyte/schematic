@@ -49,6 +49,8 @@ sheet at the four C4 levels, with the HTTP routes, the call paths and the flows 
 - **Out of date**: the app tells when code files changed after the last scan.
 - **In the chats**, Claude has schematic's read-only queries as tools (`schematic_routes`, `schematic_trace`,
   `schematic_chip`, `schematic_flows`, `schematic_flow`), allowed without asking.
+- **Ask about this** (A, or a part's right-click menu) puts what is selected on the map, a part, a wire, a flow or the
+  sheet, into a chat of the project, or a new one, by the names those tools know. Your question follows it.
 
 The hub starts one `schematic engine` when a map is first opened, and asks it for every project's sheets on a Unix
 socket in its private run folder. The engine stops with the hub.

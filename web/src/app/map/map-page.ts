@@ -15,8 +15,9 @@ import {
   ViewEncapsulation,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { RouterLink } from '@angular/router';
-import { Api, type MapView } from '../api';
+import { Router, RouterLink } from '@angular/router';
+import { Api, type Chat, type MapView } from '../api';
+import { addToDraft } from '../drafts';
 import { ago } from '../format';
 import { Live } from '../live';
 import { Workspace } from '../workspace';
@@ -37,6 +38,7 @@ import {
   type State,
   type StateList,
 } from './api';
+import { aboutFlow, aboutPart, aboutSheet, aboutWire } from './ask';
 import { Inspector, type PanelContext, type WireData } from './inspector';
 import { LayoutEngine } from './layout';
 import { Menu, type MenuItem } from './menu';
@@ -399,6 +401,32 @@ function part(value: string): string {
           <ng-container *ngTemplateOutlet="scanForm" />
         </div>
       }
+      @if (asking(); as about) {
+        <div class="ask-sheet toolbar" role="dialog" aria-label="Ask about this">
+          <p class="ask-label">Ask in a chat of {{ projectName() }}</p>
+          <p class="ask-about">{{ about }}</p>
+          <div class="ask-chats" role="list">
+            <button type="button" class="ask-chat new" role="listitem" (click)="askIn(null)">
+              <span class="ask-title">New chat</span>
+              <span class="ask-when">starts one with this</span>
+            </button>
+            @for (chat of projectChats(); track chat.id) {
+              <button type="button" class="ask-chat" role="listitem" (click)="askIn(chat)">
+                <span
+                  class="ask-state"
+                  [class]="'ask-state ' + chat.status"
+                  [title]="chat.status"
+                ></span>
+                <span class="ask-title">{{ chat.title || 'Untitled chat' }}</span>
+                <span class="ask-when">{{ when(chat.updatedAt) }}</span>
+              </button>
+            }
+          </div>
+          <p class="ask-hint">
+            It goes into the chat's box, for your question to follow. Esc closes this.
+          </p>
+        </div>
+      }
     </main>
 
     <ng-template #scanForm>
@@ -468,6 +496,7 @@ export class MapPage implements OnDestroy {
   private readonly api = inject(Api);
   private readonly live = inject(Live);
   private readonly workspace = inject(Workspace);
+  private readonly router = inject(Router);
   private readonly host: ElementRef<HTMLElement> = inject(ElementRef);
 
   private readonly svg = viewChild.required<ElementRef<SVGSVGElement>>('svg');
@@ -502,6 +531,18 @@ export class MapPage implements OnDestroy {
   });
   protected readonly output = computed(() => this.map()?.scan?.output ?? []);
   protected readonly scanOpen = signal(false);
+  /** What a question will be about while its chat is chosen; null when no one is asking. */
+  protected readonly asking = signal<string | null>(null);
+  /** The project's chats a question can go to, the latest first. */
+  protected readonly projectChats = computed(() =>
+    this.workspace
+      .chats()
+      .filter((chat) => chat.projectId === this.projectId())
+      .slice(0, 8),
+  );
+  protected readonly projectName = computed(
+    () => this.workspace.project(this.projectId())?.name ?? 'the project',
+  );
   /** Ticks each second while a scan runs, for how long it has run. */
   private readonly now = signal(Date.now());
   private ticking: ReturnType<typeof setInterval> | undefined;
@@ -748,6 +789,7 @@ export class MapPage implements OnDestroy {
       selectPart: (index) => this.selectPart(this.focused, index),
       toggle: (index) => this.go(this.toggle(this.focused, index)),
       clearFlow: () => this.chooseFlow(null),
+      ask: () => this.askAbout(this.subject()),
     });
     this.panels = new Panels(
       host,
@@ -845,6 +887,47 @@ export class MapPage implements OnDestroy {
     return ago(at);
   }
 
+  /** What the details panel shows, as a chat is told of it: the part or wire selected, else the flow, else the sheet. */
+  private subject(): string | null {
+    const index = this.index();
+    const drawn = this.drawn(this.focused) ?? this.drawn('main');
+    if (index === null || drawn === null) return null;
+    const parts = drawn.sheet.parts;
+    const lit = drawn.highlight;
+    if (lit !== null && lit.parts.length === 1 && lit.wires.length === 0) {
+      return aboutPart(at(parts, lit.parts[0]), index.root);
+    }
+    const key =
+      lit !== null && lit.wires.length === 1 && lit.parts.length === 0 ? lit.wires[0] : undefined;
+    const wire = drawn.drawing.wires.find((found) => wireKey(found) === key);
+    if (wire !== undefined)
+      return aboutWire(at(parts, wire.source), at(parts, wire.target), wire.methods);
+    if (drawn.flow !== null) return aboutFlow(drawn.flow);
+    return aboutSheet(drawn.sheet.id, drawn.sheet.level);
+  }
+
+  /** Offers the project's chats to ask about `about` in. */
+  private askAbout(about: string | null): void {
+    if (about === null) return;
+    this.scanOpen.set(false);
+    this.asking.set(about);
+    // The first choice takes the keyboard once it is drawn.
+    setTimeout(() => this.host.nativeElement.querySelector<HTMLElement>('.ask-chat')?.focus());
+  }
+
+  /** Puts what is asked about into a chat's box and opens the chat; a new chat when `chat` is null. */
+  protected askIn(chat: Chat | null): void {
+    const about = this.asking();
+    if (about === null) return;
+    this.asking.set(null);
+    if (chat === null) {
+      void this.workspace.newChat(this.projectId(), about);
+      return;
+    }
+    addToDraft(chat.id, about);
+    void this.router.navigate(['/c', chat.id]);
+  }
+
   protected key(event: KeyboardEvent): void {
     const target = event.target as HTMLElement | null;
     const typing =
@@ -857,8 +940,12 @@ export class MapPage implements OnDestroy {
     // The open menu takes its own keys.
     if (this.menu?.open) return;
     if (event.key === 'Escape') {
-      if (this.scanOpen()) this.scanOpen.set(false);
+      if (this.asking() !== null) this.asking.set(null);
+      else if (this.scanOpen()) this.scanOpen.set(false);
       else this.select(this.focused, null);
+    } else if (event.key === 'a' || event.key === 'A') {
+      event.preventDefault();
+      this.askAbout(this.subject());
     } else if (event.key === '[') {
       this.panels?.toggle('rail');
     } else if (event.key === ']') {
@@ -1284,6 +1371,8 @@ export class MapPage implements OnDestroy {
         run: () => this.go(this.toggle(pane, index)),
       });
     }
+    const root = this.index()?.root ?? '';
+    items.push({ label: 'Ask about this', run: () => this.askAbout(aboutPart(found, root)) });
     this.menu?.show(items, x, y);
   }
 

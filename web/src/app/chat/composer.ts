@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, effect, ElementRef, injec
 import { Api, type Command } from '../api';
 import { Icon } from '../icon';
 import { Layout } from '../layout';
+import { draftKey } from '../drafts';
 
 /** ⏸ as text: some systems draw it as an emoji otherwise. */
 const PAUSE = '⏸︎';
@@ -46,8 +47,6 @@ const VALUES: Record<string, { value: string; description: string }[]> = {
 
 /** A line of the list above the box: a command, or a value for the command typed. */
 type Suggestion = { key: string; label: string; description: string; fill: string };
-
-const DRAFT = (chatId: string) => `ci.draft.${chatId}`;
 
 /** The message box: Enter sends on a keyboard, `/` lists the chat's commands, Esc stops Claude. */
 @Component({
@@ -224,12 +223,16 @@ export class Composer {
     // Another chat: its own draft, and its own commands.
     effect(() => {
       const id = this.chatId();
-      this.text.set(localStorage.getItem(DRAFT(id)) ?? '');
+      this.text.set(localStorage.getItem(draftKey(id)) ?? '');
       this.commands.set([]);
       this.commandsFor = '';
       queueMicrotask(() => {
         this.resize();
-        if (this.layout.desktop()) this.area().nativeElement.focus();
+        if (!this.layout.desktop()) return;
+        // A draft goes on where it ends, as after "Ask about this" on the map.
+        const area = this.area().nativeElement;
+        area.focus();
+        area.setSelectionRange(area.value.length, area.value.length);
       });
     });
   }
@@ -255,8 +258,8 @@ export class Composer {
     this.text.set(value);
     this.picked.set(0);
     this.dismissed.set(false);
-    if (value === '') localStorage.removeItem(DRAFT(this.chatId()));
-    else localStorage.setItem(DRAFT(this.chatId()), value);
+    if (value === '') localStorage.removeItem(draftKey(this.chatId()));
+    else localStorage.setItem(draftKey(this.chatId()), value);
     if (value.startsWith('/')) void this.loadCommands();
     this.resize();
   }

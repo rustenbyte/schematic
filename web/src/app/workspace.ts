@@ -2,6 +2,7 @@ import { computed, effect, Injectable, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { Api, type Chat, type Project } from './api';
 import { Live } from './live';
+import { addToDraft } from './drafts';
 
 export type ProjectSummary = Project & { recent: Chat[] };
 
@@ -76,12 +77,14 @@ export class Workspace {
    * Starts a chat in the project and opens it, with nothing to fill in: its first message names it, and `/model`
    * and `/effort` set what it runs on. Claude starts while the first message is written.
    */
-  async newChat(projectId: string): Promise<void> {
+  /** Starts a chat in the project and opens it, with `draft` in its box to go on from. */
+  async newChat(projectId: string, draft = ''): Promise<void> {
     if (this.starting() !== null) return;
     this.starting.set(projectId);
     this.startError.set('');
     try {
       const chat = await this.api.createChat(projectId);
+      if (draft) addToDraft(chat.id, draft);
       this.live.remember(chat);
       await this.router.navigate(['/c', chat.id]);
     } catch (error) {

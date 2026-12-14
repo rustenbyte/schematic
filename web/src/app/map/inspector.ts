@@ -60,6 +60,8 @@ export interface PanelEvents {
   readonly selectPart: (index: number) => void;
   readonly toggle: (index: number) => void;
   readonly clearFlow: () => void;
+  /** Put what the panel shows into a chat, to ask Claude about it. */
+  readonly ask: () => void;
 }
 
 const ROLE_NAMES: Readonly<Record<string, string>> = {
@@ -817,7 +819,14 @@ export class Inspector {
     return found;
   }
 
+  /** Shows a panel. Each ends in what can be done with what it shows, and that always includes asking about it. */
   private replace(...children: Content[]): void {
-    this.box.replaceChildren(...children.filter((child): child is Node | string => child !== null));
+    const shown = children.filter((child): child is Node | string => child !== null);
+    const ask = this.button('Ask about this', () => this.events.ask(), 'button');
+    ask.title = 'Ask Claude about this in a chat of the project (A)';
+    const last = shown.at(-1);
+    if (last instanceof HTMLElement && last.classList.contains('actions')) last.append(ask);
+    else shown.push(node('div', [ask], 'actions'));
+    this.box.replaceChildren(...shown);
   }
 }
