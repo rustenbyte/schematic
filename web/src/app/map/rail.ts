@@ -1,6 +1,6 @@
-import type { Layout, PlacedPart, Route, Stub } from "./layout";
-import type { Point, Rail } from "./model";
-import { at } from "./model";
+import type { Layout, PlacedPart, Route, Stub } from './layout';
+import type { Point, Rail } from './model';
+import { at } from './model';
 
 /** Where the libraries stand, from the top of the sheet. */
 export const RAIL_TOP = 44;
@@ -35,16 +35,23 @@ export function railLayout(base: Layout, rail: Rail): Layout {
   for (const [index, placed] of base.parts) {
     parts.set(index, { ...placed, y: placed.y + dy });
   }
-  const groups = new Map([...base.groups].map(([id, group]) => [id, { ...group, y: group.y + dy }]));
+  const groups = new Map(
+    [...base.groups].map(([id, group]) => [id, { ...group, y: group.y + dy }]),
+  );
   const routes = new Map<string, Route>(
-    [...base.routes].map(([id, route]) => [id, {
-      sections: route.sections.map((section) => section.map((p) => shift(p, dy))),
-      junctions: route.junctions.map((p) => shift(p, dy)),
-    }]),
+    [...base.routes].map(([id, route]) => [
+      id,
+      {
+        sections: route.sections.map((section) => section.map((p) => shift(p, dy))),
+        junctions: route.junctions.map((p) => shift(p, dy)),
+      },
+    ]),
   );
 
   const bySource = new Map<number, number[]>();
-  rail.detours.forEach((detour, n) => bySource.set(detour.source, [...(bySource.get(detour.source) ?? []), n]));
+  rail.detours.forEach((detour, n) =>
+    bySource.set(detour.source, [...(bySource.get(detour.source) ?? []), n]),
+  );
   const anchorsOf = (rank: (n: number) => number): Point[] => {
     const anchors: Point[] = rail.detours.map(() => ({ x: 0, y: 0 }));
     for (const [source, detours] of bySource) {
@@ -52,9 +59,14 @@ export function railLayout(base: Layout, rail: Rail): Layout {
       if (placed === undefined) {
         continue;
       }
-      [...detours].sort((a, b) => rank(a) - rank(b)).forEach((n, i) => {
-        anchors[n] = { x: Math.round(placed.x + (placed.w * (2 * i + 1)) / (2 * detours.length)), y: placed.y };
-      });
+      [...detours]
+        .sort((a, b) => rank(a) - rank(b))
+        .forEach((n, i) => {
+          anchors[n] = {
+            x: Math.round(placed.x + (placed.w * (2 * i + 1)) / (2 * detours.length)),
+            y: placed.y,
+          };
+        });
     }
     return anchors;
   };
@@ -62,11 +74,15 @@ export function railLayout(base: Layout, rail: Rail): Layout {
   let anchors = anchorsOf((n) => libraryOrder.get(at(rail.detours, n).target) ?? 0);
   const wanted = new Map<number, number>();
   for (const part of rail.parts) {
-    const xs = rail.detours.flatMap((detour, n) => (detour.target === part.index && parts.has(detour.source) ? [at(anchors, n).x] : []));
+    const xs = rail.detours.flatMap((detour, n) =>
+      detour.target === part.index && parts.has(detour.source) ? [at(anchors, n).x] : [],
+    );
     wanted.set(part.index, xs.length ? xs.reduce((sum, x) => sum + x, 0) / xs.length : PAD);
   }
   let right = PAD - GAP;
-  for (const part of [...rail.parts].sort((a, b) => (wanted.get(a.index) ?? 0) - (wanted.get(b.index) ?? 0))) {
+  for (const part of [...rail.parts].sort(
+    (a, b) => (wanted.get(a.index) ?? 0) - (wanted.get(b.index) ?? 0),
+  )) {
     const x = Math.round(Math.max((wanted.get(part.index) ?? 0) - part.w / 2, right + GAP));
     parts.set(part.index, { x, y: RAIL_TOP, w: part.w, h: part.h, ports: new Map() });
     right = x + part.w;
@@ -89,10 +105,20 @@ export function railLayout(base: Layout, rail: Rail): Layout {
     const x = Math.round(centre(detour.target));
     stubs.set(detour.id, { anchor, knee });
     routes.set(detour.id, {
-      sections: [[anchor, { x: anchor.x, y: across }, { x, y: across }, { x, y: library.y + library.h }]],
+      sections: [
+        [anchor, { x: anchor.x, y: across }, { x, y: across }, { x, y: library.y + library.h }],
+      ],
       junctions: [],
     });
   });
   const width = Math.max(base.width, right + PAD);
-  return { width, height: base.height + dy, parts, groups, routes, stubs, rail: { y: busY, x1: PAD / 2, x2: width - PAD / 2 } };
+  return {
+    width,
+    height: base.height + dy,
+    parts,
+    groups,
+    routes,
+    stubs,
+    rail: { y: busY, x1: PAD / 2, x2: width - PAD / 2 },
+  };
 }

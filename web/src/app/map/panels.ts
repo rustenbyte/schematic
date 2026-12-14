@@ -1,6 +1,6 @@
-export type PanelName = "rail" | "side";
+export type PanelName = 'rail' | 'side';
 
-const NAMES: readonly PanelName[] = ["rail", "side"];
+const NAMES: readonly PanelName[] = ['rail', 'side'];
 const LIMITS: Readonly<Record<PanelName, { readonly min: number; readonly max: number }>> = {
   rail: { min: 180, max: 520 },
   side: { min: 260, max: 720 },
@@ -56,13 +56,13 @@ export class Panels {
     this.handles = parts.handles;
     this.events = events;
     for (const name of NAMES) {
-      this.buttons[name].addEventListener("click", () => this.toggle(name));
+      this.buttons[name].addEventListener('click', () => this.toggle(name));
       this.listen(name);
       const width = Number(stored(`schematic.${name}.width`));
       if (width > 0) {
         this.setWidth(name, width);
       }
-      this.apply(name, stored(`schematic.${name}`) !== "closed");
+      this.apply(name, stored(`schematic.${name}`) !== 'closed');
     }
   }
 
@@ -71,7 +71,7 @@ export class Panels {
     const before = this.width(name);
     this.apply(name, open);
     this.events.moved(name, open ? this.width(name) : -before);
-    store(`schematic.${name}`, open ? "open" : "closed");
+    store(`schematic.${name}`, open ? 'open' : 'closed');
   }
 
   isOpen(name: PanelName): boolean {
@@ -84,18 +84,18 @@ export class Panels {
 
   private listen(name: PanelName): void {
     const handle = this.handles[name];
-    const sign = name === "rail" ? 1 : -1;
+    const sign = name === 'rail' ? 1 : -1;
     let start: { x: number; width: number } | null = null;
-    handle.addEventListener("pointerdown", (event) => {
+    handle.addEventListener('pointerdown', (event) => {
       if (event.button !== 0) {
         return;
       }
       event.preventDefault();
       start = { x: event.clientX, width: this.width(name) };
       handle.setPointerCapture(event.pointerId);
-      this.body.classList.add("resizing");
+      this.body.classList.add('resizing');
     });
-    handle.addEventListener("pointermove", (event) => {
+    handle.addEventListener('pointermove', (event) => {
       if (start !== null) {
         this.resize(name, start.width + sign * (event.clientX - start.x));
       }
@@ -105,18 +105,18 @@ export class Panels {
         return;
       }
       start = null;
-      this.body.classList.remove("resizing");
+      this.body.classList.remove('resizing');
       store(`schematic.${name}.width`, String(Math.round(this.width(name))));
     };
-    handle.addEventListener("pointerup", stop);
-    handle.addEventListener("pointercancel", stop);
-    handle.addEventListener("dblclick", () => {
+    handle.addEventListener('pointerup', stop);
+    handle.addEventListener('pointercancel', stop);
+    handle.addEventListener('dblclick', () => {
       const before = this.width(name);
       this.body.style.removeProperty(`--${name}-width`);
       store(`schematic.${name}.width`, null);
       this.moved(name, before);
     });
-    handle.addEventListener("keydown", (event) => {
+    handle.addEventListener('keydown', (event) => {
       const step = event.shiftKey ? STEP * 4 : STEP;
       const change = { ArrowLeft: -step, ArrowRight: step }[event.key];
       if (change === undefined) {
@@ -140,11 +140,11 @@ export class Panels {
     const max = Math.min(LIMITS[name].max, window.innerWidth - otherWidth - STAGE_MIN);
     const width = Math.round(Math.max(LIMITS[name].min, Math.min(max, wanted)));
     this.body.style.setProperty(`--${name}-width`, `${width}px`);
-    this.handles[name].setAttribute("aria-valuenow", String(width));
+    this.handles[name].setAttribute('aria-valuenow', String(width));
   }
 
   private moved(name: PanelName, before: number): void {
-    if (name === "rail") {
+    if (name === 'rail') {
       this.events.moved(name, this.width(name) - before);
     }
   }
@@ -153,9 +153,9 @@ export class Panels {
     this.body.classList.toggle(`${name}-closed`, !open);
     this.panels[name].hidden = !open;
     this.handles[name].hidden = !open;
-    this.buttons[name].setAttribute("aria-expanded", String(open));
-    this.handles[name].setAttribute("aria-valuemin", String(LIMITS[name].min));
-    this.handles[name].setAttribute("aria-valuemax", String(LIMITS[name].max));
-    this.handles[name].setAttribute("aria-valuenow", String(Math.round(this.width(name))));
+    this.buttons[name].setAttribute('aria-expanded', String(open));
+    this.handles[name].setAttribute('aria-valuemin', String(LIMITS[name].min));
+    this.handles[name].setAttribute('aria-valuemax', String(LIMITS[name].max));
+    this.handles[name].setAttribute('aria-valuenow', String(Math.round(this.width(name))));
   }
 }

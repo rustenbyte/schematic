@@ -1,18 +1,27 @@
-import type { FlowPath, FunctionRef, Level, Sheet, SheetComparison, SheetFlows } from "./api";
-import { LEVELS, fetchJson } from "./api";
-import { LayoutEngine } from "./layout";
-import type { Drawing, Grouping, Highlight, Choice, Point } from "./model";
-import { at, drawing, elkGraph, highlight, pickPart, pickWire } from "./model";
-import { readableTest } from "./names";
-import type { Node, SheetAt } from "./tree";
-import { pathTo } from "./tree";
-import { SheetView } from "./view";
-import { Viewport } from "./viewport";
+import type { FlowPath, FunctionRef, Level, Sheet, SheetComparison, SheetFlows } from './api';
+import { LEVELS, fetchJson } from './api';
+import { LayoutEngine } from './layout';
+import type { Drawing, Grouping, Highlight, Choice, Point } from './model';
+import { at, drawing, elkGraph, highlight, pickPart, pickWire } from './model';
+import { readableTest } from './names';
+import type { Node, SheetAt } from './tree';
+import { pathTo } from './tree';
+import { SheetView } from './view';
+import { Viewport } from './viewport';
 
-export const LEVEL_TITLES: Readonly<Record<Level, string>> = { context: "Context", container: "Container", component: "Component", code: "Code" };
+export const LEVEL_TITLES: Readonly<Record<Level, string>> = {
+  context: 'Context',
+  container: 'Container',
+  component: 'Component',
+  code: 'Code',
+};
 export const NO_FLOWS: SheetFlows = { functions: [], flows: [] };
 
-function html<K extends keyof HTMLElementTagNameMap>(name: K, text = "", className = ""): HTMLElementTagNameMap[K] {
+function html<K extends keyof HTMLElementTagNameMap>(
+  name: K,
+  text = '',
+  className = '',
+): HTMLElementTagNameMap[K] {
   const node = document.createElement(name);
   node.textContent = text;
   if (className) {
@@ -38,29 +47,48 @@ export interface TitleInfo {
 
 /** The title of a sheet: the project, then each folder down to it. */
 export function sheetTitle(project: string, nodes: readonly Node[], sheetId: string): string {
-  return [project, ...pathTo(nodes, sheetId).slice(1).map((step) => step.id.slice(step.id.lastIndexOf(".") + 1))].join(" / ");
+  return [
+    project,
+    ...pathTo(nodes, sheetId)
+      .slice(1)
+      .map((step) => step.id.slice(step.id.lastIndexOf('.') + 1)),
+  ].join(' / ');
 }
 
 /** Fill a title block: what the sheet is, which states it shows, what it holds, and the flow shown on it. */
 export function fillTitleBlock(target: HTMLElement, info: TitleInfo): void {
-  const cell = (key: string, value: string, className = "", valueClass = ""): HTMLDivElement => {
-    const found = html("div", "", `cell ${className}`);
-    found.append(html("span", key, "key"), html("span", value, `value ${valueClass}`));
+  const cell = (key: string, value: string, className = '', valueClass = ''): HTMLDivElement => {
+    const found = html('div', '', `cell ${className}`);
+    found.append(html('span', key, 'key'), html('span', value, `value ${valueClass}`));
     return found;
   };
   const rows: HTMLDivElement[][] = [
-    [cell(LEVEL_TITLES[info.level], info.title, "double", "title"), cell("Sheet", `${info.number} of ${info.count}`)],
+    [
+      cell(LEVEL_TITLES[info.level], info.title, 'double', 'title'),
+      cell('Sheet', `${info.number} of ${info.count}`),
+    ],
     info.base === null
-      ? [cell("State", info.head), cell("Parts", String(info.parts)), cell("Wires", String(info.wires))]
-      : [cell("State", info.head), cell("Compared with", info.base), cell("Changes", String(info.changed), "", info.changed ? "changed" : "")],
+      ? [
+          cell('State', info.head),
+          cell('Parts', String(info.parts)),
+          cell('Wires', String(info.wires)),
+        ]
+      : [
+          cell('State', info.head),
+          cell('Compared with', info.base),
+          cell('Changes', String(info.changed), '', info.changed ? 'changed' : ''),
+        ],
   ];
   if (info.flow !== null) {
-    rows.push([cell("Flow", readableTest(info.flow).name, "double", "current"), cell("Calls", String(info.lit), "", "current")]);
+    rows.push([
+      cell('Flow', readableTest(info.flow).name, 'double', 'current'),
+      cell('Calls', String(info.lit), '', 'current'),
+    ]);
   }
   rows.forEach((row, r) => {
-    row.at(-1)?.classList.add("end");
+    row.at(-1)?.classList.add('end');
     for (const found of row) {
-      found.classList.toggle("last-row", r === rows.length - 1);
+      found.classList.toggle('last-row', r === rows.length - 1);
     }
   });
   target.replaceChildren(...rows.flat());
@@ -111,9 +139,9 @@ function part(value: string): string {
  * with the chosen flow lit on it too, so a flow can be followed from one sheet into the next.
  */
 export class SidePane {
-  private readonly box = html("section", "", "pane");
-  private readonly svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  private readonly titleBlock = html("div", "", "title-block");
+  private readonly box = html('section', '', 'pane');
+  private readonly svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  private readonly titleBlock = html('div', '', 'title-block');
   private readonly levelButtons: HTMLButtonElement[];
   private readonly engine = new LayoutEngine();
   private readonly viewport = new Viewport(this.svg, this.svg);
@@ -122,7 +150,7 @@ export class SidePane {
   private readonly events: PaneEvents;
   private readonly expanded = new Set<number>();
   private sheet: Sheet | null = null;
-  private level: Level = "container";
+  private level: Level = 'container';
   private comparison: SheetComparison | null = null;
   private flows: SheetFlows = NO_FLOWS;
   private current: Drawing | null = null;
@@ -135,37 +163,41 @@ export class SidePane {
     this.source = source;
     this.events = events;
     this.box.hidden = true;
-    this.box.setAttribute("aria-label", "Sheet beside");
-    this.svg.setAttribute("aria-label", "Sheet beside");
+    this.box.setAttribute('aria-label', 'Sheet beside');
+    this.svg.setAttribute('aria-label', 'Sheet beside');
     this.view = new SheetView(this.svg, {
-      part: (index) => this.events.select(this.current === null ? null : pickPart(this.current, index)),
+      part: (index) =>
+        this.events.select(this.current === null ? null : pickPart(this.current, index)),
       menu: (index, x, y) => this.events.menu(index, x, y),
-      wire: (wire) => this.events.select(this.current === null ? null : pickWire(this.current, wire)),
+      wire: (wire) =>
+        this.events.select(this.current === null ? null : pickWire(this.current, wire)),
       clear: () => this.events.select(null),
       dragging: () => this.viewport.dragging,
     });
-    const tools = html("div", "", "toolbar pane-tools");
-    const levels = html("div", "", "segmented");
-    levels.setAttribute("role", "group");
-    levels.setAttribute("aria-label", "C4 level of the sheet beside");
+    const tools = html('div', '', 'toolbar pane-tools');
+    const levels = html('div', '', 'segmented');
+    levels.setAttribute('role', 'group');
+    levels.setAttribute('aria-label', 'C4 level of the sheet beside');
     this.levelButtons = LEVELS.map((level) => {
-      const button = html("button", LEVEL_TITLES[level]);
-      button.addEventListener("click", () => this.events.level(level));
+      const button = html('button', LEVEL_TITLES[level]);
+      button.addEventListener('click', () => this.events.level(level));
       return button;
     });
     levels.append(...this.levelButtons);
-    const fit = html("button", "Fit", "tool");
-    fit.addEventListener("click", () => this.fit());
-    const close = html("button", "Close", "tool");
-    close.addEventListener("click", () => this.events.close());
-    tools.append(levels, html("span", "", "divider"), fit, close);
+    const fit = html('button', 'Fit', 'tool');
+    fit.addEventListener('click', () => this.fit());
+    const close = html('button', 'Close', 'tool');
+    close.addEventListener('click', () => this.events.close());
+    tools.append(levels, html('span', '', 'divider'), fit, close);
     this.box.append(this.svg, tools, this.titleBlock);
     stage.append(this.box);
   }
 
   /** The sheet beside, or null when none is open. */
   get shown(): SheetAt | null {
-    return this.box.hidden || this.sheet === null ? null : { sheet: this.sheet.id, level: this.level };
+    return this.box.hidden || this.sheet === null
+      ? null
+      : { sheet: this.sheet.id, level: this.level };
   }
 
   /** What the details panel shows of the sheet beside: the sheet as drawn, and what is selected on it. */
@@ -186,7 +218,7 @@ export class SidePane {
   }
 
   /** The parts of the sheet beside, as the open sheet takes the place of the one beside when walking on. */
-  get parts(): Sheet["parts"] {
+  get parts(): Sheet['parts'] {
     return this.sheet?.parts ?? [];
   }
 
@@ -208,21 +240,30 @@ export class SidePane {
     const level = `?level=${target.level}`;
     if (source.base === null) {
       this.comparison = null;
-      this.sheet = await fetchJson<Sheet>(`/api/states/${head}/sheets/${part(target.sheet)}${level}`);
+      this.sheet = await fetchJson<Sheet>(
+        `/api/states/${head}/sheets/${part(target.sheet)}${level}`,
+      );
     } else {
-      this.comparison = await fetchJson<SheetComparison>(`/api/compare/${part(source.base)}/${head}/sheets/${part(target.sheet)}${level}`);
+      this.comparison = await fetchJson<SheetComparison>(
+        `/api/compare/${part(source.base)}/${head}/sheets/${part(target.sheet)}${level}`,
+      );
       this.sheet = this.comparison.sheet;
     }
     const inHead = source.nodes.some((node) => node.id === target.sheet);
-    this.flows = source.recorded && inHead ? await fetchJson<SheetFlows>(`/api/states/${head}/sheets/${part(target.sheet)}/flows${level}`) : NO_FLOWS;
+    this.flows =
+      source.recorded && inHead
+        ? await fetchJson<SheetFlows>(
+            `/api/states/${head}/sheets/${part(target.sheet)}/flows${level}`,
+          )
+        : NO_FLOWS;
     if (this.sheet.id !== this.current?.sheet.id) {
       this.pick = null;
     }
     this.level = target.level;
     this.expanded.clear();
-    if (target.level === "code") {
+    if (target.level === 'code') {
       this.sheet.parts.forEach((found, index) => {
-        if (found.methods.length > 0 && found.kind !== "library") {
+        if (found.methods.length > 0 && found.kind !== 'library') {
           this.expanded.add(index);
         }
       });
@@ -230,7 +271,7 @@ export class SidePane {
     this.placed = new Map();
     this.box.hidden = false;
     for (const [n, button] of this.levelButtons.entries()) {
-      button.setAttribute("aria-pressed", String(LEVELS[n] === target.level));
+      button.setAttribute('aria-pressed', String(LEVELS[n] === target.level));
     }
     await this.redraw(true);
   }
@@ -257,9 +298,19 @@ export class SidePane {
     if (fit) {
       this.fit();
     }
-    this.placed = new Map([...layout.parts].map(([index, placed]) => [at(sheet.parts, index).id, { x: placed.x, y: placed.y }]));
+    this.placed = new Map(
+      [...layout.parts].map(([index, placed]) => [
+        at(sheet.parts, index).id,
+        { x: placed.x, y: placed.y },
+      ]),
+    );
     const nodes = source.nodes;
-    const changed = this.comparison === null ? 0 : [...this.comparison.parts.map((p) => p.status), ...this.comparison.calls].filter((s) => s !== "same").length;
+    const changed =
+      this.comparison === null
+        ? 0
+        : [...this.comparison.parts.map((p) => p.status), ...this.comparison.calls].filter(
+            (s) => s !== 'same',
+          ).length;
     fillTitleBlock(this.titleBlock, {
       level: this.level,
       title: sheetTitle(source.project, nodes, sheet.id),
@@ -290,7 +341,7 @@ export class SidePane {
 
   /** Show or hide the methods of a part as rows. */
   async toggle(index: number): Promise<void> {
-    if (at(this.parts, index).methods.length === 0 || at(this.parts, index).kind === "library") {
+    if (at(this.parts, index).methods.length === 0 || at(this.parts, index).kind === 'library') {
       return;
     }
     if (!this.expanded.delete(index)) {

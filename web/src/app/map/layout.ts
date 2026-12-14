@@ -1,8 +1,8 @@
-import ELK from "elkjs/lib/elk.bundled.js";
-import type { ElkNode } from "elkjs/lib/elk-api.js";
-import type { Graph, Point } from "./model";
-import { BOUNDARY, BOUNDARY_PADDING } from "./model";
-import { railLayout } from "./rail";
+import ELK from 'elkjs/lib/elk.bundled.js';
+import type { ElkNode } from 'elkjs/lib/elk-api.js';
+import type { Graph, Point } from './model';
+import { BOUNDARY, BOUNDARY_PADDING } from './model';
+import { railLayout } from './rail';
 
 export interface Box {
   readonly x: number;
@@ -63,12 +63,14 @@ export class LayoutEngine {
         const x = ox + (child.x ?? 0);
         const y = oy + (child.y ?? 0);
         const box = { x, y, w: child.width ?? 0, h: child.height ?? 0 };
-        if (child.id.startsWith("g:")) {
-          groups.set(child.id, { ...box, title: graph.titles.get(child.id) ?? "" });
+        if (child.id.startsWith('g:')) {
+          groups.set(child.id, { ...box, title: graph.titles.get(child.id) ?? '' });
           place(child, x, y);
           continue;
         }
-        const ports = new Map((child.ports ?? []).map((port) => [port.id, { x: port.x ?? 0, y: port.y ?? 0 }]));
+        const ports = new Map(
+          (child.ports ?? []).map((port) => [port.id, { x: port.x ?? 0, y: port.y ?? 0 }]),
+        );
         parts.set(Number(child.id.slice(1)), { ...box, ports });
       }
     };
@@ -79,15 +81,36 @@ export class LayoutEngine {
       const top = Math.min(...inside.map((p) => p.y)) - BOUNDARY_PADDING.top;
       const right = Math.max(...inside.map((p) => p.x + p.w)) + BOUNDARY_PADDING.right;
       const bottom = Math.max(...inside.map((p) => p.y + p.h)) + BOUNDARY_PADDING.bottom;
-      groups.set(BOUNDARY, { x: left, y: top, w: right - left, h: bottom - top, title: graph.titles.get(BOUNDARY) ?? "" });
+      groups.set(BOUNDARY, {
+        x: left,
+        y: top,
+        w: right - left,
+        h: bottom - top,
+        title: graph.titles.get(BOUNDARY) ?? '',
+      });
     }
     const routes = new Map<string, Route>();
     for (const edge of laid.edges ?? []) {
       routes.set(edge.id, {
-        sections: (edge.sections ?? []).map((section) => [section.startPoint, ...(section.bendPoints ?? []), section.endPoint]),
+        sections: (edge.sections ?? []).map((section) => [
+          section.startPoint,
+          ...(section.bendPoints ?? []),
+          section.endPoint,
+        ]),
         junctions: edge.junctionPoints ?? [],
       });
     }
-    return railLayout({ width: laid.width ?? 0, height: laid.height ?? 0, parts, groups, routes, stubs: new Map(), rail: null }, graph.rail);
+    return railLayout(
+      {
+        width: laid.width ?? 0,
+        height: laid.height ?? 0,
+        parts,
+        groups,
+        routes,
+        stubs: new Map(),
+        rail: null,
+      },
+      graph.rail,
+    );
   }
 }

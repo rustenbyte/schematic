@@ -1,4 +1,4 @@
-import type { Level, Part } from "./api";
+import type { Level, Part } from './api';
 
 /** A sheet in the folder tree: its id, and the id of the sheet of the folder that holds it. */
 export interface Node {
@@ -20,7 +20,11 @@ export function pathTo<T extends Node>(nodes: readonly T[], id: string): T[] {
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const path: T[] = [];
   const seen = new Set<string>();
-  for (let node = byId.get(id); node !== undefined && !seen.has(node.id); node = node.parent === null ? undefined : byId.get(node.parent)) {
+  for (
+    let node = byId.get(id);
+    node !== undefined && !seen.has(node.id);
+    node = node.parent === null ? undefined : byId.get(node.parent)
+  ) {
     seen.add(node.id);
     path.unshift(node);
   }
@@ -33,7 +37,7 @@ export function pathTo<T extends Node>(nodes: readonly T[], id: string): T[] {
  */
 export function nearestSheet(nodes: readonly Node[], id: string): string {
   const ids = new Set(nodes.map((node) => node.id));
-  for (let name = id; name; name = name.slice(0, Math.max(0, name.lastIndexOf(".")))) {
+  for (let name = id; name; name = name.slice(0, Math.max(0, name.lastIndexOf('.')))) {
     if (ids.has(name)) {
       return name;
     }
@@ -46,7 +50,12 @@ export function parentOf(nodes: readonly Node[], id: string): string | null {
   return nodes.find((node) => node.id === id)?.parent ?? null;
 }
 
-const DEEPER: Readonly<Record<Level, Level | null>> = { context: "container", container: "component", component: "code", code: null };
+const DEEPER: Readonly<Record<Level, Level | null>> = {
+  context: 'container',
+  container: 'component',
+  component: 'code',
+  code: null,
+};
 
 /** A sheet at a C4 level. */
 export interface SheetAt {
@@ -58,8 +67,12 @@ export interface SheetAt {
  * The sheet an element of a sheet opens beside it: a folder its own, a file or a component the folder that holds it,
  * at the same level. When that is the sheet the element is on, it opens one level deeper; a library opens none.
  */
-export function besideOf(part: Pick<Part, "id" | "kind">, on: SheetAt, nodes: readonly Node[]): SheetAt | null {
-  if (part.kind === "library") {
+export function besideOf(
+  part: Pick<Part, 'id' | 'kind'>,
+  on: SheetAt,
+  nodes: readonly Node[],
+): SheetAt | null {
+  if (part.kind === 'library') {
     return null;
   }
   const sheet = nearestSheet(nodes, part.id);

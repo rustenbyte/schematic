@@ -9,12 +9,15 @@ export interface TestName {
  * by its titles, as `orders › places an order`, which read as they are.
  */
 export function readableTest(test: string): TestName {
-  const name = test.split("::").pop() ?? test;
+  const name = test.split('::').pop() ?? test;
   const match = /^test_(.*?)(\[(.*)\])?$/.exec(name);
   if (match === null) {
-    return { name, param: "" };
+    return { name, param: '' };
   }
-  return { name: (match[1] ?? name).replace(/_/g, " "), param: (match[3] ?? "").replace(/_/g, " ") };
+  return {
+    name: (match[1] ?? name).replace(/_/g, ' '),
+    param: (match[3] ?? '').replace(/_/g, ' '),
+  };
 }
 
 export interface TestFile {
@@ -26,13 +29,13 @@ export interface TestFile {
 }
 
 export function testFile(test: string): TestFile {
-  const file = (test.split("::")[0] ?? test).replace(/^tests\//, "");
-  const slash = file.lastIndexOf("/");
+  const file = (test.split('::')[0] ?? test).replace(/^tests\//, '');
+  const slash = file.lastIndexOf('/');
   const stem = file
     .slice(slash + 1)
-    .replace(/^test_/, "")
-    .replace(/\.py$/, "")
-    .replace(/\.(spec|test|e2e)\.[cm]?[jt]sx?$/, "");
+    .replace(/^test_/, '')
+    .replace(/\.py$/, '')
+    .replace(/\.(spec|test|e2e)\.[cm]?[jt]sx?$/, '');
   return { file, folder: file.slice(0, slash + 1), stem };
 }
 
@@ -52,9 +55,9 @@ export const QUALIFIED = /(?<![\w.-])(?:[A-Za-z_][\w-]*\.)+[A-Za-z_]\w*\b/g;
 
 /** Whether the type a call returns is that it returns nothing: `None` in Python, `void` in TypeScript. */
 export function isNothing(type: string): boolean {
-  return type === "None" || type === "void" || type === "undefined";
+  return type === 'None' || type === 'void' || type === 'undefined';
 }
 
 export function lastName(qualified: string): string {
-  return qualified.slice(qualified.lastIndexOf(".") + 1);
+  return qualified.slice(qualified.lastIndexOf('.') + 1);
 }

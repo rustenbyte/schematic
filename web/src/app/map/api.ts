@@ -1,13 +1,13 @@
-export type PartKind = "class" | "module" | "package" | "library";
+export type PartKind = 'class' | 'module' | 'package' | 'library';
 /**
  * What a part is to the folder it is in: a view is what a user sees, as a component of Angular is; a service is
  * what the others are built with.
  */
-export type Role = "view" | "service" | "internal" | "module" | "package" | "library";
+export type Role = 'view' | 'service' | 'internal' | 'module' | 'package' | 'library';
 
 /** The C4 levels every folder is drawn at; Code is the Component level with every method shown. */
-export type Level = "context" | "container" | "component" | "code";
-export const LEVELS: readonly Level[] = ["context", "container", "component", "code"];
+export type Level = 'context' | 'container' | 'component' | 'code';
+export const LEVELS: readonly Level[] = ['context', 'container', 'component', 'code'];
 
 export interface Part {
   readonly id: string;
@@ -113,7 +113,7 @@ export interface FunctionRef {
   readonly method: string;
 }
 
-export type Status = "same" | "added" | "removed" | "changed";
+export type Status = 'same' | 'added' | 'removed' | 'changed';
 
 export interface State {
   readonly id: string;

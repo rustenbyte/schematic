@@ -12,23 +12,33 @@ export class Viewport {
   constructor(svg: SVGSVGElement, stage: Element) {
     this.svg = svg;
     this.stage = stage;
-    svg.addEventListener("pointerdown", (event) => {
+    svg.addEventListener('pointerdown', (event) => {
       if (event.button === 0) {
         this.dragged = false;
         this.drag = { x: event.clientX, y: event.clientY, vx: this.x, vy: this.y, moved: false };
       }
     });
-    svg.addEventListener("pointermove", (event) => this.move(event));
-    svg.addEventListener("pointerup", () => {
+    svg.addEventListener('pointermove', (event) => this.move(event));
+    svg.addEventListener('pointerup', () => {
       this.drag = null;
-      svg.classList.remove("dragging");
-      setTimeout(() => { this.dragged = false; }, 0);
+      svg.classList.remove('dragging');
+      setTimeout(() => {
+        this.dragged = false;
+      }, 0);
     });
-    svg.addEventListener("wheel", (event) => {
-      event.preventDefault();
-      const box = stage.getBoundingClientRect();
-      this.zoomAt(Math.exp(-event.deltaY * (event.ctrlKey ? 0.01 : 0.0018)), event.clientX - box.left, event.clientY - box.top);
-    }, { passive: false });
+    svg.addEventListener(
+      'wheel',
+      (event) => {
+        event.preventDefault();
+        const box = stage.getBoundingClientRect();
+        this.zoomAt(
+          Math.exp(-event.deltaY * (event.ctrlKey ? 0.01 : 0.0018)),
+          event.clientX - box.left,
+          event.clientY - box.top,
+        );
+      },
+      { passive: false },
+    );
   }
 
   get dragging(): boolean {
@@ -82,7 +92,7 @@ export class Viewport {
     if (!drag.moved && Math.abs(dx) + Math.abs(dy) > 3) {
       drag.moved = true;
       this.dragged = true;
-      this.svg.classList.add("dragging");
+      this.svg.classList.add('dragging');
       this.svg.setPointerCapture(event.pointerId);
     }
     if (drag.moved) {
@@ -93,6 +103,6 @@ export class Viewport {
   }
 
   private apply(): void {
-    this.target?.setAttribute("transform", `translate(${this.x},${this.y}) scale(${this.k})`);
+    this.target?.setAttribute('transform', `translate(${this.x},${this.y}) scale(${this.k})`);
   }
 }

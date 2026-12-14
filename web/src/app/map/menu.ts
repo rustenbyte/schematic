@@ -6,28 +6,35 @@ export interface MenuItem {
 
 /** The menu a right-click opens at the pointer; it closes when an item runs, on Escape, or on a click elsewhere. */
 export class Menu {
-  private readonly box = document.createElement("div");
+  private readonly box = document.createElement('div');
 
   constructor(parent: HTMLElement) {
-    this.box.className = "toolbar menu";
-    this.box.setAttribute("role", "menu");
+    this.box.className = 'toolbar menu';
+    this.box.setAttribute('role', 'menu');
     this.box.hidden = true;
     parent.append(this.box);
-    document.addEventListener("pointerdown", (event) => {
-      if (!this.box.hidden && !(event.target instanceof Node && this.box.contains(event.target))) {
-        this.close();
-      }
-    }, true);
-    document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape" && !this.box.hidden) {
+    document.addEventListener(
+      'pointerdown',
+      (event) => {
+        if (
+          !this.box.hidden &&
+          !(event.target instanceof Node && this.box.contains(event.target))
+        ) {
+          this.close();
+        }
+      },
+      true,
+    );
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && !this.box.hidden) {
         // Escape closes the menu only; the selection it was opened on stays.
         event.stopImmediatePropagation();
         this.close();
       }
     });
-    window.addEventListener("blur", () => this.close());
-    window.addEventListener("resize", () => this.close());
-    document.addEventListener("wheel", () => this.close(), { passive: true, capture: true });
+    window.addEventListener('blur', () => this.close());
+    window.addEventListener('resize', () => this.close());
+    document.addEventListener('wheel', () => this.close(), { passive: true, capture: true });
   }
 
   get open(): boolean {
@@ -41,11 +48,11 @@ export class Menu {
       return;
     }
     const buttons = items.map((item) => {
-      const button = document.createElement("button");
-      button.className = "tool";
-      button.setAttribute("role", "menuitem");
+      const button = document.createElement('button');
+      button.className = 'tool';
+      button.setAttribute('role', 'menuitem');
       button.textContent = item.label;
-      button.addEventListener("click", () => {
+      button.addEventListener('click', () => {
         this.close();
         item.run();
       });
