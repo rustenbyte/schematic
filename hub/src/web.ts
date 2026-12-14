@@ -5,6 +5,7 @@ import { access, fromApp } from './auth.ts'
 import { type Chats, type HubEvent, UserError } from './chats.ts'
 import type { Config } from './config.ts'
 import { readJson } from './link.ts'
+import type { MapEvent, Maps } from './maps.ts'
 import { type Project, scanProjects } from './projects.ts'
 import type { Store } from './store.ts'
 
@@ -55,11 +56,13 @@ export class Web {
   private readonly chats: Chats
   private readonly store: Store
   private readonly config: Config
+  private readonly maps: Maps
 
-  constructor(chats: Chats, store: Store, config: Config) {
+  constructor(chats: Chats, store: Store, config: Config, maps: Maps) {
     this.chats = chats
     this.store = store
     this.config = config
+    this.maps = maps
     this.define()
   }
 
@@ -117,6 +120,19 @@ export class Web {
         model: typeof body.model === 'string' ? body.model : undefined,
         permissionMode: typeof body.permissionMode === 'string' ? body.permissionMode : undefined,
       })
+    })
+    this.route('GET', '/api/projects/:id/map', async (context) => this.maps.view((await this.project(param(context, 0))).path))
+    this.route('PATCH', '/api/projects/:id/map', async (context) => {
+      const project = await this.project(param(context, 0))
+      const body = await this.body(context)
+      if (!Array.isArray(body.packages)) throw new UserError('packages must be a list')
+      return this.maps.setPackages(project.path, body.packages.map((name) => text(name, 'a package')))
+    })
+    this.route('POST', '/api/projects/:id/map/scan', async (context) => this.maps.scan((await this.project(param(context, 0))).path))
+    this.route('POST', '/api/projects/:id/map/scan/stop', async (context) => {
+      const project = await this.project(param(context, 0))
+      this.maps.stopScan(project.path)
+      return this.maps.view(project.path)
     })
     this.route('GET', '/api/chats', async (context) => chats.list(undefined, context.url.searchParams.get('archived') === '1'))
     this.route('GET', '/api/chats/:id', async (context) => chats.get(param(context, 0)))
@@ -192,6 +208,8 @@ export class Web {
     const url = new URL(request.url ?? '/', 'http://hub')
     const method = request.method ?? 'GET'
     if (url.pathname === '/api/stream') return this.stream(request, response, url)
+    const sheets = /^\/api\/projects\/([\w-]+)\/map\/((?:states|compare)(?:\/.*)?)$/.exec(url.pathname)
+    if (sheets !== null && method === 'GET') return this.sheets(response, sheets[1] as string, sheets[2] as string, url.search)
     if (url.pathname.startsWith('/api/')) {
       if (method !== 'GET' && method !== 'HEAD' && !fromApp(request.headers)) {
         return json(response, 403, { error: 'requests that change something must come from the app' })
@@ -210,6 +228,38 @@ export class Web {
       return json(response, 404, { error: 'not found' })
     }
     return this.file(url.pathname, response)
+  }
+
+  /**
+   * A project's sheets, from schematic's engine: what `schematic serve` answers below `/api/`, passed on as it is.
+   * The project is one the hub knows, so only its folders reach the engine.
+   */
+  private async sheets(response: ServerResponse, projectId: string, path: string, search: string): Promise<void> {
+    let projectPath: string
+    try {
+      projectPath = (await this.project(projectId)).path
+    } catch (error) {
+      return json(response, 404, { error: (error as Error).message })
+    }
+    const reason = await this.maps.unavailable()
+    if (reason !== undefined) return json(response, 409, { error: reason, kind: 'off' })
+    let reply: Awaited<ReturnType<Maps['ask']>>
+    try {
+      reply = await this.maps.ask(projectPath, path, search)
+    } catch (error) {
+      return json(response, 502, { error: (error as Error).message, kind: 'failed' })
+    }
+    if (reply.status !== 200) {
+      let said: { detail?: unknown; kind?: unknown } = {}
+      try {
+        said = JSON.parse(reply.body.toString('utf8')) as typeof said
+      } catch {
+        // The engine answers JSON; anything else is told by its status alone.
+      }
+      return json(response, reply.status, { error: typeof said.detail === 'string' ? said.detail : `schematic answered ${reply.status}`, kind: said.kind ?? 'failed' })
+    }
+    response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store', ...SECURITY_HEADERS })
+    response.end(reply.body)
   }
 
   /** Server-sent events: every chat's changes and the account's limits, and one chat's events when `chat` names it. */
@@ -243,6 +293,8 @@ export class Web {
     }
     const listener = (hub: HubEvent) => (caughtUp ? deliver(hub) : held.push(hub))
     this.chats.on('hub', listener)
+    const mapped = (event: MapEvent) => write('map', event)
+    this.maps.on('map', mapped)
     if (chatId !== null) {
       try {
         for (const event of this.chats.events(chatId, sent)) deliver({ kind: 'event', event })
@@ -257,6 +309,7 @@ export class Web {
     request.on('close', () => {
       clearInterval(ping)
       this.chats.off('hub', listener)
+      this.maps.off('map', mapped)
     })
   }
 

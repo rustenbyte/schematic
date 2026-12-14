@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { Chats } from './chats.ts'
 import { loadConfig } from './config.ts'
 import { serveLink } from './link.ts'
+import { Maps } from './maps.ts'
 import { Store } from './store.ts'
 import { Tmux } from './tmux.ts'
 import { Web } from './web.ts'
@@ -13,12 +14,14 @@ const store = new Store(join(config.dataDir, 'hub.db'))
 const chats = new Chats(store, new Tmux(config.tmuxBin), config)
 await chats.open()
 const link = await serveLink(chats)
-const web = await new Web(chats, store, config).listen()
+const maps = new Maps(store, config)
+const web = await new Web(chats, store, config, maps).listen()
 console.log(`claude-interface hub on http://127.0.0.1:${config.port} (plugin link ${chats.socketPath})`)
 
 // The chats keep running in tmux when the hub stops; the next hub finds them again.
 const shutdown = () => {
   chats.close()
+  maps.close()
   web.close()
   link.close()
   web.closeAllConnections()

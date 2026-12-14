@@ -16,6 +16,9 @@ hub  127.0.0.1:4400        Node 24, no framework: REST + server-sent events, ser
    │
 tmux -L claude-interface   one session per chat: claude --plugin-dir plugin/ --session-id … (in the project folder)
    └─ hub-link plugin      streams turns, tool calls, diffs, permission requests and usage to the hub
+
+hub ─ Unix socket ~/.claude-interface/run/schematic.sock (0600)
+   └─ schematic engine     Python (schematic/): the sheets of every project's map, from its last scan
 ```
 
 - **Messages and slash commands** are typed into the chat's terminal, so Claude gets them exactly as if you had typed
@@ -31,9 +34,26 @@ tmux -L claude-interface   one session per chat: claude --plugin-dir plugin/ --s
 - **Stopped chats** resume with `claude --resume`. Chats left idle for an hour are stopped to save memory, and your next
   message starts them again.
 
+## Maps
+
+Each project has a map: its architecture as drawn by schematic (`schematic/`, see its README). schematic reads the code
+with the project's own tools (mypy, the TypeScript and Angular compilers, rust-analyzer) and draws every folder as a
+sheet at the four C4 levels, with the HTTP routes, the call paths and the flows its tests take.
+
+- **Scans** run from the app, one per project at a time, and their output streams in. A scan writes only to
+  `~/.cache/schematic/`, never into the project. With no packages set, schematic finds them itself; otherwise the
+  project's packages are passed as `--package` (`web`, `api=server/src`, …).
+- **Out of date**: the app tells when code files changed after the last scan.
+- **In the chats**, Claude has schematic's read-only queries as tools (`schematic_routes`, `schematic_trace`,
+  `schematic_chip`, `schematic_flows`, `schematic_flow`), allowed without asking.
+
+The hub starts one `schematic engine` when a map is first opened, and asks it for every project's sheets on a Unix
+socket in its private run folder. The engine stops with the hub.
+
 ## Install
 
-Requirements: macOS, Node 24.15 or later, tmux (`brew install tmux`) and Claude Code signed in with your subscription.
+Requirements: macOS, Node 24.15 or later, tmux (`brew install tmux`), uv for schematic's Python
+(`brew install uv`) and Claude Code signed in with your subscription.
 
 ```sh
 ops/install.sh
@@ -70,7 +90,7 @@ All settings live in `~/.claude-interface/config.json`. Everything is optional:
 | `idleStopMinutes` | `60` | stops idle chats; `0` never stops them |
 | `permissionTimeoutSeconds` | `540` | how long a permission request waits for the app |
 | `claudeBin`, `tmuxBin` | `~/.local/bin/claude`, `/opt/homebrew/bin/tmux` | |
-| `schematicBin` | `~/dev/projects/schematic/.venv/bin/schematic` | `""` turns schematic off |
+| `schematicBin` | `schematic/.venv/bin/schematic` of this repository | `""` turns maps and schematic's tools off |
 
 Each chat picks its model when it starts (in New chat). The app never sends `/model`, because Claude Code would save
 that model as your default for every new session.
@@ -93,6 +113,7 @@ that model as your default for every new session.
 cd hub && npm install && npm test && npx tsc -p .    # the hub (node:test)
 cd plugin && claude plugin validate . && claude plugin test .
 cd web && npm install && npx ng test --watch=false && npx ng build
+cd schematic && uv sync && uv run ruff check src tests && uv run mypy && uv run pytest   # the map engine
 CI_DATA_DIR=/tmp/ci-dev CI_PORT=4455 node hub/src/main.ts   # a second hub with its own data
 ```
 

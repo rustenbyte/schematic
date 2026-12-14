@@ -81,7 +81,31 @@ create table if not exists turns (
   primary key (chat_id, turn_id)
 );
 create table if not exists kv (key text primary key, value text not null);
+create table if not exists maps (
+  project_path text primary key,
+  packages text not null default '[]',
+  last_scan text
+);
 `
+
+/** One run of `schematic scan` on a project. */
+export type ScanRun = {
+  startedAt: number
+  /** null while it runs. */
+  finishedAt: number | null
+  /** null while it runs; false when it failed or was stopped. */
+  ok: boolean | null
+  /** What it said last, up to a few hundred lines. */
+  output: string[]
+}
+
+/** A project's map: how it is scanned, and its last scan. */
+export type MapRecord = {
+  projectPath: string
+  /** What `schematic scan` is given as `--package`; none lets schematic find the packages. */
+  packages: string[]
+  lastScan: ScanRun | null
+}
 
 type Row = Record<string, string | number | null>
 
@@ -249,6 +273,31 @@ export class Store {
       cacheReadTokens: Number(row.cache_read_tokens),
       cacheCreationTokens: Number(row.cache_creation_tokens),
     }))
+  }
+
+  map(projectPath: string): MapRecord {
+    const row = this.db.prepare('select * from maps where project_path = ?').get(projectPath) as Row | undefined
+    return {
+      projectPath,
+      packages: row === undefined ? [] : (JSON.parse(String(row.packages)) as string[]),
+      lastScan: row?.last_scan == null ? null : (JSON.parse(String(row.last_scan)) as ScanRun),
+    }
+  }
+
+  saveMap(map: MapRecord): void {
+    this.db
+      .prepare('insert or replace into maps (project_path, packages, last_scan) values (?, ?, ?)')
+      .run(map.projectPath, JSON.stringify(map.packages), map.lastScan === null ? null : JSON.stringify(map.lastScan))
+  }
+
+  /** Scans that were running when the hub last stopped, ended as failed: their processes went with it. */
+  endInterruptedScans(at: number): void {
+    for (const row of this.db.prepare('select * from maps where last_scan is not null').all() as Row[]) {
+      const scan = JSON.parse(String(row.last_scan)) as ScanRun
+      if (scan.finishedAt !== null) continue
+      const ended: ScanRun = { ...scan, finishedAt: at, ok: false, output: [...scan.output, 'stopped: the hub restarted'] }
+      this.db.prepare('update maps set last_scan = ? where project_path = ?').run(JSON.stringify(ended), String(row.project_path))
+    }
   }
 
   get(key: string): string | undefined {

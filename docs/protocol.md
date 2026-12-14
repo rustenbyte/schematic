@@ -84,9 +84,27 @@ All routes live under `/api`. Every request that changes something needs `X-CI: 
 | `GET /api/usage?days=` | `{limits, days: [{day, projectPath, turns, …tokens}]}` |
 | `GET /api/stream?chat=&after=` | server-sent events (below) |
 
+### Maps
+
+| | |
+| --- | --- |
+| `GET /api/projects/:id/map` | `{enabled, reason?, packages, scan, scannedAt, changed: {count, files}}` |
+| `PATCH /api/projects/:id/map` | `{packages}`: what scans pass as `--package`; `[]` lets schematic find them |
+| `POST /api/projects/:id/map/scan`, `POST /api/projects/:id/map/scan/stop` | start or stop the project's scan |
+| `GET /api/projects/:id/map/states…`, `GET /api/projects/:id/map/compare…` | what `schematic serve` answers below `/api/`, from the engine |
+
+`scan` is the running scan or the last one: `{startedAt, finishedAt, ok, output}` (`finishedAt` and `ok` are null while
+it runs). `changed` counts the code files written after the scan, and names the newest. A sheet request the engine
+refuses answers its status with `{error, kind}`: `missing` (no scan yet), `unknown` (no such state, sheet or part),
+`off` (schematic is not set up) or `failed`.
+
+The hub asks the engine (`schematic engine --socket <run>/schematic.sock --until-eof`) with `GET /<path>?project=<path>`;
+the project is always one the hub knows. `GET /results?project=` tells when the scan was written.
+
 The stream sends:
 
 - `chat` (`{chat}`) and `limits` (`{rateLimits, at}`), for every chat;
+- `map` (`{projectPath, map}`) when a project's map changes: a scan starts, writes or ends, or its packages change;
 - with `chat=`, that chat's `event` messages (each with `id: seq`, so `Last-Event-ID` resumes) and its `delta`
   messages;
 - `ready` once it has caught up, and a ping every 20 s.

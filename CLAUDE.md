@@ -22,9 +22,13 @@ docs/protocol.md for the messages.
   - `chats.ts`: chat lifecycle and the events coming from the plugin.
   - `web.ts`: the REST API and SSE.
   - `link.ts`: the plugin's Unix socket.
+  - `maps.ts`: each project's map: the schematic engine it asks for sheets, and the scans it runs.
   - `auth.ts`: Tailscale identity checks and CSRF.
 - `plugin/`: the `hub-link` mod (`hooks/register.ts`). `$` may be passed only to functions declared at the top level of
   the file, and never in a spread call. Test stand-ins return `{ value }`.
+- `schematic/`: the map engine, Python 3.15 with uv (its own README, `pyproject.toml` and strict ruff and mypy).
+  `engine.py` serves every project's sheets to the hub on a Unix socket; `probes/` run inside the target project.
+  Results go to `~/.cache/schematic/`, never into the project.
 - `web/`: an Angular 22 app (zoneless, signals, OnPush, standalone, no NgModules) with Vitest.
   - `chat-model.ts`: turns events into items.
   - `pages/chat.ts`: the chat view.
@@ -36,6 +40,8 @@ docs/protocol.md for the messages.
 - `cd hub && npm test && npx tsc -p .`
 - `cd plugin && claude plugin validate . && claude plugin test .`
 - `cd web && npx ng test --watch=false && npx ng build`
+- `cd schematic && uv run ruff check src tests && uv run ruff format --check src tests && uv run mypy && uv run pytest`
+  (once: `npm ci --prefix tests/angular`)
 
 To try a change against a real claude, run a second hub with its own data:
 `CI_DATA_DIR=<scratch> CI_PORT=4455 node hub/src/main.ts`, with a `config.json` there whose `roots` point at a scratch
