@@ -18,6 +18,8 @@ export type ChatRecord = {
   /** The latest thing said in the chat, for the chat list. */
   lastText: string
   archived: boolean
+  /** Whether the app shows every step Claude takes in this chat, or folds them away behind what it says. */
+  verbose: boolean
 }
 
 /** One stored event of a chat, in order. */
@@ -54,7 +56,8 @@ create table if not exists chats (
   created_at integer not null,
   updated_at integer not null,
   last_text text not null default '',
-  archived integer not null default 0
+  archived integer not null default 0,
+  verbose integer not null default 0
 );
 create index if not exists chats_project on chats (project_path, updated_at);
 create table if not exists events (
@@ -96,6 +99,7 @@ function chatOf(row: Row): ChatRecord {
     updatedAt: Number(row.updated_at),
     lastText: String(row.last_text),
     archived: row.archived === 1,
+    verbose: row.verbose === 1,
   }
 }
 
@@ -111,6 +115,7 @@ const COLUMNS: Record<keyof Omit<ChatRecord, 'id'>, string> = {
   updatedAt: 'updated_at',
   lastText: 'last_text',
   archived: 'archived',
+  verbose: 'verbose',
 }
 
 function sqlValue(value: unknown): string | number | null {
@@ -126,6 +131,9 @@ export class Store {
     this.db = new DatabaseSync(path)
     this.db.exec('pragma journal_mode = wal; pragma foreign_keys = on;')
     this.db.exec(SCHEMA)
+    // Columns added since the first release.
+    const columns = new Set((this.db.prepare('pragma table_info(chats)').all() as Row[]).map((row) => String(row.name)))
+    if (!columns.has('verbose')) this.db.exec('alter table chats add column verbose integer not null default 0')
   }
 
   close(): void {
@@ -136,7 +144,7 @@ export class Store {
     this.db
       .prepare(
         `insert into chats (id, project_path, title, session_id, launched, model, permission_mode, secret,
-           created_at, updated_at, last_text, archived) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           created_at, updated_at, last_text, archived, verbose) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         chat.id,
@@ -151,6 +159,7 @@ export class Store {
         chat.updatedAt,
         chat.lastText,
         chat.archived ? 1 : 0,
+        chat.verbose ? 1 : 0,
       )
   }
 

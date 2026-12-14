@@ -18,9 +18,10 @@ import { AskCard } from '../chat/ask-card';
 import { Changes, fileChanges } from '../chat/changes';
 import { Composer } from '../chat/composer';
 import { Console } from '../chat/console';
+import { StepsLine } from '../chat/steps';
 import { Icon } from '../icon';
 import { ToolRow } from '../chat/tool-row';
-import { ChatModel, type Item } from '../chat-model';
+import { ChatModel, quiet, type Entry, type Item } from '../chat-model';
 import { seconds, STATUS_LABEL, tokens } from '../format';
 import { Layout } from '../layout';
 import { Live } from '../live';
@@ -41,7 +42,7 @@ function isTyping(target: EventTarget | null): boolean {
 
 @Component({
   selector: 'app-chat',
-  imports: [RouterLink, Markdown, ToolRow, AskCard, Composer, Changes, Console, Icon],
+  imports: [RouterLink, Markdown, ToolRow, AskCard, Composer, Changes, Console, StepsLine, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'onKey($event)' },
   template: `
@@ -92,6 +93,16 @@ function isTyping(target: EventTarget | null): boolean {
         @if (cost(); as usd) {
           <span class="cost" title="What this session would cost on the API. Your subscription covers it.">{{ usd }}</span>
         }
+        <button
+          class="icon-btn"
+          [class.on]="verbose()"
+          [attr.aria-pressed]="verbose()"
+          (click)="toggleVerbose()"
+          aria-label="Verbose mode"
+          [title]="verbose() ? 'Verbose: every step shows. Ctrl+O folds them away' : 'Quiet: steps fold into one line. Ctrl+O shows them all'"
+        >
+          <app-icon name="list" [size]="16" />
+        </button>
         <div class="seg" role="group" aria-label="Side panel">
           <button [class.on]="panel() === 'changes'" [attr.aria-pressed]="panel() === 'changes'" (click)="togglePanel('changes')">
             <app-icon name="diff" [size]="14" /> Changes
@@ -115,6 +126,12 @@ function isTyping(target: EventTarget | null): boolean {
               <button role="menuitem" (click)="menu.set(false); start()"><app-icon name="play" [size]="14" /> Start session</button>
             }
             <button role="menuitem" (click)="menu.set(false); startRename()"><app-icon name="pencil" /> Rename</button>
+            <button role="menuitemcheckbox" [attr.aria-checked]="verbose()" (click)="menu.set(false); toggleVerbose()">
+              <app-icon name="list" /> Verbose mode
+              @if (verbose()) {
+                <app-icon class="tick" name="check" [stroke]="2.4" />
+              }
+            </button>
             <hr />
             <button role="menuitem" (click)="menu.set(false); copy('claude --resume ' + chat()?.sessionId)"><app-icon name="copy" /> Copy resume command</button>
             <button role="menuitem" (click)="menu.set(false); copy('tmux -L claude-interface attach -t ci-' + chat()?.id)"><app-icon name="terminal" /> Copy terminal attach command</button>
@@ -147,9 +164,11 @@ function isTyping(target: EventTarget | null): boolean {
             @if (partial()) {
               <button class="btn small earlier" (click)="loadAll()"><app-icon name="chevron-down" [size]="14" /> Show earlier messages</button>
             }
-            @for (item of items(); track item.key) {
-              @if (item.kind === 'prompt') {
-                <div class="prompt" [class.command]="item.command">
+            @for (item of shown(); track item.key) {
+              @if (item.kind === 'steps') {
+                <app-steps [steps]="item" (toggled)="toggleSteps(item.key)" />
+              } @else if (item.kind === 'prompt') {
+                <div class="prompt" [class.command]="item.command" [attr.data-anchor]="item.key">
                   @if (item.command) {
                     <div class="bubble"><app-icon name="terminal" [size]="13" /> {{ item.text }}</div>
                   } @else {
@@ -171,7 +190,7 @@ function isTyping(target: EventTarget | null): boolean {
               } @else if (item.kind === 'ask') {
                 <app-ask [item]="item" [root]="root()" [keys]="layout.desktop() && item.askId === openAsk()" (answer)="answer(item.askId, $event)" />
               } @else if (item.kind === 'end') {
-                <div class="end" [class.stopped]="item.reason === 'aborted'">
+                <div class="end" [class.stopped]="item.reason === 'aborted'" [attr.data-anchor]="item.key">
                   <app-icon [name]="item.reason === 'aborted' ? 'stop' : 'check'" [size]="12" [stroke]="2.2" />
                   {{ endLabel(item) }}
                 </div>
@@ -294,6 +313,7 @@ function isTyping(target: EventTarget | null): boolean {
     .origin { margin-top: var(--s1); font-size: var(--fs-xs); color: var(--faint); }
     .answer { color: var(--text); }
     .answer.agent, .thinking.agent { margin-left: var(--s5); padding-left: var(--s3); border-left: 2px solid var(--border-strong); font-size: var(--fs-md); }
+    .menu .tick { margin-left: auto; color: var(--accent); }
     .answer.streaming ::ng-deep .md > :last-child::after { content: ''; display: inline-block; width: 7px; height: 1em; margin-left: 3px; border-radius: 1px; background: var(--accent); vertical-align: -0.15em; animation: pulse 1s infinite; }
     .thinking { color: var(--muted); font-size: var(--fs-ui); }
     .thinking summary { display: inline-flex; align-items: center; gap: 6px; padding: 2px var(--s2) 2px 6px; margin-left: -6px; border-radius: var(--r-sm); cursor: pointer; list-style: none; color: var(--muted); user-select: none; transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
@@ -359,8 +379,12 @@ export class ChatPage implements OnDestroy {
   protected readonly panel = signal<Panel | null>(this.storedPanel());
   protected readonly panelWidth = signal(Number(localStorage.getItem(PANEL_WIDTH_KEY)) || 460);
   protected readonly view = signal<'chat' | Panel>('chat');
+  /** The folded runs of steps unfolded here, by key. */
+  protected readonly unfolded = signal<ReadonlySet<string>>(new Set());
 
   private stick = true;
+  /** What was in sight when verbose mode was asked to change, to keep in sight once it has. */
+  private anchor: { key: string; offset: number; verbose: boolean } | null = null;
   private pending: ChatEvent[] = [];
   private flushTimer: ReturnType<typeof setTimeout> | undefined;
   /** Every event the stream brought since the chat opened, to apply again over a full reload. */
@@ -401,9 +425,20 @@ export class ChatPage implements OnDestroy {
     return usd < 0.01 ? '<$0.01' : `$${usd.toFixed(2)}`;
   });
 
+  private readonly busy = computed(() => this.chat()?.status === 'busy');
+  /** A setting of the chat (so the phone and the Mac agree): every step in sight, or only what Claude says. */
+  protected readonly verbose = computed(() => this.chat()?.verbose === true);
+  /** What the conversation shows: every item when verbose, otherwise each run of steps folded into one line. */
+  protected readonly shown = computed<readonly Entry[]>(() =>
+    this.verbose() ? this.items() : quiet(this.items(), this.unfolded(), this.busy()),
+  );
+
   protected readonly working = computed(() => {
-    if (this.chat()?.status !== 'busy') return false;
-    const last = this.items().at(-1);
+    if (!this.busy()) return false;
+    const shown = this.shown();
+    // A folded turn that is running says so on its own line.
+    if (shown.some((entry) => entry.kind === 'steps' && entry.live)) return false;
+    const last = shown.at(-1);
     return !(last?.kind === 'text' && last.streaming) && !(last?.kind === 'tool' && last.result === undefined) && last?.kind !== 'ask';
   });
 
@@ -431,12 +466,23 @@ export class ChatPage implements OnDestroy {
       const title = this.chat()?.title;
       if (title) document.title = title;
     });
-    // Stay at the bottom while the conversation grows, unless scrolled up to read.
+    // Stay at the bottom while the conversation grows, unless scrolled up to read. Read where verbose mode changed,
+    // and what was in sight stays where it was.
     afterRenderEffect(() => {
-      this.items();
+      this.shown();
       this.view();
       const element = this.scroller()?.nativeElement;
-      if (element !== undefined && this.stick) element.scrollTop = element.scrollHeight;
+      if (element === undefined) return;
+      const anchor = this.anchor;
+      if (anchor !== null && anchor.verbose === this.verbose()) {
+        this.anchor = null;
+        const target = element.querySelector<HTMLElement>(`[data-anchor="${CSS.escape(anchor.key)}"]`);
+        if (!this.stick && target !== null) {
+          element.scrollTop += target.getBoundingClientRect().top - element.getBoundingClientRect().top - anchor.offset;
+          return;
+        }
+      }
+      if (this.stick) element.scrollTop = element.scrollHeight;
     });
   }
 
@@ -456,10 +502,14 @@ export class ChatPage implements OnDestroy {
     this.pending = [];
     this.streamed = [];
     this.stick = true;
+    this.anchor = null;
     this.loaded.set(false);
     this.error.set('');
     this.renaming.set(false);
-    if (!all) this.view.set('chat');
+    if (!all) {
+      this.view.set('chat');
+      this.unfolded.set(new Set());
+    }
     const known = this.workspace.chat(id);
     this.fetched.set(known ?? null);
     try {
@@ -507,6 +557,12 @@ export class ChatPage implements OnDestroy {
   }
 
   protected onKey(event: KeyboardEvent): void {
+    // Ctrl+O, as in Claude Code's own terminal: every step, or only what Claude says. It works while typing too.
+    if (event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'o') {
+      event.preventDefault();
+      this.toggleVerbose();
+      return;
+    }
     if (event.key === 'Escape') {
       if (this.menu()) {
         this.menu.set(false);
@@ -583,6 +639,38 @@ export class ChatPage implements OnDestroy {
   protected togglePanel(panel: Panel): void {
     this.panel.set(this.panel() === panel ? null : panel);
     localStorage.setItem(PANEL_KEY, this.panel() ?? 'none');
+  }
+
+  /** Shows or folds away every step in this chat, on each device it is open on. What is in sight stays in sight. */
+  protected toggleVerbose(): void {
+    const chat = this.chat();
+    if (chat === null) return;
+    this.anchor = this.inSight(!chat.verbose);
+    void this.act(() => this.api.setVerbose(chat.id, !chat.verbose));
+  }
+
+  /** The first prompt or turn end in sight, and how far down: both show in either mode, so the view can keep to it. */
+  private inSight(verbose: boolean): { key: string; offset: number; verbose: boolean } | null {
+    const element = this.scroller()?.nativeElement;
+    if (element === undefined) return null;
+    const top = element.getBoundingClientRect().top;
+    for (const found of Array.from(element.querySelectorAll<HTMLElement>('[data-anchor]'))) {
+      const box = found.getBoundingClientRect();
+      if (box.bottom > top) return { key: found.dataset['anchor'] ?? '', offset: box.top - top, verbose };
+    }
+    return null;
+  }
+
+  /** Unfolds a run of steps in place, or folds it again. The view stays put: the steps open below their line. */
+  protected toggleSteps(key: string): void {
+    const unfolded = new Set(this.unfolded());
+    if (unfolded.delete(key)) {
+      this.unfolded.set(unfolded);
+      return;
+    }
+    unfolded.add(key);
+    this.stick = false;
+    this.unfolded.set(unfolded);
   }
 
   protected showConsole(): void {

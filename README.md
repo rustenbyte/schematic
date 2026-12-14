@@ -20,6 +20,10 @@ tmux -L claude-interface   one session per chat: claude --plugin-dir plugin/ --s
 
 - **Messages and slash commands** are typed into the chat's terminal, so Claude gets them exactly as if you had typed
   them.
+- **Quiet by default.** A turn shows your message, one line that says what Claude did ("3 commands · 2 files edited"),
+  and its answer. Click the line to see those steps. **Verbose mode** (the list button, the chat's menu or Ctrl+O)
+  shows every step of the chat, its earlier turns included. Each chat keeps its own setting, the same on every device,
+  and every step stays stored either way.
 - **Permission requests** appear in the app and in the terminal at once. Whichever you answer first wins. With no answer
   from the app before the timeout, the terminal's question stays open.
 - **The Console** shows a chat's live terminal and has the keys its dialogs need, such as the folder trust question.

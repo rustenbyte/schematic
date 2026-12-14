@@ -81,6 +81,22 @@ test('a user mistake is a 400 with its reason', async () => {
   assert.match((refused.body as { error: string }).error, /default/)
 })
 
+test('verbose is a setting of each chat: quiet at first, kept once changed, and the title stays', async () => {
+  const [alpha] = (await call({ path: '/api/projects' })).body as { id: string }[]
+  const made = (await call({ method: 'POST', path: `/api/projects/${alpha!.id}/chats`, headers: app, body: { title: 'One' } })).body as { id: string; verbose: boolean }
+  const other = (await call({ method: 'POST', path: `/api/projects/${alpha!.id}/chats`, headers: app, body: {} })).body as { id: string }
+  assert.equal(made.verbose, false)
+  const patched = await call({ method: 'PATCH', path: `/api/chats/${made.id}`, headers: app, body: { verbose: true } })
+  assert.equal(patched.status, 200)
+  assert.deepEqual([(patched.body as { verbose: boolean }).verbose, (patched.body as { title: string }).title], [true, 'One'])
+  assert.equal(r.store.chat(made.id)!.verbose, true)
+  assert.equal(r.store.chat(other.id)!.verbose, false)
+  const wrong = await call({ method: 'PATCH', path: `/api/chats/${made.id}`, headers: app, body: { verbose: 'yes' } })
+  assert.equal(wrong.status, 400)
+  const empty = await call({ method: 'PATCH', path: `/api/chats/${made.id}`, headers: app, body: {} })
+  assert.equal(empty.status, 400)
+})
+
 test('the plugin link needs the chat secret, and its events reach the chat', async () => {
   const [alpha] = (await call({ path: '/api/projects' })).body as { id: string }[]
   const chat = (await call({ method: 'POST', path: `/api/projects/${alpha!.id}/chats`, headers: app, body: {} })).body as { id: string; sessionId: string }

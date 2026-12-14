@@ -215,6 +215,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
       updatedAt: now,
       lastText: '',
       archived: false,
+      verbose: false,
     }
     this.store.createChat(chat)
     await this.start(chat.id)
@@ -286,6 +287,13 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     this.record(id)
     if (!title.trim()) throw new UserError('a title is needed')
     this.store.updateChat(id, { title: title.trim() })
+    this.changed(id)
+  }
+
+  /** Whether the app shows each step of this chat's turns, or only what Claude says. Every open view follows. */
+  setVerbose(id: string, verbose: boolean): void {
+    this.record(id)
+    this.store.updateChat(id, { verbose })
     this.changed(id)
   }
 

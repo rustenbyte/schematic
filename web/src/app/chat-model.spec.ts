@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatEvent } from './api';
-import { ChatModel, toolSummary } from './chat-model';
+import { ChatModel, quiet, summarize, toolSummary, type Entry, type Item } from './chat-model';
 
 let seq = 0;
 const event = (type: string, data: Record<string, unknown>): ChatEvent => ({ seq: ++seq, chatId: 'c', at: 0, type, data });
@@ -46,6 +46,121 @@ describe('ChatModel', () => {
     const items = model.apply([event('turn.end', { turnId: 't', reason: 'aborted', durationMs: 10, usage: { output_tokens: 3 } })]);
     expect(items[0]).toMatchObject({ kind: 'text', streaming: false });
     expect(items[1]).toMatchObject({ kind: 'end', reason: 'aborted', outputTokens: 3 });
+  });
+});
+
+/** A turn as the plugin tells it: a prompt, then each of `steps` (a text, or a tool call with its result). */
+function turn(id: string, steps: (string | { tool: string; input?: Record<string, unknown> })[], end = true): ChatEvent[] {
+  const events = [event('prompt', { text: 'go', origin: { kind: 'composer' } }), event('turn.start', { turnId: id })];
+  steps.forEach((step, at) => {
+    if (typeof step === 'string') {
+      events.push(event('text', { turnId: id, step: at, index: 0, text: step }));
+    } else {
+      events.push(event('tool', { id: `${id}${at}`, tool: step.tool, input: step.input ?? {} }));
+      events.push(event('tool.result', { id: `${id}${at}`, tool: step.tool, ok: true, text: '' }));
+    }
+  });
+  if (end) events.push(event('turn.end', { turnId: id, reason: 'answer', durationMs: 1000, usage: {} }));
+  return events;
+}
+
+/** The entries as short words: `p` a prompt, `say:<text>`, `steps(<n>)`, `tool`, `end`, … */
+function outline(entries: readonly Entry[]): string[] {
+  return entries.map((entry) => {
+    if (entry.kind === 'steps') return `steps(${entry.items.length}${entry.live ? ', live' : ''}${entry.open ? ', open' : ''})`;
+    if (entry.kind === 'text') return `say:${entry.text}`;
+    if (entry.kind === 'prompt') return 'p';
+    return entry.kind;
+  });
+}
+
+describe('quiet', () => {
+  it('folds a turn’s work into one line and keeps what Claude says at the end', () => {
+    const items = new ChatModel().apply(
+      turn('t', ['Let me look.', { tool: 'Read', input: { file_path: '/p/a.ts' } }, { tool: 'Bash', input: { command: 'ls' } }, 'Here it is.']),
+    );
+    const entries = quiet(items);
+    expect(outline(entries)).toEqual(['p', 'steps(3)', 'say:Here it is.', 'end']);
+    expect(entries[1]).toMatchObject({ summary: '1 command · 1 file read' });
+  });
+
+  it('unfolds a line in place, and every item is still there', () => {
+    const items = new ChatModel().apply(turn('t', ['Looking.', { tool: 'Grep' }, 'Done.']));
+    const key = (quiet(items)[1] as Entry).key;
+    const entries = quiet(items, new Set([key]));
+    expect(outline(entries)).toEqual(['p', 'steps(2, open)', 'say:Looking.', 'tool', 'say:Done.', 'end']);
+    expect(entries.filter((entry) => entry.kind !== 'steps')).toEqual(items);
+  });
+
+  it('keeps the line’s key while a running turn grows, so an unfolded line stays unfolded', () => {
+    const model = new ChatModel();
+    model.apply(turn('t', [{ tool: 'Bash' }], false));
+    const first = quiet(model.items, new Set(), true);
+    expect(outline(first)).toEqual(['p', 'steps(1, live)']);
+    model.apply([event('text', { turnId: 't', step: 5, index: 0, text: 'Now the tests.' })]);
+    expect(outline(quiet(model.items, new Set(), true))).toEqual(['p', 'steps(1)', 'say:Now the tests.']);
+    model.apply([event('tool', { id: 'x', tool: 'Bash', input: {} })]);
+    const later = quiet(model.items, new Set(), true);
+    expect(outline(later)).toEqual(['p', 'steps(3, live)']);
+    expect(later[1]?.key).toBe(first[1]?.key);
+  });
+
+  it('shows a streaming answer as it comes', () => {
+    const model = new ChatModel();
+    model.apply(turn('t', [{ tool: 'Read' }], false));
+    const items = model.stream({ chatId: 'c', turnId: 't', step: 9, index: 0, text: 'The answ' });
+    expect(outline(quiet(items, new Set(), true))).toEqual(['p', 'steps(1)', 'say:The answ']);
+  });
+
+  it('keeps an open permission request in sight, and folds it in once answered', () => {
+    const model = new ChatModel();
+    model.apply(turn('t', [{ tool: 'Read' }], false));
+    model.apply([event('tool', { id: 'w', tool: 'Write', input: {} }), event('permission.ask', { askId: 'k', tool: 'Write', input: {} })]);
+    expect(outline(quiet(model.items, new Set(), true))).toEqual(['p', 'steps(2)', 'ask']);
+    model.apply([event('permission.answer', { askId: 'k', allow: true })]);
+    expect(outline(quiet(model.items, new Set(), true))).toEqual(['p', 'steps(3, live)']);
+  });
+
+  it('keeps a question or a plan for you in sight, and a subagent’s text folded', () => {
+    const items = new ChatModel().apply([
+      ...turn('t', [{ tool: 'Agent' }, { tool: 'AskUserQuestion' }], false),
+      event('text', { turnId: 's', step: 0, index: 0, text: 'sub', agentId: 'a1' }),
+      event('tool', { id: 'p', tool: 'ExitPlanMode', input: { plan: 'x' } }),
+    ]);
+    expect(outline(quiet(items))).toEqual(['p', 'steps(1)', 'tool', 'steps(1)', 'tool']);
+  });
+
+  it('shows what a turn said last when it ended on a step', () => {
+    const items = new ChatModel().apply(turn('t', [{ tool: 'Edit' }, 'All done, committing.', { tool: 'Bash' }]));
+    expect(outline(quiet(items))).toEqual(['p', 'steps(1)', 'say:All done, committing.', 'steps(1)', 'end']);
+  });
+
+  it('leaves a chat without steps as it is', () => {
+    const items = new ChatModel().apply(turn('t', ['Hi.']));
+    expect(quiet(items)).toEqual(items);
+  });
+});
+
+describe('summarize', () => {
+  const tool = (name: string, input: Record<string, unknown> = {}, agent = false): Item => ({ kind: 'tool', key: name, id: name, tool: name, input, agent });
+
+  it('counts each file once, and a subagent’s tools as its agent', () => {
+    const steps = [
+      tool('Read', { file_path: '/a' }),
+      tool('Read', { file_path: '/a' }),
+      tool('Read', { file_path: '/b' }),
+      tool('Edit', { file_path: '/a' }),
+      tool('Agent'),
+      tool('Bash', {}, true),
+      tool('WebSearch'),
+      tool('Glob'),
+    ];
+    expect(summarize(steps)).toBe('2 files read · 1 file edited · 2 searches · 1 agent');
+  });
+
+  it('says what it can when there is no tool to count', () => {
+    expect(summarize([{ kind: 'thinking', key: 't', text: '', agent: false }])).toBe('Thinking');
+    expect(summarize([tool('TodoWrite'), tool('mcp__x__y')])).toBe('2 steps');
   });
 });
 

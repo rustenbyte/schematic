@@ -122,7 +122,10 @@ export class Web {
     this.route('GET', '/api/chats/:id', async (context) => chats.get(param(context, 0)))
     this.route('PATCH', '/api/chats/:id', async (context) => {
       const body = await this.body(context)
-      chats.rename(param(context, 0), text(body.title, 'title'))
+      if (body.title === undefined && body.verbose === undefined) throw new UserError('nothing to change: give a title or verbose')
+      if (body.verbose !== undefined && typeof body.verbose !== 'boolean') throw new UserError('verbose must be true or false')
+      if (body.title !== undefined) chats.rename(param(context, 0), text(body.title, 'title'))
+      if (typeof body.verbose === 'boolean') chats.setVerbose(param(context, 0), body.verbose)
       return chats.get(param(context, 0))
     })
     this.route('GET', '/api/chats/:id/events', async (context) => {

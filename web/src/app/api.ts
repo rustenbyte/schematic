@@ -24,6 +24,8 @@ export type Chat = {
   updatedAt: number;
   lastText: string;
   archived: boolean;
+  /** Shows every step of a turn; otherwise they fold into one line each and only what Claude says stays. */
+  verbose: boolean;
   status: ChatStatus;
   waitingFor?: string;
   hint?: string;
@@ -110,6 +112,9 @@ export class Api {
   }
   rename(id: string, title: string) {
     return this.call<Chat>('PATCH', `/api/chats/${id}`, { title });
+  }
+  setVerbose(id: string, verbose: boolean) {
+    return this.call<Chat>('PATCH', `/api/chats/${id}`, { verbose });
   }
   events(id: string, options: { after?: number; last?: number } = {}) {
     const query = new URLSearchParams();

@@ -76,7 +76,7 @@ All routes live under `/api`. Every request that changes something needs `X-CI: 
 | `GET /api/projects`, `GET /api/projects/:id` | projects with chat counts |
 | `GET /api/projects/:id/chats?archived=1`, `POST` the same path | list, create `{title?, model?, permissionMode?}` |
 | `GET /api/chats?archived=1` | every chat |
-| `GET` and `PATCH /api/chats/:id` | a chat, rename `{title}` |
+| `GET` and `PATCH /api/chats/:id` | a chat; change `{title?, verbose?}` (rename, or every step shown) |
 | `GET /api/chats/:id/events?after=&last=` | stored events, oldest first |
 | `GET /api/chats/:id/commands`, `GET /api/chats/:id/screen` | slash commands; the terminal's text |
 | `POST /api/chats/:id/{send,unqueue,interrupt,keys,start,stop,archive}` | `{text}`, `{index}`, `{}`, `{keys}`, … |
