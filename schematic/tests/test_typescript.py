@@ -1,5 +1,6 @@
 """The scan of TypeScript: the `storefront` sample, read with the compiler it is built with, beside `shop`."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -540,3 +541,29 @@ def test_a_project_of_typescript_only_needs_no_virtual_environment(workspace: Pa
     assert (target.interpreter, target.sources) == (None, ("web/src",))
     with pytest.raises(TargetError, match="no virtual environment"):
         Target.at(workspace, packages=("shop", "web"))
+
+
+def test_a_project_of_typescript_folders_is_found_without_naming_them(tmp_path: Path) -> None:
+    def ts(path: str) -> None:
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text("export {};\n", encoding="utf-8")
+
+    for folder in ("server", "plugin", "web", ".tools", "notes"):
+        (tmp_path / folder).mkdir()
+    for folder in ("server", "plugin", "web", ".tools"):
+        (tmp_path / folder / "tsconfig.json").write_text("{}", encoding="utf-8")
+    ts("server/src/main.ts")
+    ts("plugin/hooks/register.ts")
+    ts("web/src/main.ts")
+    (tmp_path / "web" / "angular.json").write_text(
+        json.dumps({"projects": {"app": {"root": "", "sourceRoot": "src"}}}), encoding="utf-8"
+    )
+    ts(".tools/run.ts")
+    ts("notes/draft.ts")
+    target = Target.at(tmp_path, work=tmp_path / "work")
+    assert [(package.name, package.directory) for package in target.packages] == [
+        ("plugin", tmp_path / "plugin"),
+        ("server", tmp_path / "server" / "src"),
+        ("app", tmp_path / "web" / "src"),
+    ]
+    assert (target.interpreter, target.sources) == (None, ("plugin", "server/src", "web/src"))

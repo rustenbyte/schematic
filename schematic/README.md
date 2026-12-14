@@ -101,7 +101,9 @@ With no `--package`, a project without a `pyproject.toml` is the crate at its ro
 it, together with the Angular projects at the root and a folder below: the backend and its frontends as one system,
 as a Python API and its frontend are (see [Angular](#angular)). A `pyproject.toml` at the root makes a project
 Python, also beside a crate; name the crate's folder with `--package` then, alone or with the other packages. One
-crate is scanned at a time.
+crate is scanned at a time. A project with neither is its Angular projects at the root, else the TypeScript a folder
+below it: the projects of each `angular.json`, and each folder with a `tsconfig.json`, read from its `src` if it has
+one.
 
 How a crate is drawn:
 

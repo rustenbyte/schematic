@@ -21,6 +21,7 @@ PYPROJECT = "pyproject.toml"
 ANGULAR = "angular.json"
 # What says a folder holds TypeScript, where no Angular workspace names it.
 TYPESCRIPT_MARKS = ("tsconfig.json", "package.json")
+TSCONFIG = "tsconfig.json"
 # The settings TypeScript is built with, which stand in the folders above its sources.
 SETTINGS = re.compile(r"(angular|package|tsconfig[\w.-]*)\.json")
 # The probe that scans the packages of each language.
@@ -354,7 +355,8 @@ def project_packages(root: Path) -> tuple[Package, ...]:
 
     A `pyproject.toml` at the root names the Python package, beside the Angular projects at the root. Without one,
     a crate at the root or the one crate a folder below it is scanned with the Angular projects at the root and a
-    folder below: the backend and its frontends, as one system.
+    folder below: the backend and its frontends, as one system. Without a crate either, the Angular projects at the
+    root are the project, else the TypeScript a folder below it: a server and its frontend, each in a folder.
     """
     angular = angular_packages(root) if (root / ANGULAR).is_file() else ()
     if not (root / PYPROJECT).is_file():
@@ -364,7 +366,25 @@ def project_packages(root: Path) -> tuple[Package, ...]:
             return (crate, *angular, *below)
         if angular:
             return angular
+        if typescript := typescript_below(root):
+            return typescript
     return (Package.python(package_dir(root, project_package(root))), *angular)
+
+
+def typescript_below(root: Path) -> tuple[Package, ...]:
+    """The TypeScript projects a folder below the root, in the order of their folders.
+
+    A folder with an `angular.json` is the projects of that workspace; one with a `tsconfig.json` is a project by
+    the folder's name, read from its `src` when its sources are kept there.
+    """
+    found: list[Package] = []
+    for folder in sorted({*folders_below(root, ANGULAR), *folders_below(root, TSCONFIG)}):
+        if (folder / ANGULAR).is_file():
+            found.extend(angular_packages(folder))
+        elif folder.name != "node_modules" and not is_crate(folder) and not (folder / "__init__.py").is_file():
+            sources = folder / "src"
+            found.append(Package.typescript(folder.name, sources if has_typescript(sources) else folder))
+    return tuple(found)
 
 
 def project_crate(root: Path) -> Package | None:
