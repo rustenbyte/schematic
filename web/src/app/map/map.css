@@ -1,33 +1,11 @@
 /*
- * The map: schematic's drawing of a project, scoped to <app-map>. Paper and Blueprint are one set of tokens,
- * light-dark(paper, blueprint): the app's theme picks one through color-scheme.
+ * The map: schematic's drawing of a project, scoped to <app-map>. Its colours are the app's palette (styles.css), so
+ * Paper and Blueprint follow the app's theme; what only a drawing has is kept here.
  */
 app-map {
-  --desk: light-dark(#DCE4E5, #081A2B);
-  --film: light-dark(#F1F5F4, #0E2A44);
-  --surface: light-dark(#E8EEED, #0B2238);
-  --surface-raised: light-dark(#F7FAF9, #102E4A);
-  --chip: light-dark(#FBFDFC, #12324F);
-  --ink: light-dark(#1C2A35, #DCEBF7);
-  --ink-2: light-dark(#566676, #92B1CB);
-  --ink-3: light-dark(#94A2AE, #587A9B);
-  --rule: light-dark(#CCD7D8, #1D3F60);
-  --rule-strong: light-dark(#AEBCC0, #2C5479);
   --grid-minor: light-dark(rgba(28, 42, 53, 0.045), rgba(196, 226, 255, 0.05));
   --grid-major: light-dark(rgba(28, 42, 53, 0.085), rgba(196, 226, 255, 0.10));
-  --current: light-dark(#0B9BE6, #4CC9FF);
-  --current-halo: light-dark(rgba(11, 155, 230, 0.26), rgba(76, 201, 255, 0.30));
-  --current-soft: light-dark(rgba(11, 155, 230, 0.10), rgba(76, 201, 255, 0.12));
-  --fault: light-dark(#D0392B, #FF6B5B);
-  --added: light-dark(#2B8A4B, #5FD08A);
-  --added-soft: light-dark(rgba(43, 138, 75, 0.12), rgba(95, 208, 138, 0.14));
-  --removed: light-dark(#C2362B, #FF7A6B);
-  --removed-soft: light-dark(rgba(194, 54, 43, 0.10), rgba(255, 122, 107, 0.14));
-  --changed: light-dark(#B07C00, #F2C14E);
-  --changed-soft: light-dark(rgba(176, 124, 0, 0.12), rgba(242, 193, 78, 0.14));
   --group: light-dark(rgba(255, 255, 255, 0.35), rgba(196, 226, 255, 0.03));
-  --lift: 0 1px 2px light-dark(rgba(28, 42, 53, 0.08), rgba(0, 0, 0, 0.3)),
-    0 7px 20px light-dark(rgba(28, 42, 53, 0.08), rgba(0, 0, 0, 0.3));
   --t-xs: 11px;
   --t-sm: 12px;
   --t-md: 13px;
@@ -35,146 +13,27 @@ app-map {
   --t-xl: 19px;
 }
 
-/* Paper: drafting film on a light slate desk. Blueprint: the same drawing, light lines on deep blue. */
-app-map {
-  background: var(--surface);
-  color: var(--ink);
-  font-family: "Mona Sans Variable", var(--sans);
-  font-size: var(--t-md);
-  line-height: 1.45;
-  display: grid;
-  --rail-width: 264px;
-  --side-width: 360px;
-  grid-template-columns: var(--rail-width) minmax(0, 1fr) var(--side-width);
-  grid-template-rows: 52px minmax(0, 1fr);
-  grid-template-areas: "bar bar bar" "rail stage side";
-  overflow: hidden;
-  -webkit-font-smoothing: antialiased;
-}
-app-map button, app-map input, app-map select { font: inherit; color: inherit; }
-app-map button { cursor: pointer; }
-app-map :focus-visible { outline: 2px solid var(--current); outline-offset: 2px; }
+/* A page of the app, as a chat is: the header, then the drawing on its desk beside the side panel. */
+app-map { display: flex; flex-direction: column; height: 100dvh; min-height: 0; overflow: hidden; }
+app-map .work { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; }
+app-map .work.split { grid-template-columns: minmax(0, 1fr) var(--panel-width, 400px); }
+app-map .work > [hidden] { display: none; }
+app-map .panel { position: relative; display: flex; min-width: 0; min-height: 0; border-left: 1px solid var(--border); background: var(--sidebar); }
+app-map .panel-body { flex: 1; min-width: 0; overflow-y: auto; }
+app-map .resize { position: absolute; left: -4px; top: 0; bottom: 0; width: 8px; cursor: col-resize; z-index: 4; }
+app-map .resize::after { content: ""; position: absolute; left: 3px; top: 0; bottom: 0; width: 2px; background: transparent; transition: background-color var(--t) var(--ease); }
+app-map .resize:hover::after { background: var(--accent); }
 app-map code { font-family: inherit; font-stretch: condensed; font-weight: 600; }
-/* bar */
-app-map .bar {
-  grid-area: bar;
-  display: flex;
-  align-items: center;
-  gap: 20px;
-  padding: 0 14px 0 18px;
-  border-bottom: 1px solid var(--rule);
-  background: var(--surface);
-  min-width: 0;
-}
-app-map .panel-toggle { flex: none; display: grid; place-items: center; width: 32px; height: 30px; padding: 0; border: 1px solid transparent; border-radius: 7px; background: none; color: var(--ink-2); }
-app-map .panel-toggle:hover { color: var(--ink); background: var(--current-soft); }
-app-map .panel-toggle .pane { fill: currentColor; opacity: 0.35; transition: opacity 120ms ease; }
-app-map .panel-toggle[aria-expanded="true"] { color: var(--ink); border-color: var(--rule-strong); background: var(--surface-raised); }
-app-map .panel-toggle[aria-expanded="true"] .pane { opacity: 1; }
-app-map .bar > .panel-toggle:first-child { margin-right: -6px; }
-app-map .mark { display: flex; align-items: center; gap: 9px; font-size: var(--t-lg); font-stretch: expanded; font-weight: 760; letter-spacing: -0.015em; }
-app-map .crumbs { display: flex; align-items: baseline; gap: 7px; color: var(--ink-2); white-space: nowrap; min-width: 0; padding-left: 18px; border-left: 1px solid var(--rule); }
-app-map .crumbs button { border: 0; background: none; padding: 2px 4px; border-radius: 4px; color: var(--ink-2); }
-app-map .crumbs button:hover { color: var(--ink); background: var(--current-soft); }
-app-map .crumbs .sep { color: var(--ink-3); }
-app-map .crumbs .here { color: var(--ink); font-weight: 650; font-stretch: expanded; letter-spacing: -0.01em; }
-app-map .states { display: flex; align-items: center; gap: 14px; margin-left: auto; }
-app-map .state-field { display: flex; align-items: center; gap: 8px; color: var(--ink-2); white-space: nowrap; }
-app-map .state-label { font-size: var(--t-sm); }
-app-map .select { position: relative; display: inline-flex; }
-app-map .select::after {
-  content: "";
-  position: absolute;
-  right: 10px;
-  top: 50%;
-  width: 6px;
-  height: 6px;
-  border-right: 1.5px solid var(--ink-2);
-  border-bottom: 1.5px solid var(--ink-2);
-  transform: translateY(-70%) rotate(45deg);
-  pointer-events: none;
-}
-app-map .select select {
-  appearance: none;
-  -webkit-appearance: none;
-  min-width: 128px;
-  max-width: 220px;
-  padding: 5px 30px 5px 10px;
-  border: 1px solid var(--rule-strong);
-  border-radius: 7px;
-  background: var(--surface-raised);
-  color: var(--ink);
-  font-weight: 600;
-  cursor: pointer;
-}
-app-map .select select:hover { border-color: var(--ink-3); }
-app-map .segmented { display: inline-flex; padding: 2px; gap: 2px; border: 1px solid var(--rule-strong); border-radius: 8px; background: var(--surface-raised); }
+app-map .segmented { display: inline-flex; padding: 2px; gap: 2px; border: 1px solid var(--rule-strong); border-radius: 8px; background: var(--raised); }
 app-map .segmented button { border: 0; background: none; padding: 3px 10px; border-radius: 6px; color: var(--ink-2); white-space: nowrap; }
 app-map .segmented button:hover { color: var(--ink); }
 app-map .segmented button[aria-pressed="true"] { background: var(--ink); color: var(--film); font-weight: 600; }
-app-map .theme { flex: none; }
-/* rail */
-app-map.rail-closed { grid-template-columns: 0 minmax(0, 1fr) var(--side-width); }
-app-map.side-closed { grid-template-columns: var(--rail-width) minmax(0, 1fr) 0; }
-app-map.rail-closed.side-closed { grid-template-columns: 0 minmax(0, 1fr) 0; }
-app-map .rail[hidden], app-map .side[hidden], app-map .resizer[hidden] { display: none; }
-app-map .resizer { grid-row: 2; grid-column: 2; align-self: stretch; width: 10px; z-index: 4; cursor: col-resize; position: relative; touch-action: none; }
-app-map .rail-resizer { justify-self: start; margin-left: -5px; }
-app-map .side-resizer { justify-self: end; margin-right: -5px; }
-app-map .resizer::after { content: ""; position: absolute; top: 0; bottom: 0; left: 4px; width: 2px; background: transparent; transition: background 120ms ease; }
-app-map .resizer:hover::after, app-map .resizer:focus-visible::after, app-map .resizing .resizer:active::after { background: var(--current); }
-app-map .resizer:focus-visible { outline: none; }
-app-map.resizing, app-map.resizing * { cursor: col-resize !important; user-select: none; -webkit-user-select: none; }
-app-map .rail { grid-area: rail; border-right: 1px solid var(--rule); background: var(--surface); display: flex; flex-direction: column; min-height: 0; }
-app-map .rail-block { padding: 14px 10px 10px; }
-app-map .rail-block + .rail-block { border-top: 1px solid var(--rule); }
-app-map .rail h2 { display: flex; justify-content: space-between; align-items: baseline; margin: 0 8px 8px; font-size: var(--t-sm); font-weight: 650; color: var(--ink-2); }
 app-map .text-button { border: 0; background: none; padding: 0; color: var(--ink-2); font-size: var(--t-sm); text-decoration: underline; text-underline-offset: 3px; }
 app-map .text-button:hover { color: var(--ink); }
-/* The sheets and the flows share the rail: each scrolls in its own part, and the flows keep room for their filter. */
-app-map .sheets { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; }
-app-map .sheet-list { list-style: none; margin: 0 -10px; padding: 0 10px; counter-reset: sheet; overflow: auto; min-height: 0; overscroll-behavior: contain; }
-app-map .sheet-list ol { list-style: none; margin: 0; padding: 0 0 0 14px; }
-/* The first folder of a lower layer among the folders of one folder. */
-app-map .sheet-list li.layer-start { border-top: 1px dashed var(--rule-strong); margin-top: 3px; padding-top: 3px; }
-app-map .sheet-list button {
-  width: 100%;
-  display: grid;
-  grid-template-columns: 22px 1fr auto;
-  align-items: baseline;
-  gap: 6px;
-  text-align: left;
-  border: 0;
-  background: none;
-  padding: 5px 8px;
-  border-radius: 6px;
-  color: var(--ink);
-}
-app-map .sheet-list button::before { counter-increment: sheet; content: counter(sheet); color: var(--ink-3); font-size: var(--t-xs); font-variant-numeric: tabular-nums; }
-app-map .sheet-list button:hover { background: var(--current-soft); }
-app-map .sheet-list button[aria-current="true"] { font-weight: 680; }
-app-map .sheet-list button[aria-current="true"]::before {
-  /* The open sheet's number is set like the sheet number in a title block: inverted, in a small tile. */
-  justify-self: start;
-  width: 18px;
-  padding: 0;
-  border-radius: 3px;
-  background: var(--ink);
-  color: var(--film);
-  font-weight: 700;
-  text-align: center;
-}
-app-map .sheet-list .count { color: var(--ink-3); font-size: var(--t-sm); font-weight: 400; font-variant-numeric: tabular-nums; }
-app-map .sheet-list .count.changed, app-map .sheet-list .count.added, app-map .sheet-list .count.removed { padding: 0 7px; border-radius: 999px; font-weight: 650; font-size: var(--t-xs); line-height: 18px; }
-app-map .sheet-list .count.changed { color: var(--changed); background: var(--changed-soft); }
-app-map .sheet-list .count.added { color: var(--added); background: var(--added-soft); }
-app-map .sheet-list .count.removed { color: var(--removed); background: var(--removed-soft); }
-app-map .sheet-list .name.added { color: var(--added); }
-app-map .sheet-list .name.removed { color: var(--removed); text-decoration: line-through; }
-app-map .flows { display: flex; flex-direction: column; min-height: 9.5rem; flex: 1 1 auto; padding-bottom: 0; }
-app-map .search { padding: 0 2px 8px; }
-app-map .search input { width: 100%; padding: 6px 10px; border: 1px solid var(--rule-strong); border-radius: 7px; background: var(--surface-raised); }
-app-map .flow-groups { overflow: auto; min-height: 0; margin: 0 -10px; padding: 0 10px 16px; }
+app-map .flows { padding: 14px 10px 16px; }
+app-map .flows-head { display: flex; gap: 8px; align-items: center; padding: 0 2px 10px; }
+app-map .flows-head .input { flex: 1; min-width: 0; }
+app-map .flow-groups { margin: 0; }
 app-map .flow-groups details { border-radius: 6px; }
 app-map .flow-groups summary { list-style: none; cursor: pointer; display: grid; grid-template-columns: 12px 1fr auto; gap: 6px; align-items: baseline; padding: 5px 8px; border-radius: 6px; }
 app-map .flow-groups summary::-webkit-details-marker { display: none; }
@@ -208,14 +67,14 @@ app-map .flow-groups li button[aria-pressed="true"]::after {
 app-map .flow-groups .param { color: var(--ink-3); font-stretch: condensed; }
 app-map .flow-groups .empty { color: var(--ink-2); padding: 4px 8px; margin: 0; font-size: var(--t-sm); }
 /* stage: a sheet on the desk */
-app-map .stage { grid-area: stage; position: relative; overflow: hidden; background: var(--desk); }
+app-map .stage { position: relative; overflow: hidden; min-width: 0; min-height: 0; background: var(--desk); }
 app-map .stage svg { width: 100%; height: 100%; display: block; cursor: grab; user-select: none; -webkit-user-select: none; }
 app-map .stage svg.dragging { cursor: grabbing; }
 app-map .progress { position: absolute; left: 0; right: 0; top: 0; height: 2px; overflow: hidden; z-index: 3; opacity: 0; transition: opacity 120ms ease; }
 app-map .progress::after { content: ""; position: absolute; top: 0; bottom: 0; width: 30%; background: var(--current); animation: map-travel 900ms ease-in-out infinite; }
 app-map .stage.busy .progress { opacity: 1; }
 @keyframes map-travel { from { left: -30%; } to { left: 100%; } }
-app-map .toolbar { position: absolute; top: 14px; display: flex; align-items: center; gap: 4px; padding: 4px; border: 1px solid var(--rule-strong); border-radius: 10px; background: var(--surface-raised); box-shadow: var(--lift); z-index: 2; }
+app-map .toolbar { position: absolute; top: 14px; display: flex; align-items: center; gap: 4px; padding: 4px; border: 1px solid var(--rule-strong); border-radius: 10px; background: var(--raised); box-shadow: var(--lift); z-index: 2; }
 app-map .toolbar .segmented { border: 0; padding: 0; background: none; }
 app-map .sheet-tools { left: 14px; }
 app-map .sheet-tools[hidden] { display: none; }
@@ -233,7 +92,7 @@ app-map .map-menu .tool { text-align: left; }
 app-map .tool { border: 0; background: none; padding: 3px 10px; min-width: 30px; border-radius: 6px; color: var(--ink-2); white-space: nowrap; }
 app-map .tool:hover { color: var(--ink); background: var(--current-soft); }
 app-map .divider { width: 1px; align-self: stretch; margin: 3px 2px; background: var(--rule); }
-app-map .notice { position: absolute; left: 16px; bottom: 16px; margin: 0; padding: 9px 13px; border: 1px solid var(--fault); border-left-width: 3px; border-radius: 8px; background: var(--surface-raised); color: var(--fault); max-width: 60ch; box-shadow: var(--lift); z-index: 2; }
+app-map .notice { position: absolute; left: 16px; bottom: 16px; margin: 0; padding: 9px 13px; border: 1px solid var(--fault); border-left-width: 3px; border-radius: 8px; background: var(--raised); color: var(--fault); max-width: 60ch; box-shadow: var(--lift); z-index: 2; }
 /* title block: the drawing's own label, fixed size at every zoom */
 app-map .title-block {
   position: absolute;
@@ -354,9 +213,8 @@ app-map .junction.changed { fill: var(--changed); }
 app-map .comparing .wire.same, app-map .comparing .junction.same { opacity: 0.28; }
 app-map .comparing .part.same { opacity: 0.5; }
 /* detail panel */
-app-map .side { grid-area: side; border-left: 1px solid var(--rule); background: var(--surface); min-height: 0; overflow: auto; }
 app-map .inspector { padding-bottom: 28px; }
-app-map .inspector .head { padding: 18px 20px 14px; border-bottom: 1px solid var(--rule); background: var(--surface-raised); }
+app-map .inspector .head { padding: 18px 20px 14px; border-bottom: 1px solid var(--rule); }
 app-map .inspector .marks { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 app-map .inspector .mark-chip { padding: 1px 8px; border: 1px solid var(--rule-strong); border-radius: 999px; font-size: var(--t-xs); color: var(--ink-2); line-height: 17px; }
 app-map .inspector .mark-chip.ref { font-variant-numeric: tabular-nums; border-style: dashed; }
@@ -409,7 +267,7 @@ app-map .inspector .wire-calls > li + li { border-top: 1px solid var(--rule); }
 app-map .inspector .call-head { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
 app-map .inspector .wire-calls .routes { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; max-height: 14em; overflow-y: auto; }
 app-map .inspector .wire-calls .routes li { display: block; padding: 0; border: 0; font-size: var(--t-sm); overflow-wrap: anywhere; }
-app-map .inspector .carries { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 7px 0 0; padding: 8px 10px; border-left: 2px solid var(--rule-strong); background: var(--surface-raised); border-radius: 0 6px 6px 0; }
+app-map .inspector .carries { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 7px 0 0; padding: 8px 10px; border-left: 2px solid var(--rule-strong); background: var(--raised); border-radius: 0 6px 6px 0; }
 app-map .inspector .carries dt { color: var(--ink-2); font-size: var(--t-sm); padding-top: 1px; }
 app-map .inspector .carries dd { margin: 0; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 app-map .inspector .param b { font-weight: 650; }
@@ -419,7 +277,7 @@ app-map .inspector .type-link { border: 0; background: none; padding: 0 1px; col
 app-map .inspector .type-link:hover { color: var(--current); text-decoration-color: currentColor; }
 app-map .inspector .type-link.part-link { font-weight: 560; text-decoration-style: dotted; }
 app-map .inspector .types { display: flex; flex-direction: column; gap: 6px; }
-app-map .inspector .type-card { border: 1px solid var(--rule); border-radius: 8px; background: var(--surface-raised); }
+app-map .inspector .type-card { border: 1px solid var(--rule); border-radius: 8px; background: var(--raised); }
 app-map .inspector .type-card > summary { list-style: none; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 10px; }
 app-map .inspector .type-card > summary::-webkit-details-marker { display: none; }
 app-map .inspector .type-card[open] > summary { border-bottom: 1px dotted var(--rule); }
@@ -439,34 +297,9 @@ app-map .inspector .before .doc { padding: 0; font-size: var(--t-md); }
 app-map .inspector .actions { display: flex; gap: 8px; padding: 16px 20px 0; flex-wrap: wrap; }
 app-map .inspector button.link { border: 0; background: none; padding: 0; color: var(--ink); text-align: left; }
 app-map .inspector button.link:hover { color: var(--current); text-decoration: underline; text-underline-offset: 2px; }
-app-map .button { border: 1px solid var(--rule-strong); background: var(--surface-raised); border-radius: 7px; padding: 5px 12px; color: var(--ink); }
-app-map .button:hover { border-color: var(--ink-3); }
-app-map .button.primary { border-color: var(--ink); background: var(--ink); color: var(--film); font-weight: 650; }
-app-map .button.primary:hover { background: var(--current); border-color: var(--current); color: #fff; }
 @media (prefers-reduced-motion: reduce) {
   app-map .part, app-map .fade, app-map .progress::after { transition: none; animation: none; }
 }
-@media (max-width: 1280px) {
-  app-map { --rail-width: 232px; --side-width: 320px; }
-  app-map .state-label { display: none; }
-  app-map .crumbs { display: none; }
-}
-@media (max-width: 900px) {
-  app-map, app-map.rail-closed, app-map.side-closed, app-map.rail-closed.side-closed { grid-template-columns: minmax(0, 1fr); grid-template-rows: 52px minmax(0, 1fr) auto auto; grid-template-areas: "bar" "stage" "side" "rail"; }
-  app-map .side { border-left: 0; border-top: 1px solid var(--rule); height: 32vh; }
-  app-map .rail { border-right: 0; border-top: 1px solid var(--rule); height: 30vh; }
-  app-map .resizer { display: none; }
-  app-map .states .state-field:last-child { display: none; }
-  app-map .title-block, app-map .sheet-tools .segmented, app-map .divider { display: none; }
-  app-map .mark { font-size: var(--t-md); }
-}
-
-/* The map in the app: a page of its own beside the app's sidebar, with the scan beside the states. */
-app-map { height: 100dvh; min-height: 0; }
-app-map .crumbs { padding-left: 2px; border-left: 0; overflow: hidden; }
-app-map .crumbs .project { color: var(--ink); font-weight: 700; font-stretch: expanded; letter-spacing: -0.01em; text-decoration: none; padding: 2px 4px; border-radius: 4px; }
-app-map .crumbs .project:hover { background: var(--current-soft); }
-app-map .scan { display: flex; align-items: center; gap: 12px; flex: none; }
 app-map .scan-state { display: inline-flex; align-items: center; gap: 7px; border: 0; background: none; padding: 2px 0; color: var(--ink-2); font-size: var(--t-sm); white-space: nowrap; }
 app-map button.scan-state { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
 app-map .scan-state.stale { color: var(--changed); }
@@ -481,10 +314,10 @@ app-map .empty-sheet .card > p { margin: 0 0 16px; color: var(--ink-2); max-widt
 app-map .scan-sheet { top: 60px; right: 14px; width: min(440px, calc(100% - 28px)); flex-direction: column; align-items: stretch; gap: 0; padding: 14px; z-index: 4; }
 app-map .scan-form { display: grid; gap: 6px; }
 app-map .scan-form label { font-size: var(--t-sm); font-weight: 650; color: var(--ink-2); }
-app-map .scan-form input { width: 100%; padding: 6px 10px; border: 1px solid var(--rule-strong); border-radius: 7px; background: var(--surface-raised); font-stretch: condensed; }
+app-map .scan-form input { width: 100%; padding: 6px 10px; border: 1px solid var(--rule-strong); border-radius: 7px; background: var(--raised); font-stretch: condensed; }
 app-map .scan-form .hint { margin: 0; font-size: var(--t-sm); color: var(--ink-3); }
 app-map .scan-form .actions { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
-app-map .scan-output { margin: 14px 0 0; max-height: 260px; overflow: auto; padding: 10px 12px; border: 1px solid var(--rule); border-radius: 7px; background: var(--surface); color: var(--ink-2); font: 11.5px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+app-map .scan-output { margin: 14px 0 0; max-height: 260px; overflow: auto; padding: 10px 12px; border: 1px solid var(--rule); border-radius: 7px; background: var(--plate); color: var(--ink-2); font: 11.5px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 app-map .scan-output.fault { border-color: var(--fault); color: var(--ink); }
 app-map .notice .text-button { margin-left: 8px; }
 /* Beside the app's sidebar the stage is narrower than on schematic's own page: zoom stands at the bottom left,
@@ -503,11 +336,11 @@ app-map .stage { container: map-stage / inline-size; }
 /* Ask about this: the project's chats to put a question in, under the bar as the scan's sheet is. */
 app-map .ask-sheet { top: 60px; right: 14px; width: min(400px, calc(100% - 28px)); flex-direction: column; align-items: stretch; gap: 0; padding: 14px; z-index: 5; }
 app-map .ask-label { margin: 0; font-size: var(--t-sm); font-weight: 650; color: var(--ink-2); }
-app-map .ask-about { margin: 6px 0 10px; padding: 8px 10px; border: 1px solid var(--rule); border-radius: 7px; background: var(--surface); color: var(--ink); font: 12px/1.45 var(--mono); overflow-wrap: anywhere; }
+app-map .ask-about { margin: 6px 0 10px; padding: 8px 10px; border: 1px solid var(--rule); border-radius: 7px; background: var(--plate); color: var(--ink); font: 12px/1.45 var(--mono); overflow-wrap: anywhere; }
 app-map .ask-chats { display: flex; flex-direction: column; gap: 1px; max-height: 320px; overflow: auto; margin: 0 -6px; }
 app-map .ask-chat { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 7px 8px; border: 0; border-radius: 7px; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
-app-map .ask-chat:hover { background: var(--surface); }
-app-map .ask-chat:focus-visible { outline: none; background: var(--surface); box-shadow: inset 0 0 0 1.5px var(--current); }
+app-map .ask-chat:hover { background: var(--plate); }
+app-map .ask-chat:focus-visible { outline: none; background: var(--plate); box-shadow: inset 0 0 0 1.5px var(--current); }
 app-map .ask-chat.new::before { content: "+"; color: var(--ink-2); font-weight: 650; text-align: center; }
 app-map .ask-chat.new .ask-title { font-weight: 650; }
 app-map .ask-state { justify-self: center; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--rule-strong); }
@@ -517,3 +350,30 @@ app-map .ask-state.waiting { border-color: var(--changed); background: var(--cha
 app-map .ask-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 app-map .ask-when { color: var(--ink-3); font-size: var(--t-sm); white-space: nowrap; }
 app-map .ask-hint { margin: 10px 0 0; color: var(--ink-3); font-size: var(--t-sm); }
+
+/* The header: the sheet's path as the title, and under it the state and the scan. */
+app-map .topbar .title { display: flex; flex-direction: column; gap: 1px; overflow: visible; }
+app-map .topbar .title.pad { padding-left: var(--s2); }
+app-map .where { display: flex; align-items: baseline; gap: 6px; min-width: 0; font-size: var(--fs-md); }
+app-map .where button { flex: none; border: 0; background: none; padding: 0; border-radius: var(--r-sm); color: var(--muted); font-weight: 500; }
+app-map .where button:hover { color: var(--accent); }
+app-map .where .here { color: var(--text-strong); font-weight: 650; font-stretch: 112%; letter-spacing: -0.01em; }
+app-map .where .sep, app-map .topbar .sub .sep { color: var(--border-strong); }
+app-map .topbar .sub { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; }
+app-map .inline-select { max-width: 180px; height: 20px; padding: 0 2px; border: 0; border-radius: var(--r-sm); background: none; color: var(--text); font-size: var(--fs-sm); font-weight: 550; cursor: pointer; }
+app-map .inline-select:hover { background: var(--surface-2); }
+app-map .topbar .scan-state { font-size: var(--fs-sm); }
+app-map .tabs { padding: var(--s2) var(--s3); border-bottom: 1px solid var(--border); background: var(--bg); }
+app-map .tabs .seg { display: flex; }
+app-map .tabs .seg button { flex: 1; height: 32px; font-size: var(--fs-ui); }
+/* The sheets on a phone, where there is no sidebar to list them. */
+app-map .phone-sheets { display: flex; flex-direction: column; gap: 1px; padding: var(--s2); }
+app-map .phone-sheets button { display: flex; align-items: center; gap: var(--s2); height: 40px; padding: 0 var(--s3) 0 calc(var(--s3) + var(--depth, 0) * 16px); border: 0; border-radius: var(--r); background: none; color: var(--text); font-size: var(--fs-md); text-align: left; }
+app-map .phone-sheets button.current { background: var(--accent-soft); font-weight: 620; }
+app-map .phone-sheets .n { margin-left: auto; color: var(--faint); font-size: var(--fs-sm); }
+@media (max-width: 999px) {
+  app-map .title-block, app-map .sheet-tools .segmented, app-map .divider { display: none; }
+}
+/* The drawing and its details keep the drawing's own size of text. */
+app-map .stage, app-map .panel-body { font-size: var(--t-md); line-height: 1.45; }
+app-map .inspector .actions .btn { font-size: var(--fs-sm); }

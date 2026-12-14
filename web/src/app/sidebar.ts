@@ -6,6 +6,7 @@ import { ago } from './format';
 import { Icon } from './icon';
 import { Limits } from './limits';
 import { Live } from './live';
+import { MapNav } from './map/map-nav';
 import { ThemeSwitch } from './theme';
 import { Workspace } from './workspace';
 
@@ -61,6 +62,37 @@ const OPEN_KEY = 'ci.sidebar.open';
           </div>
           @if (isOpen(project.id)) {
             <div class="chats">
+              <a
+                class="chat-row map-row"
+                [routerLink]="['/p', project.id, 'map']"
+                routerLinkActive="active"
+                [class.current]="nav.projectId() === project.id && nav.top() !== null && !hasOpenSheet()"
+                (click)="openMap($event, project.id)"
+                title="The project's architecture, as schematic draws it"
+              >
+                <app-icon name="sheet" [size]="13" />
+                <span class="chat-title ellipsis">Map</span>
+              </a>
+              @if (nav.projectId() === project.id && nav.sheets().length) {
+                <div class="sheets" role="list" aria-label="Sheets">
+                  @for (sheet of nav.sheets(); track sheet.id) {
+                    <button
+                      type="button"
+                      role="listitem"
+                      class="sheet-row"
+                      [class.current]="sheet.current"
+                      [class.layer-start]="sheet.layerStart"
+                      [style.--depth]="sheet.depth"
+                      [attr.aria-current]="sheet.current ? 'page' : null"
+                      [title]="sheet.hint"
+                      (click)="nav.open(sheet.id)"
+                    >
+                      <span class="chat-title ellipsis" [class]="'chat-title ellipsis ' + sheet.status">{{ sheet.title }}</span>
+                      <span class="when" [class]="'when ' + sheet.status">{{ sheet.count }}</span>
+                    </button>
+                  }
+                </div>
+              }
               @for (chat of project.recent.slice(0, 12); track chat.id) {
                 <a class="chat-row" [routerLink]="['/c', chat.id]" routerLinkActive="active">
                   <span class="dot" [class]="chat.status" [class.waiting]="chat.asks.length > 0"></span>
@@ -91,7 +123,7 @@ const OPEN_KEY = 'ci.sidebar.open';
     :host { display: flex; flex-direction: column; height: 100dvh; background: var(--sidebar); border-right: 1px solid var(--border); }
     .head { display: flex; align-items: center; justify-content: space-between; height: var(--topbar-h); padding: 0 var(--s4) 0 var(--s3); flex: none; }
     .brand { display: flex; align-items: center; gap: 10px; font-size: var(--fs-ui); font-weight: 650; color: var(--text-strong); text-decoration: none; letter-spacing: -0.01em; border-radius: var(--r); }
-    .mark { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 7px; background: var(--accent); color: var(--accent-text); }
+    .mark { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 5px; background: var(--primary); color: var(--primary-text); }
     .conn { width: 8px; height: 8px; border-radius: 50%; background: var(--waiting); box-shadow: 0 0 0 3px var(--waiting-soft); }
     .conn.on { background: var(--idle); box-shadow: 0 0 0 3px color-mix(in srgb, var(--idle) 16%, transparent); }
     .find { margin: var(--s1) var(--s3) var(--s3); }
@@ -129,6 +161,23 @@ const OPEN_KEY = 'ci.sidebar.open';
     .chat-title { flex: 1; min-width: 0; }
     .when { flex: none; color: var(--faint); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
     .chat-row.quiet { color: var(--faint); gap: 6px; }
+    .map-row { gap: 7px; padding-left: 12px; }
+    .map-row app-icon { color: var(--faint); }
+    .map-row.active app-icon { color: var(--accent); }
+    .map-row.active:not(.current) { background: none; color: var(--text-strong); }
+    .map-row.active:not(.current)::before { display: none; }
+    .sheets { display: flex; flex-direction: column; gap: 1px; margin: 1px 0 var(--s1); }
+    .sheet-row { position: relative; display: flex; align-items: center; gap: var(--s2); width: 100%; height: 26px; padding: 0 var(--s2) 0 calc(32px + var(--depth, 0) * 12px); border: 0; border-radius: var(--r); background: none; color: var(--muted); font-size: var(--fs-sm); text-align: left; transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
+    .sheet-row:hover { background: var(--surface-2); color: var(--text); }
+    .sheet-row.current { color: var(--text-strong); font-weight: 620; }
+    .sheet-row.current::after { content: ''; position: absolute; left: calc(22px + var(--depth, 0) * 12px); top: 50%; width: 5px; height: 5px; margin-top: -2.5px; border-radius: 50%; background: var(--accent); }
+    .sheet-row.layer-start::before { content: ''; position: absolute; left: calc(32px + var(--depth, 0) * 12px); right: var(--s2); top: 0; border-top: 1px dashed var(--border-strong); }
+    .sheet-row .added { color: var(--added); }
+    .sheet-row .removed { color: var(--removed); text-decoration: line-through; }
+    .sheet-row .when.changed, .sheet-row .when.added, .sheet-row .when.removed { padding: 0 6px; border-radius: 999px; font-weight: 650; line-height: 16px; }
+    .sheet-row .when.changed { color: var(--changed); background: var(--changed-soft); }
+    .sheet-row .when.added { color: var(--added); background: var(--added-soft); text-decoration: none; }
+    .sheet-row .when.removed { color: var(--removed); background: var(--removed-soft); text-decoration: none; }
     button.chat-row { width: 100%; border: 0; background: none; text-align: left; }
     .chat-row.quiet:hover { color: var(--text); }
     .none { margin: var(--s2) var(--s3); color: var(--faint); font-size: var(--fs-ui); }
@@ -139,6 +188,7 @@ const OPEN_KEY = 'ci.sidebar.open';
 export class Sidebar {
   protected readonly live = inject(Live);
   protected readonly workspace = inject(Workspace);
+  protected readonly nav = inject(MapNav);
   private readonly router = inject(Router);
   private readonly search = viewChild.required<ElementRef<HTMLInputElement>>('search');
   protected readonly query = signal('');
@@ -179,6 +229,17 @@ export class Sidebar {
       const current = this.currentProject();
       if (current !== null && !this.opened().has(current)) this.setOpen(current, true);
     });
+  }
+
+  /** Whether the open map shows a sheet below its top one. */
+  protected readonly hasOpenSheet = computed(() => this.nav.sheets().some((sheet) => sheet.current));
+
+  /** The map that is open already goes back to its top sheet; another opens. */
+  protected openMap(event: MouseEvent, projectId: string): void {
+    const top = this.nav.top();
+    if (this.nav.projectId() !== projectId || top === null) return;
+    event.preventDefault();
+    this.nav.open(top);
   }
 
   /** ⌘K (Ctrl+K elsewhere) finds a project or chat. */

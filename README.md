@@ -43,6 +43,9 @@ Each project has a map: its architecture as drawn by schematic (`schematic/`, se
 with the project's own tools (mypy, the TypeScript and Angular compilers, rust-analyzer) and draws every folder as a
 sheet at the four C4 levels, with the HTTP routes, the call paths and the flows its tests take.
 
+- **The map is a page of the project**, as its chats are: its sheets stand in the sidebar under the project's Map,
+  and a part's details and the flows open in the side panel beside the drawing. The whole app is drawn in schematic's
+  Paper and Blueprint (the theme switch), set in Mona Sans.
 - **Scans** run from the app, one per project at a time, and their output streams in. A scan writes only to
   `~/.cache/schematic/`, never into the project. With no packages set, schematic finds them itself; otherwise the
   project's packages are passed as `--package` (`web`, `api=server/src`, …).

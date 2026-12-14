@@ -1,57 +1,85 @@
 /*
- * Design tokens. Dark first (a developer tool used for hours), light kept at parity.
- * Neutrals are a cool slate; one accent (violet) marks selection, focus, links and "working".
- * Green, amber and red are kept for meaning only: ready/added, needs you, failed/removed.
+ * Design tokens: schematic's drawing office. Paper (light) is drafting film on a slate desk; Blueprint (dark) is the
+ * same drawing in light lines on deep blue. The palette comes first; the app's roles are named from it below, and the
+ * map draws with the same palette.
  *
- * Every colour is light-dark(light, dark): the root's color-scheme picks one. By default that follows the system;
+ * Every colour is light-dark(paper, blueprint): the root's color-scheme picks one. By default that follows the system;
  * the theme switch (theme.ts) sets data-theme on <html> to pin it.
  */
 :root {
   color-scheme: light dark;
 
-  --bg: light-dark(#f7f7f9, #0b0d12);
-  --sidebar: light-dark(#f2f3f6, #0e1016);
-  --surface: light-dark(#ffffff, #13161d);
-  --surface-2: light-dark(#f2f3f6, #1a1e27);
-  --surface-3: light-dark(#e8eaef, #232835);
-  --border: light-dark(#e3e5ea, #232733);
-  --border-strong: light-dark(#cfd3db, #333a4a);
-  --text: light-dark(#171a21, #e7e9ee);
-  --text-strong: light-dark(#0b0d12, #f8f9fb);
-  --muted: light-dark(#5a6070, #9aa1b1);
-  --faint: light-dark(#6c7282, #7f8696);
+  /* The palette. */
+  --desk: light-dark(#dce4e5, #081a2b);
+  --plate: light-dark(#e8eeed, #0b2238);
+  --film: light-dark(#f1f5f4, #0e2a44);
+  --raised: light-dark(#f7faf9, #102e4a);
+  --chip: light-dark(#fbfdfc, #12324f);
+  --ink: light-dark(#1c2a35, #dcebf7);
+  --ink-2: light-dark(#566676, #92b1cb);
+  --ink-3: light-dark(#94a2ae, #587a9b);
+  --rule: light-dark(#ccd7d8, #1d3f60);
+  --rule-strong: light-dark(#aebcc0, #2c5479);
+  --current: light-dark(#0b9be6, #4cc9ff);
+  --current-halo: light-dark(rgb(11 155 230 / 26%), rgb(76 201 255 / 30%));
+  --current-soft: light-dark(rgb(11 155 230 / 10%), rgb(76 201 255 / 12%));
+  --fault: light-dark(#d0392b, #ff6b5b);
+  --added: light-dark(#2b8a4b, #5fd08a);
+  --added-soft: light-dark(rgb(43 138 75 / 12%), rgb(95 208 138 / 14%));
+  --removed: light-dark(#c2362b, #ff7a6b);
+  --removed-soft: light-dark(rgb(194 54 43 / 10%), rgb(255 122 107 / 14%));
+  --changed: light-dark(#b07c00, #f2c14e);
+  --changed-soft: light-dark(rgb(176 124 0 / 12%), rgb(242 193 78 / 14%));
+  --lift: 0 1px 2px light-dark(rgb(28 42 53 / 8%), rgb(0 0 0 / 30%)), 0 7px 20px light-dark(rgb(28 42 53 / 8%), rgb(0 0 0 / 30%));
 
-  --accent: light-dark(#6d28d9, #a78bfa);
-  --accent-strong: light-dark(#5b21b6, #c4b5fd);
-  --accent-text: light-dark(#ffffff, #170c35);
-  --accent-soft: light-dark(rgb(109 40 217 / 8%), rgb(167 139 250 / 14%));
-  --accent-line: light-dark(rgb(109 40 217 / 35%), rgb(167 139 250 / 45%));
-  --ring: light-dark(#7c3aed, #a78bfa);
+  /* The app's roles. */
+  --bg: var(--plate);
+  --sidebar: var(--plate);
+  --surface: var(--raised);
+  --surface-2: light-dark(#dee6e6, #12324f);
+  --surface-3: light-dark(#d3dddf, #183b5c);
+  --border: var(--rule);
+  --border-strong: var(--rule-strong);
+  --text: var(--ink);
+  --text-strong: light-dark(#101c25, #eef6fc);
+  --muted: var(--ink-2);
+  --faint: light-dark(#6e7e8c, #6e92b4);
 
-  --busy: var(--accent);
-  --waiting: light-dark(#b45309, #fbbf24);
-  --waiting-soft: light-dark(#fdf6e7, rgb(251 191 36 / 10%));
-  --waiting-line: light-dark(rgb(180 83 9 / 35%), rgb(251 191 36 / 40%));
-  --idle: light-dark(#15803d, #34d399);
-  --stopped: light-dark(#8a90a0, #646b7b);
-  --danger: light-dark(#c62828, #f87171);
-  --danger-soft: light-dark(#fdeeee, rgb(248 113 113 / 10%));
+  /* Current: what is selected, focused, linked or at work, as a lit wire on the map. Primary actions are in ink. */
+  --accent: light-dark(#0878b4, #4cc9ff);
+  --accent-strong: light-dark(#065e8d, #8fddff);
+  --accent-text: light-dark(#ffffff, #04263e);
+  --accent-soft: var(--current-soft);
+  --accent-line: light-dark(rgb(11 155 230 / 40%), rgb(76 201 255 / 45%));
+  --ring: var(--current);
+  --primary: var(--ink);
+  --primary-strong: light-dark(#0b161e, #ffffff);
+  --primary-text: var(--raised);
 
-  --add: light-dark(#e9f7ef, rgb(52 211 153 / 11%));
-  --add-strong: light-dark(#c9ecd7, rgb(52 211 153 / 22%));
-  --add-text: light-dark(#14532d, #b4f0d3);
-  --del: light-dark(#fdeeee, rgb(248 113 113 / 11%));
-  --del-strong: light-dark(#f8d3d3, rgb(248 113 113 / 22%));
-  --del-text: light-dark(#7f1d1d, #fbc8c8);
-  --code-bg: light-dark(#f3f4f7, #171a22);
+  --busy: var(--current);
+  --waiting: var(--changed);
+  --waiting-soft: var(--changed-soft);
+  --waiting-line: light-dark(rgb(176 124 0 / 40%), rgb(242 193 78 / 40%));
+  --idle: var(--added);
+  --stopped: var(--ink-3);
+  --danger: var(--fault);
+  --danger-soft: var(--removed-soft);
+
+  --add: var(--added-soft);
+  --add-strong: light-dark(rgb(43 138 75 / 22%), rgb(95 208 138 / 26%));
+  --add-text: light-dark(#1f6b39, #a6ebc0);
+  --del: var(--removed-soft);
+  --del-strong: light-dark(rgb(194 54 43 / 20%), rgb(255 122 107 / 26%));
+  --del-text: light-dark(#8e2a21, #ffc2ba);
+  --code-bg: light-dark(#dfe7e7, #0a1e31);
   /* The terminal stays dark in both. */
-  --screen-bg: light-dark(#101218, #07080b);
-  --screen-text: light-dark(#e3e6ec, #dfe2e8);
+  --screen-bg: light-dark(#13202b, #06121f);
+  --screen-text: light-dark(#dcebf7, #dcebf7);
 
-  --shadow-sm: 0 1px 2px light-dark(rgb(16 24 40 / 6%), rgb(0 0 0 / 30%));
-  --shadow-md: 0 4px 16px light-dark(rgb(16 24 40 / 8%), rgb(0 0 0 / 35%)), 0 0 0 1px var(--border);
-  --shadow-lg: 0 16px 48px light-dark(rgb(16 24 40 / 16%), rgb(0 0 0 / 50%)), 0 0 0 1px light-dark(#e3e5ea, #333a4a);
-  --scrim: light-dark(rgb(16 18 24 / 28%), rgb(3 4 7 / 62%));
+  --shadow-sm: 0 1px 2px light-dark(rgb(28 42 53 / 8%), rgb(0 0 0 / 30%));
+  --shadow-md: var(--lift), 0 0 0 1px var(--border);
+  --shadow-lg: 0 16px 48px light-dark(rgb(28 42 53 / 16%), rgb(0 0 0 / 50%)), 0 0 0 1px var(--rule-strong);
+  --scrim: light-dark(rgb(28 42 53 / 28%), rgb(2 10 18 / 62%));
 
   /* 4px grid */
   --s1: 4px;
@@ -62,10 +90,10 @@
   --s6: 24px;
   --s8: 32px;
 
-  --r-sm: 6px;
-  --r: 8px;
-  --r-lg: 12px;
-  --r-xl: 16px;
+  --r-sm: 5px;
+  --r: 7px;
+  --r-lg: 10px;
+  --r-xl: 12px;
   --radius: var(--r-lg);
 
   --fs-xs: 11px;
@@ -77,7 +105,7 @@
   --fs-xl: 22px;
 
   --mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, monospace;
-  --sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif;
+  --sans: 'Mona Sans Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
 
   --ease: cubic-bezier(0.2, 0, 0, 1);
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
@@ -112,7 +140,6 @@ body {
   background: var(--bg);
   color: var(--text);
   font: var(--fs-md) / 1.5 var(--sans);
-  font-feature-settings: 'cv11', 'ss01';
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   -webkit-text-size-adjust: 100%;
@@ -158,6 +185,12 @@ h1,
 h2,
 h3 {
   text-wrap: balance;
+}
+
+/* Titles are set wide, as on a drawing's title block. */
+h1,
+h2 {
+  font-stretch: 118%;
 }
 
 /* Thin scrollbars that keep out of the way. */
@@ -228,13 +261,14 @@ kbd {
 }
 
 .btn.primary {
-  background: var(--accent);
+  background: var(--primary);
   border-color: transparent;
-  color: var(--accent-text);
+  color: var(--primary-text);
+  font-weight: 620;
 }
 
 .btn.primary:hover:not(:disabled) {
-  background: var(--accent-strong);
+  background: var(--primary-strong);
 }
 
 .btn.ghost {

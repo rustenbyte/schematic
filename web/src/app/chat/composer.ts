@@ -129,8 +129,8 @@ type Suggestion = { key: string; label: string; description: string; fill: strin
     .box:focus-within { border-color: var(--accent-line); box-shadow: 0 0 0 3px var(--accent-soft), 0 8px 24px rgb(0 0 0 / 12%); }
     textarea { flex: 1; resize: none; border: 0; outline: 0; background: transparent; padding: 6px 0; min-height: 32px; max-height: 40vh; font-size: var(--fs-body); line-height: 1.5; }
     .actions { display: flex; align-items: center; gap: 6px; flex: none; }
-    .send { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px; border-radius: 10px; border: 0; background: var(--accent); color: var(--accent-text); transition: background-color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease), transform var(--t-fast) var(--ease); }
-    .send:hover:not(:disabled) { background: var(--accent-strong); }
+    .send { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px; border-radius: var(--r); border: 0; background: var(--primary); color: var(--primary-text); transition: background-color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease), transform var(--t-fast) var(--ease); }
+    .send:hover:not(:disabled) { background: var(--primary-strong); }
     .send:active:not(:disabled) { transform: scale(0.94); }
     .send:disabled { background: var(--surface-3); color: var(--faint); }
     .stop { height: 32px; border-radius: 10px; }

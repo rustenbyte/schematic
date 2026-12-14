@@ -261,7 +261,11 @@ export class Inspector {
       detours.length
         ? this.section('Library calls, slowest first', this.measured(c, detours, true))
         : null,
-      node('div', [this.button('Clear flow', () => this.events.clearFlow(), 'button')], 'actions'),
+      node(
+        'div',
+        [this.button('Clear flow', () => this.events.clearFlow(), 'btn small')],
+        'actions',
+      ),
     );
   }
 
@@ -537,12 +541,12 @@ export class Inspector {
           this.button(
             `${reference(source, wire.source)} ${source.title}`,
             () => this.events.selectPart(wire.source),
-            'button',
+            'btn small',
           ),
           this.button(
             `${reference(target, wire.target)} ${target.title}`,
             () => this.events.selectPart(wire.target),
-            'button',
+            'btn small',
           ),
         ],
         'actions',
@@ -692,13 +696,13 @@ export class Inspector {
     const opens =
       besideOf(part, { sheet: c.sheet.id, level: c.sheet.level }, c.index.sheets) !== null;
     const buttons = [
-      opens ? this.button('Go there', () => this.events.go(index), 'button primary') : null,
-      opens ? this.button('Open beside', () => this.events.beside(index), 'button') : null,
+      opens ? this.button('Go there', () => this.events.go(index), 'btn small primary') : null,
+      opens ? this.button('Open beside', () => this.events.beside(index), 'btn small') : null,
       part.methods.length > 0 && part.kind !== 'library'
         ? this.button(
             c.expanded.has(index) ? 'Hide methods' : 'Show methods',
             () => this.events.toggle(index),
-            'button',
+            'btn small',
           )
         : null,
     ].filter((found) => found !== null);
@@ -822,7 +826,7 @@ export class Inspector {
   /** Shows a panel. Each ends in what can be done with what it shows, and that always includes asking about it. */
   private replace(...children: Content[]): void {
     const shown = children.filter((child): child is Node | string => child !== null);
-    const ask = this.button('Ask about this', () => this.events.ask(), 'button');
+    const ask = this.button('Ask about this', () => this.events.ask(), 'btn small');
     ask.title = 'Ask Claude about this in a chat of the project (A)';
     const last = shown.at(-1);
     if (last instanceof HTMLElement && last.classList.contains('actions')) last.append(ask);

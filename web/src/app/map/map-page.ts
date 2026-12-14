@@ -19,6 +19,8 @@ import { Router, RouterLink } from '@angular/router';
 import { Api, type Chat, type MapView } from '../api';
 import { addToDraft } from '../drafts';
 import { ago } from '../format';
+import { Icon, type IconName } from '../icon';
+import { Layout } from '../layout';
 import { Live } from '../live';
 import { Workspace } from '../workspace';
 import {
@@ -42,6 +44,7 @@ import { aboutFlow, aboutPart, aboutSheet, aboutWire } from './ask';
 import { Inspector, type PanelContext, type WireData } from './inspector';
 import { LayoutEngine } from './layout';
 import { Menu, type MenuItem } from './menu';
+import { MapNav, type SheetLink } from './map-nav';
 import {
   at,
   drawing,
@@ -59,7 +62,6 @@ import {
 } from './model';
 import { readableTest, testFile } from './names';
 import { fillTitleBlock, NO_FLOWS, SidePane, sheetTitle, type Drawn } from './pane';
-import { Panels } from './panels';
 import {
   besideOf,
   childrenOf,
@@ -87,6 +89,18 @@ const LEVEL_LABELS: Readonly<Record<Level, string>> = {
 
 /** The open sheet's pane, or the pane beside it. */
 type PaneName = 'main' | 'side';
+
+/** What the side panel shows on a wide screen; on a phone each is a view of its own, as the drawing is. */
+type Panel = 'details' | 'flows';
+type View = 'map' | 'sheets' | Panel;
+const PANEL_KEY = 'ci.map.panel';
+const PANEL_WIDTH_KEY = 'ci.map.panel.width';
+const VIEWS: readonly { id: View; label: string; icon: IconName }[] = [
+  { id: 'map', label: 'Map', icon: 'sheet' },
+  { id: 'sheets', label: 'Sheets', icon: 'folder' },
+  { id: 'details', label: 'Details', icon: 'info' },
+  { id: 'flows', label: 'Flows', icon: 'branch' },
+];
 
 /** Where the map stands: loading, drawn, not scanned yet, schematic off, or failing. */
 type Phase = 'loading' | 'ready' | 'missing' | 'off' | 'failed';
@@ -127,7 +141,7 @@ function part(value: string): string {
  */
 @Component({
   selector: 'app-map',
-  imports: [NgTemplateOutlet, RouterLink, FormsModule],
+  imports: [NgTemplateOutlet, RouterLink, FormsModule, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,
   styleUrl: './map.css',
@@ -137,297 +151,336 @@ function part(value: string): string {
     '(window:focus)': 'refreshMap()',
   },
   template: `
-    <header class="bar">
-      <button
-        class="panel-toggle"
-        #railToggle
-        aria-controls="map-rail"
-        aria-label="Sheets and flows"
-        title="Sheets and flows  ["
-      >
-        <svg width="18" height="16" viewBox="0 0 18 16" aria-hidden="true">
-          <rect
-            x="1"
-            y="1.5"
-            width="16"
-            height="13"
-            rx="2"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.4"
-          />
-          <rect class="pane" x="1.7" y="2.2" width="5" height="11.6" rx="1" />
-          <path d="M7 1.5v13" stroke="currentColor" stroke-width="1.4" />
-        </svg>
-      </button>
-      <nav class="crumbs" aria-label="Sheet path">
-        <a class="project" [routerLink]="['/p', projectId()]">{{ project()?.name ?? '…' }}</a>
-        @for (step of crumbs(); track step.id; let last = $last) {
-          <span class="sep">/</span>
-          @if (last) {
-            <span class="here">{{ step.title }}</span>
-          } @else {
-            <button (click)="go(navigate(step.id))">{{ step.title }}</button>
+    <header class="topbar">
+      @if (!layout.wide()) {
+        <a class="icon-btn" [routerLink]="['/p', projectId()]" aria-label="Back"
+          ><app-icon name="chevron-left" [size]="20"
+        /></a>
+      }
+      <div class="title" [class.pad]="layout.wide()">
+        <nav class="where" aria-label="Sheet path">
+          @for (step of crumbs(); track step.id; let first = $first; let last = $last) {
+            @if (!first) {
+              <span class="sep" aria-hidden="true">/</span>
+            }
+            @if (last) {
+              <span class="here ellipsis" aria-current="page">{{ step.title }}</span>
+            } @else {
+              <button type="button" (click)="go(navigate(step.id))">{{ step.title }}</button>
+            }
+          } @empty {
+            <span class="here">Map</span>
           }
-        }
-      </nav>
-      <div class="states" role="group" aria-label="States">
-        @if (states().states.length > 1) {
-          <label class="state-field">
-            <span class="state-label">State</span>
-            <span class="select">
-              <select [value]="head()" (change)="chooseHead($any($event.target).value)">
-                @for (s of states().states; track s.id) {
-                  <option [value]="s.id" [title]="s.subject" [selected]="s.id === head()">
+        </nav>
+        <span class="sub">
+          <span class="ellipsis">Map of {{ projectName() }}</span>
+          @if (states().states.length > 1) {
+            <span class="sep" aria-hidden="true">/</span>
+            <select
+              class="inline-select"
+              aria-label="State"
+              [value]="head()"
+              (change)="chooseHead($any($event.target).value)"
+            >
+              @for (s of states().states; track s.id) {
+                <option [value]="s.id" [title]="s.subject" [selected]="s.id === head()">
+                  {{ s.label }}
+                </option>
+              }
+            </select>
+            <span>against</span>
+            <select
+              class="inline-select"
+              aria-label="Compared with"
+              (change)="chooseBase($any($event.target).value)"
+            >
+              <option value="" [selected]="base() === null">nothing</option>
+              @for (s of states().states; track s.id) {
+                @if (s.id !== head()) {
+                  <option [value]="s.id" [title]="s.subject" [selected]="s.id === base()">
                     {{ s.label }}
                   </option>
                 }
-              </select>
-            </span>
-          </label>
-          <label class="state-field">
-            <span class="state-label">compared with</span>
-            <span class="select">
-              <select (change)="chooseBase($any($event.target).value)">
-                <option value="" [selected]="base() === null">none</option>
-                @for (s of states().states; track s.id) {
-                  @if (s.id !== head()) {
-                    <option [value]="s.id" [title]="s.subject" [selected]="s.id === base()">
-                      {{ s.label }}
-                    </option>
-                  }
-                }
-              </select>
-            </span>
-          </label>
-        }
-      </div>
-      <div class="scan">
-        @if (scanning()) {
-          <span class="scan-state busy"
-            ><span class="spin" aria-hidden="true"></span> Scanning {{ running() }}</span
-          >
-        } @else if (map()?.scan?.ok === false) {
-          <button class="scan-state fault" (click)="scanOpen.set(true)">Last scan failed</button>
-        } @else if (changed() > 0) {
-          <button class="scan-state stale" (click)="scanOpen.set(true)" [title]="changedTitle()">
-            {{ changed() }} {{ changed() === 1 ? 'file' : 'files' }} changed since the scan
-          </button>
-        } @else if (map()?.scannedAt) {
-          <span class="scan-state">Scanned {{ when(map()!.scannedAt!) }}</span>
-        }
-        <button
-          class="button"
-          [class.primary]="changed() > 0 && !scanning()"
-          (click)="scanOpen.set(!scanOpen())"
-          [attr.aria-expanded]="scanOpen()"
-          aria-controls="map-scan"
-        >
-          Scan
-        </button>
+              }
+            </select>
+          }
+          @if (scanning()) {
+            <span class="sep" aria-hidden="true">/</span>
+            <span class="scan-state busy"
+              ><span class="spin" aria-hidden="true"></span> Scanning {{ running() }}</span
+            >
+          } @else if (map()?.scan?.ok === false) {
+            <span class="sep" aria-hidden="true">/</span>
+            <button type="button" class="scan-state fault" (click)="scanOpen.set(true)">
+              Last scan failed
+            </button>
+          } @else if (changed() > 0) {
+            <span class="sep" aria-hidden="true">/</span>
+            <button
+              type="button"
+              class="scan-state stale"
+              (click)="scanOpen.set(true)"
+              [title]="changedTitle()"
+            >
+              {{ changed() }} {{ changed() === 1 ? 'file' : 'files' }} changed since the scan
+            </button>
+          } @else if (map()?.scannedAt) {
+            <span class="sep" aria-hidden="true">/</span>
+            <span class="scan-state">Scanned {{ when(map()!.scannedAt!) }}</span>
+          }
+        </span>
       </div>
       <button
-        class="panel-toggle"
-        #sideToggle
-        aria-controls="map-side"
-        aria-label="Details"
-        title="Details  ]"
+        type="button"
+        class="btn small"
+        [class.primary]="changed() > 0 && !scanning()"
+        (click)="scanOpen.set(!scanOpen())"
+        [attr.aria-expanded]="scanOpen()"
+        aria-controls="map-scan"
       >
-        <svg width="18" height="16" viewBox="0 0 18 16" aria-hidden="true">
-          <rect
-            x="1"
-            y="1.5"
-            width="16"
-            height="13"
-            rx="2"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.4"
-          />
-          <rect class="pane" x="11.3" y="2.2" width="5" height="11.6" rx="1" />
-          <path d="M11 1.5v13" stroke="currentColor" stroke-width="1.4" />
-        </svg>
+        Scan
       </button>
+      @if (layout.wide()) {
+        <div class="seg" role="group" aria-label="Side panel">
+          <button
+            type="button"
+            [class.on]="panel() === 'details'"
+            [attr.aria-pressed]="panel() === 'details'"
+            (click)="togglePanel('details')"
+            title="Details  ]"
+          >
+            <app-icon name="info" [size]="14" /> Details
+          </button>
+          <button
+            type="button"
+            [class.on]="panel() === 'flows'"
+            [attr.aria-pressed]="panel() === 'flows'"
+            (click)="togglePanel('flows')"
+          >
+            <app-icon name="branch" [size]="14" /> Flows
+            @if (flowCount()) {
+              <span class="count">{{ flowCount() }}</span>
+            }
+          </button>
+        </div>
+      }
     </header>
 
-    <aside class="rail" id="map-rail" #rail>
-      <section class="rail-block sheets">
-        <h2>Sheets</h2>
-        <ol class="sheet-list">
-          <ng-container *ngTemplateOutlet="branch; context: { $implicit: tree() }" />
-        </ol>
-      </section>
-      <section class="rail-block flows">
-        <h2>
-          <span id="map-flows-heading">Flows</span>
-          @if (flow()) {
-            <button class="text-button" (click)="chooseFlow(null)">Clear</button>
-          }
-        </h2>
-        <div class="search">
-          <input
-            type="search"
-            aria-labelledby="map-flows-heading"
-            placeholder="Filter"
-            [ngModel]="filter()"
-            (ngModelChange)="filter.set($event)"
-          />
-        </div>
-        <div class="flow-groups">
-          @for (group of flowGroups(); track group.file) {
-            <details [open]="group.open">
-              <summary>
-                <span class="file" [title]="group.file"
-                  ><span class="folder">{{ group.folder }}</span
-                  ><span class="stem">{{ group.stem }}</span></span
-                >
-                <span class="tally">{{ group.flows.length }}</span>
-              </summary>
-              <ul>
-                @for (entry of group.flows; track entry.flow.test) {
-                  <li>
-                    <button
-                      [class]="entry.flow.outcome"
-                      [attr.aria-pressed]="entry.flow === flow()"
-                      (click)="chooseFlow(entry.flow === flow() ? null : entry.flow)"
-                    >
-                      {{ entry.name }}
-                      @if (entry.param) {
-                        <span class="param"> {{ entry.param }}</span>
-                      }
-                    </button>
-                  </li>
-                }
-              </ul>
-            </details>
-          } @empty {
-            <p class="empty">{{ noFlows() }}</p>
-          }
-        </div>
-      </section>
-    </aside>
-
-    <ng-template #branch let-rows>
-      @for (row of rows; track row.id) {
-        <li [class.layer-start]="row.layerStart">
-          <button
-            [attr.aria-current]="row.current"
-            [style.counter-set]="'sheet ' + (row.number - 1)"
-            [title]="row.hint"
-            (click)="go(navigate(row.id))"
-          >
-            <span class="name" [class]="row.status">{{ row.title }}</span>
-            <span class="count" [class]="row.status">{{ row.count }}</span>
-          </button>
-          @if (row.children) {
-            <ol>
-              <ng-container *ngTemplateOutlet="branch; context: { $implicit: row.children }" />
-            </ol>
-          }
-        </li>
-      }
-    </ng-template>
-
-    <main class="stage" #stage [class.busy]="busy()">
-      <div class="progress" aria-hidden="true"></div>
-      <svg class="drawing" #svg aria-label="Sheet"></svg>
-      @if (phase() === 'ready') {
-        <div class="toolbar sheet-tools">
-          <div class="segmented" role="group" aria-label="C4 level">
-            @for (one of levels; track one) {
-              <button [attr.aria-pressed]="level() === one" (click)="go(zoom(one))">
-                {{ levelLabel[one] }}
-              </button>
-            }
-          </div>
-          <span class="divider" aria-hidden="true"></span>
-          <div class="segmented" role="group" aria-label="Group by">
-            @for (one of groupings; track one.id) {
-              <button [attr.aria-pressed]="grouping() === one.id" (click)="regroup(one.id)">
-                {{ one.label }}
-              </button>
-            }
-          </div>
-          <span class="divider" aria-hidden="true"></span>
-          <button class="tool" (click)="expandAll()">Expand all</button>
-          <button class="tool" (click)="collapseAll()">Collapse all</button>
-        </div>
-        <div class="toolbar zoom" role="group" aria-label="Zoom">
-          <button class="tool" aria-label="Zoom out" (click)="viewport?.zoomBy(0.8)">−</button>
-          <button class="tool" (click)="viewport?.fit(size.width, size.height)">Fit</button>
-          <button class="tool" aria-label="Zoom in" (click)="viewport?.zoomBy(1.25)">+</button>
-        </div>
-      }
-      <div
-        class="title-block"
-        #titleBlock
-        aria-label="Title block"
-        [hidden]="phase() !== 'ready'"
-      ></div>
-      @if (notice()) {
-        <p class="notice" role="alert">
-          {{ notice() }} <button class="text-button" (click)="notice.set('')">Dismiss</button>
-        </p>
-      }
-      @if (phase() !== 'ready' && phase() !== 'loading') {
-        <div class="empty-sheet">
-          <div class="card">
-            @switch (phase()) {
-              @case ('missing') {
-                <h1>No map of {{ project()?.name ?? 'this project' }} yet</h1>
-                <p>
-                  A scan reads the code with the project's own tools (mypy, the TypeScript and
-                  Angular compilers, rust-analyzer) and draws every folder as a sheet. It writes
-                  nothing into the project.
-                </p>
-              }
-              @case ('off') {
-                <h1>Maps are off</h1>
-                <p>{{ map()?.reason ?? failure() }}</p>
-              }
-              @default {
-                <h1>The map could not be drawn</h1>
-                <p>{{ failure() }}</p>
-              }
-            }
-            @if (phase() !== 'off') {
-              <ng-container *ngTemplateOutlet="scanForm" />
-            }
-          </div>
-        </div>
-      }
-      @if (scanOpen() && phase() === 'ready') {
-        <div class="scan-sheet toolbar" id="map-scan" role="dialog" aria-label="Scan">
-          <ng-container *ngTemplateOutlet="scanForm" />
-        </div>
-      }
-      @if (asking(); as about) {
-        <div class="ask-sheet toolbar" role="dialog" aria-label="Ask about this">
-          <p class="ask-label">Ask in a chat of {{ projectName() }}</p>
-          <p class="ask-about">{{ about }}</p>
-          <div class="ask-chats" role="list">
-            <button type="button" class="ask-chat new" role="listitem" (click)="askIn(null)">
-              <span class="ask-title">New chat</span>
-              <span class="ask-when">starts one with this</span>
+    @if (!layout.wide()) {
+      <nav class="tabs" aria-label="View">
+        <div class="seg">
+          @for (one of views; track one.id) {
+            <button
+              type="button"
+              [class.on]="phoneView() === one.id"
+              [attr.aria-pressed]="phoneView() === one.id"
+              (click)="phoneView.set(one.id)"
+            >
+              <app-icon [name]="one.icon" [size]="14" /> {{ one.label }}
             </button>
-            @for (chat of projectChats(); track chat.id) {
-              <button type="button" class="ask-chat" role="listitem" (click)="askIn(chat)">
-                <span
-                  class="ask-state"
-                  [class]="'ask-state ' + chat.status"
-                  [title]="chat.status"
-                ></span>
-                <span class="ask-title">{{ chat.title || 'Untitled chat' }}</span>
-                <span class="ask-when">{{ when(chat.updatedAt) }}</span>
-              </button>
-            }
-          </div>
-          <p class="ask-hint">
-            It goes into the chat's box, for your question to follow. Esc closes this.
-          </p>
+          }
         </div>
-      }
-    </main>
+      </nav>
+    }
+
+    <div
+      class="work"
+      [class.split]="layout.wide() && panel() !== null"
+      [style.--panel-width.px]="panelWidth()"
+    >
+      <main
+        class="stage"
+        #stage
+        [class.busy]="busy()"
+        [hidden]="!layout.wide() && phoneView() !== 'map'"
+      >
+        <div class="progress" aria-hidden="true"></div>
+        <svg class="drawing" #svg aria-label="Sheet"></svg>
+        @if (phase() === 'ready') {
+          <div class="toolbar sheet-tools">
+            <div class="segmented" role="group" aria-label="C4 level">
+              @for (one of levels; track one) {
+                <button [attr.aria-pressed]="level() === one" (click)="go(zoom(one))">
+                  {{ levelLabel[one] }}
+                </button>
+              }
+            </div>
+            <span class="divider" aria-hidden="true"></span>
+            <div class="segmented" role="group" aria-label="Group by">
+              @for (one of groupings; track one.id) {
+                <button [attr.aria-pressed]="grouping() === one.id" (click)="regroup(one.id)">
+                  {{ one.label }}
+                </button>
+              }
+            </div>
+            <span class="divider" aria-hidden="true"></span>
+            <button class="tool" (click)="expandAll()">Expand all</button>
+            <button class="tool" (click)="collapseAll()">Collapse all</button>
+          </div>
+          <div class="toolbar zoom" role="group" aria-label="Zoom">
+            <button class="tool" aria-label="Zoom out" (click)="viewport?.zoomBy(0.8)">−</button>
+            <button class="tool" (click)="viewport?.fit(size.width, size.height)">Fit</button>
+            <button class="tool" aria-label="Zoom in" (click)="viewport?.zoomBy(1.25)">+</button>
+          </div>
+        }
+        <div
+          class="title-block"
+          #titleBlock
+          aria-label="Title block"
+          [hidden]="phase() !== 'ready'"
+        ></div>
+        @if (notice()) {
+          <p class="notice" role="alert">
+            {{ notice() }} <button class="text-button" (click)="notice.set('')">Dismiss</button>
+          </p>
+        }
+        @if (phase() !== 'ready' && phase() !== 'loading') {
+          <div class="empty-sheet">
+            <div class="card">
+              @switch (phase()) {
+                @case ('missing') {
+                  <h1>No map of {{ project()?.name ?? 'this project' }} yet</h1>
+                  <p>
+                    A scan reads the code with the project's own tools (mypy, the TypeScript and
+                    Angular compilers, rust-analyzer) and draws every folder as a sheet. It writes
+                    nothing into the project.
+                  </p>
+                }
+                @case ('off') {
+                  <h1>Maps are off</h1>
+                  <p>{{ map()?.reason ?? failure() }}</p>
+                }
+                @default {
+                  <h1>The map could not be drawn</h1>
+                  <p>{{ failure() }}</p>
+                }
+              }
+              @if (phase() !== 'off') {
+                <ng-container *ngTemplateOutlet="scanForm" />
+              }
+            </div>
+          </div>
+        }
+        @if (scanOpen() && phase() === 'ready') {
+          <div class="scan-sheet toolbar" id="map-scan" role="dialog" aria-label="Scan">
+            <ng-container *ngTemplateOutlet="scanForm" />
+          </div>
+        }
+        @if (asking(); as about) {
+          <div class="ask-sheet toolbar" role="dialog" aria-label="Ask about this">
+            <p class="ask-label">Ask in a chat of {{ projectName() }}</p>
+            <p class="ask-about">{{ about }}</p>
+            <div class="ask-chats" role="list">
+              <button type="button" class="ask-chat new" role="listitem" (click)="askIn(null)">
+                <span class="ask-title">New chat</span>
+                <span class="ask-when">starts one with this</span>
+              </button>
+              @for (chat of projectChats(); track chat.id) {
+                <button type="button" class="ask-chat" role="listitem" (click)="askIn(chat)">
+                  <span
+                    class="ask-state"
+                    [class]="'ask-state ' + chat.status"
+                    [title]="chat.status"
+                  ></span>
+                  <span class="ask-title">{{ chat.title || 'Untitled chat' }}</span>
+                  <span class="ask-when">{{ when(chat.updatedAt) }}</span>
+                </button>
+              }
+            </div>
+            <p class="ask-hint">
+              It goes into the chat's box, for your question to follow. Esc closes this.
+            </p>
+          </div>
+        }
+      </main>
+
+      <aside
+        class="panel"
+        id="map-panel"
+        [hidden]="layout.wide() ? panel() === null : phoneView() === 'map'"
+        [attr.aria-label]="
+          shownPanel() === 'flows' ? 'Flows' : shownPanel() === 'sheets' ? 'Sheets' : 'Details'
+        "
+      >
+        @if (layout.wide()) {
+          <div
+            class="resize"
+            (pointerdown)="startResize($event)"
+            title="Drag to resize"
+            aria-hidden="true"
+          ></div>
+        }
+        <div class="panel-body">
+          <div class="inspector" #inspector [hidden]="shownPanel() !== 'details'"></div>
+          @if (shownPanel() === 'flows') {
+            <section class="flows">
+              <div class="flows-head">
+                <input
+                  type="search"
+                  class="input"
+                  aria-label="Filter flows"
+                  placeholder="Filter flows"
+                  [ngModel]="filter()"
+                  (ngModelChange)="filter.set($event)"
+                />
+                @if (flow()) {
+                  <button type="button" class="btn small ghost" (click)="chooseFlow(null)">
+                    Clear
+                  </button>
+                }
+              </div>
+              <div class="flow-groups">
+                @for (group of flowGroups(); track group.file) {
+                  <details [open]="group.open">
+                    <summary>
+                      <span class="file" [title]="group.file"
+                        ><span class="folder">{{ group.folder }}</span
+                        ><span class="stem">{{ group.stem }}</span></span
+                      >
+                      <span class="tally">{{ group.flows.length }}</span>
+                    </summary>
+                    <ul>
+                      @for (entry of group.flows; track entry.flow.test) {
+                        <li>
+                          <button
+                            type="button"
+                            [class]="entry.flow.outcome"
+                            [attr.aria-pressed]="entry.flow === flow()"
+                            (click)="chooseFlow(entry.flow === flow() ? null : entry.flow)"
+                          >
+                            {{ entry.name }}
+                            @if (entry.param) {
+                              <span class="param"> {{ entry.param }}</span>
+                            }
+                          </button>
+                        </li>
+                      }
+                    </ul>
+                  </details>
+                } @empty {
+                  <p class="empty">{{ noFlows() }}</p>
+                }
+              </div>
+            </section>
+          }
+          @if (shownPanel() === 'sheets') {
+            <nav class="phone-sheets" aria-label="Sheets">
+              @for (sheet of sheetLinks(); track sheet.id) {
+                <button
+                  type="button"
+                  [class.current]="sheet.current"
+                  [style.--depth]="sheet.depth"
+                  (click)="phoneView.set('map'); go(navigate(sheet.id))"
+                >
+                  <span class="ellipsis">{{ sheet.title }}</span>
+                  <span class="n">{{ sheet.count }}</span>
+                </button>
+              }
+            </nav>
+          }
+        </div>
+      </aside>
+    </div>
 
     <ng-template #scanForm>
       <form class="scan-form" (submit)="$event.preventDefault(); startScan()">
@@ -446,9 +499,9 @@ function part(value: string): string {
         </p>
         <div class="actions">
           @if (scanning()) {
-            <button type="button" class="button" (click)="stopScan()">Stop</button>
+            <button type="button" class="btn small" (click)="stopScan()">Stop</button>
           } @else {
-            <button type="submit" class="button primary">Scan</button>
+            <button type="submit" class="btn small primary">Scan</button>
           }
           @if (map()?.changed?.count && !scanning()) {
             <span class="hint">{{ changedTitle() }}</span>
@@ -464,30 +517,6 @@ function part(value: string): string {
         }}</pre>
       }
     </ng-template>
-
-    <div
-      class="resizer rail-resizer"
-      #railHandle
-      role="separator"
-      aria-orientation="vertical"
-      aria-controls="map-rail"
-      aria-label="Width of sheets and flows"
-      tabindex="0"
-      title="Drag to resize, double-click for the standard width"
-    ></div>
-    <div
-      class="resizer side-resizer"
-      #sideHandle
-      role="separator"
-      aria-orientation="vertical"
-      aria-controls="map-side"
-      aria-label="Width of details"
-      tabindex="0"
-      title="Drag to resize, double-click for the standard width"
-    ></div>
-    <aside class="side" id="map-side" #side aria-label="Details">
-      <div class="inspector" #inspector></div>
-    </aside>
   `,
 })
 export class MapPage implements OnDestroy {
@@ -498,19 +527,25 @@ export class MapPage implements OnDestroy {
   private readonly workspace = inject(Workspace);
   private readonly router = inject(Router);
   private readonly host: ElementRef<HTMLElement> = inject(ElementRef);
+  protected readonly layout = inject(Layout);
+  private readonly nav = inject(MapNav);
+  /** Opens a sheet chosen in the app's sidebar. */
+  private readonly openChosen = (sheetId: string): void => this.go(this.navigate(sheetId));
 
   private readonly svg = viewChild.required<ElementRef<SVGSVGElement>>('svg');
   private readonly stage = viewChild.required<ElementRef<HTMLElement>>('stage');
   private readonly titleBlock = viewChild.required<ElementRef<HTMLDivElement>>('titleBlock');
   private readonly inspectorBox = viewChild.required<ElementRef<HTMLDivElement>>('inspector');
-  private readonly railToggle = viewChild.required<ElementRef<HTMLButtonElement>>('railToggle');
-  private readonly sideToggle = viewChild.required<ElementRef<HTMLButtonElement>>('sideToggle');
-  private readonly railPanel = viewChild.required<ElementRef<HTMLElement>>('rail');
-  private readonly sidePanel = viewChild.required<ElementRef<HTMLElement>>('side');
-  private readonly railHandle = viewChild.required<ElementRef<HTMLDivElement>>('railHandle');
-  private readonly sideHandle = viewChild.required<ElementRef<HTMLDivElement>>('sideHandle');
   private readonly outputBox = viewChild<ElementRef<HTMLPreElement>>('log');
 
+  protected readonly views = VIEWS;
+  protected readonly phoneView = signal<View>('map');
+  protected readonly panel = signal<Panel | null>(this.storedPanel());
+  protected readonly panelWidth = signal(Number(localStorage.getItem(PANEL_WIDTH_KEY)) || 400);
+  /** What the side panel, or the phone's view, shows. */
+  protected readonly shownPanel = computed<View | null>(() =>
+    this.layout.wide() ? this.panel() : this.phoneView(),
+  );
   protected readonly levels = LEVELS;
   protected readonly levelLabel = LEVEL_LABELS;
   protected readonly groupings = GROUPINGS;
@@ -623,14 +658,45 @@ export class MapPage implements OnDestroy {
     return branch(null);
   });
 
-  /** The path from the top sheet to the open one, each step a way back up; the project's name stands first. */
+  /** The folder tree as the sidebar lists it: each row indented by its depth. */
+  protected readonly sheetLinks = computed<SheetLink[]>(() => {
+    const links: SheetLink[] = [];
+    const add = (rows: readonly TreeRow[], depth: number): void => {
+      for (const row of rows) {
+        links.push({
+          id: row.id,
+          title: row.title,
+          depth,
+          count: row.count,
+          status: row.status,
+          current: row.current,
+          layerStart: row.layerStart,
+          hint: row.hint,
+        });
+        if (row.children) add(row.children, depth + 1);
+      }
+    };
+    for (const top of this.tree()) add(top.children ?? [], 0);
+    return links;
+  });
+
+  /** The path from the top sheet, the project's own folder, to the open one: each step a way back up. */
   protected readonly crumbs = computed(() => {
     const open = this.sheet();
     if (open === null) return [];
-    return pathTo(this.nodes(), open.id)
-      .slice(1)
-      .map((step) => ({ id: step.id, title: step.id.slice(step.id.lastIndexOf('.') + 1) }));
+    const titles = new Map(
+      (this.changes()?.sheets ?? this.index()?.sheets ?? []).map((found) => [
+        found.id,
+        found.title,
+      ]),
+    );
+    return pathTo(this.nodes(), open.id).map((step) => ({
+      id: step.id,
+      title: titles.get(step.id) ?? step.id.slice(step.id.lastIndexOf('.') + 1),
+    }));
   });
+
+  protected readonly flowCount = computed(() => this.flows().flows.length);
 
   protected readonly flowGroups = computed<FlowGroup[]>(() => {
     const query = this.filter().trim().toLowerCase();
@@ -675,7 +741,6 @@ export class MapPage implements OnDestroy {
   private view: SheetView | null = null;
   private inspector: Inspector | null = null;
   private side: SidePane | null = null;
-  private panels: Panels | null = null;
   private menu: Menu | null = null;
   protected size = { width: 0, height: 0 };
   private readonly expanded = new Set<number>();
@@ -695,6 +760,19 @@ export class MapPage implements OnDestroy {
   private working: string | null = null;
 
   constructor() {
+    // The app's sidebar lists this map's sheets under its project, and opens the one chosen there.
+    effect(() => {
+      const id = this.projectId();
+      untracked(() => this.nav.attach(id, this.openChosen));
+    });
+    effect(() => {
+      const links = this.sheetLinks();
+      const top = this.tree()[0]?.id ?? null;
+      untracked(() => {
+        this.nav.sheets.set(links);
+        this.nav.top.set(top);
+      });
+    });
     afterNextRender(() => {
       this.mount();
       this.mounted = true;
@@ -763,6 +841,7 @@ export class MapPage implements OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.nav.detach(this.openChosen);
     clearInterval(this.ticking);
     this.menu?.dispose();
     this.run++;
@@ -791,19 +870,6 @@ export class MapPage implements OnDestroy {
       clearFlow: () => this.chooseFlow(null),
       ask: () => this.askAbout(this.subject()),
     });
-    this.panels = new Panels(
-      host,
-      {
-        buttons: { rail: this.railToggle().nativeElement, side: this.sideToggle().nativeElement },
-        panels: { rail: this.railPanel().nativeElement, side: this.sidePanel().nativeElement },
-        handles: { rail: this.railHandle().nativeElement, side: this.sideHandle().nativeElement },
-      },
-      {
-        moved: (name, dx) => {
-          if (name === 'rail') this.viewport?.pan(-dx);
-        },
-      },
-    );
     this.side = new SidePane(
       this.stage().nativeElement,
       () => ({
@@ -887,6 +953,38 @@ export class MapPage implements OnDestroy {
     return ago(at);
   }
 
+  private storedPanel(): Panel | null {
+    const stored = localStorage.getItem(PANEL_KEY);
+    return stored === 'none' ? null : stored === 'flows' ? 'flows' : 'details';
+  }
+
+  /** Shows a panel beside the drawing, or closes it when it is the one shown. */
+  protected togglePanel(panel: Panel): void {
+    const next = this.panel() === panel ? null : panel;
+    this.panel.set(next);
+    localStorage.setItem(PANEL_KEY, next ?? 'none');
+  }
+
+  protected startResize(start: PointerEvent): void {
+    start.preventDefault();
+    const from = this.panelWidth();
+    const move = (event: PointerEvent) => {
+      this.panelWidth.set(
+        Math.min(
+          Math.max(from + start.clientX - event.clientX, 300),
+          Math.max(300, window.innerWidth - 640),
+        ),
+      );
+    };
+    const end = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', end);
+      localStorage.setItem(PANEL_WIDTH_KEY, String(this.panelWidth()));
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', end);
+  }
+
   /** What the details panel shows, as a chat is told of it: the part or wire selected, else the flow, else the sheet. */
   private subject(): string | null {
     const index = this.index();
@@ -946,10 +1044,8 @@ export class MapPage implements OnDestroy {
     } else if (event.key === 'a' || event.key === 'A') {
       event.preventDefault();
       this.askAbout(this.subject());
-    } else if (event.key === '[') {
-      this.panels?.toggle('rail');
     } else if (event.key === ']') {
-      this.panels?.toggle('side');
+      this.togglePanel(this.panel() ?? 'details');
     } else if (event.key === 'Backspace') {
       const open = this.sheet();
       const up = open === null ? null : parentOf(this.nodes(), open.id);

@@ -41,7 +41,7 @@ import { Workspace } from '../workspace';
             <span class="path">{{ project()?.path }}</span>
           </p>
         </div>
-        <a class="btn" [routerLink]="['/p', projectId(), 'map']"><app-icon name="grid" [size]="15" /> Map</a>
+        <a class="btn" [routerLink]="['/p', projectId(), 'map']"><app-icon name="sheet" [size]="15" /> Map</a>
         <button class="btn primary" [disabled]="starting()" (click)="newChat()">
           @if (starting()) {
             <span class="spin" aria-hidden="true"></span> Starting…
