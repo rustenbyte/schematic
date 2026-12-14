@@ -4,12 +4,13 @@ import { ago, plain, STATUS_LABEL } from '../format';
 import { Icon } from '../icon';
 import { Layout } from '../layout';
 import { Limits } from '../limits';
+import { ThemeSwitch } from '../theme';
 import { Workspace } from '../workspace';
 
 /** Home: what needs you, the latest chats anywhere, and every project. */
 @Component({
   selector: 'app-projects',
-  imports: [RouterLink, Limits, Icon],
+  imports: [RouterLink, Limits, Icon, ThemeSwitch],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <header class="topbar">
@@ -100,6 +101,12 @@ import { Workspace } from '../workspace';
           }
         }
       </div>
+      @if (!layout.wide()) {
+        <div class="appearance">
+          <h2 class="section-title">Theme</h2>
+          <app-theme-switch [labelled]="true" />
+        </div>
+      }
     </main>
   `,
   styles: `
@@ -133,6 +140,8 @@ import { Workspace } from '../workspace';
     .pstats { display: flex; flex-direction: column; align-items: flex-end; gap: var(--s1); flex: none; }
     .chats { font-size: var(--fs-xs); color: var(--faint); }
     .wide-empty { grid-column: 1 / -1; }
+    .appearance { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); margin-top: var(--s8); }
+    .appearance .section-title { margin: 0; }
   `,
 })
 export class ProjectsPage {

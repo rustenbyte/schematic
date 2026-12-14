@@ -9,6 +9,13 @@
     <link rel="manifest" href="manifest.webmanifest" />
     <meta name="theme-color" content="#f7f7f9" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#0b0d12" media="(prefers-color-scheme: dark)" />
+    <script>
+      // A theme pinned with the switch (theme.ts), before the first paint.
+      try {
+        const theme = localStorage.getItem('ci.theme');
+        if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+      } catch {}
+    </script>
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="Claude UI" />
     <meta name="referrer" content="no-referrer" />

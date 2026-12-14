@@ -6,6 +6,7 @@ import { ago } from './format';
 import { Icon } from './icon';
 import { Limits } from './limits';
 import { Live } from './live';
+import { ThemeSwitch } from './theme';
 import { Workspace } from './workspace';
 
 const OPEN_KEY = 'ci.sidebar.open';
@@ -13,7 +14,7 @@ const OPEN_KEY = 'ci.sidebar.open';
 /** The desktop's left column: every project, the open ones with their chats. */
 @Component({
   selector: 'app-sidebar',
-  imports: [RouterLink, RouterLinkActive, Limits, Icon],
+  imports: [RouterLink, RouterLinkActive, Limits, Icon, ThemeSwitch],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'onKey($event)' },
   template: `
@@ -83,6 +84,7 @@ const OPEN_KEY = 'ci.sidebar.open';
     </nav>
     <div class="foot">
       <app-limits [stacked]="true" />
+      <div class="theme"><span>Theme</span><app-theme-switch /></div>
     </div>
   `,
   styles: `
@@ -129,6 +131,7 @@ const OPEN_KEY = 'ci.sidebar.open';
     .chat-row.quiet:hover { color: var(--text); }
     .none { margin: var(--s2) var(--s3); color: var(--faint); font-size: var(--fs-ui); }
     .foot { flex: none; border-top: 1px solid var(--border); padding: var(--s2) var(--s2) calc(var(--s2) + var(--bottom)); }
+    .theme { display: flex; align-items: center; justify-content: space-between; padding: var(--s1) var(--s1) 0 10px; font-size: var(--fs-xs); font-weight: 600; color: var(--faint); }
   `,
 })
 export class Sidebar {

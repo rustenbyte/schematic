@@ -4,6 +4,7 @@ import { Api } from './api';
 import { Layout } from './layout';
 import { Live } from './live';
 import { Sidebar } from './sidebar';
+import { Theme } from './theme';
 
 /** On a wide screen the workspace: the sidebar beside the page. On a phone, the page alone. */
 @Component({
@@ -28,6 +29,8 @@ export class App implements OnInit {
   private readonly api = inject(Api);
   private readonly live = inject(Live);
   protected readonly layout = inject(Layout);
+  /** Keeps the browser's bar in step with a pinned theme. */
+  private readonly theme = inject(Theme);
 
   ngOnInit(): void {
     this.live.open(null);

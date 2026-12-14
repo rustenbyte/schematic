@@ -2,52 +2,56 @@
  * Design tokens. Dark first (a developer tool used for hours), light kept at parity.
  * Neutrals are a cool slate; one accent (violet) marks selection, focus, links and "working".
  * Green, amber and red are kept for meaning only: ready/added, needs you, failed/removed.
+ *
+ * Every colour is light-dark(light, dark): the root's color-scheme picks one. By default that follows the system;
+ * the theme switch (theme.ts) sets data-theme on <html> to pin it.
  */
 :root {
-  color-scheme: dark;
+  color-scheme: light dark;
 
-  --bg: #0b0d12;
-  --sidebar: #0e1016;
-  --surface: #13161d;
-  --surface-2: #1a1e27;
-  --surface-3: #232835;
-  --border: #232733;
-  --border-strong: #333a4a;
-  --text: #e7e9ee;
-  --text-strong: #f8f9fb;
-  --muted: #9aa1b1;
-  --faint: #7f8696;
+  --bg: light-dark(#f7f7f9, #0b0d12);
+  --sidebar: light-dark(#f2f3f6, #0e1016);
+  --surface: light-dark(#ffffff, #13161d);
+  --surface-2: light-dark(#f2f3f6, #1a1e27);
+  --surface-3: light-dark(#e8eaef, #232835);
+  --border: light-dark(#e3e5ea, #232733);
+  --border-strong: light-dark(#cfd3db, #333a4a);
+  --text: light-dark(#171a21, #e7e9ee);
+  --text-strong: light-dark(#0b0d12, #f8f9fb);
+  --muted: light-dark(#5a6070, #9aa1b1);
+  --faint: light-dark(#6c7282, #7f8696);
 
-  --accent: #a78bfa;
-  --accent-strong: #c4b5fd;
-  --accent-text: #170c35;
-  --accent-soft: rgb(167 139 250 / 14%);
-  --accent-line: rgb(167 139 250 / 45%);
-  --ring: #a78bfa;
+  --accent: light-dark(#6d28d9, #a78bfa);
+  --accent-strong: light-dark(#5b21b6, #c4b5fd);
+  --accent-text: light-dark(#ffffff, #170c35);
+  --accent-soft: light-dark(rgb(109 40 217 / 8%), rgb(167 139 250 / 14%));
+  --accent-line: light-dark(rgb(109 40 217 / 35%), rgb(167 139 250 / 45%));
+  --ring: light-dark(#7c3aed, #a78bfa);
 
   --busy: var(--accent);
-  --waiting: #fbbf24;
-  --waiting-soft: rgb(251 191 36 / 10%);
-  --waiting-line: rgb(251 191 36 / 40%);
-  --idle: #34d399;
-  --stopped: #646b7b;
-  --danger: #f87171;
-  --danger-soft: rgb(248 113 113 / 10%);
+  --waiting: light-dark(#b45309, #fbbf24);
+  --waiting-soft: light-dark(#fdf6e7, rgb(251 191 36 / 10%));
+  --waiting-line: light-dark(rgb(180 83 9 / 35%), rgb(251 191 36 / 40%));
+  --idle: light-dark(#15803d, #34d399);
+  --stopped: light-dark(#8a90a0, #646b7b);
+  --danger: light-dark(#c62828, #f87171);
+  --danger-soft: light-dark(#fdeeee, rgb(248 113 113 / 10%));
 
-  --add: rgb(52 211 153 / 11%);
-  --add-strong: rgb(52 211 153 / 22%);
-  --add-text: #b4f0d3;
-  --del: rgb(248 113 113 / 11%);
-  --del-strong: rgb(248 113 113 / 22%);
-  --del-text: #fbc8c8;
-  --code-bg: #171a22;
-  --screen-bg: #07080b;
-  --screen-text: #dfe2e8;
+  --add: light-dark(#e9f7ef, rgb(52 211 153 / 11%));
+  --add-strong: light-dark(#c9ecd7, rgb(52 211 153 / 22%));
+  --add-text: light-dark(#14532d, #b4f0d3);
+  --del: light-dark(#fdeeee, rgb(248 113 113 / 11%));
+  --del-strong: light-dark(#f8d3d3, rgb(248 113 113 / 22%));
+  --del-text: light-dark(#7f1d1d, #fbc8c8);
+  --code-bg: light-dark(#f3f4f7, #171a22);
+  /* The terminal stays dark in both. */
+  --screen-bg: light-dark(#101218, #07080b);
+  --screen-text: light-dark(#e3e6ec, #dfe2e8);
 
-  --shadow-sm: 0 1px 2px rgb(0 0 0 / 30%);
-  --shadow-md: 0 4px 16px rgb(0 0 0 / 35%), 0 0 0 1px var(--border);
-  --shadow-lg: 0 16px 48px rgb(0 0 0 / 50%), 0 0 0 1px var(--border-strong);
-  --scrim: rgb(3 4 7 / 62%);
+  --shadow-sm: 0 1px 2px light-dark(rgb(16 24 40 / 6%), rgb(0 0 0 / 30%));
+  --shadow-md: 0 4px 16px light-dark(rgb(16 24 40 / 8%), rgb(0 0 0 / 35%)), 0 0 0 1px var(--border);
+  --shadow-lg: 0 16px 48px light-dark(rgb(16 24 40 / 16%), rgb(0 0 0 / 50%)), 0 0 0 1px light-dark(#e3e5ea, #333a4a);
+  --scrim: light-dark(rgb(16 18 24 / 28%), rgb(3 4 7 / 62%));
 
   /* 4px grid */
   --s1: 4px;
@@ -87,52 +91,12 @@
   --bottom: env(safe-area-inset-bottom, 0px);
 }
 
-@media (prefers-color-scheme: light) {
-  :root {
-    color-scheme: light;
+:root[data-theme='light'] {
+  color-scheme: light;
+}
 
-    --bg: #f7f7f9;
-    --sidebar: #f2f3f6;
-    --surface: #ffffff;
-    --surface-2: #f2f3f6;
-    --surface-3: #e8eaef;
-    --border: #e3e5ea;
-    --border-strong: #cfd3db;
-    --text: #171a21;
-    --text-strong: #0b0d12;
-    --muted: #5a6070;
-    --faint: #6c7282;
-
-    --accent: #6d28d9;
-    --accent-strong: #5b21b6;
-    --accent-text: #ffffff;
-    --accent-soft: rgb(109 40 217 / 8%);
-    --accent-line: rgb(109 40 217 / 35%);
-    --ring: #7c3aed;
-
-    --waiting: #b45309;
-    --waiting-soft: #fdf6e7;
-    --waiting-line: rgb(180 83 9 / 35%);
-    --idle: #15803d;
-    --stopped: #8a90a0;
-    --danger: #c62828;
-    --danger-soft: #fdeeee;
-
-    --add: #e9f7ef;
-    --add-strong: #c9ecd7;
-    --add-text: #14532d;
-    --del: #fdeeee;
-    --del-strong: #f8d3d3;
-    --del-text: #7f1d1d;
-    --code-bg: #f3f4f7;
-    --screen-bg: #101218;
-    --screen-text: #e3e6ec;
-
-    --shadow-sm: 0 1px 2px rgb(16 24 40 / 6%);
-    --shadow-md: 0 4px 16px rgb(16 24 40 / 8%), 0 0 0 1px var(--border);
-    --shadow-lg: 0 16px 48px rgb(16 24 40 / 16%), 0 0 0 1px var(--border);
-    --scrim: rgb(16 18 24 / 28%);
-  }
+:root[data-theme='dark'] {
+  color-scheme: dark;
 }
 
 /* ---------- base ---------- */
