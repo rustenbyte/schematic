@@ -43,6 +43,8 @@ class Route(BaseModel):
 
     `handler` is the function that runs first: the one that answers the request, or the one that builds the page.
     `dependencies` are what must be given or passed before it: FastAPI's dependencies, a router's guards.
+    `served_by` names the routers that serve it, where an application has several: for axum, the functions at
+    the top of the mounts it is served under.
     """
 
     model_config = FROZEN
@@ -52,6 +54,7 @@ class Route(BaseModel):
     handler: str
     operation: str | None
     dependencies: tuple[str, ...]
+    served_by: tuple[str, ...] = ()
 
     @property
     def label(self) -> str:
@@ -154,8 +157,9 @@ class AxumRoutes:
     """The routes of an axum application, from the `route`, `nest` and `merge` calls the scan read.
 
     A function's routes are served under every prefix it is mounted under, and as written where it is mounted
-    nowhere. A handler depends on the extractors among its parameters: the types the crate implements
-    `FromRequestParts` or `FromRequest` for, each by the method that reads it from the request.
+    nowhere. The router that serves a route is the function at the top of its mounts: a crate may serve several,
+    each on a port of its own. A handler depends on the extractors among its parameters: the types the crate
+    implements `FromRequestParts` or `FromRequest` for, each by the method that reads it from the request.
     """
 
     def __init__(self, *, scan: StaticScan) -> None:
@@ -177,18 +181,22 @@ class AxumRoutes:
             )
             found = (extractors[name] for name in types if name in extractors)
             self._dependencies[handler] = tuple(dict.fromkeys(name for name in found if name in functions))
+        served: dict[tuple[str, str, str], dict[str, None]] = defaultdict(dict)
+        for declared in scan.routes:
+            for prefix, top in self._mounted(declared.declared_in, seen=frozenset()):
+                served[(declared.method, joined(prefix, declared.path), declared.handler)][top] = None
         routes = [
             Route(
-                method=route.method,
-                path=joined(prefix, route.path),
-                handler=route.handler,
+                method=method,
+                path=path,
+                handler=handler,
                 operation=None,
-                dependencies=self._dependencies[route.handler],
+                dependencies=self._dependencies[handler],
+                served_by=tuple(sorted(tops)),
             )
-            for route in scan.routes
-            for prefix in self._prefixes(route.declared_in, seen=frozenset())
+            for (method, path, handler), tops in served.items()
         ]
-        self._routes = tuple(sorted(dict.fromkeys(routes), key=lambda route: (route.path, route.method)))
+        self._routes = tuple(sorted(routes, key=lambda route: (route.path, route.method)))
         self._by_handler: dict[str, list[Route]] = defaultdict(list)
         for route in self._routes:
             self._by_handler[route.handler].append(route)
@@ -202,15 +210,15 @@ class AxumRoutes:
     def dependencies(self, function: str) -> tuple[str, ...]:
         return self._dependencies.get(function, ())
 
-    def _prefixes(self, function: str, *, seen: frozenset[str]) -> list[str]:
-        """Every prefix the routes a function declares are served under."""
+    def _mounted(self, function: str, *, seen: frozenset[str]) -> list[tuple[str, str]]:
+        """Every prefix the routes a function declares are served under, each with the router at the top."""
         mounts = self._mounts.get(function)
         if not mounts or function in seen:
-            return [""]
+            return [("", function)]
         return [
-            outer + mount.prefix.rstrip("/")
+            (outer + mount.prefix.rstrip("/"), top)
             for mount in mounts
-            for outer in self._prefixes(mount.declared_in, seen=seen | {function})
+            for outer, top in self._mounted(mount.declared_in, seen=seen | {function})
         ]
 
 
@@ -332,6 +340,10 @@ class Answers:
     The code that sends a request writes its path as far as it knows it. The API may be served under a path that
     only a setting names, as `/api`, or behind one that a proxy takes off: the base of a package is the one under
     which most of its requests name a route.
+
+    An application may serve several routers, each on a port of its own, that answer some paths alike. The code of
+    a package asks one of them: the router of which most of its requests name a route, when one leads. Of the routes
+    that may answer a request, those of that router are kept when there are any.
     """
 
     def __init__(self, *, routes: tuple[Route, ...], scan: StaticScan) -> None:
@@ -341,18 +353,40 @@ class Answers:
             for request in call.requests:
                 asked[package_of(call.caller)][request] = None
         self._bases = {package: self._base(tuple(requests)) for package, requests in asked.items()}
+        self._routers = {package: self._router(tuple(requests), package) for package, requests in asked.items()}
         self._found: dict[tuple[str, RequestScan], tuple[Route, ...]] = {}
 
     def base(self, package: str) -> Base:
         return self._bases.get(package, Base())
 
+    def router(self, package: str) -> str | None:
+        """The router the code of a package asks, where the routes say which serves them and one leads."""
+        return self._routers.get(package)
+
     def of(self, request: RequestScan, package: str) -> tuple[Route, ...]:
         """The routes that may answer a request of a package: as it is written, or else under the base."""
         key = (package, request)
         if key not in self._found:
-            as_written = () if LEAD.match(request.path) else self._under(request, Base())
-            self._found[key] = as_written or self._under(request, self.base(package))
+            found = self._candidates(request, package)
+            router = self.router(package)
+            own = tuple(route for route in found if router in route.served_by) if router is not None else ()
+            self._found[key] = own or found
         return self._found[key]
+
+    def _candidates(self, request: RequestScan, package: str) -> tuple[Route, ...]:
+        """The routes that may answer a request, of whichever router."""
+        as_written = () if LEAD.match(request.path) else self._under(request, Base())
+        return as_written or self._under(request, self.base(package))
+
+    def _router(self, requests: tuple[RequestScan, ...], package: str) -> str | None:
+        """The router of which most of the requests name a route: none where two name as many."""
+        votes: Counter[str] = Counter()
+        for request in requests:
+            votes.update({top for route in self._candidates(request, package) for top in route.served_by})
+        ranked = votes.most_common(2)
+        if not ranked or (len(ranked) > 1 and ranked[0][1] == ranked[1][1]):
+            return None
+        return ranked[0][0]
 
     def _under(self, request: RequestScan, base: Base) -> tuple[Route, ...]:
         asked = asked_parts(request)
@@ -435,6 +469,10 @@ class Routes:
     def base(self, package: str) -> Base:
         """Where the API stands for the requests of a package."""
         return self._answers.base(package)
+
+    def router(self, package: str) -> str | None:
+        """The router the requests of a package are taken to ask, where an application serves several."""
+        return self._answers.router(package)
 
     def dependencies(self, function: str) -> tuple[str, ...]:
         """What a function depends on by declaration: the dependencies of the routes it handles, or its own."""

@@ -15,9 +15,11 @@ from schematic.scan import (
     Language,
     LibraryScan,
     ModuleScan,
+    MountScan,
     Param,
     ParamKind,
     RequestScan,
+    RouteScan,
     StaticScan,
     TypeText,
 )
@@ -39,6 +41,16 @@ def answers(label: str) -> DecoratorUse:
     """What makes a function the handler of a route such as `GET /orders`, as FastAPI's `@app.get` does."""
     method, _, path = label.partition(" ")
     return DecoratorUse(target=f"fastapi.applications.FastAPI.{method.lower()}", args=(path,))
+
+
+def route(path: str, handler: str, declared_in: str, method: str = "GET") -> RouteScan:
+    """A route as axum's `.route` declares it, in the function that builds a router."""
+    return RouteScan(method=method, path=path, handler=handler, declared_in=declared_in, line=1)
+
+
+def mount(prefix: str, routes_of: str, declared_in: str) -> MountScan:
+    """The routes of one function served under a prefix of another's, as axum's `.nest`; `.merge` with no prefix."""
+    return MountScan(prefix=prefix, routes_of=routes_of, declared_in=declared_in, line=1)
 
 
 def request(label: str) -> RequestScan:
@@ -127,6 +139,8 @@ def scan(
     functions: Sequence[FunctionScan] = (),
     calls: Sequence[CallSite] = (),
     libraries: Sequence[LibraryScan] = (),
+    routes: Sequence[RouteScan] = (),
+    mounts: Sequence[MountScan] = (),
 ) -> StaticScan:
     return StaticScan(
         project="drawn",
@@ -140,6 +154,8 @@ def scan(
         bindings=(),
         constructions=(),
         libraries=tuple(libraries),
+        routes=tuple(routes),
+        mounts=tuple(mounts),
         type_errors=0,
     )
 

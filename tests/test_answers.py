@@ -2,7 +2,7 @@
 
 from collections.abc import Sequence
 
-from drawn import answers, board_of, call, external, function, module, request, scan
+from drawn import answers, board_of, call, external, function, module, mount, request, route, scan
 
 from schematic.board import Board, Link, LinkKind
 from schematic.routes import Base
@@ -95,3 +95,73 @@ def test_a_request_is_a_step_into_the_handler_of_the_route_that_answers_it() -> 
     assert Link(kind=LinkKind.REQUEST, target="shop.app.r0", line=1, via="GET /api/tasks") in board.links(
         "front.page.show"
     )
+
+
+def two_routers(asked: dict[str, Sequence[str]]) -> Board:
+    """A crate that serves a main router and an admin router with paths alike, and a package that sends each list."""
+    main = [("GET", "/api/clubs", "list_clubs"), ("GET", "/api/clubs/{id}", "club"), ("GET", "/api/me", "me")]
+    admin = [("GET", "/api/clubs", "all_clubs"), ("GET", "/api/clubs/{id}", "any_club"), ("GET", "/api/audit", "log")]
+    routes = [
+        *(
+            route("/" + path.split("/", 2)[2], f"api.clubs.{handler}", "api.clubs.routes", method)
+            for method, path, handler in main[:2]
+        ),
+        route("/api/me", "api.me", "api.app"),
+        route("/api/teams", "api.teams", "api.app"),
+        *(route(path, f"api.admin.{handler}", "api.admin.router", method) for method, path, handler in admin),
+    ]
+    sent = [
+        call(
+            f"{package}.page.show",
+            CLIENT,
+            line=index + 1,
+            external=external("@angular/common"),
+            requests=(request(label),),
+        )
+        for package, labels in asked.items()
+        for index, label in enumerate(labels)
+    ]
+    return board_of(
+        scan(
+            packages=("api", *asked),
+            languages=(Language.RUST, *(Language.TYPESCRIPT for _ in asked)),
+            modules=(
+                module("api", "/project/backend/src/main.rs"),
+                *(module(f"{package}.page", f"/project/{package}/src/page.ts") for package in asked),
+            ),
+            functions=tuple(function(f"{package}.page", "show") for package in asked),
+            calls=sent,
+            routes=routes,
+            mounts=(mount("/api", "api.clubs.routes", "api.app"),),
+        )
+    )
+
+
+def handlers(board: Board, label: str, package: str) -> list[str]:
+    return [found.handler for found in board.routes.answering(request(label), f"{package}.page.show")]
+
+
+def test_each_package_asks_the_router_of_which_most_of_its_requests_name_a_route() -> None:
+    board = two_routers(
+        {
+            "front": ["GET /api/clubs", "GET /api/clubs/⟨id⟩", "GET /api/me"],
+            "admin": ["GET /api/clubs", "GET /api/clubs/⟨id⟩", "GET /api/audit"],
+        }
+    )
+    assert (board.routes.router("front"), board.routes.router("admin")) == ("api.app", "api.admin.router")
+    assert handlers(board, "GET /api/clubs", "front") == ["api.clubs.list_clubs"]
+    assert handlers(board, "GET /api/clubs/⟨id⟩", "front") == ["api.clubs.club"]
+    assert handlers(board, "GET /api/clubs", "admin") == ["api.admin.all_clubs"]
+    assert handlers(board, "GET /api/clubs/⟨id⟩", "admin") == ["api.admin.any_club"]
+
+
+def test_a_request_that_only_another_router_answers_is_still_answered() -> None:
+    board = two_routers({"front": ["GET /api/clubs", "GET /api/me", "GET /api/teams", "GET /api/audit"]})
+    assert board.routes.router("front") == "api.app"
+    assert handlers(board, "GET /api/audit", "front") == ["api.admin.log"]
+
+
+def test_where_no_router_leads_a_request_may_reach_either() -> None:
+    board = two_routers({"front": ["GET /api/clubs", "GET /api/me", "GET /api/audit"]})
+    assert board.routes.router("front") is None
+    assert sorted(handlers(board, "GET /api/clubs", "front")) == ["api.admin.all_clubs", "api.clubs.list_clubs"]

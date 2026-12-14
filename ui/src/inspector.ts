@@ -347,8 +347,11 @@ export class Inspector {
 
   private typeCard(found: DataType, types: ReadonlyMap<string, DataType>, c: PanelContext): HTMLDetailsElement {
     const kind = found.kinds[0] ?? (found.data ? "data" : "part");
+    // A scan of two languages names its interfaces by both, as `protocol/trait`: a type is one of either.
+    const interfaces = c.index.interface.split("/");
+    const contract = found.kinds.find((each) => interfaces.includes(each)) ?? "part";
     const card = node("details", [
-      node("summary", [node("span", [found.title], "type-title"), node("span", [found.data ? kind : found.kinds.includes(c.index.interface) ? c.index.interface : "part"], "mark-chip")]),
+      node("summary", [node("span", [found.title], "type-title"), node("span", [found.data ? kind : contract], "mark-chip")]),
       node("div", [shortName(c.index.project, found.id)], "type-id"),
       found.doc ? node("p", [firstParagraph(found.doc)], "type-doc") : null,
       found.fields.length

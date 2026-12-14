@@ -158,7 +158,9 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .rail h2 { display: flex; justify-content: space-between; align-items: baseline; margin: 0 8px 8px; font-size: var(--t-sm); font-weight: 650; color: var(--ink-2); }
 .text-button { border: 0; background: none; padding: 0; color: var(--ink-2); font-size: var(--t-sm); text-decoration: underline; text-underline-offset: 3px; }
 .text-button:hover { color: var(--ink); }
-.sheet-list { list-style: none; margin: 0; padding: 0; counter-reset: sheet; }
+/* The sheets and the flows share the rail: each scrolls in its own part, and the flows keep room for their filter. */
+.sheets { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; }
+.sheet-list { list-style: none; margin: 0 -10px; padding: 0 10px; counter-reset: sheet; overflow: auto; min-height: 0; overscroll-behavior: contain; }
 .sheet-list ol { list-style: none; margin: 0; padding: 0 0 0 14px; }
 /* The first folder of a lower layer among the folders of one folder. */
 .sheet-list li.layer-start { border-top: 1px dashed var(--rule-strong); margin-top: 3px; padding-top: 3px; }
@@ -196,7 +198,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .sheet-list .count.removed { color: var(--removed); background: var(--removed-soft); }
 .sheet-list .name.added { color: var(--added); }
 .sheet-list .name.removed { color: var(--removed); text-decoration: line-through; }
-.flows { display: flex; flex-direction: column; min-height: 0; flex: 1; padding-bottom: 0; }
+.flows { display: flex; flex-direction: column; min-height: 9.5rem; flex: 1 1 auto; padding-bottom: 0; }
 .search { padding: 0 2px 8px; }
 .search input { width: 100%; padding: 6px 10px; border: 1px solid var(--rule-strong); border-radius: 7px; background: var(--surface-raised); }
 .flow-groups { overflow: auto; min-height: 0; margin: 0 -10px; padding: 0 10px 16px; }

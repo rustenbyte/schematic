@@ -714,7 +714,9 @@ class Sheets:
     def _wiring(self, folder: str, level: Level) -> Wiring:
         """Every call with an end inside the folder, between the elements its ends stand at.
 
-        Each call is told with its line, and with the route it asks for when it is a request over HTTP.
+        Each call is told with its line, and with the route it asks for when it is a request over HTTP. A request
+        goes from one program into another, so where the components are drawn, its end outside the folder stands as
+        the component that sends it or the one that answers it, not as the folder that holds that.
         """
         calls: Wiring = defaultdict(list)
         places: dict[str, Place] = {}
@@ -738,11 +740,15 @@ class Sheets:
                     )
             for step in self._targets[caller]:
                 target = place(step.part)
-                if not target.id or source.id == target.id or not (source.inside or target.inside):
+                sender = source
+                if step.request is not None and level in (Level.COMPONENT, Level.CODE):
+                    sender = source if source.inside else Place(inside=False, box=True, id=self.part_of(caller))
+                    target = target if target.inside or not target.id else Place(inside=False, box=True, id=step.part)
+                if not target.id or sender.id == target.id or not (sender.inside or target.inside):
                     continue
                 method = "" if target.box else step.method
-                calls[(source.id, source_method, target.id, method)].append(
-                    (None if source.box else step.line, step.request)
+                calls[(sender.id, "" if sender.box else source_method, target.id, method)].append(
+                    (None if sender.box else step.line, step.request)
                 )
         return calls
 
@@ -813,6 +819,10 @@ class Sheets:
         if element == self._public(folder) and level is Level.CONTEXT:
             return self._box(element, self._title(folder), PartKind.PACKAGE, outside=False)
         components = inside and level in (Level.COMPONENT, Level.CODE)
+        drawn_whole = element in self._folders or self.place(folder, level, element).id == element
+        if not inside and level in (Level.COMPONENT, Level.CODE) and not drawn_whole:
+            # Out there, what is drawn is the folder or file that holds a part, but for the ends of a request.
+            return self._component_outside(element)
         if not components:
             folder_box = element in self._folders and element != folder
             if not inside:
@@ -840,6 +850,27 @@ class Sheets:
             path=self._paths[module],
             service=services[element],
             methods=tuple(sorted(methods, key=lambda method: (self._line(element, method), method))),
+            technology=self.technology(element),
+        )
+
+    def _component_outside(self, element: str) -> Part:
+        """A component out of the sheet's folder, drawn whole: the one that sends a request in, or answers one.
+
+        A class goes by its name, and a module by its name below its package, as `orders.handlers`: a request may
+        go to the modules of one name in several folders.
+        """
+        module = self.module_of(element)
+        title = self._name(element) if element in self._classes else element.partition(".")[2] or element
+        return Part(
+            id=element,
+            title=title,
+            kind=PartKind.CLASS if element in self._classes else PartKind.MODULE,
+            role=self._role(element),
+            outside=True,
+            file=self._modules[module],
+            path=self._paths[module],
+            service="",
+            methods=(),
             technology=self.technology(element),
         )
 

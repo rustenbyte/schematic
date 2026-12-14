@@ -681,6 +681,8 @@ class App {
         return item;
       });
     this.sheetList.replaceChildren(...branch(null));
+    // The list scrolls in the rail: the open sheet is kept in sight, deep as it may stand.
+    this.sheetList.querySelector('button[aria-current="true"]')?.scrollIntoView({ block: "nearest" });
   }
 
   /** The path from the top sheet to the open one, each step a way back up. */

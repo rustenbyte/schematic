@@ -1,4 +1,5 @@
 import pytest
+from drawn import mount, route
 
 from schematic.board import Board, LinkKind
 from schematic.errors import UnknownNameError
@@ -9,6 +10,7 @@ from schematic.text import TextView
 from schematic.trace import StaticTrace
 
 EXTRACTOR = "rust_sample.auth.AuthUser.from_request_parts"
+APP = "rust_sample.app"
 
 
 def declared(*routes: RouteScan, mounts: tuple[MountScan, ...]) -> StaticScan:
@@ -28,16 +30,12 @@ def declared(*routes: RouteScan, mounts: tuple[MountScan, ...]) -> StaticScan:
     )
 
 
-def route(path: str, handler: str, declared_in: str, method: str = "GET") -> RouteScan:
-    return RouteScan(method=method, path=path, handler=handler, declared_in=declared_in, line=1)
-
-
-def mount(prefix: str, routes_of: str, declared_in: str) -> MountScan:
-    return MountScan(prefix=prefix, routes_of=routes_of, declared_in=declared_in, line=1)
-
-
 def paths(scan: StaticScan) -> list[str]:
     return [found.label for found in AxumRoutes(scan=scan).all()]
+
+
+def routers(scan: StaticScan) -> list[tuple[str, tuple[str, ...]]]:
+    return [(found.label, found.served_by) for found in AxumRoutes(scan=scan).all()]
 
 
 def test_routes_are_served_under_the_prefix_their_function_is_mounted_at(rust_board: Board) -> None:
@@ -48,6 +46,7 @@ def test_routes_are_served_under_the_prefix_their_function_is_mounted_at(rust_bo
             handler="rust_sample.orders.handlers.list_orders",
             operation=None,
             dependencies=(EXTRACTOR,),
+            served_by=(APP,),
         ),
         Route(
             method="POST",
@@ -55,6 +54,7 @@ def test_routes_are_served_under_the_prefix_their_function_is_mounted_at(rust_bo
             handler="rust_sample.orders.handlers.create_order",
             operation=None,
             dependencies=(EXTRACTOR,),
+            served_by=(APP,),
         ),
         Route(
             method="GET",
@@ -62,9 +62,24 @@ def test_routes_are_served_under_the_prefix_their_function_is_mounted_at(rust_bo
             handler="rust_sample.orders.handlers.get_order",
             operation=None,
             dependencies=(),
+            served_by=(APP,),
         ),
-        Route(method="GET", path="/health", handler="rust_sample.health", operation=None, dependencies=()),
-        Route(method="POST", path="/login", handler="rust_sample.auth.login", operation=None, dependencies=()),
+        Route(
+            method="GET",
+            path="/health",
+            handler="rust_sample.health",
+            operation=None,
+            dependencies=(),
+            served_by=(APP,),
+        ),
+        Route(
+            method="POST",
+            path="/login",
+            handler="rust_sample.auth.login",
+            operation=None,
+            dependencies=(),
+            served_by=(APP,),
+        ),
     )
 
 
@@ -107,6 +122,27 @@ def test_mounts_that_go_round_end() -> None:
         mounts=(mount("/one", "shop.one", "shop.two"), mount("/two", "shop.two", "shop.one")),
     )
     assert paths(scan) == ["GET /two/one/a"]
+
+
+def test_a_route_is_served_by_the_router_at_the_top_of_its_mounts() -> None:
+    scan = declared(
+        route("/items", "shop.items", "shop.catalogue"),
+        route("/ping", "shop.ping", "shop.status"),
+        route("/accounts", "shop.accounts", "shop.admin"),
+        route("/alone", "shop.alone", "shop.alone_router"),
+        mounts=(
+            mount("/api", "shop.catalogue", "shop.app"),
+            mount("", "shop.status", "shop.app"),
+            mount("", "shop.status", "shop.admin"),
+        ),
+    )
+    assert routers(scan) == [
+        ("GET /accounts", ("shop.admin",)),
+        ("GET /alone", ("shop.alone_router",)),
+        ("GET /api/items", ("shop.app",)),
+        # A router merged into two is one route of both.
+        ("GET /ping", ("shop.admin", "shop.app")),
+    ]
 
 
 def test_a_call_through_a_trait_reaches_the_types_that_implement_it(rust_board: Board) -> None:

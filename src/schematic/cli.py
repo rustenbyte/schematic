@@ -12,7 +12,7 @@ from schematic.routes import Routes
 from schematic.scan import Language
 from schematic.server import SheetServer
 from schematic.states import States
-from schematic.target import Results, Target, target_at
+from schematic.target import Results, Target
 from schematic.text import TextView
 from schematic.trace import FlowTrace, StaticTrace, flow_coverage
 
@@ -25,7 +25,7 @@ class Commands:
         self._results = Results.of(project)
 
     def scan(self, arguments: argparse.Namespace) -> list[str]:
-        target = target_at(self._project, packages=arguments.package or (), work=self._results.work_dir)
+        target = Target.at(self._project, packages=arguments.package or (), work=self._results.work_dir)
         if arguments.revision is not None:
             revision = Repository(root=target.root).resolve(arguments.revision)
             scan = target.scan_revision(revision, results=self._results)
@@ -50,12 +50,17 @@ class Commands:
 
     def record(self, arguments: argparse.Namespace) -> list[str]:
         board = self._board()
-        if board.scan.sources_of(Language.RUST):
+        crates = board.scan.sources_of(Language.RUST)
+        if crates and set(board.scan.languages) == {Language.RUST}:
             name = board.scan.project or ", ".join(board.packages)
             raise TargetError(f"{name} is a Rust crate: flows are recorded from the tests of a Python project only")
         given = tuple(arguments.runner_args)
         runner_args = given[1:] if given[:1] == ("--",) else given
         if arguments.browser:
+            if crates:
+                raise TargetError(
+                    "the scan holds a Rust crate: `record --browser` is not yet tried against an API of Rust"
+                )
             saved = self._results.browser_recording_file
             sources = board.scan.named_sources(Language.TYPESCRIPT)
             if not sources:
@@ -117,9 +122,9 @@ def parser() -> argparse.ArgumentParser:
         "--package",
         action="append",
         help="a package to scan: a name, a folder such as server/api, the folder of an Angular workspace, or "
-        "name=folder for TypeScript named apart from its folder; repeat it for several "
-        "(default: the project's name, and the Angular projects at its root); the folder of a Rust crate is "
-        "named alone",
+        "name=folder for TypeScript named apart from its folder, or the folder of a Rust crate; repeat it for several "
+        "(default: the project's name, and the Angular projects at its root; without a pyproject.toml, the Rust "
+        "crate at the root or a folder below, with the Angular projects at the root and a folder below)",
     )
     scan.add_argument("--revision", help="a commit, tag or branch to scan instead of the working tree")
     verbs.add_parser("routes", help="list the routes of the API and the pages of the frontend, with their handlers")

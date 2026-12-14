@@ -113,6 +113,21 @@ export class Pages {
   anywhere(url: string): unknown {
     return this.http.get(url);
   }
+
+  wanted: string = '';
+
+  club(): unknown {
+    const club = new URLSearchParams(location.search).get('club');
+    return this.http.get(`/clubs/${club}`);
+  }
+
+  latest(): unknown {
+    const id = this.wanted || '';
+    if (!id) {
+      return null;
+    }
+    return this.http.get(`/orders/${id}`);
+  }
 }
 """,
 }
@@ -163,6 +178,14 @@ def test_a_path_that_is_one_of_a_few_is_a_request_for_each(client: StaticScan) -
 def test_a_part_of_a_path_that_is_known_only_where_it_runs_is_named_in_its_place(client: StaticScan) -> None:
     assert requests_from(client, f"{PAGES}.place") == ["POST ⟨base⟩/orders/⟨item⟩"]
     assert requests_from(client, f"{PAGES}.drop") == ["DELETE /orders/⟨order⟩"]
+
+
+def test_a_value_looked_up_by_a_key_is_known_only_where_it_runs(client: StaticScan) -> None:
+    assert requests_from(client, f"{PAGES}.club") == ["GET /clubs/⟨club⟩"]
+
+
+def test_an_empty_text_in_place_of_a_missing_value_is_no_part_of_a_path(client: StaticScan) -> None:
+    assert requests_from(client, f"{PAGES}.latest") == ["GET /orders/⟨wanted⟩"]
 
 
 def test_a_method_is_read_as_a_path_is(client: StaticScan) -> None:

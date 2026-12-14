@@ -402,10 +402,14 @@ def wires_of(sheet: Sheet) -> dict[tuple[str, str, str, str], Call]:
 
 
 def test_a_request_is_a_wire_into_the_handler_that_names_its_route(sheets: Sheets) -> None:
-    sent = wires_of(sheets.sheet("storefront.app.orders", Level.COMPONENT))[(HTTP_API, "place", "shop", "")]
+    # Where components are drawn, the end of a request in the other program is the component there.
+    sent = wires_of(sheets.sheet("storefront.app.orders", Level.COMPONENT))[(HTTP_API, "place", "shop.app", "")]
     assert (sent.count, sent.lines, sent.requests) == (1, (20,), ("POST /orders/{item}",))
-    answered = wires_of(sheets.sheet("shop", Level.COMPONENT))[("storefront", "", "shop.app", "place")]
+    answered = wires_of(sheets.sheet("shop", Level.COMPONENT))[(HTTP_API, "", "shop.app", "place")]
     assert answered.requests == ("POST /orders/{item}",)
+    # Where folders are drawn, it is the folder.
+    asked = wires_of(sheets.sheet("shop", Level.CONTAINER))[("storefront", "", "shop.app", "")]
+    assert asked.requests == ("GET /orders/status/health", "POST /orders/{item}")
     # A call within the program asks for no route.
     called = wires_of(sheets.sheet("storefront.app.orders", Level.COMPONENT))[(PAGE, "place", HTTP_API, "place")]
     assert called.requests == ()

@@ -1265,6 +1265,11 @@ class Scan {
     if (ts.isCallExpression(found)) {
       const callee = this.bare(found.expression);
       const wraps = ts.isIdentifier(callee) && found.arguments.length === 1;
+      // A value looked up by a key goes by the key: `params.get('id')` is the id.
+      const [key] = found.arguments;
+      if (!wraps && found.arguments.length === 1 && ts.isStringLiteralLike(key) && /^\w+$/.test(key.text)) {
+        return key.text;
+      }
       return this.written(wraps ? found.arguments[0] : callee);
     }
     return "value";
@@ -1303,7 +1308,10 @@ class Scan {
         return followed(this.texts(found.left, deeper), this.texts(found.right, deeper));
       }
       if (operator === ts.SyntaxKind.QuestionQuestionToken || operator === ts.SyntaxKind.BarBarToken) {
-        return few([...this.texts(found.left, deeper), ...this.texts(found.right, deeper)]);
+        // An empty text in place of a value that is not there is no part of a path: the code asks first whether
+        // there is a value before it sends one, as `const id = given || ''; if (!id) return;` does.
+        const instead = this.texts(found.right, deeper).filter((text) => text.some((piece) => piece.text !== ""));
+        return few([...this.texts(found.left, deeper), ...instead]);
       }
     }
     if (ts.isConditionalExpression(found)) {
@@ -1415,9 +1423,12 @@ class Scan {
         return this.given(made, call, at);
       }
     }
-    // So does what a library makes of the one text it is given: `encodeURIComponent(item)`.
+    // So does what a function of a library makes of the one text it is given: `encodeURIComponent(item)`. A method
+    // of an object given a text looks up what the text names, as `params.get('id')` does: known where it runs.
     const sent = call.arguments.filter((argument) => !ts.isSpreadElement(argument) && this.isText(argument));
-    return sent.length === 1 ? this.texts(sent[0], at) : [[{ unknown: this.written(call) }]];
+    return ts.isIdentifier(callee) && sent.length === 1
+      ? this.texts(sent[0], at)
+      : [[{ unknown: this.written(call) }]];
   }
 
   /** What a call gives in place of one piece of a text that was read in the function it calls. */

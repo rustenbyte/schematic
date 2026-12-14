@@ -8,12 +8,12 @@ from collections.abc import Callable, Sequence
 from functools import reduce
 from importlib.resources import as_file, files
 from pathlib import Path
-from typing import NamedTuple, Protocol
+from typing import NamedTuple
 
 from schematic.errors import MissingResultError, ProbeFailedError, TargetError
 from schematic.recording import Recording
 from schematic.revision import Repository, Revision
-from schematic.rust.target import MANIFEST, RustTarget
+from schematic.rust.target import MANIFEST, crate_name, is_crate, package_name, read_crate
 from schematic.scan import Language, StaticScan
 
 INTERPRETERS = (Path(".venv/bin/python"), Path(".venv/Scripts/python.exe"))
@@ -46,24 +46,19 @@ class Package(NamedTuple):
         """A TypeScript package: the sources in a folder, by the name of their project, written as one word."""
         return cls(name=re.sub(r"[^\w-]+", "-", name).strip("-"), directory=directory, language=Language.TYPESCRIPT)
 
-
-class ScanTarget(Protocol):
-    """A project under analysis, in whatever language it is written: what the command line asks of one."""
-
-    root: Path
-
-    def scan(self, *, output: Path) -> StaticScan: ...
-
-    def scan_revision(self, revision: Revision, *, results: Results) -> StaticScan: ...
-
-    def record(self, pytest_args: tuple[str, ...], *, output: Path) -> Recording: ...
+    @classmethod
+    def rust(cls, directory: Path) -> Package:
+        """A Rust crate: the folder of its manifest, by the name its code goes by."""
+        return cls(name=package_name(directory), directory=directory, language=Language.RUST)
 
 
 class Target:
     """The project under analysis, scanned by what it is built with itself.
 
     The probes for Python run in the project's own interpreter, so they see its types and its tests. The probe for
-    TypeScript runs in Node with the `typescript` of the project's own `node_modules`.
+    TypeScript runs in Node with the `typescript` of the project's own `node_modules`. A Rust crate is indexed by
+    the rust-analyzer of its own toolchain, which builds what it needs in `work`; `analyser` is the command that
+    runs it, where that is not the toolchain's.
     """
 
     def __init__(
@@ -75,21 +70,34 @@ class Target:
         node: Path | None = None,
         project: str = "",
         installed: Path | None = None,
+        work: Path | None = None,
+        analyser: Sequence[str] = (),
     ) -> None:
         self.root = root
         self.packages = tuple(packages)
+        crates = self.of(Language.RUST)
+        if len(crates) > 1:
+            names = ", ".join(crate.name for crate in crates)
+            raise TargetError(f"several crates to scan ({names}): a crate is scanned as the only one of a project")
         self.interpreter = interpreter
         self.node = node
-        self.project = project or project_name(root)
+        # A crate alone is the project, by the name of its package.
+        alone = crates == self.packages and len(crates) == 1
+        self.project = project or (crate_name(crates[0].directory) if alone else project_name(root))
         # For an export of the sources: the root of the working tree, whose `node_modules` it is scanned against.
         self.installed = installed
+        self.work = work
+        self.analyser = tuple(analyser)
 
     @classmethod
-    def at(cls, root: Path, *, packages: Sequence[str] = ()) -> Target:
+    def at(
+        cls, root: Path, *, packages: Sequence[str] = (), work: Path | None = None, analyser: Sequence[str] = ()
+    ) -> Target:
         """The project at `root`, with the packages named.
 
         A package is named as `name`, as a folder such as `server/api`, or as `name=folder` to give a TypeScript
-        folder a name of its own. A folder with an `angular.json` names every project of that workspace.
+        folder a name of its own. A folder with an `angular.json` names every project of that workspace, and one
+        with a `Cargo.toml` is a Rust crate.
         """
         # Not resolve(): that turns a mapped drive into its UNC share, and Python names the files it runs by the drive.
         root = Path(os.path.abspath(root))  # noqa: PTH100
@@ -104,7 +112,14 @@ class Target:
         node = shutil.which("node")
         if Language.TYPESCRIPT in languages and node is None:
             raise TargetError("TypeScript is scanned with Node.js, and there is no `node` on the PATH")
-        return cls(root=root, packages=found, interpreter=interpreter, node=Path(node) if node else None)
+        return cls(
+            root=root,
+            packages=found,
+            interpreter=interpreter,
+            node=Path(node) if node else None,
+            work=work,
+            analyser=analyser,
+        )
 
     @property
     def sources(self) -> tuple[str, ...]:
@@ -120,10 +135,7 @@ class Target:
         found: StaticScan | None = None
         for language in Language:
             if self.of(language):
-                part = output.with_name(f"{output.stem}.{language.value}{output.suffix}")
-                self._run(language, part)
-                scanned = StaticScan.model_validate_json(part.read_bytes())
-                part.unlink()
+                scanned = self._crate() if language is Language.RUST else self._probed(language, output)
                 found = scanned if found is None else found.joined(scanned)
         if found is None:
             raise TargetError(f"no package to scan in {self.root}")
@@ -135,14 +147,31 @@ class Target:
                 "languages": tuple(package.language for package in self.packages),
             }
         )
+        output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(scan.model_dump_json(), encoding="utf-8")
         return scan
+
+    def _probed(self, language: Language, output: Path) -> StaticScan:
+        """What the probe of a language found in its packages, from the file it wrote beside the scan."""
+        part = output.with_name(f"{output.stem}.{language.value}{output.suffix}")
+        self._run(language, part)
+        scanned = StaticScan.model_validate_json(part.read_bytes())
+        part.unlink()
+        return scanned
+
+    def _crate(self) -> StaticScan:
+        """What the analyser of the crate found in it."""
+        (crate,) = self.of(Language.RUST)
+        if self.work is None:
+            raise TargetError(f"{crate.name} is a Rust crate, and no folder is given for its analyser to build in")
+        return read_crate(crate.directory, work=self.work, analyser=self.analyser)
 
     def scan_revision(self, revision: Revision, *, results: Results) -> StaticScan:
         """Scan the packages as they were at a revision, from an export of their files.
 
         The export holds the sources and the settings they are built with. What is installed is that of the
-        working tree: its interpreter for Python, its `node_modules` for TypeScript.
+        working tree: its interpreter for Python, its `node_modules` for TypeScript. What the analyser of a crate
+        built for the working tree it uses again.
         """
         repository = Repository(root=self.root)
         tree = results.export_dir(revision)
@@ -163,6 +192,8 @@ class Target:
             node=self.node,
             project=self.project,
             installed=self.root,
+            work=self.work,
+            analyser=self.analyser,
         )
         scan = exported.scan(output=results.revision_scan_file(revision.sha))
         results.revision_file(revision.sha).write_text(revision.model_dump_json(), encoding="utf-8")
@@ -249,32 +280,6 @@ class Target:
             raise ProbeFailedError(f"{probe} stopped with exit code {finished.returncode} in {folder or self.root}")
 
 
-def target_at(root: Path, *, packages: Sequence[str] = (), work: Path) -> ScanTarget:
-    """The project at `root`, as a target of the language it is written in.
-
-    A folder named as a package that holds a `Cargo.toml` is a Rust crate. With no such folder, a `pyproject.toml`
-    at the root makes it a Python project, a `Cargo.toml` there a crate, and so does the one `Cargo.toml` a folder
-    below the root. `work` is where a crate's index and what its analyser builds are kept.
-    """
-    root = Path(os.path.abspath(root))  # noqa: PTH100
-    crates = [name for name in packages if (root / name / MANIFEST).is_file()]
-    if crates:
-        if len(packages) > 1:
-            raise TargetError(f"{crates[0]} is a Rust crate, and a crate is scanned on its own: name it alone")
-        return RustTarget(root=root, crate_dir=Path(os.path.abspath(root / crates[0])), work=work)  # noqa: PTH100
-    if packages or (root / PYPROJECT).is_file():
-        return Target.at(root, packages=packages)
-    if (root / MANIFEST).is_file():
-        return RustTarget(root=root, crate_dir=root, work=work)
-    below = sorted(found.parent for found in root.glob(f"*/{MANIFEST}") if not found.parent.name.startswith("."))
-    if len(below) > 1:
-        names = ", ".join(found.name for found in below)
-        raise TargetError(f"several crates in {root}: name one with --package ({names})")
-    if below:
-        return RustTarget(root=root, crate_dir=below[0], work=work)
-    return Target.at(root)
-
-
 def is_package(path: Path) -> bool:
     """A regular package, or a namespace package: a folder without `__init__.py` that holds Python modules."""
     if (path / "__init__.py").is_file():
@@ -308,9 +313,11 @@ def has_typescript(path: Path) -> bool:
 
 
 def packages_in(root: Path, directory: Path) -> tuple[Package, ...]:
-    """The packages a folder is: a Python package, the projects of an Angular workspace, or TypeScript sources."""
-    if (directory / "__init__.py").is_file():
-        return (Package.python(directory),)
+    """The packages a folder is: a Python package, a Rust crate, the projects of an Angular workspace, or TypeScript."""
+    # A crate is told before anything walks the folder: what it builds into it can be large.
+    marked = Package.python(directory) if (directory / "__init__.py").is_file() else None
+    if marked is not None or is_crate(directory):
+        return (marked or Package.rust(directory),)
     if (directory / ANGULAR).is_file():
         return angular_packages(directory)
     # The folder of an Angular project's sources goes by the name of its project.
@@ -333,7 +340,7 @@ def packages_named(root: Path, named: str) -> tuple[Package, ...]:
         directory = Path(os.path.normpath(root / folder))
         if not directory.is_dir():
             raise TargetError(f"no folder {folder!r} in {root}")
-        if (directory / "__init__.py").is_file() or not has_typescript(directory):
+        if (directory / "__init__.py").is_file() or is_crate(directory) or not has_typescript(directory):
             raise TargetError(f"only TypeScript is named apart from its folder, and {directory} holds none")
         return (Package.typescript(name, directory),)
     for directory in (root / "src" / folder, root / folder):
@@ -343,11 +350,37 @@ def packages_named(root: Path, named: str) -> tuple[Package, ...]:
 
 
 def project_packages(root: Path) -> tuple[Package, ...]:
-    """The packages of a project that names none: the one its pyproject.toml names, and its Angular projects."""
+    """The packages of a project that names none.
+
+    A `pyproject.toml` at the root names the Python package, beside the Angular projects at the root. Without one,
+    a crate at the root or the one crate a folder below it is scanned with the Angular projects at the root and a
+    folder below: the backend and its frontends, as one system.
+    """
     angular = angular_packages(root) if (root / ANGULAR).is_file() else ()
-    if angular and not (root / "pyproject.toml").is_file():
-        return angular
+    if not (root / PYPROJECT).is_file():
+        crate = project_crate(root)
+        if crate is not None:
+            below = (package for workspace in folders_below(root, ANGULAR) for package in angular_packages(workspace))
+            return (crate, *angular, *below)
+        if angular:
+            return angular
     return (Package.python(package_dir(root, project_package(root))), *angular)
+
+
+def project_crate(root: Path) -> Package | None:
+    """The crate of a project: the one at its root, else the only one a folder below it."""
+    if is_crate(root):
+        return Package.rust(root)
+    below = folders_below(root, MANIFEST)
+    if len(below) > 1:
+        names = ", ".join(found.name for found in below)
+        raise TargetError(f"several crates in {root}: name one with --package ({names})")
+    return Package.rust(below[0]) if below else None
+
+
+def folders_below(root: Path, mark: str) -> tuple[Path, ...]:
+    """The folders right below the root that hold a file of this name, without the hidden ones."""
+    return tuple(sorted(found.parent for found in root.glob(f"*/{mark}") if not found.parent.name.startswith(".")))
 
 
 def project_name(root: Path) -> str:

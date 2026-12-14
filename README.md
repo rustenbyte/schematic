@@ -2,7 +2,8 @@
 
 Reads an application and maps its architecture: components, the wires between them, the HTTP routes, every path a
 call may take, and the path each test actually takes. The application is a Python package, an Angular frontend, or
-both as one system: the frontend asking the API. A Rust crate is read too, on its own and without flows.
+both as one system: the frontend asking the API. The API may also be a Rust crate, alone or beside its Angular
+frontends, without flows.
 
 The code is read by what the target itself is built with, never by schematic itself, so the probes see exactly the
 types and tests the target sees:
@@ -85,8 +86,9 @@ contract that only an object literal implements.
 
 ```bash
 rustup component add rust-analyzer rust-src   # once, for the toolchain of the crate
-schematic scan                                # in the folder of a Cargo.toml, or one above the only crate
-schematic scan --package backend              # one crate of several, by its folder
+schematic scan                                # the crate here or a folder below, with the Angular projects beside it
+schematic scan --package backend              # the crate alone, by its folder
+schematic scan --package backend --package frontend   # the crate and the projects of an Angular workspace
 schematic routes                              # every axum route and its handler
 schematic serve
 ```
@@ -94,8 +96,13 @@ schematic serve
 `schematic scan` runs `rust-analyzer scip` on the crate and reads the index it writes together with the crate's
 sources. The analyser builds what the crate's macros and build scripts need, as `cargo check` does, so a first
 scan takes as long as a first build. What it builds, the index and what the analyser said are kept in `work/` of
-the results folder: nothing is written into the crate. A `pyproject.toml` at the root makes a project Python, also
-beside a crate; name the crate's folder with `--package` then.
+the results folder: nothing is written into the crate.
+
+With no `--package`, a project without a `pyproject.toml` is the crate at its root, or the only crate a folder below
+it, together with the Angular projects at the root and a folder below: the backend and its frontends as one system,
+as a Python API and its frontend are (see [Angular](#angular)). A `pyproject.toml` at the root makes a project
+Python, also beside a crate; name the crate's folder with `--package` then, alone or with the other packages. One
+crate is scanned at a time.
 
 How a crate is drawn:
 
@@ -110,17 +117,21 @@ How a crate is drawn:
   handler depends on its extractors: the parameters whose type the crate implements `FromRequestParts` or
   `FromRequest` for.
 - Tests are left out, and so is code behind a feature that is off by default.
+- A crate may serve several routers, each on a port of its own, as an API and an admin console beside it. The router
+  of a route is the function at the top of the `.nest` and `.merge` calls it is served under. Each frontend asks the
+  router of which most of its requests name a route, so a path that two routers serve is joined to the handler of
+  the one that frontend asks.
 
 What a drawing of a crate lacks:
 
-- Flows: `schematic record` runs the tests of a Python project only.
+- Flows: `schematic record` runs the tests of a Python project only, and `record --browser` is not yet tried
+  against an API of Rust.
 - What a call sends: its arguments, its receiver, and what it raises. A library on the rail lists the functions
   called, without what they take and return.
 - Calls the compiler writes: the conversion of an error at a `?`, `into_response` on what a handler returns, `drop`.
 - A call the analyser does not resolve counts as unresolved. Most of these are methods at the end of a long
   builder chain, as of a Diesel query.
 - Not tried: a workspace of several crates, and a crate that is both a library and a binary.
-- A system of a crate and a frontend: a crate is scanned on its own, not beside Python or TypeScript packages.
 
 ## Draw
 
@@ -140,8 +151,10 @@ four C4 levels:
 | Code | the components, with their methods as rows |
 
 Above Context the folder is a boundary round what is inside it. Outside it stand the nearest folders or files out
-there that its calls reach or come from. A folder's box names under its title what it is made with: its languages,
-then FastAPI or Angular where its code is built on them.
+there that its calls reach or come from. A request over HTTP goes from one program into another, so at the Component
+and Code levels its end out there stands as the component that sends it, or the one that answers it: a service of
+the frontend on a sheet of the API, a module of handlers on a sheet of the frontend. A folder's box names under its
+title what it is made with: its languages, then FastAPI, axum or Angular where its code is built on them.
 
 A view is drawn as a screen, with a bezel inside its edge, and a wire of requests over HTTP as a chain line: select it
 for the routes it asks for.
