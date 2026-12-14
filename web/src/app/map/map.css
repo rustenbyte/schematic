@@ -39,7 +39,7 @@ app-map {
 app-map {
   background: var(--surface);
   color: var(--ink);
-  font-family: "Mona Sans", var(--sans);
+  font-family: "Mona Sans Variable", var(--sans);
   font-size: var(--t-md);
   line-height: 1.45;
   display: grid;
