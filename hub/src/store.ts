@@ -1,0 +1,253 @@
+import { DatabaseSync } from 'node:sqlite'
+
+/** A chat as kept: one claude conversation in one project folder. */
+export type ChatRecord = {
+  id: string
+  projectPath: string
+  title: string
+  /** The claude session the chat continues; a /clear moves it to a new one. */
+  sessionId: string
+  /** Whether claude ever ran with this session id: the next start resumes it rather than creating it. */
+  launched: boolean
+  model: string | null
+  permissionMode: string | null
+  /** The plugin's key for this chat's link. */
+  secret: string
+  createdAt: number
+  updatedAt: number
+  /** The latest thing said in the chat, for the chat list. */
+  lastText: string
+  archived: boolean
+}
+
+/** One stored event of a chat, in order. */
+export type ChatEvent = {
+  seq: number
+  chatId: string
+  at: number
+  type: string
+  data: Record<string, unknown>
+}
+
+export type TurnUsage = {
+  chatId: string
+  turnId: string
+  at: number
+  model: string
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  cacheCreationTokens: number
+  durationMs: number
+}
+
+const SCHEMA = `
+create table if not exists chats (
+  id text primary key,
+  project_path text not null,
+  title text not null,
+  session_id text not null,
+  launched integer not null default 0,
+  model text,
+  permission_mode text,
+  secret text not null,
+  created_at integer not null,
+  updated_at integer not null,
+  last_text text not null default '',
+  archived integer not null default 0
+);
+create index if not exists chats_project on chats (project_path, updated_at);
+create table if not exists events (
+  seq integer primary key autoincrement,
+  chat_id text not null,
+  at integer not null,
+  type text not null,
+  data text not null
+);
+create index if not exists events_chat on events (chat_id, seq);
+create table if not exists turns (
+  chat_id text not null,
+  turn_id text not null,
+  at integer not null,
+  model text not null,
+  input_tokens integer not null,
+  output_tokens integer not null,
+  cache_read_tokens integer not null,
+  cache_creation_tokens integer not null,
+  duration_ms integer not null,
+  primary key (chat_id, turn_id)
+);
+create table if not exists kv (key text primary key, value text not null);
+`
+
+type Row = Record<string, string | number | null>
+
+function chatOf(row: Row): ChatRecord {
+  return {
+    id: String(row.id),
+    projectPath: String(row.project_path),
+    title: String(row.title),
+    sessionId: String(row.session_id),
+    launched: row.launched === 1,
+    model: row.model === null ? null : String(row.model),
+    permissionMode: row.permission_mode === null ? null : String(row.permission_mode),
+    secret: String(row.secret),
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+    lastText: String(row.last_text),
+    archived: row.archived === 1,
+  }
+}
+
+const COLUMNS: Record<keyof Omit<ChatRecord, 'id'>, string> = {
+  projectPath: 'project_path',
+  title: 'title',
+  sessionId: 'session_id',
+  launched: 'launched',
+  model: 'model',
+  permissionMode: 'permission_mode',
+  secret: 'secret',
+  createdAt: 'created_at',
+  updatedAt: 'updated_at',
+  lastText: 'last_text',
+  archived: 'archived',
+}
+
+function sqlValue(value: unknown): string | number | null {
+  if (typeof value === 'boolean') return value ? 1 : 0
+  if (value === null || typeof value === 'string' || typeof value === 'number') return value
+  throw new TypeError(`not a column value: ${String(value)}`)
+}
+
+export class Store {
+  private readonly db: DatabaseSync
+
+  constructor(path: string) {
+    this.db = new DatabaseSync(path)
+    this.db.exec('pragma journal_mode = wal; pragma foreign_keys = on;')
+    this.db.exec(SCHEMA)
+  }
+
+  close(): void {
+    this.db.close()
+  }
+
+  createChat(chat: ChatRecord): void {
+    this.db
+      .prepare(
+        `insert into chats (id, project_path, title, session_id, launched, model, permission_mode, secret,
+           created_at, updated_at, last_text, archived) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        chat.id,
+        chat.projectPath,
+        chat.title,
+        chat.sessionId,
+        chat.launched ? 1 : 0,
+        chat.model,
+        chat.permissionMode,
+        chat.secret,
+        chat.createdAt,
+        chat.updatedAt,
+        chat.lastText,
+        chat.archived ? 1 : 0,
+      )
+  }
+
+  chat(id: string): ChatRecord | undefined {
+    const row = this.db.prepare('select * from chats where id = ?').get(id) as Row | undefined
+    return row === undefined ? undefined : chatOf(row)
+  }
+
+  chats(options: { projectPath?: string; archived?: boolean } = {}): ChatRecord[] {
+    const archived = options.archived ? 1 : 0
+    const rows =
+      options.projectPath === undefined
+        ? this.db.prepare('select * from chats where archived = ? order by updated_at desc').all(archived)
+        : this.db
+            .prepare('select * from chats where project_path = ? and archived = ? order by updated_at desc')
+            .all(options.projectPath, archived)
+    return (rows as Row[]).map(chatOf)
+  }
+
+  updateChat(id: string, patch: Partial<Omit<ChatRecord, 'id'>>): void {
+    const entries = Object.entries(patch) as [keyof typeof COLUMNS, unknown][]
+    if (entries.length === 0) return
+    const sets = entries.map(([key]) => `${COLUMNS[key]} = ?`).join(', ')
+    this.db.prepare(`update chats set ${sets} where id = ?`).run(...entries.map(([, value]) => sqlValue(value)), id)
+  }
+
+  addEvent(chatId: string, type: string, data: Record<string, unknown>, at = Date.now()): ChatEvent {
+    const row = this.db
+      .prepare('insert into events (chat_id, at, type, data) values (?, ?, ?, ?) returning seq')
+      .get(chatId, at, type, JSON.stringify(data)) as { seq: number }
+    return { seq: row.seq, chatId, at, type, data }
+  }
+
+  /** A chat's events after `after`, oldest first; with `last`, only the newest `last` of them. */
+  events(chatId: string, after = 0, last?: number): ChatEvent[] {
+    const rows = (
+      last === undefined
+        ? this.db.prepare('select * from events where chat_id = ? and seq > ? order by seq').all(chatId, after)
+        : this.db
+            .prepare('select * from (select * from events where chat_id = ? and seq > ? order by seq desc limit ?) order by seq')
+            .all(chatId, after, last)
+    ) as Row[]
+    return rows.map((row) => ({
+      seq: Number(row.seq),
+      chatId: String(row.chat_id),
+      at: Number(row.at),
+      type: String(row.type),
+      data: JSON.parse(String(row.data)) as Record<string, unknown>,
+    }))
+  }
+
+  addTurn(turn: TurnUsage): void {
+    this.db
+      .prepare(
+        `insert or replace into turns (chat_id, turn_id, at, model, input_tokens, output_tokens, cache_read_tokens,
+           cache_creation_tokens, duration_ms) values (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        turn.chatId,
+        turn.turnId,
+        turn.at,
+        turn.model,
+        turn.inputTokens,
+        turn.outputTokens,
+        turn.cacheReadTokens,
+        turn.cacheCreationTokens,
+        turn.durationMs,
+      )
+  }
+
+  /** Tokens and turns per day (local time) and project since `since`. */
+  usageByDay(since: number): { day: string; projectPath: string; turns: number; inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheCreationTokens: number }[] {
+    const rows = this.db
+      .prepare(
+        `select date(t.at / 1000, 'unixepoch', 'localtime') as day, c.project_path as project_path, count(*) as turns,
+           sum(t.input_tokens) as input_tokens, sum(t.output_tokens) as output_tokens,
+           sum(t.cache_read_tokens) as cache_read_tokens, sum(t.cache_creation_tokens) as cache_creation_tokens
+         from turns t join chats c on c.id = t.chat_id where t.at >= ? group by day, c.project_path order by day`,
+      )
+      .all(since) as Row[]
+    return rows.map((row) => ({
+      day: String(row.day),
+      projectPath: String(row.project_path),
+      turns: Number(row.turns),
+      inputTokens: Number(row.input_tokens),
+      outputTokens: Number(row.output_tokens),
+      cacheReadTokens: Number(row.cache_read_tokens),
+      cacheCreationTokens: Number(row.cache_creation_tokens),
+    }))
+  }
+
+  get(key: string): string | undefined {
+    const row = this.db.prepare('select value from kv where key = ?').get(key) as { value: string } | undefined
+    return row?.value
+  }
+
+  set(key: string, value: string): void {
+    this.db.prepare('insert or replace into kv (key, value) values (?, ?)').run(key, value)
+  }
+}

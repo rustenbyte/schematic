@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.angular/
+*.log
+.DS_Store
+# written by Claude Code when it loads the plugin
+plugin/.claude-plugin/types/

@@ -1,0 +1,54 @@
+import type { ChatStatus, RateLimit } from './api';
+
+export function ago(at: number, now = Date.now()): string {
+  if (!at) return '';
+  const seconds = Math.round((now - at) / 1000);
+  if (seconds < 45) return 'just now';
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours} h ago`;
+  const days = Math.round(hours / 24);
+  return days === 1 ? 'yesterday' : `${days} days ago`;
+}
+
+export function until(iso: string | undefined, now = Date.now()): string {
+  if (iso === undefined) return '';
+  const minutes = Math.max(0, Math.round((Date.parse(iso) - now) / 60_000));
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} h ${minutes % 60} min`;
+  return `${Math.floor(hours / 24)} d ${hours % 24} h`;
+}
+
+export function tokens(count: number): string {
+  if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(1)}M`;
+  if (count >= 1000) return `${(count / 1000).toFixed(1)}k`;
+  return String(count);
+}
+
+export function seconds(ms: number): string {
+  return ms < 60_000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`;
+}
+
+/** A line of markdown as plain text, for a list. */
+export function plain(text: string): string {
+  return text.replace(/`+|\*\*|__|^#+\s*/gm, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1');
+}
+
+export const STATUS_LABEL: Record<ChatStatus, string> = {
+  stopped: 'Stopped',
+  starting: 'Starting',
+  idle: 'Ready',
+  busy: 'Working',
+  waiting: 'Needs you',
+};
+
+export const LIMIT_LABEL: Record<string, string> = {
+  five_hour: '5-hour limit',
+  seven_day: 'Weekly limit',
+};
+
+export function limitLabel(limit: RateLimit): string {
+  return LIMIT_LABEL[limit.kind] ?? limit.kind.replaceAll('_', ' ');
+}

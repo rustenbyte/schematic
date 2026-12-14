@@ -1,0 +1,7 @@
+{
+  "name": "hub-link",
+  "version": "0.1.0",
+  "description": "Connects a chat of the claude-interface hub to its claude session: streams turns, tool calls and diffs, asks permissions on the phone, and reports usage.",
+  "author": { "name": "rustenbyte" },
+  "license": "MIT"
+}

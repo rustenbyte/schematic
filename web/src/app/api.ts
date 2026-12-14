@@ -1,0 +1,153 @@
+import { Injectable } from '@angular/core';
+
+export type ChatStatus = 'stopped' | 'starting' | 'idle' | 'busy' | 'waiting';
+
+export type RateLimit = { kind: string; percentUsed: number; resetsAt?: string };
+
+export type Usage = {
+  startedAt?: number;
+  context?: { tokens?: number; window: number; percent?: number };
+  rateLimits?: RateLimit[];
+  cost?: { usd: number; hasUnknownPrice?: true };
+};
+
+export type Chat = {
+  id: string;
+  projectId: string;
+  projectPath: string;
+  title: string;
+  sessionId: string;
+  launched: boolean;
+  model: string | null;
+  permissionMode: string | null;
+  createdAt: number;
+  updatedAt: number;
+  lastText: string;
+  archived: boolean;
+  status: ChatStatus;
+  waitingFor?: string;
+  hint?: string;
+  queue: string[];
+  usage?: Usage;
+  asks: string[];
+};
+
+export type Project = {
+  id: string;
+  name: string;
+  path: string;
+  branch: string | null;
+  chats: number;
+  running: number;
+  waiting: number;
+  updatedAt: number;
+};
+
+export type ChatEvent = {
+  seq: number;
+  chatId: string;
+  at: number;
+  type: string;
+  data: Record<string, unknown>;
+};
+
+export type Delta = { chatId: string; turnId: string; step: number; index: number; text: string };
+
+export type Command = { name: string; description: string; source?: string };
+
+export type Limits = { rateLimits: RateLimit[]; at: number };
+
+export type UsageDay = {
+  day: string;
+  projectPath: string;
+  turns: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheCreationTokens: number;
+};
+
+export class ApiError extends Error {}
+
+/** The hub's API. Every change carries `X-CI`, which another site's page cannot send. */
+@Injectable({ providedIn: 'root' })
+export class Api {
+  private async call<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const response = await fetch(path, {
+      method,
+      headers: method === 'GET' ? {} : { 'content-type': 'application/json', 'x-ci': '1' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const text = await response.text();
+    const parsed = text ? (JSON.parse(text) as unknown) : null;
+    if (!response.ok) {
+      const message = (parsed as { error?: string } | null)?.error ?? `${response.status} ${response.statusText}`;
+      throw new ApiError(message);
+    }
+    return parsed as T;
+  }
+
+  me() {
+    return this.call<{ login: string | null; limits: Limits | null }>('GET', '/api/me');
+  }
+  projects() {
+    return this.call<Project[]>('GET', '/api/projects');
+  }
+  project(id: string) {
+    return this.call<Project>('GET', `/api/projects/${id}`);
+  }
+  chats(projectId: string, archived = false) {
+    return this.call<Chat[]>('GET', `/api/projects/${projectId}/chats${archived ? '?archived=1' : ''}`);
+  }
+  createChat(projectId: string, input: { title?: string; model?: string; permissionMode?: string }) {
+    return this.call<Chat>('POST', `/api/projects/${projectId}/chats`, input);
+  }
+  allChats(archived = false) {
+    return this.call<Chat[]>('GET', `/api/chats${archived ? '?archived=1' : ''}`);
+  }
+  chat(id: string) {
+    return this.call<Chat>('GET', `/api/chats/${id}`);
+  }
+  rename(id: string, title: string) {
+    return this.call<Chat>('PATCH', `/api/chats/${id}`, { title });
+  }
+  events(id: string, options: { after?: number; last?: number } = {}) {
+    const query = new URLSearchParams();
+    if (options.after !== undefined) query.set('after', String(options.after));
+    if (options.last !== undefined) query.set('last', String(options.last));
+    return this.call<ChatEvent[]>('GET', `/api/chats/${id}/events?${query}`);
+  }
+  commands(id: string) {
+    return this.call<Command[]>('GET', `/api/chats/${id}/commands`);
+  }
+  screen(id: string) {
+    return this.call<{ text: string }>('GET', `/api/chats/${id}/screen`);
+  }
+  send(id: string, text: string) {
+    return this.call<Chat>('POST', `/api/chats/${id}/send`, { text });
+  }
+  unqueue(id: string, index: number) {
+    return this.call<Chat>('POST', `/api/chats/${id}/unqueue`, { index });
+  }
+  interrupt(id: string) {
+    return this.call<null>('POST', `/api/chats/${id}/interrupt`, {});
+  }
+  keys(id: string, keys: string[]) {
+    return this.call<null>('POST', `/api/chats/${id}/keys`, { keys });
+  }
+  start(id: string) {
+    return this.call<Chat>('POST', `/api/chats/${id}/start`, {});
+  }
+  stop(id: string) {
+    return this.call<Chat>('POST', `/api/chats/${id}/stop`, {});
+  }
+  archive(id: string) {
+    return this.call<Chat>('POST', `/api/chats/${id}/archive`, {});
+  }
+  answer(id: string, askId: string, allow: boolean, always = false) {
+    return this.call<null>('POST', `/api/chats/${id}/asks/${askId}`, { allow, always });
+  }
+  usage(days = 14) {
+    return this.call<{ limits: Limits | null; days: UsageDay[] }>('GET', `/api/usage?days=${days}`);
+  }
+}

@@ -1,0 +1,578 @@
+import { randomBytes, randomUUID } from 'node:crypto'
+import { EventEmitter } from 'node:events'
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import type { Config } from './config.ts'
+import { projectId } from './projects.ts'
+import type { ChatEvent, ChatRecord, Store } from './store.ts'
+import type { Terminal } from './tmux.ts'
+
+export type ChatStatus = 'stopped' | 'starting' | 'idle' | 'busy' | 'waiting'
+
+/** `$.session.usage()` as the plugin reports it. */
+export type Usage = {
+  context?: { tokens?: number; window?: number; percent?: number }
+  rateLimits?: { kind: string; percentUsed: number; resetsAt: string }[]
+  cost?: { usd: number }
+}
+
+export type Command = { name: string; description: string; source?: string }
+
+/** A chat as the web app sees it: what is kept, and how its claude is doing now. */
+export type ChatView = Omit<ChatRecord, 'secret'> & {
+  /** The project's id, as the projects list has it. */
+  projectId: string
+  status: ChatStatus
+  waitingFor?: string
+  /** What the terminal shows while claude waits there before the plugin connects (a trust dialog). */
+  hint?: string
+  queue: string[]
+  usage?: Usage
+  /** Permission requests waiting for an answer. */
+  asks: string[]
+}
+
+/** What the web app hears. */
+export type HubEvent =
+  | { kind: 'event'; event: ChatEvent }
+  | { kind: 'delta'; chatId: string; turnId: string; step: number; index: number; text: string }
+  | { kind: 'chat'; chat: ChatView }
+  | { kind: 'limits'; rateLimits: NonNullable<Usage['rateLimits']>; at: number }
+
+/** A mistake in what was asked: the web app shows it as said. */
+export class UserError extends Error {}
+
+export type PermissionAnswer = { allow?: boolean; always?: boolean }
+
+type Ask = {
+  id: string
+  resolve: (answer: PermissionAnswer) => void
+  timer: NodeJS.Timeout
+}
+
+type Runtime = {
+  status: ChatStatus
+  waitingFor?: string
+  hint?: string
+  connected: boolean
+  queue: string[]
+  inbox: Record<string, unknown>[]
+  poll?: (messages: Record<string, unknown>[]) => void
+  asks: Map<string, Ask>
+  usage?: Usage
+  commands: Command[]
+  lastActivity: number
+  startedAt: number
+  /** When a message was typed that the session has not taken yet: nothing more is typed until it does. */
+  typedAt?: number
+}
+
+/** Commands the web app does not send, and why. */
+const REFUSED: Record<string, string> = {
+  model: '/model also saves the model as your default for every new session. Choose the model when you start a chat.',
+  login: 'Log in from a terminal on the Mac mini.',
+  logout: 'Log out from a terminal on the Mac mini.',
+}
+
+/** Keys the console may press. */
+const KEYS = new Set(['Enter', 'Escape', 'Up', 'Down', 'Left', 'Right', 'Tab', 'BTab', 'Space', 'BSpace', 'C-c', 'y', 'n', '1', '2', '3', '4', '5'])
+
+/** The plugin's read-only schematic tools (plugin/hooks/register.ts). */
+const SCHEMATIC_TOOLS = ['schematic_routes', 'schematic_trace', 'schematic_chip', 'schematic_flows', 'schematic_flow']
+
+const TYPED_TIMEOUT_MS = 5000
+const POLL_MS = 25_000
+
+function quote(value: string): string {
+  return `'${value.replaceAll("'", `'\\''`)}'`
+}
+
+function clip(text: string, length = 240): string {
+  const line = text.replace(/\s+/g, ' ').trim()
+  return line.length > length ? `${line.slice(0, length - 1)}…` : line
+}
+
+function str(value: unknown): string {
+  return typeof value === 'string' ? value : ''
+}
+
+function num(value: unknown): number {
+  return typeof value === 'number' ? value : 0
+}
+
+/** The chats: their claude processes in the terminal, the plugin's link to each, and what the web app sees. */
+export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
+  private readonly runtimes = new Map<string, Runtime>()
+  private readonly timers: NodeJS.Timeout[] = []
+  private readonly store: Store
+  private readonly terminal: Terminal
+  private readonly config: Config
+  /** The link socket the plugin reaches the hub on. */
+  readonly socketPath: string
+
+  constructor(store: Store, terminal: Terminal, config: Config) {
+    super()
+    this.store = store
+    this.terminal = terminal
+    this.config = config
+    this.socketPath = join(config.dataDir, 'run', 'link.sock')
+  }
+
+  /** Finds the chats still running from before a restart, and starts the timers. */
+  async open(): Promise<void> {
+    await this.reconcile()
+    this.timers.push(setInterval(() => void this.reconcile().catch(() => undefined), 3000))
+    this.timers.push(setInterval(() => void this.stopIdle().catch(() => undefined), 60_000))
+  }
+
+  close(): void {
+    for (const timer of this.timers) clearInterval(timer)
+    for (const runtime of this.runtimes.values()) {
+      for (const ask of runtime.asks.values()) clearTimeout(ask.timer)
+      runtime.poll?.([])
+    }
+  }
+
+  private runtime(id: string): Runtime {
+    let runtime = this.runtimes.get(id)
+    if (runtime === undefined) {
+      runtime = { status: 'stopped', connected: false, queue: [], inbox: [], asks: new Map(), commands: [], lastActivity: Date.now(), startedAt: 0 }
+      this.runtimes.set(id, runtime)
+    }
+    return runtime
+  }
+
+  private record(id: string): ChatRecord {
+    const chat = this.store.chat(id)
+    if (chat === undefined) throw new UserError(`no chat ${id}`)
+    return chat
+  }
+
+  private terminalName(id: string): string {
+    return `ci-${id}`
+  }
+
+  view(chat: ChatRecord): ChatView {
+    const { secret: _secret, ...kept } = chat
+    const runtime = this.runtime(chat.id)
+    return {
+      ...kept,
+      projectId: projectId(chat.projectPath),
+      status: runtime.status,
+      waitingFor: runtime.waitingFor,
+      hint: runtime.hint,
+      queue: [...runtime.queue],
+      usage: runtime.usage,
+      asks: [...runtime.asks.keys()],
+    }
+  }
+
+  list(projectPath?: string, archived = false): ChatView[] {
+    return this.store.chats({ projectPath, archived }).map((chat) => this.view(chat))
+  }
+
+  get(id: string): ChatView {
+    return this.view(this.record(id))
+  }
+
+  commands(id: string): Command[] {
+    this.record(id)
+    return this.runtime(id).commands
+  }
+
+  events(id: string, after = 0, last?: number): ChatEvent[] {
+    this.record(id)
+    return this.store.events(id, after, last)
+  }
+
+  private changed(id: string): void {
+    const chat = this.store.chat(id)
+    if (chat !== undefined) this.emit('hub', { kind: 'chat', chat: this.view(chat) })
+  }
+
+  private add(id: string, type: string, data: Record<string, unknown>): ChatEvent {
+    const event = this.store.addEvent(id, type, data)
+    this.emit('hub', { kind: 'event', event })
+    return event
+  }
+
+  private notice(id: string, text: string, level: 'info' | 'error' = 'info'): void {
+    this.add(id, 'notice', { text, level })
+  }
+
+  async create(input: { projectPath: string; title?: string; model?: string; permissionMode?: string }): Promise<ChatView> {
+    const now = Date.now()
+    const chat: ChatRecord = {
+      id: randomBytes(6).toString('base64url').replaceAll(/[-_]/g, 'x'),
+      projectPath: input.projectPath,
+      title: input.title?.trim() || 'New chat',
+      sessionId: randomUUID(),
+      launched: false,
+      model: input.model || null,
+      permissionMode: input.permissionMode || null,
+      secret: randomBytes(24).toString('base64url'),
+      createdAt: now,
+      updatedAt: now,
+      lastText: '',
+      archived: false,
+    }
+    this.store.createChat(chat)
+    await this.start(chat.id)
+    return this.get(chat.id)
+  }
+
+  /** Starts the chat's claude in its terminal: a new session the first time, a resume after that. */
+  async start(id: string): Promise<void> {
+    const chat = this.record(id)
+    const runtime = this.runtime(id)
+    if (runtime.status !== 'stopped') return
+    if (chat.archived) this.store.updateChat(id, { archived: false })
+    const args = [this.config.claudeBin, '--plugin-dir', this.config.pluginDir]
+    args.push(...(chat.launched ? ['--resume', chat.sessionId] : ['--session-id', chat.sessionId]))
+    if (chat.model) args.push('--model', chat.model)
+    if (chat.permissionMode) args.push('--permission-mode', chat.permissionMode)
+    // schematic's queries only read: asking before each would only be in the way.
+    if (this.config.schematicBin) args.push('--allowedTools', SCHEMATIC_TOOLS.map((tool) => `mcp__hub-link__${tool}`).join(','))
+    const env = { CI_SOCKET: this.socketPath, CI_CHAT: id, CI_SECRET: chat.secret, CI_SCHEMATIC: this.config.schematicBin }
+    // The launcher holds the chat's secret, so it is the session's to read once: it removes itself first.
+    const script = join(this.config.dataDir, 'run', `launch-${id}.sh`)
+    await writeFile(
+      script,
+      [
+        '#!/bin/sh',
+        'rm -f -- "$0"',
+        ...Object.entries(env).map(([key, value]) => `export ${key}=${quote(value)}`),
+        args.map(quote).join(' '),
+        'code=$?',
+        'if [ "$code" -ne 0 ]; then echo; echo "claude exited with code $code"; sleep 120; fi',
+        '',
+      ].join('\n'),
+      { mode: 0o700 },
+    )
+    Object.assign(runtime, { status: 'starting', connected: false, hint: undefined, waitingFor: undefined, startedAt: Date.now(), lastActivity: Date.now(), typedAt: undefined })
+    await this.terminal.start(this.terminalName(id), chat.projectPath, script)
+    this.store.updateChat(id, { launched: true })
+    this.notice(id, chat.launched ? 'Resumed.' : 'Started.')
+    this.changed(id)
+  }
+
+  async stop(id: string, reason = 'Stopped.'): Promise<void> {
+    this.record(id)
+    await this.terminal.kill(this.terminalName(id))
+    this.stopped(id, reason)
+  }
+
+  private stopped(id: string, reason: string): void {
+    const runtime = this.runtime(id)
+    if (runtime.status === 'stopped') return
+    for (const ask of runtime.asks.values()) {
+      clearTimeout(ask.timer)
+      ask.resolve({})
+    }
+    runtime.asks.clear()
+    runtime.poll?.([])
+    Object.assign(runtime, { status: 'stopped', connected: false, waitingFor: undefined, hint: undefined, poll: undefined, inbox: [], typedAt: undefined })
+    this.notice(id, reason)
+    this.changed(id)
+  }
+
+  async archive(id: string): Promise<void> {
+    await this.stop(id)
+    this.store.updateChat(id, { archived: true })
+    this.changed(id)
+  }
+
+  rename(id: string, title: string): void {
+    this.record(id)
+    if (!title.trim()) throw new UserError('a title is needed')
+    this.store.updateChat(id, { title: title.trim() })
+    this.changed(id)
+  }
+
+  /** Queues a message (or a slash command) for the chat, starting its claude if it is stopped. */
+  async send(id: string, text: string): Promise<void> {
+    this.record(id)
+    const message = text.trim()
+    if (!message) throw new UserError('the message is empty')
+    const command = /^\/([\w:-]+)/.exec(message)?.[1]
+    if (command !== undefined && REFUSED[command] !== undefined) throw new UserError(REFUSED[command])
+    const runtime = this.runtime(id)
+    runtime.queue.push(message)
+    runtime.lastActivity = Date.now()
+    this.changed(id)
+    if (runtime.status === 'stopped') await this.start(id)
+    await this.pump(id)
+  }
+
+  /** Takes a queued message back. */
+  unqueue(id: string, index: number): void {
+    const runtime = this.runtime(id)
+    runtime.queue.splice(index, 1)
+    this.changed(id)
+  }
+
+  /** Types the next queued message once the session is idle. */
+  private async pump(id: string): Promise<void> {
+    const runtime = this.runtime(id)
+    if (!runtime.connected || runtime.status !== 'idle' || runtime.queue.length === 0) return
+    if (runtime.typedAt !== undefined && Date.now() - runtime.typedAt < TYPED_TIMEOUT_MS) return
+    const text = runtime.queue.shift() as string
+    runtime.typedAt = Date.now()
+    runtime.lastActivity = Date.now()
+    setTimeout(() => {
+      if (runtime.typedAt !== undefined && Date.now() - runtime.typedAt >= TYPED_TIMEOUT_MS) {
+        runtime.typedAt = undefined
+        void this.pump(id)
+      }
+    }, TYPED_TIMEOUT_MS + 50)
+    this.changed(id)
+    try {
+      await this.terminal.type(this.terminalName(id), text)
+    } catch (error) {
+      runtime.typedAt = undefined
+      runtime.queue.unshift(text)
+      this.notice(id, `Could not type the message into the session: ${(error as Error).message}`, 'error')
+      this.changed(id)
+    }
+  }
+
+  /** Interrupts the running turn, as Escape at the terminal does. */
+  async interrupt(id: string): Promise<void> {
+    this.record(id)
+    await this.terminal.keys(this.terminalName(id), ['Escape'])
+  }
+
+  async keys(id: string, keys: readonly string[]): Promise<void> {
+    this.record(id)
+    const refused = keys.filter((key) => !KEYS.has(key))
+    if (refused.length > 0) throw new UserError(`keys not allowed: ${refused.join(', ')}`)
+    if (this.runtime(id).status === 'stopped') throw new UserError('the chat is stopped')
+    await this.terminal.keys(this.terminalName(id), keys)
+  }
+
+  async screen(id: string): Promise<string> {
+    this.record(id)
+    if (this.runtime(id).status === 'stopped') return ''
+    return this.terminal.capture(this.terminalName(id)).catch(() => '')
+  }
+
+  answer(id: string, askId: string, answer: PermissionAnswer): void {
+    const runtime = this.runtime(id)
+    const ask = runtime.asks.get(askId)
+    if (ask === undefined) throw new UserError('that request was already answered')
+    runtime.asks.delete(askId)
+    clearTimeout(ask.timer)
+    this.add(id, 'permission.answer', { askId, allow: answer.allow === true, always: answer.always === true })
+    ask.resolve({ allow: answer.allow === true, always: answer.always === true })
+    this.changed(id)
+  }
+
+  // The plugin's side.
+
+  /** The chat a link request is for, if its secret is right. */
+  linked(id: string, secret: string | undefined): ChatRecord | undefined {
+    const chat = this.store.chat(id)
+    return chat !== undefined && secret !== undefined && secret === chat.secret ? chat : undefined
+  }
+
+  /** Waits for messages for the plugin; an empty list after a while, and it asks again. */
+  poll(id: string, signal: AbortSignal): Promise<Record<string, unknown>[]> {
+    const runtime = this.runtime(id)
+    if (!runtime.connected) {
+      // A chat that was running before the hub restarted: have the plugin say where it stands.
+      runtime.inbox.push({ type: 'sync' })
+      if (runtime.status === 'stopped') Object.assign(runtime, { status: 'starting', startedAt: Date.now() })
+    }
+    if (runtime.inbox.length > 0) return Promise.resolve(runtime.inbox.splice(0))
+    runtime.poll?.([])
+    return new Promise((resolve) => {
+      const done = (messages: Record<string, unknown>[]) => {
+        clearTimeout(timer)
+        if (runtime.poll === done) runtime.poll = undefined
+        resolve(messages)
+      }
+      const timer = setTimeout(() => done([]), POLL_MS)
+      signal.addEventListener('abort', () => done([]))
+      runtime.poll = done
+    })
+  }
+
+  private tell(id: string, message: Record<string, unknown>): void {
+    const runtime = this.runtime(id)
+    runtime.inbox.push(message)
+    if (runtime.poll !== undefined) runtime.poll(runtime.inbox.splice(0))
+  }
+
+  /** Holds a permission request until the phone answers, the terminal does (the request closes) or time runs out. */
+  ask(id: string, request: { tool: unknown; input: unknown; canAlways: unknown }, signal: AbortSignal): Promise<PermissionAnswer> {
+    const runtime = this.runtime(id)
+    const askId = randomBytes(6).toString('base64url')
+    this.add(id, 'permission.ask', { askId, tool: str(request.tool), input: request.input, canAlways: request.canAlways === true })
+    return new Promise((resolve) => {
+      const settle = (type: string) => {
+        if (!runtime.asks.has(askId)) return
+        runtime.asks.delete(askId)
+        clearTimeout(timer)
+        this.add(id, type, { askId })
+        resolve({})
+        this.changed(id)
+      }
+      const timer = setTimeout(() => settle('permission.expired'), this.config.permissionTimeoutSeconds * 1000)
+      runtime.asks.set(askId, { id: askId, resolve, timer })
+      signal.addEventListener('abort', () => settle('permission.closed'))
+      this.changed(id)
+    })
+  }
+
+  /** The plugin's events, in order. */
+  receive(id: string, events: readonly Record<string, unknown>[]): void {
+    for (const event of events) this.receiveOne(id, event)
+  }
+
+  private receiveOne(id: string, event: Record<string, unknown>): void {
+    const runtime = this.runtime(id)
+    // A stopped chat's claude is gone: what it posted on its way out must not make it look alive. One that lives on
+    // after a hub restart polls first, which marks it starting.
+    if (runtime.status === 'stopped') return
+    runtime.lastActivity = Date.now()
+    const type = str(event.type)
+    switch (type) {
+      case 'hello': {
+        Object.assign(runtime, { connected: true, hint: undefined })
+        const state = event.state as { status?: ChatStatus; waitingFor?: string } | undefined
+        runtime.status = state?.status ?? 'idle'
+        runtime.waitingFor = state?.waitingFor
+        const sessionId = str(event.sessionId)
+        if (sessionId && sessionId !== this.record(id).sessionId) this.store.updateChat(id, { sessionId })
+        this.tell(id, { type: 'commands' })
+        this.tell(id, { type: 'usage' })
+        this.changed(id)
+        void this.pump(id)
+        return
+      }
+      case 'state': {
+        runtime.connected = true
+        runtime.status = (str(event.status) as ChatStatus) || 'idle'
+        runtime.waitingFor = str(event.waitingFor) || undefined
+        if (runtime.status !== 'idle') runtime.typedAt = undefined
+        this.changed(id)
+        if (runtime.status === 'idle') void this.pump(id)
+        return
+      }
+      case 'prompt': {
+        runtime.typedAt = undefined
+        const text = str(event.text)
+        this.add(id, 'prompt', { text, origin: event.origin ?? null })
+        if (!text.startsWith('/')) this.store.updateChat(id, { lastText: clip(text), updatedAt: Date.now() })
+        this.changed(id)
+        return
+      }
+      case 'delta':
+        this.emit('hub', { kind: 'delta', chatId: id, turnId: str(event.turnId), step: num(event.step), index: num(event.index), text: str(event.text) })
+        return
+      case 'turn.start':
+      case 'text':
+      case 'thinking':
+      case 'tool':
+      case 'tool.result':
+      case 'command':
+        this.add(id, type, this.data(event))
+        return
+      case 'turn.end': {
+        this.add(id, type, this.data(event))
+        const usage = event.usage as Record<string, unknown> | null | undefined
+        if (usage) {
+          this.store.addTurn({
+            chatId: id,
+            turnId: str(event.turnId),
+            at: Date.now(),
+            model: str(usage.model),
+            inputTokens: num(usage.input_tokens),
+            outputTokens: num(usage.output_tokens),
+            cacheReadTokens: num(usage.cache_read_input_tokens),
+            cacheCreationTokens: num(usage.cache_creation_input_tokens),
+            durationMs: num(event.durationMs),
+          })
+        }
+        const answer = str(event.answer)
+        if (answer && event.agentId === undefined) this.store.updateChat(id, { lastText: clip(answer), updatedAt: Date.now() })
+        this.changed(id)
+        return
+      }
+      case 'usage': {
+        runtime.usage = event.usage as Usage
+        const rateLimits = runtime.usage?.rateLimits
+        if (rateLimits !== undefined && rateLimits.length > 0) {
+          const at = Date.now()
+          this.store.set('limits', JSON.stringify({ rateLimits, at }))
+          this.emit('hub', { kind: 'limits', rateLimits, at })
+        }
+        this.changed(id)
+        return
+      }
+      case 'commands':
+        runtime.commands = Array.isArray(event.list) ? (event.list as Command[]) : []
+        return
+      case 'session.end':
+        if (event.reason === 'clear') this.add(id, 'cleared', { sessionId: str(event.sessionId) })
+        else runtime.connected = false // claude is exiting: the terminal closing marks it stopped
+        return
+      case 'session': {
+        const sessionId = str(event.sessionId)
+        if (sessionId) this.store.updateChat(id, { sessionId })
+        return
+      }
+      case 'error':
+        this.notice(id, `Plugin: ${str(event.message)}`, 'error')
+        return
+      default:
+        return
+    }
+  }
+
+  private data(event: Record<string, unknown>): Record<string, unknown> {
+    const { type: _type, ...data } = event
+    return data
+  }
+
+  /** The account's latest limits, as the last chat to report them saw them. */
+  limits(): { rateLimits: NonNullable<Usage['rateLimits']>; at: number } | null {
+    const kept = this.store.get('limits')
+    return kept === undefined ? null : (JSON.parse(kept) as { rateLimits: NonNullable<Usage['rateLimits']>; at: number })
+  }
+
+  /** Matches the chats with the terminal: one whose terminal ended stopped; one still starting may wait in it. */
+  async reconcile(): Promise<void> {
+    const running = new Set(await this.terminal.list())
+    for (const chat of this.store.chats()) {
+      const runtime = this.runtime(chat.id)
+      const name = this.terminalName(chat.id)
+      if (runtime.status !== 'stopped' && !running.has(name)) {
+        this.stopped(chat.id, 'Claude exited.')
+      } else if (runtime.status === 'stopped' && running.has(name)) {
+        Object.assign(runtime, { status: 'starting', startedAt: Date.now() })
+        this.changed(chat.id)
+      } else if (runtime.status === 'starting' && !runtime.connected && Date.now() - runtime.startedAt > 4000) {
+        const screen = await this.terminal.capture(name).catch(() => '')
+        const lines = screen.split('\n').map((line) => line.trim()).filter(Boolean)
+        const hint = lines.slice(-12).join('\n')
+        if (hint !== runtime.hint) {
+          runtime.hint = hint
+          this.changed(chat.id)
+        }
+      }
+    }
+  }
+
+  /** Stops chats nobody has used for a while; the next message resumes them. */
+  async stopIdle(now = Date.now()): Promise<void> {
+    const minutes = this.config.idleStopMinutes
+    if (minutes <= 0) return
+    for (const [id, runtime] of this.runtimes) {
+      const idle = runtime.status === 'idle' && runtime.queue.length === 0 && runtime.asks.size === 0
+      if (idle && now - runtime.lastActivity > minutes * 60_000) {
+        await this.stop(id, `Stopped after ${minutes} minutes without use. Your next message resumes it.`)
+      }
+    }
+  }
+}

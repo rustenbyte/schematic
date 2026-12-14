@@ -1,0 +1,42 @@
+# claude-interface
+
+A self-hosted web UI for Claude Code (desktop first, also a phone PWA). See README.md for what it does and
+docs/protocol.md for the messages.
+
+## Ground rules
+
+- **Personal subscription only.** Chats are the unmodified interactive `claude` in tmux, connected through our own
+  plugin. Don't use the Agent SDK, an API key, or code from other UIs (no ui-feedback, no CloudCLI).
+- **Never type `/model` into a chat**: Claude Code saves it as the default for every session. The model is chosen with
+  `--model` at launch. The hub refuses `/model`, `/login` and `/logout`.
+- Prompts are typed into tmux (`paste-buffer`), not sent with `$.prompt.submit`. That way they reach Claude as the
+  user's own words (origin `composer`).
+- Privacy: no telemetry and no third-party assets. Markdown escapes raw HTML and turns images into links.
+- Desktop is first-class: from 1000px wide there is a sidebar, the chat and a side panel. Keyboard first. The phone gets
+  stacked pages.
+
+## Layout
+
+- `hub/`: Node 24 runs the `.ts` files directly (type stripping, so erasable syntax only: no parameter properties or
+  enums). It uses `node:http` and `node:sqlite` with no framework.
+  - `chats.ts`: chat lifecycle and the events coming from the plugin.
+  - `web.ts`: the REST API and SSE.
+  - `link.ts`: the plugin's Unix socket.
+  - `auth.ts`: Tailscale identity checks and CSRF.
+- `plugin/`: the `hub-link` mod (`hooks/register.ts`). `$` may be passed only to functions declared at the top level of
+  the file, and never in a spread call. Test stand-ins return `{ value }`.
+- `web/`: an Angular 22 app (zoneless, signals, OnPush, standalone, no NgModules) with Vitest.
+  - `chat-model.ts`: turns events into items.
+  - `pages/chat.ts`: the chat view.
+  - `chat/*`: the chat's parts.
+  - `sidebar.ts` and `workspace.ts`: the desktop shell.
+
+## Checks
+
+- `cd hub && npm test && npx tsc -p .`
+- `cd plugin && claude plugin validate . && claude plugin test .`
+- `cd web && npx ng test --watch=false && npx ng build`
+
+To try a change against a real claude, run a second hub with its own data:
+`CI_DATA_DIR=<scratch> CI_PORT=4455 node hub/src/main.ts`, with a `config.json` there whose `roots` point at a scratch
+git project.

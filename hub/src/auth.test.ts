@@ -1,0 +1,32 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { access, fromApp } from './auth.ts'
+
+const allowed = ['me@example.com']
+
+test('a request through tailscale serve needs an allowed login', () => {
+  assert.deepEqual(access({ host: 'mini.tail.ts.net', 'tailscale-user-login': 'me@example.com', 'x-forwarded-for': '100.1.2.3' }, allowed, 4400), {
+    ok: true,
+    login: 'me@example.com',
+  })
+  assert.equal(access({ host: 'mini.tail.ts.net', 'tailscale-user-login': 'other@example.com' }, allowed, 4400).ok, false)
+})
+
+test('funnel and other proxies are refused', () => {
+  assert.equal(access({ host: 'mini.tail.ts.net', 'tailscale-funnel-request': '?1' }, allowed, 4400).ok, false)
+  assert.equal(access({ host: '127.0.0.1:4400', 'x-forwarded-for': '1.2.3.4' }, allowed, 4400).ok, false)
+})
+
+test('a local request must name the loopback host, so a rebound name is refused', () => {
+  assert.equal(access({ host: '127.0.0.1:4400' }, allowed, 4400).ok, true)
+  assert.equal(access({ host: 'localhost:4400' }, allowed, 4400).ok, true)
+  assert.equal(access({ host: 'evil.example:4400' }, allowed, 4400).ok, false)
+})
+
+test('a change must carry the app header and come from the same origin', () => {
+  assert.equal(fromApp({ host: '127.0.0.1:4400' }), false)
+  assert.equal(fromApp({ host: '127.0.0.1:4400', 'x-ci': '1' }), true)
+  assert.equal(fromApp({ host: '127.0.0.1:4400', 'x-ci': '1', origin: 'http://127.0.0.1:4400', 'sec-fetch-site': 'same-origin' }), true)
+  assert.equal(fromApp({ host: '127.0.0.1:4400', 'x-ci': '1', origin: 'https://evil.example' }), false)
+  assert.equal(fromApp({ host: '127.0.0.1:4400', 'x-ci': '1', 'sec-fetch-site': 'cross-site' }), false)
+})

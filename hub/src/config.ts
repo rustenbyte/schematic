@@ -1,0 +1,72 @@
+import { readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join, resolve } from 'node:path'
+
+/** Settings of the hub, from `<dataDir>/config.json` over these defaults. */
+export type Config = {
+  /** The web app's port, on 127.0.0.1 only (`tailscale serve` puts it on the tailnet). */
+  port: number
+  /** Where the database, the link socket and the launchers live (0700). */
+  dataDir: string
+  /** Folders whose git repositories (one level down) are projects. */
+  roots: string[]
+  /** More project folders, anywhere. */
+  pinned: string[]
+  /** Tailscale logins (`Tailscale-User-Login`) allowed through `tailscale serve`; empty refuses every tailnet request. */
+  allowedLogins: string[]
+  claudeBin: string
+  tmuxBin: string
+  /** The plugin folder each chat's claude loads with `--plugin-dir`. */
+  pluginDir: string
+  /** The built web app. */
+  webDir: string
+  /** schematic's CLI; an empty string turns the integration off. */
+  schematicBin: string
+  /** A chat idle this long is stopped (its claude exits); the next message resumes it. 0 never stops. */
+  idleStopMinutes: number
+  /** How long a permission request waits for the phone before only the terminal dialog is left. */
+  permissionTimeoutSeconds: number
+}
+
+export function expandHome(path: string): string {
+  if (path === '~') return homedir()
+  return path.startsWith('~/') ? join(homedir(), path.slice(2)) : path
+}
+
+const repo = resolve(import.meta.dirname, '../..')
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const dataDir = expandHome(env.CI_DATA_DIR ?? '~/.claude-interface')
+  let file: Partial<Config> = {}
+  try {
+    file = JSON.parse(readFileSync(join(dataDir, 'config.json'), 'utf8')) as Partial<Config>
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+  }
+  const config: Config = {
+    port: 4400,
+    dataDir,
+    roots: ['~/dev/projects'],
+    pinned: [],
+    allowedLogins: [],
+    claudeBin: '~/.local/bin/claude',
+    tmuxBin: '/opt/homebrew/bin/tmux',
+    pluginDir: join(repo, 'plugin'),
+    webDir: join(repo, 'web/dist/web/browser'),
+    schematicBin: '~/dev/projects/schematic/.venv/bin/schematic',
+    idleStopMinutes: 60,
+    permissionTimeoutSeconds: 540,
+    ...file,
+  }
+  if (env.CI_PORT !== undefined) config.port = Number(env.CI_PORT)
+  return {
+    ...config,
+    roots: config.roots.map(expandHome),
+    pinned: config.pinned.map(expandHome),
+    claudeBin: expandHome(config.claudeBin),
+    tmuxBin: expandHome(config.tmuxBin),
+    pluginDir: expandHome(config.pluginDir),
+    webDir: expandHome(config.webDir),
+    schematicBin: config.schematicBin === '' ? '' : expandHome(config.schematicBin),
+  }
+}
