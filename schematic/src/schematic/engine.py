@@ -22,9 +22,9 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from pydantic import BaseModel
 
+from schematic.api import answer
 from schematic.errors import AmbiguousNameError, MissingResultError, SchematicError, UnknownNameError
 from schematic.scan import FROZEN
-from schematic.server import answer
 from schematic.states import States
 from schematic.target import Results
 
@@ -105,7 +105,7 @@ class EngineServer:
 
 
 class EngineRequests(BaseHTTPRequestHandler):
-    """`GET /<path>?project=<folder>&…`: what `schematic serve` answers at `/api/<path>`, for that project.
+    """`GET /<path>?project=<folder>&…`: what `answer` gives at that path, for that project.
 
     `GET /results?project=<folder>` tells when its scan and recordings were last written.
     """

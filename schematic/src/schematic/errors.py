@@ -22,9 +22,5 @@ class TargetError(SchematicError):
     pass
 
 
-class UiMissingError(SchematicError):
-    pass
-
-
 class UnreadableIndexError(SchematicError):
     pass

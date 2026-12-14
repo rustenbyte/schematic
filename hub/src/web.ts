@@ -231,7 +231,7 @@ export class Web {
   }
 
   /**
-   * A project's sheets, from schematic's engine: what `schematic serve` answers below `/api/`, passed on as it is.
+   * A project's sheets, from schematic's engine: what `schematic.api` answers, passed on as it is.
    * The project is one the hub knows, so only its folders reach the engine.
    */
   private async sheets(response: ServerResponse, projectId: string, path: string, search: string): Promise<void> {

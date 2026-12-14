@@ -147,7 +147,7 @@ export class Maps extends EventEmitter<{ map: [MapEvent] }> {
   }
 
   /**
-   * Asks the engine for `path` (what `schematic serve` answers below `/api/`) for one project, starting the engine
+   * Asks the engine for `path` (a path `schematic.api` answers) for one project, starting the engine
    * first if it is not running. `search` is passed on, with the project added.
    */
   async ask(projectPath: string, path: string, search = ''): Promise<EngineReply> {

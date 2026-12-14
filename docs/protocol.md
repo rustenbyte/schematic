@@ -91,7 +91,7 @@ All routes live under `/api`. Every request that changes something needs `X-CI: 
 | `GET /api/projects/:id/map` | `{enabled, reason?, packages, scan, scannedAt, changed: {count, files}}` |
 | `PATCH /api/projects/:id/map` | `{packages}`: what scans pass as `--package`; `[]` lets schematic find them |
 | `POST /api/projects/:id/map/scan`, `POST /api/projects/:id/map/scan/stop` | start or stop the project's scan |
-| `GET /api/projects/:id/map/states…`, `GET /api/projects/:id/map/compare…` | what `schematic serve` answers below `/api/`, from the engine |
+| `GET /api/projects/:id/map/states…`, `GET /api/projects/:id/map/compare…` | the sheets, as `schematic.api` answers them, from the engine |
 
 `scan` is the running scan or the last one: `{startedAt, finishedAt, ok, output}` (`finishedAt` and `ok` are null while
 it runs). `changed` counts the code files written after the scan, and names the newest. A sheet request the engine

@@ -1,0 +1,94 @@
+import json
+from urllib.parse import parse_qs, unquote, urlsplit
+
+import pytest
+
+from schematic.api import answer
+from schematic.errors import UnknownNameError
+from schematic.states import States
+from schematic.target import Results
+
+
+@pytest.fixture
+def states(results: Results) -> States:
+    return States(results=results)
+
+
+def ask(states: States, path: str) -> str:
+    """The JSON the engine would send for `path`."""
+    address = urlsplit(path)
+    body = answer(states, [unquote(part) for part in address.path.split("/")], parse_qs(address.query))
+    assert body is not None, path
+    return body.model_dump_json()
+
+
+def test_the_index_of_sheets_is_answered(states: States) -> None:
+    assert [sheet["id"] for sheet in json.loads(ask(states, "states/working/sheets"))["sheets"]] == ["shop"]
+
+
+def test_a_sheet_and_its_flows_are_answered(states: States) -> None:
+    sheet = json.loads(ask(states, "states/working/sheets/shop?level=component"))
+    flows = json.loads(ask(states, "states/working/sheets/shop/flows?level=component"))
+    assert [part["title"] for part in sheet["parts"]] == [
+        "app",
+        "errors",
+        "Refusal",
+        "receipts",
+        "MemoryOrders",
+        "SystemClock",
+        "fastapi",
+        "pydantic",
+        "pydantic_core",
+    ]
+    assert len(flows["flows"]) == 6
+
+
+def test_the_details_of_a_part_are_answered(states: States) -> None:
+    detail = json.loads(ask(states, "states/working/parts/shop.store.MemoryOrders"))
+    assert (detail["title"], detail["implements"]) == ("MemoryOrders", ["shop.ports.Orders"])
+
+
+def test_the_data_of_calls_is_answered(states: States) -> None:
+    data = json.loads(ask(states, "states/working/data?call=shop.errors%7Crefusal"))
+    assert (data["signatures"][0]["returns"], [t["title"] for t in data["types"]]) == (
+        "shop.errors.Refusal",
+        ["Refusal"],
+    )
+
+
+def test_an_unknown_sheet_is_refused(states: States) -> None:
+    with pytest.raises(UnknownNameError, match="no sheet 'basket'"):
+        json.loads(ask(states, "states/working/sheets/basket"))
+
+
+def test_the_states_list_the_working_tree_first(states: States) -> None:
+    answered = json.loads(ask(states, "states"))
+    assert (answered["current"], [state["id"] for state in answered["states"]]) == ("working", ["working"])
+
+
+def test_an_unknown_state_is_refused(states: States) -> None:
+    with pytest.raises(UnknownNameError, match="no state 'v9'"):
+        json.loads(ask(states, "states/v9/sheets"))
+
+
+def test_a_sheet_is_drawn_at_the_container_level_unless_another_is_asked_for(states: States) -> None:
+    sheet = json.loads(ask(states, "states/working/sheets/shop"))
+    context = json.loads(ask(states, "states/working/sheets/shop?level=context"))
+    assert (sheet["level"], [part["title"] for part in context["parts"]]) == (
+        "container",
+        ["shop", "fastapi", "pydantic", "pydantic_core"],
+    )
+
+
+def test_an_unknown_level_is_refused(states: States) -> None:
+    with pytest.raises(UnknownNameError, match="no level 'deployment'"):
+        json.loads(ask(states, "states/working/sheets/shop?level=deployment"))
+
+
+def test_a_folder_box_is_detailed_as_a_folder_when_asked(states: States) -> None:
+    detail = json.loads(ask(states, "states/working/parts/shop?kind=package"))
+    assert (detail["kind"], detail["title"]) == ("package", "shop")
+
+
+def test_a_path_with_nothing_there_has_no_answer(states: States) -> None:
+    assert answer(states, ["sheets"], {}) is None

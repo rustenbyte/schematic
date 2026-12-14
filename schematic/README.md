@@ -90,7 +90,6 @@ schematic scan                                # the crate here or a folder below
 schematic scan --package backend              # the crate alone, by its folder
 schematic scan --package backend --package frontend   # the crate and the projects of an Angular workspace
 schematic routes                              # every axum route and its handler
-schematic serve
 ```
 
 `schematic scan` runs `rust-analyzer scip` on the crate and reads the index it writes together with the crate's
@@ -135,15 +134,18 @@ What a drawing of a crate lacks:
 
 ## Draw
 
+The sheets are drawn in claude-interface, on the Map of each project (`web/src/app/map/`). Its hub runs schematic's
+engine and scans the project from there:
+
 ```bash
-npm ci --prefix ui && npm run build --prefix ui   # once, and after a change in ui/
-schematic serve                                   # the sheets in the browser, on 127.0.0.1
+schematic engine --socket <path> --until-eof   # the sheets of any project as JSON, on a Unix socket
 ```
 
-`schematic engine --socket <path>` answers what `serve` answers below `/api/`, as JSON, for any project named with
-`?project=<folder>`, on a Unix socket only its user can open; `/results` tells when the project's scan and recordings
-were written. It reads a project again once its scan or recording is written anew. claude-interface's hub runs one,
-with `--until-eof` so that it stops with the hub.
+The engine answers `GET /<path>?project=<folder>` on a socket only its user can open, for any project with results:
+`/states`, a state's `/sheets` and each sheet, a part's details, and `/compare/<base>/<head>`, as `schematic.api`
+answers them. `/results` tells when the project's scan and recordings were written. It reads a project again once
+its scan or recording is written anew, and keeps the six it read last. With `--until-eof` it stops when its input
+ends, as when the hub stops.
 
 Every folder has a sheet, from the folder that holds the scanned packages down, and every sheet is drawn at the
 four C4 levels:
@@ -183,8 +185,7 @@ shows its methods as rows. Open beside from the sheet beside walks on: it become
 beside it. A selection stays lit when its sheet changes level: a level up as the part that holds it, a level down as
 the parts it holds. The rail lists the folders down to the open one, and Backspace opens the folder above. Select a
 flow to see the methods and calls that test ran, on both sheets, so a flow can be followed from one into the next.
-Each sheet and level opened is a step in the browser's
-history, and the address keeps the sheet, the level, the grouping, the expanded parts and the flow, so a view can be
+Each sheet and level opened is a step in the browser's history, and the address keeps the sheet, the level, the grouping, the expanded parts and the flow, so a view can be
 shared as a link.
 
 ## Flows
@@ -260,5 +261,6 @@ answers itself or passes on with `route.continue()`, and what runs in a worker o
 npm ci --prefix tests/angular             # once: what the Angular samples of the tests are scanned and run with
 npx --prefix tests/angular playwright install chromium   # once: the browser their Playwright tests run in
 uv run ruff check src tests && uv run ruff format --check src tests && uv run mypy && uv run pytest
-npm run check --prefix ui && npm test --prefix ui
 ```
+
+The drawing is checked with the web app's: `cd ../web && npx ng test --watch=false`.
