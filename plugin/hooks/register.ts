@@ -185,12 +185,14 @@ function poll($: EngineInterface): void {
 }
 
 /** What a tool's result says, and for a file edit its diff, small enough to send. */
-async function registerSchematic($: EngineInterface): Promise<void> {
+async function registerSchematic($: EngineInterface, bin: string): Promise<void> {
+  // schematic is not on the PATH: it lives in claude-interface's own folder.
+  const rescan = `If it says the project has no scan, or the code changed since, the user scans it from the project's Map, or scan it with Bash: \`'${bin}' --project . scan\` (with \`--package <folder>\` for each package it cannot find).`
   for (const spec of SCHEMATIC_TOOLS) {
     const argument = 'argument' in spec ? spec.argument : undefined
     await $.tool.register({
       name: spec.name,
-      description: `${spec.description} Read-only; much faster than reading the files to find the same. If it says the project has no scan, run \`schematic scan\` with Bash first.`,
+      description: `${spec.description} Read-only; much faster than reading the files to find the same. ${rescan}`,
       inputSchema: {
         type: 'object',
         properties: argument === undefined ? {} : { [argument]: { type: 'string', description: 'argumentDescription' in spec ? spec.argumentDescription : '' } },
@@ -257,7 +259,7 @@ export const register: Register = (on) => {
     const bin = await $.env.get('CI_SCHEMATIC')
     if (bin !== undefined && bin !== '' && schematicBin === undefined) {
       schematicBin = bin
-      await registerSchematic($)
+      await registerSchematic($, bin)
     }
     if (!linked()) return result
     await hello($)

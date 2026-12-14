@@ -22,6 +22,7 @@ function world(on: On, options: { linked?: boolean; permission?: Record<string, 
   const posted: Posted[] = []
   const asked: unknown[] = []
   const registered: string[] = []
+  const described: string[] = []
   const ran: string[][] = []
   const env: Record<string, string> = options.linked === false ? {} : { CI_SOCKET: '/tmp/ci-test.sock', CI_CHAT: 'chat1', CI_SECRET: 'secret1' }
   if (options.schematic !== undefined) env['CI_SCHEMATIC'] = options.schematic
@@ -34,6 +35,7 @@ function world(on: On, options: { linked?: boolean; permission?: Record<string, 
   on('session.cwd', () => ({ value: '/tmp/project' }))
   on('tool.register', (_$, e) => {
     registered.push(e.name)
+    described.push(e.description)
     return { value: { tool: `mcp__hub-link__${e.name}` } } as never
   })
   on('process.run', (_$, e) => {
@@ -62,7 +64,7 @@ function world(on: On, options: { linked?: boolean; permission?: Record<string, 
     return { turnId: e.turnId, index: e.index, answer: 'Hello', toolUses: [], stopReason: 'end_turn', usage: null } as never
   })
   on('turn.complete', () => ({ text: 'Hello', usage: { input_tokens: 1, output_tokens: 2 } }) as never)
-  return { posted, asked, clock, registered, ran, types: () => posted.map((event) => event.type) }
+  return { posted, asked, clock, registered, described, ran, types: () => posted.map((event) => event.type) }
 }
 
 const start = { cwd: '/tmp/project', surface: 'terminal' as const, isInteractive: true }
@@ -149,6 +151,8 @@ test('with schematic set up, its queries are tools that run the CLI in the proje
   const w = world(on, { schematic: '/opt/schematic' })
   await $.session.start(start)
   expect(w.registered).toEqual(['schematic_routes', 'schematic_trace', 'schematic_chip', 'schematic_flows', 'schematic_flow'])
+  // schematic is not on the PATH, so the way to scan names it in full.
+  expect(w.described[0]).toContain("`'/opt/schematic' --project . scan`")
   const answer = await $.tool.run({ tool: 'mcp__hub-link__schematic_trace', tool_use_id: 'u1', start: 'GET /api/items' } as never)
   expect(w.ran).toEqual([['/opt/schematic', '--project', '/tmp/project', 'trace', 'GET /api/items']])
   expect((answer as { content?: { text: string }[] }).content?.[0]?.text).toContain('ItemsService.list')
