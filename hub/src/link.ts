@@ -1,6 +1,7 @@
 import { chmod, mkdir, rm } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { dirname } from 'node:path'
+import type { Acceptance } from './accept.ts'
 import { type Chats, UserError } from './chats.ts'
 import { IMAGE_LIMIT } from './images.ts'
 import type { Surfaces } from './surfaces.ts'
@@ -32,13 +33,13 @@ function send(response: ServerResponse, status: number, body: unknown): void {
  * The plugin's way in: a Unix socket in the hub's private run folder (0700), so only this user's processes reach it,
  * and each chat's secret on every request.
  */
-export async function serveLink(chats: Chats, surfaces: Surfaces): Promise<Server> {
+export async function serveLink(chats: Chats, surfaces: Surfaces, acceptance: Acceptance): Promise<Server> {
   const path = chats.socketPath
   await mkdir(dirname(path), { recursive: true, mode: 0o700 })
   await chmod(dirname(path), 0o700)
   await rm(path, { force: true })
   const server = createServer((request, response) => {
-    void handle(chats, surfaces, request, response).catch((error: unknown) => {
+    void handle(chats, surfaces, acceptance, request, response).catch((error: unknown) => {
       if (!response.headersSent) send(response, 500, { error: (error as Error).message })
       else response.end()
     })
@@ -48,9 +49,9 @@ export async function serveLink(chats: Chats, surfaces: Surfaces): Promise<Serve
   return server
 }
 
-async function handle(chats: Chats, surfaces: Surfaces, request: IncomingMessage, response: ServerResponse): Promise<void> {
+async function handle(chats: Chats, surfaces: Surfaces, acceptance: Acceptance, request: IncomingMessage, response: ServerResponse): Promise<void> {
   const pathname = new URL(request.url ?? '/', 'http://hub').pathname
-  const match = /^\/link\/([\w-]+)\/(?:(\w+)\/(?=show$|sight$))?(events|inbox|permission|images|show|sight)$/.exec(pathname)
+  const match = /^\/link\/([\w-]+)\/(?:(\w+)\/(?=show$|sight$))?(events|inbox|permission|images|show|sight|work)$/.exec(pathname)
   if (match === null) return send(response, 404, { error: 'not found' })
   const [, id, named, what] = match as unknown as [string, string, string | undefined, string]
   const secret = request.headers['x-ci-secret']
@@ -91,6 +92,16 @@ async function handle(chats: Chats, surfaces: Surfaces, request: IncomingMessage
     }
   }
   const body = await readJson(request)
+  // Claude puts its finished work to the person (work_ready): what is not whole yet is refused, saying why.
+  if (what === 'work') {
+    try {
+      if (typeof body !== 'object' || body === null || Array.isArray(body)) throw new UserError('ask with an object')
+      return send(response, 200, { text: await acceptance.present(id, body as Record<string, unknown>) })
+    } catch (error) {
+      if (error instanceof UserError) return send(response, 400, { error: error.message })
+      return send(response, 400, { error: `the work could not be put to the person: ${(error as Error).message.trim().split('\n').at(-1)}` })
+    }
+  }
   if (what === 'events') {
     chats.receive(id, Array.isArray(body) ? (body as Record<string, unknown>[]) : [body as Record<string, unknown>])
     return send(response, 200, {})

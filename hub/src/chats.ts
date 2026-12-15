@@ -39,6 +39,8 @@ export type ChatView = Omit<ChatRecord, 'secret'> & {
   /** The folder its claude works in: its worktree, or the project's own folder; and that folder's id for the files. */
   workdir: string
   workdirId: string
+  /** Work its Claude put to the person to accept, while it waits for them (accept.ts). */
+  review: { workId: string; title: string; at: number } | null
 }
 
 /** What the web app hears. */
@@ -184,6 +186,8 @@ const SCHEMATIC_TOOLS = ['schematic_routes', 'schematic_trace', 'schematic_chip'
 const WORKBENCH_TOOLS = ['files_show', 'files_view']
 /** The GitHub surface's, for a project on GitHub with gh set up: they read it, and point at its issues. */
 const GITHUB_TOOLS = ['github_show', 'github_view']
+/** A chat in a worktree of a project on GitHub puts its finished work to the person: it only asks them. */
+const GATE_TOOLS = ['work_ready']
 
 const TYPED_TIMEOUT_MS = 5000
 const POLL_MS = 25_000
@@ -263,6 +267,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     const { secret: _secret, ...kept } = chat
     const runtime = this.runtime(chat.id)
     const workdir = chat.worktree ?? chat.projectPath
+    const work = this.store.openWork(chat.id)
     return {
       ...kept,
       projectId: projectId(chat.projectPath),
@@ -276,6 +281,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
       asks: [...runtime.asks.keys()],
       asking: firstAsk(runtime.asks),
       reported: { model: runtime.model, effort: runtime.effort },
+      review: work === undefined ? null : { workId: work.id, title: work.title, at: work.at },
     }
   }
 
@@ -310,6 +316,16 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
 
   private notice(id: string, text: string, level: 'info' | 'error' = 'info'): void {
     this.add(id, 'notice', { text, level })
+  }
+
+  /** Records an event of the chat that comes from elsewhere in the hub (the gate's), and tells the app. */
+  addEvent(id: string, type: string, data: Record<string, unknown>): ChatEvent {
+    return this.add(id, type, data)
+  }
+
+  /** Tells the app the chat changed outside its own doing: its work was presented, accepted or sent back. */
+  touch(id: string): void {
+    this.changed(id)
   }
 
   /** A new chat, its claude starting at once. Without a title its first message names it. */
@@ -374,7 +390,12 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     const github = this.config.ghBin ? ((await githubRepo(chat.projectPath)) ?? '') : ''
     // schematic's queries and the workbench's tools only read, or point the person at something: asking before each
     // would only be in the way.
-    const allowed = [...(this.config.schematicBin ? SCHEMATIC_TOOLS : []), ...WORKBENCH_TOOLS, ...(github ? GITHUB_TOOLS : [])]
+    const allowed = [
+      ...(this.config.schematicBin ? SCHEMATIC_TOOLS : []),
+      ...WORKBENCH_TOOLS,
+      ...(github ? GITHUB_TOOLS : []),
+      ...(github && chat.worktree !== null ? GATE_TOOLS : []),
+    ]
     args.push('--allowedTools', allowed.map((tool) => `mcp__hub-link__${tool}`).join(','))
     // A new secret for each launch: the claude a restart (/model, /effort) replaced lives on a moment, polls and says
     // hello again, and must not pass for the new one.

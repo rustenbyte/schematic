@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdir, realpath, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, realpath, utimes, writeFile } from 'node:fs/promises'
 import { request, type Server } from 'node:http'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
@@ -17,7 +17,7 @@ let alpha: string
 beforeEach(async () => {
   r = await rig()
   r.config.schematicBin = await fakeSchematic(r.dir)
-  web = await new Web(r.chats, r.store, r.config, r.push, r.maps, r.surfaces, r.github).listen()
+  web = await new Web(r.chats, r.store, r.config, r.push, r.maps, r.surfaces, r.github, r.acceptance).listen()
   alpha = join(r.dir, 'projects', 'alpha')
 })
 afterEach(async () => {
@@ -150,4 +150,26 @@ test('a scan finds node and the Rust toolchain, even under launchd\'s short PATH
   assert.equal(path[0], '/usr/bin')
   assert.ok(path.includes(process.execPath.replace(/\/node$/, '')))
   assert.ok(path.some((part) => part.endsWith('/.cargo/bin')))
+})
+
+test('two commits are compared on the map, each scanned once and one scan at a time, after a scan of the working tree', async () => {
+  const [one, two, three] = ['1', '2', '3'].map((digit) => digit.repeat(40)) as [string, string, string]
+  const scanned = async () => (await readFile(join(r.dir, 'scans.log'), 'utf8').catch(() => '')).split('\n').filter(Boolean)
+  // A scan of the working tree runs: the commits wait for it.
+  await r.maps.setPackages(alpha, ['slow'])
+  await r.maps.scan(alpha)
+  await r.maps.setPackages(alpha, [])
+  const compared = r.maps.compareCommits(alpha, one, two)
+  await new Promise((done) => setTimeout(done, 300))
+  assert.deepEqual(await scanned(), [])
+  r.maps.stopScan(alpha)
+  const index = await compared
+  assert.deepEqual(await scanned(), [one, two])
+  assert.equal(index.base, one)
+  assert.deepEqual(index.sheets.map((sheet) => sheet.id), ['shop', 'shop.cart', 'shop.pay'])
+  // A commit scanned before is not scanned again.
+  await r.maps.compareCommits(alpha, one, three)
+  assert.deepEqual(await scanned(), [one, two, three])
+  await assert.rejects(r.maps.compareCommits(alpha, 'bad'.padEnd(40, '0'), one), /the scan of bad0000000 failed: schematic: no package in that commit/)
+  await assert.rejects(r.maps.compareCommits(alpha, 'main', one), /not a commit/)
 })

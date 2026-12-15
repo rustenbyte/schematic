@@ -1,5 +1,6 @@
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { Acceptance } from './accept.ts'
 import { Chats } from './chats.ts'
 import { loadConfig } from './config.ts'
 import { filesSurface, ProjectFiles } from './files.ts'
@@ -24,10 +25,13 @@ surfaces.register(mapSurface(maps))
 surfaces.register(filesSurface(new ProjectFiles()))
 const github = new GitHub(config)
 surfaces.register(githubSurface(github))
-const link = await serveLink(chats, surfaces)
+// The gate a chat's finished work passes: the person accepts it (the hub merges it) or sends it back.
+const acceptance = new Acceptance(store, chats, github, maps)
+acceptance.open()
+const link = await serveLink(chats, surfaces, acceptance)
 const push = new Push(store, config.pushSubject)
 push.listen(chats)
-const site = new Web(chats, store, config, push, maps, surfaces, github)
+const site = new Web(chats, store, config, push, maps, surfaces, github, acceptance)
 const web = await site.listen()
 // GitHub in sight is read again after a turn and every two minutes: only while the app is open somewhere.
 github.follow(chats, (path) => site.watched() && surfaces.open(path, 'github'))

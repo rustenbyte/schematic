@@ -1,6 +1,7 @@
 import { readFile, stat } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { extname, join, normalize, sep } from 'node:path'
+import type { Acceptance } from './accept.ts'
 import { access, fromApp } from './auth.ts'
 import { type Chats, type HubEvent, UserError } from './chats.ts'
 import type { Config } from './config.ts'
@@ -65,10 +66,11 @@ export class Web {
   private readonly maps: Maps
   private readonly surfaces: Surfaces
   private readonly github: GitHub
+  private readonly acceptance: Acceptance
   /** The app's streams open now: none, and nobody is looking at anything. */
   private streams = 0
 
-  constructor(chats: Chats, store: Store, config: Config, push: Push, maps: Maps, surfaces: Surfaces, github: GitHub) {
+  constructor(chats: Chats, store: Store, config: Config, push: Push, maps: Maps, surfaces: Surfaces, github: GitHub, acceptance: Acceptance) {
     this.chats = chats
     this.store = store
     this.config = config
@@ -76,6 +78,7 @@ export class Web {
     this.maps = maps
     this.surfaces = surfaces
     this.github = github
+    this.acceptance = acceptance
     this.define()
   }
 
@@ -124,7 +127,7 @@ export class Web {
           ...project,
           chats: own.length,
           running: own.filter((chat) => chat.status !== 'stopped').length,
-          waiting: own.filter((chat) => chat.status === 'waiting' || chat.asks.length > 0).length,
+          waiting: own.filter((chat) => chat.status === 'waiting' || chat.asks.length > 0 || chat.review !== null).length,
           updatedAt: Math.max(0, ...own.map((chat) => chat.updatedAt)),
         }
       })
@@ -287,6 +290,17 @@ export class Web {
         ...(typeof body.message === 'string' ? { message: body.message } : {}),
       })
       return null
+    })
+    // Work Claude put to the person: where its pull request stands now, and their answer to it.
+    this.route('GET', '/api/chats/:id/works/:work', async (context) => this.acceptance.status(param(context, 0), param(context, 1)))
+    this.route('POST', '/api/chats/:id/works/:work/accept', async (context) => {
+      await this.acceptance.accept(param(context, 0), param(context, 1))
+      return chats.get(param(context, 0))
+    })
+    this.route('POST', '/api/chats/:id/works/:work/return', async (context) => {
+      const body = await this.body(context)
+      await this.acceptance.sendBack(param(context, 0), param(context, 1), body.note)
+      return chats.get(param(context, 0))
     })
     this.route('GET', '/api/push', async () => ({ publicKey: this.push.publicKey }))
     this.route('POST', '/api/push/subscribe', async (context) => {
