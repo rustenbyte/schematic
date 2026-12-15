@@ -45,6 +45,9 @@ const ICONS: Record<IconName, readonly string[]> = {
   chat: ['M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z'],
   grid: ['M4 4h6v6H4z', 'M14 4h6v6h-6z', 'M14 14h6v6h-6z', 'M4 14h6v6H4z'],
   sheet: ['M3 4h18v16H3z', 'M6.5 8h4v3.5h-4z', 'M13.5 12.5h4V16h-4z', 'M10.5 9.75h2v4.5h1'],
+  // A sheet on its side or upright, with the way its calls run.
+  landscape: ['M3 6h18v12H3z', 'M7.5 12h9', 'M13.5 9.5l3 2.5-3 2.5'],
+  portrait: ['M6 3h12v18H6z', 'M12 7.5v9', 'M9.5 13.5l2.5 3 2.5-3'],
   issue: [ring(12, 12, 8.5), dot(12, 12)],
   pull: [ring(6, 6, 2), ring(6, 18, 2), ring(18, 18, 2), 'M6 8v8', 'M18 16V9.5a3.5 3.5 0 0 0-3.5-3.5H11', 'M13 3.5L10.5 6 13 8.5'],
   milestone: ['M5 21V3.5', 'M5 4.5h10.5l3 3.75-3 3.75H5'],
@@ -72,7 +75,8 @@ export type IconName =
   | 'terminal' | 'diff' | 'file' | 'pencil' | 'globe' | 'bolt' | 'list' | 'agent' | 'sparkle' | 'shield' | 'alert'
   | 'info' | 'x-circle' | 'check-circle' | 'question' | 'folder' | 'branch' | 'chat' | 'grid' | 'gauge' | 'copy' | 'archive'
   | 'play' | 'power' | 'stop' | 'logo' | 'panel' | 'sun' | 'moon' | 'monitor' | 'folder-open' | 'code' | 'goto'
-  | 'refresh' | 'sheet' | 'open' | 'issue' | 'pull' | 'milestone' | 'board' | 'mic' | 'pointer' | 'sidebar' | 'settings';
+  | 'refresh' | 'sheet' | 'open' | 'issue' | 'pull' | 'milestone' | 'board' | 'mic' | 'pointer' | 'sidebar' | 'settings'
+  | 'landscape' | 'portrait';
 
 /** Which icon each of Claude's tools gets in a tool row. */
 export function toolIcon(tool: string): IconName {

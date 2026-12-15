@@ -6,6 +6,7 @@ import {
   OTHER,
   ROW,
   ROWS_TOP,
+  TAG_CHAR,
   at,
   combine,
   detourKey,
@@ -16,7 +17,6 @@ import { element, path, text } from './svg';
 
 const ZONE = 260;
 const REF_CHAR = 5.6;
-const TAG_CHAR = 5.2;
 
 /** A time as a drawing gives it: in milliseconds below a second. */
 export function duration(seconds: number): string {
@@ -59,6 +59,8 @@ export class SheetView {
   private adjacency = new Map<number, Wire[]>();
   private wires = new Map<string, Wire>();
   private selection: Highlight | null = null;
+  /** Whether the sheet drawn stands in portrait: its calls run down. */
+  private portrait = false;
   /** What Claude showed on this sheet: lit while nothing is hovered or selected, marked always. */
   private pointing: Highlight | null = null;
 
@@ -69,6 +71,7 @@ export class SheetView {
 
   draw(d: Drawing, layout: Layout, previous: ReadonlyMap<string, Point>): SVGGElement {
     this.svg.textContent = '';
+    this.portrait = layout.orientation === 'portrait';
     const defs = element('defs', {}, this.svg);
     const minor = element(
       'pattern',
@@ -135,11 +138,17 @@ export class SheetView {
     }
     this.layers(groups, marks, d, layout);
     if (layout.rail !== null) {
-      const { y, x1, x2 } = layout.rail;
-      element('line', { x1, y1: y, x2, y2: y, class: 'rail-line' }, groups);
-      text(groups, x2, y + 13, 'LIBRARIES · calls go out and come back', 'rail-title', {
-        'text-anchor': 'end',
-      });
+      const { x1, y1, x2, y2 } = layout.rail;
+      element('line', { x1, y1, x2, y2, class: 'rail-line' }, groups);
+      if (layout.orientation === 'portrait') {
+        // Above the libraries down the right, in two lines, as the column is narrow.
+        text(groups, x1 + 14, y1 + 14, 'LIBRARIES', 'rail-title');
+        text(groups, x1 + 14, y1 + 27, 'calls go out and come back', 'rail-title');
+      } else {
+        text(groups, x2, y1 + 13, 'LIBRARIES · calls go out and come back', 'rail-title', {
+          'text-anchor': 'end',
+        });
+      }
     }
     const flowing = d.facts !== null;
     this.svg.classList.toggle('flowing', flowing);
@@ -202,9 +211,14 @@ export class SheetView {
       const a = last[last.length - 2];
       const b = last[last.length - 1];
       if (lit && wire.lit > 1 && a !== undefined && b !== undefined) {
-        text(marks, (a.x + b.x) / 2, Math.min(a.y, b.y) - 4, `×${wire.lit}`, 'count', {
-          'text-anchor': 'middle',
-        });
+        // Above the wire's last stretch, or beside it where it runs down into its part.
+        if (a.x === b.x) {
+          text(marks, a.x + 4, (a.y + b.y) / 2 + 3.5, `×${wire.lit}`, 'count');
+        } else {
+          text(marks, (a.x + b.x) / 2, Math.min(a.y, b.y) - 4, `×${wire.lit}`, 'count', {
+            'text-anchor': 'middle',
+          });
+        }
       }
     }
     for (const [index, placed] of layout.parts) {
@@ -255,8 +269,9 @@ export class SheetView {
   }
 
   /**
-   * A detour: a stub up from the top of its part that loops back into it, tagged with the library. Its full wire up
-   * to the library on the rail shows when the part, the library or the detour is in focus, or when a flow took it.
+   * A detour: a stub up from the top of its part that loops back into it, tagged with the library; in portrait, out
+   * from its right with the tag beside it. Its full wire to the library on the rail shows when the part, the library
+   * or the detour is in focus, or when a flow took it.
    */
   private detour(
     layer: SVGGElement,
@@ -271,21 +286,46 @@ export class SheetView {
     element('path', { d: line, class: `detour ${look}`, 'data-wire': wire.id }, layer);
     const g = element('g', { class: `stub ${look}`, 'data-wire': wire.id }, layer);
     const { anchor: a, knee: k } = stub;
-    // Out on the left, round the top, and back down on the right into the part, arrow first.
-    element(
-      'path',
-      { d: `M${a.x - 2.5} ${a.y}V${k.y}a2.5 2.5 0 0 1 5 0V${a.y - 4}`, class: 'stub-line' },
-      g,
-    );
-    element('path', { d: `M${a.x + 2.5} ${a.y}l-2.4 -4.4h4.8z`, class: 'stub-arrow' }, g);
     const title = at(d.sheet.parts, wire.target).title;
-    text(g, k.x, k.y - 6, title, 'stub-tag', { 'text-anchor': 'middle' });
-    const half = Math.max(9, (title.length * TAG_CHAR) / 2 + 3);
-    const hit = element(
-      'rect',
-      { x: k.x - half, y: k.y - 16, width: 2 * half, height: a.y - k.y + 16, class: 'hit-box' },
-      g,
-    );
+    const taken = d.facts?.detours.get(detourKey(wire.source, wire.target));
+    let hit: SVGElement;
+    if (this.portrait) {
+      // Out along the top, round the right, and back along the bottom into the part, arrow first.
+      element(
+        'path',
+        { d: `M${a.x} ${a.y - 2.5}H${k.x}a2.5 2.5 0 0 1 0 5H${a.x + 4}`, class: 'stub-line' },
+        g,
+      );
+      element('path', { d: `M${a.x} ${a.y + 2.5}l4.4 -2.4v4.8z`, class: 'stub-arrow' }, g);
+      text(g, k.x + 6, a.y + 3.3, title, 'stub-tag');
+      const width = title.length * TAG_CHAR;
+      hit = element(
+        'rect',
+        { x: a.x, y: a.y - 6.5, width: k.x - a.x + 8 + width, height: 13, class: 'hit-box' },
+        g,
+      );
+      if (lit && taken !== undefined) {
+        text(marks, k.x + 6 + width + 6, a.y + 3.3, detourTotal(taken), 'count');
+      }
+    } else {
+      // Out on the left, round the top, and back down on the right into the part, arrow first.
+      element(
+        'path',
+        { d: `M${a.x - 2.5} ${a.y}V${k.y}a2.5 2.5 0 0 1 5 0V${a.y - 4}`, class: 'stub-line' },
+        g,
+      );
+      element('path', { d: `M${a.x + 2.5} ${a.y}l-2.4 -4.4h4.8z`, class: 'stub-arrow' }, g);
+      text(g, k.x, k.y - 6, title, 'stub-tag', { 'text-anchor': 'middle' });
+      const half = Math.max(9, (title.length * TAG_CHAR) / 2 + 3);
+      hit = element(
+        'rect',
+        { x: k.x - half, y: k.y - 16, width: 2 * half, height: a.y - k.y + 16, class: 'hit-box' },
+        g,
+      );
+      if (lit && taken !== undefined) {
+        text(marks, k.x, k.y - 18, detourTotal(taken), 'count', { 'text-anchor': 'middle' });
+      }
+    }
     hit.addEventListener('mouseenter', () => this.focus({ wire }));
     hit.addEventListener('mouseleave', () => this.focus(null));
     hit.addEventListener('click', (event) => {
@@ -294,10 +334,6 @@ export class SheetView {
         this.events.wire(wire);
       }
     });
-    const taken = d.facts?.detours.get(detourKey(wire.source, wire.target));
-    if (lit && taken !== undefined) {
-      text(marks, k.x, k.y - 18, detourTotal(taken), 'count', { 'text-anchor': 'middle' });
-    }
   }
 
   /** A library: a card with rounded corners and a dashed edge, as it is not the project's own, with who owns it. */
@@ -404,8 +440,13 @@ export class SheetView {
         );
       });
     }
+    // In portrait a part without rows takes its calls at its top and sends them from its bottom.
+    const upright = rows === null && this.portrait;
     for (const [id, port] of placed.ports) {
-      if (id.includes('|w|')) {
+      const entering = id.includes('|w|');
+      if (upright) {
+        this.upright(g, index, id, port.x + 0.5, entering ? 0 : h, entering ? -1 : 1, d);
+      } else if (entering) {
         this.westPin(g, index, id, port.y, d);
       } else {
         this.eastPin(g, w, port.y);
@@ -468,55 +509,59 @@ export class SheetView {
 
   /**
    * The layers of the folder's elements as columns inside its boundary, the top layer at the left: a level line
-   * between each two columns, and each column marked at its foot with a datum symbol and its number.
+   * between each two columns, and each column marked at its foot with a datum symbol and its number. In portrait they
+   * stand as rows, the top layer at the top: a level line between each two rows, and each row marked at its head, at
+   * the right of the boundary.
    */
   private layers(lines: SVGGElement, labels: SVGGElement, d: Drawing, layout: Layout): void {
     const boundary = layout.groups.get(BOUNDARY);
     if (boundary === undefined) {
       return;
     }
-    const columns = new Map<number, { left: number; right: number }>();
+    const portrait = this.portrait;
+    // Each layer's span across the way the calls run: its left and right, or in portrait its top and bottom.
+    const spans = new Map<number, { start: number; end: number }>();
     for (const [index, placed] of layout.parts) {
       const layer = at(d.layers, index);
       if (layer === null) {
         continue;
       }
-      const column = columns.get(layer) ?? { left: placed.x, right: placed.x + placed.w };
-      columns.set(layer, {
-        left: Math.min(column.left, placed.x),
-        right: Math.max(column.right, placed.x + placed.w),
-      });
+      const start = portrait ? placed.y : placed.x;
+      const end = portrait ? placed.y + placed.h : placed.x + placed.w;
+      const span = spans.get(layer) ?? { start, end };
+      spans.set(layer, { start: Math.min(span.start, start), end: Math.max(span.end, end) });
     }
-    const ordered = [...columns].sort(([a], [b]) => a - b);
+    const ordered = [...spans].sort(([a], [b]) => a - b);
     const foot = boundary.y + boundary.h - 9;
-    ordered.forEach(([layer, column], position) => {
+    ordered.forEach(([layer, span], position) => {
       const before = ordered[position - 1]?.[1];
       if (before !== undefined) {
-        const x = (before.right + column.left) / 2;
-        element(
-          'line',
-          {
-            x1: x,
-            y1: boundary.y + 34,
-            x2: x,
-            y2: boundary.y + boundary.h - 4,
-            class: 'level-line',
-          },
-          lines,
-        );
+        const between = (before.end + span.start) / 2;
+        const ends = portrait
+          ? { x1: boundary.x + 4, y1: between, x2: boundary.x + boundary.w - 4, y2: between }
+          : { x1: between, y1: boundary.y + 34, x2: between, y2: boundary.y + boundary.h - 4 };
+        element('line', { ...ends, class: 'level-line' }, lines);
       }
-      const x = column.left + 5;
-      element('circle', { cx: x, cy: foot - 4, r: 4.5, class: 'datum' }, labels);
-      element(
-        'path',
-        {
-          d: `M${x} ${foot - 4}H${x + 4.5}A4.5 4.5 0 0 1 ${x} ${foot + 0.5}ZM${x} ${foot - 4}H${x - 4.5}A4.5 4.5 0 0 1 ${x} ${foot - 8.5}Z`,
-          class: 'datum-fill',
-        },
-        labels,
-      );
-      text(labels, x + 9, foot, `Layer ${layer}`, 'level-label');
+      const label = `Layer ${layer}`;
+      // In portrait the mark stands above the row, at the boundary's right, as the title holds its left.
+      const x = portrait ? boundary.x + boundary.w - 14 - label.length * 5.6 - 9 : span.start + 5;
+      const y = portrait ? span.start - 12 : foot;
+      this.datum(labels, x, y);
+      text(labels, x + 9, y, label, 'level-label');
     });
+  }
+
+  /** A datum symbol: a circle, quartered and half filled, standing on the line of text at `y`. */
+  private datum(labels: SVGGElement, x: number, y: number): void {
+    element('circle', { cx: x, cy: y - 4, r: 4.5, class: 'datum' }, labels);
+    element(
+      'path',
+      {
+        d: `M${x} ${y - 4}H${x + 4.5}A4.5 4.5 0 0 1 ${x} ${y + 0.5}ZM${x} ${y - 4}H${x - 4.5}A4.5 4.5 0 0 1 ${x} ${y - 8.5}Z`,
+        class: 'datum-fill',
+      },
+      labels,
+    );
   }
 
   private westPin(g: SVGGElement, index: number, id: string, y: number, d: Drawing): void {
@@ -532,6 +577,29 @@ export class SheetView {
   private eastPin(g: SVGGElement, w: number, y: number): void {
     element('line', { x1: w, y1: y, x2: w + 6, y2: y, class: 'pin' }, g);
     element('circle', { cx: w + 6, cy: y, r: 1.8, class: 'dot' }, g);
+  }
+
+  /**
+   * A pin at the top of a part (`out` -1), where a call enters, or at its bottom (`out` 1), where one leaves; a
+   * flow's entry is marked above the pin it entered at.
+   */
+  private upright(
+    g: SVGGElement,
+    index: number,
+    id: string,
+    x: number,
+    edge: number,
+    out: number,
+    d: Drawing,
+  ): void {
+    const tip = edge + 6 * out;
+    element('line', { x1: x, y1: edge, x2: x, y2: tip, class: 'pin' }, g);
+    element('circle', { cx: x, cy: tip, r: 1.8, class: 'dot' }, g);
+    if (out < 0 && d.facts?.entries.has(`${index}|${id.slice(id.lastIndexOf('|') + 1)}`)) {
+      element('circle', { cx: x, cy: -20, r: 6, class: 'entry' }, g);
+      element('path', { d: `M${x - 3.5} -20q1.75 -4 3.5 0t3.5 0`, class: 'entry' }, g);
+      element('line', { x1: x, y1: -14, x2: x, y2: -6, class: 'entry' }, g);
+    }
   }
 
   private focus(hovered: Focus): void {

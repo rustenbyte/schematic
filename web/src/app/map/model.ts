@@ -12,6 +12,12 @@ import type {
 
 export const ROW = 14;
 export const ROWS_TOP = 34;
+/** The band at the top of a part with rows, above its rule: its reference and title. */
+export const BAND = 26;
+/** How far a detour's stub stands out from its part. */
+export const STUB = 16;
+/** The width of a letter of a stub's tag, the library it goes to. */
+export const TAG_CHAR = 5.2;
 export const OTHER = '…';
 export const BOUNDARY = 'g:@boundary';
 const CHAR = 5.4;
@@ -19,10 +25,17 @@ const LIBRARY = 'library:';
 
 export type Grouping = 'none' | 'role' | 'file' | 'service';
 
+/**
+ * How a sheet stands: in landscape its calls run from left to right, in portrait from top to bottom, as a phone's
+ * screen is tall. In portrait the libraries stand down the right of the sheet rather than along its top.
+ */
+export type Orientation = 'landscape' | 'portrait';
+
 export interface ViewState {
   readonly grouping: Grouping;
   readonly expanded: ReadonlySet<number>;
   readonly flow: FlowPath | null;
+  readonly orientation: Orientation;
 }
 
 export interface Point {
@@ -134,7 +147,10 @@ export class FlowFacts {
   }
 }
 
-/** The ports of a part: those its calls enter at, on the left, and those they leave from, on the right. */
+/**
+ * The ports of a part: those its calls enter at, on the left, and those they leave from, on the right; in portrait,
+ * at the top and at the bottom, except on a part with rows, where each call keeps to its row's side.
+ */
 export interface Sides {
   readonly west: Set<string>;
   readonly east: Set<string>;
@@ -142,7 +158,8 @@ export interface Sides {
 
 /**
  * A wire between two parts, or a detour: calls from a part into a library, which come back to that part. A detour
- * leaves from the top of its part and is drawn to the libraries along the top of the sheet, outside the layout.
+ * leaves from the top of its part and is drawn to the libraries along the top of the sheet, outside the layout; in
+ * portrait, from the right of its part to the libraries down the right of the sheet.
  */
 export interface Wire {
   readonly id: string;
@@ -481,17 +498,22 @@ export function partRows(sheet: Sheet, comparison: SheetComparison | null): Part
     );
 }
 
-/** A library on the rail along the top of the sheet, by its index among the sheet's parts, and its size. */
+/** A library on the rail along the top of the sheet (in portrait, down its right), by its index among the sheet's parts, and its size. */
 export interface RailPart {
   readonly index: number;
   readonly w: number;
   readonly h: number;
 }
 
-/** What is drawn outside the layout: the libraries on the rail, and the detours that reach them. */
+/**
+ * What is drawn outside the layout: the libraries on the rail, and the detours that reach them, from the parts that
+ * call them; in portrait from their side, where a part with rows keeps them to its band (`rowed`).
+ */
 export interface Rail {
   readonly parts: readonly RailPart[];
   readonly detours: readonly Wire[];
+  readonly orientation: Orientation;
+  readonly rowed: ReadonlySet<number>;
 }
 
 /** The boundary the page draws round the parts inside the folder, when they stand in layers rather than in ELK's. */
@@ -500,6 +522,7 @@ export interface Frame {
 }
 
 export interface Graph {
+  readonly orientation: Orientation;
   readonly root: ElkNode;
   readonly titles: ReadonlyMap<string, string>;
   readonly rail: Rail;
@@ -541,15 +564,23 @@ function inColumns(d: Drawing, state: ViewState): boolean {
  * the layers stand as columns, the top layer at the left. ELK keeps partitions only in a graph without hierarchy, so
  * then every part is laid out at the top, with what outside calls in at the left of the layers and the rest at their
  * right, and the page draws the boundary round the parts inside (`frame`).
+ *
+ * In portrait all of it turns a quarter: the calls run down, the layers stand as rows, the top layer at the top, and
+ * each part keeps room at its right for the tags of its detours, which leave from there.
  */
 export function elkGraph(d: Drawing, state: ViewState, placed: ReadonlyMap<string, Point>): Graph {
   const parts = d.sheet.parts;
+  const portrait = state.orientation === 'portrait';
   const order = parts
     .map((_, index) => index)
     .sort((a, b) => {
       const pa = placed.get(at(parts, a).id);
       const pb = placed.get(at(parts, b).id);
-      return pa !== undefined && pb !== undefined ? pa.x - pb.x || pa.y - pb.y : a - b;
+      if (pa === undefined || pb === undefined) {
+        return a - b;
+      }
+      // By layer, then along it: the layers stand across in landscape and down in portrait.
+      return portrait ? pa.y - pb.y || pa.x - pb.x : pa.x - pb.x || pa.y - pb.y;
     });
   const titles = new Map<string, string>();
   const children: ElkNode[] = [];
@@ -586,7 +617,14 @@ export function elkGraph(d: Drawing, state: ViewState, placed: ReadonlyMap<strin
       rail.push({ index, ...librarySize(part, index) });
       continue;
     }
-    const node = shape(part, index, at(d.sides, index), at(d.rows, index));
+    const node = shape(
+      part,
+      index,
+      at(d.sides, index),
+      at(d.rows, index),
+      portrait,
+      portrait ? tags(d, index) : [],
+    );
     if (columns) {
       const partition = part.outside ? (callsIn.has(index) ? 0 : last) : (at(d.layers, index) ?? 1);
       node.layoutOptions = {
@@ -623,7 +661,7 @@ export function elkGraph(d: Drawing, state: ViewState, placed: ReadonlyMap<strin
   }
   const options: LayoutOptions = {
     'elk.algorithm': 'layered',
-    'elk.direction': 'RIGHT',
+    'elk.direction': portrait ? 'DOWN' : 'RIGHT',
     'elk.edgeRouting': 'ORTHOGONAL',
     'elk.hierarchyHandling': 'INCLUDE_CHILDREN',
     'elk.json.edgeCoords': 'ROOT',
@@ -648,15 +686,61 @@ export function elkGraph(d: Drawing, state: ViewState, placed: ReadonlyMap<strin
     .filter((w) => !w.detour)
     .map((w) => ({ id: w.id, sources: [w.sourcePort], targets: [w.targetPort] }));
   rail.sort((a, b) => a.index - b.index);
+  const rowed = new Set(d.rows.flatMap((found, index) => (found === null ? [] : [index])));
   return {
+    orientation: state.orientation,
     root: { id: 'root', layoutOptions: options, children, edges },
     titles,
-    rail: { parts: rail, detours: d.wires.filter((w) => w.detour) },
+    rail: { parts: rail, detours: d.wires.filter((w) => w.detour), orientation: state.orientation, rowed },
     frame: columns ? { members } : null,
   };
 }
 
-function shape(part: Part, index: number, sides: Sides, rows: readonly string[] | null): ElkNode {
+/** The port that keeps room at the right of a part for the tags of its detours, in portrait; it is not drawn. */
+export function tagRoom(index: number): string {
+  return `${index}|tags`;
+}
+
+/** What the tags of a part's detours say: the libraries it calls, and with a flow the calls it made into each. */
+function tags(d: Drawing, index: number): string[] {
+  return d.wires
+    .filter((wire) => wire.detour && wire.source === index)
+    .map((wire) => {
+      const title = at(d.sheet.parts, wire.target).title;
+      // A flow's tally follows the tag: room for "×12 · 3.45 ms".
+      return wire.lit > 0 ? `${title}  ×00 · 0.00 ms` : title;
+    });
+}
+
+/** In portrait, the stubs down the side of a part stand this far apart, each with its tag. */
+const TAG_GAP = 13;
+
+/** The port that keeps a part's tags clear of what stands at its right; with rows, fixed at the top of its side. */
+function tagPort(index: number, said: readonly string[], fixed: { x: number; y: number } | null): ElkPort {
+  const width = STUB + 6 + Math.max(...said.map((tag) => tag.length)) * TAG_CHAR + 4;
+  return {
+    id: tagRoom(index),
+    ...(fixed ?? {}),
+    width: Math.round(width),
+    height: 1,
+    layoutOptions: { 'elk.port.side': 'EAST' },
+  };
+}
+
+/**
+ * A part as ELK takes it: its size and its ports. Without rows, calls enter on one side and leave from the other: left
+ * and right, or in portrait top and bottom, the part as wide as its ports need. With rows, each port is fixed at its
+ * row's side. In portrait a part with detours keeps room at its right for their tags (`said`): a part without rows
+ * is tall enough for them, one with rows keeps them in its band.
+ */
+function shape(
+  part: Part,
+  index: number,
+  sides: Sides,
+  rows: readonly string[] | null,
+  portrait: boolean,
+  said: readonly string[],
+): ElkNode {
   // A folder's box sets its title larger.
   let width = Math.max(
     96,
@@ -672,12 +756,20 @@ function shape(part: Part, index: number, sides: Sides, rows: readonly string[] 
       width,
       named ? part.technology.length * 5.6 + reference(part, index).length * 5.5 + 34 : 0,
     );
-    const height = Math.max(named ? 44 : 30, 10 + Math.max(sides.west.size, sides.east.size) * 11);
+    const most = Math.max(sides.west.size, sides.east.size);
+    let height = Math.max(named ? 44 : 30, portrait ? 0 : 10 + most * 11);
+    if (portrait) {
+      width = Math.max(width, 10 + most * 11);
+      height = Math.max(height, 6 + said.length * TAG_GAP);
+    }
     for (const id of sides.west) {
-      ports.push({ id, width: 1, height: 1, layoutOptions: { 'elk.port.side': 'WEST' } });
+      ports.push({ id, width: 1, height: 1, layoutOptions: { 'elk.port.side': portrait ? 'NORTH' : 'WEST' } });
     }
     for (const id of sides.east) {
-      ports.push({ id, width: 1, height: 1, layoutOptions: { 'elk.port.side': 'EAST' } });
+      ports.push({ id, width: 1, height: 1, layoutOptions: { 'elk.port.side': portrait ? 'SOUTH' : 'EAST' } });
+    }
+    if (said.length > 0) {
+      ports.push(tagPort(index, said, null));
     }
     return {
       id: `p${index}`,
@@ -709,6 +801,9 @@ function shape(part: Part, index: number, sides: Sides, rows: readonly string[] 
       height: 1,
       layoutOptions: { 'elk.port.side': 'EAST' },
     });
+  }
+  if (said.length > 0) {
+    ports.push(tagPort(index, said, { x: Math.round(width), y: 0 }));
   }
   return {
     id: `p${index}`,
