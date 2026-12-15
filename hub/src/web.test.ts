@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { request } from 'node:http'
 import type { Server } from 'node:http'
@@ -311,6 +312,51 @@ test('Claude shows the person parts of the map, and asks what they have in sight
   assert.doesNotMatch((again.body as { text: string }).text, /not open/)
   assert.equal((await call({ method: 'DELETE', path: `/api/projects/${alpha!.id}/map/sight`, headers: app })).status, 200)
   assert.match(((await call({ ...link, path: `/link/${chat.id}/sight` })).body as { text: string }).text, /does not have the map open/)
+})
+
+test('Claude proposes what a plan would add, change and remove, drawn on the map scanned since the code changed', async () => {
+  r.config.schematicBin = await fakeSchematic(r.dir)
+  const [alpha] = (await call({ path: '/api/projects' })).body as { id: string; path: string }[]
+  const chat = (await call({ method: 'POST', path: `/api/projects/${alpha!.id}/chats`, headers: app, body: {} })).body as { id: string; projectPath: string }
+  const link = { socketPath: r.chats.socketPath, headers: { 'x-ci-secret': r.store.chat(chat.id)!.secret } }
+  const shown: ShowEvent[] = []
+  r.surfaces.on('show', (event) => shown.push(event))
+  // A file written after the scan (at 1000 ms): the map is scanned again before the plan is drawn on it.
+  execFileSync('git', ['-C', alpha!.path, 'init', '-q'])
+  await writeFile(join(alpha!.path, 'changed.py'), 'x = 1\n')
+  const proposed = await call({
+    ...link,
+    method: 'POST',
+    path: `/link/${chat.id}/map/show`,
+    body: {
+      added: [{ name: 'notes.py', in: 'shop' }],
+      changed: ['orders', 'nothing'],
+      wires: [{ from: 'notes.py', to: 'orders', status: 'added' }],
+      parts: ['store'],
+      note: 'The plan',
+    },
+  })
+  assert.equal(proposed.status, 200)
+  assert.equal(
+    (proposed.body as { text: string }).text,
+    [
+      'Proposed on the map: the sheet `shop` at the container level, with store (`shop.store`) lit, as the plan would change it: added notes (`shop.notes`); changed orders (`shop.orders`); calls 1 added.',
+      'Not on the map: `nothing`.',
+      'The code changed since the last scan: the map was scanned again first.',
+      'The map is not open now: the person sees this when they open it from your message.',
+    ].join('\n'),
+  )
+  const show = shown.at(-1)!.show as MapShow
+  assert.deepEqual(show.proposal?.added.map((planned) => planned.id), ['shop.notes'])
+  assert.deepEqual(show.parts, ['shop.store'])
+  assert.ok(show.elements.some((element) => element.id === 'shop.notes'))
+  const bad = async (body: unknown) => (await call({ ...link, method: 'POST', path: `/link/${chat.id}/map/show`, body })).body
+  assert.deepEqual(await bad({ added: [{ name: 'notes.py' }] }), { error: 'each added is { name, in }: what it is called, and the folder, file or class it goes in' })
+  assert.deepEqual(await bad({ added: [{ name: 'x', in: 'shop', kind: 'table' }] }), { error: 'an added kind is one of folder, file, class, function' })
+  assert.deepEqual(await bad({ wires: [{ from: 'a', to: 'b', status: 'moved' }] }), { error: "a wire's status is one of added, changed, removed" })
+  // A plain show carries no proposal.
+  await call({ ...link, method: 'POST', path: `/link/${chat.id}/map/show`, body: { parts: ['orders'] } })
+  assert.equal((shown.at(-1)!.show as MapShow).proposal, null)
 })
 
 test('each surface has its own show and sight: the map by name, and the files', async () => {

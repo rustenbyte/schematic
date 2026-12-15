@@ -96,6 +96,19 @@ const SHOWING_IMAGES =
   'the images your tool results hold: a Read of an image file, a screenshot tool\'s picture. To show them a screenshot ' +
   'or any other image, Read its file; a path alone shows them nothing.'
 
+/**
+ * What the plan-mode reminder gains where the map is there: walk the plan on it before asking to leave plan mode. The
+ * whole of it where the engine gives its whole workflow (`full`), a line where it reminds (`sparse`).
+ */
+const WALK_THE_PLAN =
+  "In schematic, the person approves your plan beside the project's map. Once the plan is written, and before you " +
+  'call ExitPlanMode, walk it on the map with map_show, one call for each step: name what the step adds (`added`, ' +
+  'each { name, in }), changes (`changed`) and removes (`removed`), and the calls it adds or removes (`wires` with a ' +
+  '`status`), with a `note` on what the step does. Each is drawn on the code as it is now: added in green, changed in amber, removed in red. Say what ' +
+  'map_show could not place and why.'
+const WALK_THE_PLAN_SHORT =
+  'Before ExitPlanMode, walk the plan on the map with map_show: what each step adds, changes and removes.'
+
 /** What Claude learns at each session start in a chat that has a worktree of its own (`CI_PROJECT`). */
 function inWorktree(project: string): string {
   return (
@@ -160,7 +173,7 @@ const SURFACE_TOOLS = [
     surface: 'map',
     name: 'map_show',
     description:
-      "Shows the person what you are talking about on this project's architecture map, on the workbench of the schematic app beside this chat: its sheets, each folder drawn as a C4 diagram of its parts and the calls between them. It opens the sheet of the nearest folder that holds everything you name and lights those parts and calls. Use it whenever you explain how the code is built, where a change goes or went, or how a call travels: point at the parts instead of only naming them, one sheet for each point you make. Name a part by its element id (as map_view and schematic's tools give them, such as `hub.chats`), its file or folder path, or a class or function name. It answers with what it showed and what it could not find.",
+      "Shows the person what you are talking about on this project's architecture map, on the workbench of the schematic app beside this chat: its sheets, each folder drawn as a C4 diagram of its parts and the calls between them. It opens the sheet of the nearest folder that holds everything you name and lights those parts and calls. Use it whenever you explain how the code is built, where a change goes or went, or how a call travels: point at the parts instead of only naming them, one sheet for each point you make. Name a part by its element id (as map_view and schematic's tools give them, such as `hub.chats`), its file or folder path, or a class or function name. To propose a plan, name what it adds, changes and removes (`added`, `changed`, `removed`, and a wire's `status`): the sheet is drawn with the plan in it, on the code as it is now: added in green, changed in amber, removed in red. It answers with what it showed and what it could not find.",
     searchHint: 'architecture map sheet show highlight point',
     inputSchema: {
       type: 'object',
@@ -174,12 +187,36 @@ const SURFACE_TOOLS = [
           type: 'array',
           items: {
             type: 'object',
-            properties: { from: { type: 'string' }, to: { type: 'string' } },
+            properties: {
+              from: { type: 'string' },
+              to: { type: 'string' },
+              status: {
+                type: 'string',
+                enum: ['added', 'changed', 'removed'],
+                description: 'For a call the plan adds, changes or removes; leave it out to light a call there is.',
+              },
+            },
             required: ['from', 'to'],
             additionalProperties: false,
           },
-          description: 'Calls to light, each from the part that calls to the part it calls.',
+          description: 'Calls to light, each from the part that calls to the part it calls; an end may be a part the plan adds.',
         },
+        added: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string', description: 'Its name: a file with its extension, a folder ending in /, a class or a function.' },
+              in: { type: 'string', description: 'The folder, file or class it goes in: a part there is, or one added before it here.' },
+              kind: { type: 'string', enum: ['folder', 'file', 'class', 'function'] },
+            },
+            required: ['name', 'in'],
+            additionalProperties: false,
+          },
+          description: 'What the plan adds, drawn in green.',
+        },
+        changed: { type: 'array', items: { type: 'string' }, description: 'Parts or functions the plan changes, drawn in amber.' },
+        removed: { type: 'array', items: { type: 'string' }, description: 'Parts or functions the plan removes, drawn in red.' },
         sheet: {
           type: 'string',
           description: 'The folder whose sheet to open, by element id (`*` for the top). By default, the nearest folder that holds everything named.',
@@ -758,6 +795,14 @@ export const register: Register = (on) => {
     }
     await post($, { type: 'tool.result', id, tool, agentId, ...outcome(tool, result), ...(images.length > 0 ? { images } : {}), ...(shown === undefined ? {} : { show: shown }) })
     return result
+  }).catch(($, e, next) => next(e))
+
+  // Plan mode's reminder: walk the plan on the map before asking to leave it, where the map's tools are there.
+  on('prompt.attachment', { type: 'plan_mode' }, async ($, e, next) => {
+    const result = await next(e)
+    if (result.text === null || !surfaced.has('map')) return result
+    const rule = e.detail?.reminder === 'sparse' ? WALK_THE_PLAN_SHORT : WALK_THE_PLAN
+    return { text: `${result.text}\n\n${rule}` }
   }).catch(($, e, next) => next(e))
 
   // So that Claude shows a screenshot by reading its file, which the chat then shows, rather than naming a path.

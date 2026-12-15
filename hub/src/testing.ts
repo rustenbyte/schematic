@@ -197,6 +197,25 @@ if (args[0] === 'engine') {
         unknown: names.filter((name) => name.startsWith('no')).map((name) => ({ name, candidates: name === 'nope' ? ['shop.hope'] : [] })),
       }))
     }
+    if (url.pathname === '/states/working/plan') {
+      // A plan placed in shop: what it adds is a file of shop, what it names starting with "no" is not on the map.
+      const asked = JSON.parse(url.searchParams.get('proposal'))
+      const stem = (name) => name.replace(/\.[a-z]+$/, '')
+      const known = asked.changed.filter((name) => !name.startsWith('no'))
+      return response.end(JSON.stringify({
+        sheet: url.searchParams.get('sheet') ?? 'shop',
+        level: url.searchParams.get('level') ?? 'container',
+        proposal: {
+          added: asked.added.map((added) => ({ name: added.name, id: 'shop.' + stem(added.name), title: stem(added.name), kind: 'module', holder: 'shop', path: project + '/shop/' + added.name })),
+          changed: known.map((name) => 'shop.' + name),
+          removed: asked.removed.map((name) => 'shop.' + name),
+          members: [],
+          calls: asked.wires.map((wire) => ({ source: 'shop.' + stem(wire.source), source_method: '', target: 'shop.' + stem(wire.target), target_method: '', status: wire.status })),
+        },
+        found: known.map((name) => ({ name, id: 'shop.' + name, title: name, kind: 'module', path: project + '/shop/' + name + '.py' })),
+        unknown: asked.changed.filter((name) => name.startsWith('no')).map((name) => ({ name, candidates: [] })),
+      }))
+    }
     if (url.pathname.startsWith('/states/missing')) {
       response.statusCode = 404
       return response.end(JSON.stringify({ detail: 'no scan yet: run \`schematic scan\`', kind: 'missing' }))
@@ -298,8 +317,8 @@ const issue = (number, title, extra = {}) => {
 let data
 if (/issueOrPullRequest/.test(query)) {
   const found = vars.number === 999 ? null : vars.number === 5
-    ? { __typename: 'PullRequest', number: 5, title: 'Pay with a card', body: 'Adds **cards**.', createdAt: '2026-12-01T09:00:00Z', author: { login: 'ann' }, headRefName: 'cards', baseRefName: 'main', additions: 40, deletions: 2, changedFiles: 3, reviewDecision: 'APPROVED', comments: { totalCount: 1, nodes: [{ author: { login: 'bob' }, body: 'Looks right.', createdAt: '2026-12-02T09:00:00Z', url: 'https://github.com/acme/shop/pull/5#c1' }] }, closingIssuesReferences: { nodes: [{ number: 1, title: 'Checkout fails', state: 'OPEN', url: 'https://github.com/acme/shop/issues/1' }] } }
-    : { __typename: 'Issue', number: vars.number, title: 'Checkout fails', body: 'It fails <b>here</b>.', createdAt: '2026-12-01T08:00:00Z', stateReason: null, author: { login: 'ann' }, comments: { totalCount: 0, nodes: [] }, closedByPullRequestsReferences: { nodes: [{ number: 5, title: 'Pay with a card', state: 'OPEN', url: 'https://github.com/acme/shop/pull/5' }] } }
+    ? { ...issue(5, 'Pay with a card', { isDraft: true, projectItems: { nodes: [] } }), __typename: 'PullRequest', body: 'Adds **cards**.', createdAt: '2026-12-01T09:00:00Z', author: { login: 'ann' }, headRefName: 'cards', baseRefName: 'main', additions: 40, deletions: 2, changedFiles: 3, reviewDecision: 'APPROVED', comments: { totalCount: 1, nodes: [{ author: { login: 'bob' }, body: 'Looks right.', createdAt: '2026-12-02T09:00:00Z', url: 'https://github.com/acme/shop/pull/5#c1' }] }, closingIssuesReferences: { nodes: [{ number: 1, title: 'Checkout fails', state: 'OPEN', url: 'https://github.com/acme/shop/issues/1' }] } }
+    : { ...issue(vars.number, vars.number === 40 ? 'Old receipts' : 'Checkout fails', vars.number === 40 ? { state: 'CLOSED', milestone: { number: 3 }, projectItems: { nodes: [] } } : {}), __typename: 'Issue', body: 'It fails <b>here</b>.', createdAt: '2026-12-01T08:00:00Z', stateReason: null, author: { login: 'ann' }, comments: { totalCount: 0, nodes: [] }, closedByPullRequestsReferences: { nodes: [{ number: 5, title: 'Pay with a card', state: 'OPEN', url: 'https://github.com/acme/shop/pull/5' }] } }
   data = { repository: { issueOrPullRequest: found } }
 } else if (/milestones\\(/.test(query)) {
   const count = (n) => ({ totalCount: n })

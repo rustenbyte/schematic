@@ -18,14 +18,15 @@ const REVIEW: Readonly<Record<string, string>> = { APPROVED: 'Approved', CHANGES
 /**
  * The Item tab of the GitHub surface's dock: the selected issue or pull request in full, read when it is selected (and
  * again when GitHub is): where it stands, its description, what it links to and its comments. People are their initials,
- * and the text goes through the app's Markdown: no pictures from GitHub.
+ * and the text goes through the app's Markdown: no pictures from GitHub. One that is not among the items read (a link
+ * to an old one) shows as its own read has it, to read: the hub changes only what it read.
  */
 @Component({
   selector: 'app-github-item',
   imports: [Icon, Markdown, GitHubLabelChip],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    @if (item(); as it) {
+    @if (shown(); as it) {
       <article>
         <div class="top">
           <span [class]="'state ' + state().tone"><app-icon [name]="it.kind === 'pr' ? 'pull' : 'issue'" [size]="13" />{{ state().label }}</span>
@@ -37,15 +38,20 @@ const REVIEW: Readonly<Record<string, string>> = { APPROVED: 'Approved', CHANGES
         </div>
         <h2>{{ it.title }}</h2>
         <dl class="facts">
-          <dt><label [for]="'milestone-' + it.number">Milestone</label></dt>
-          <dd>
-            <select class="pick" [id]="'milestone-' + it.number" (change)="setMilestone(it.number, $any($event.target).value)">
-              <option value="" [selected]="it.milestone === null">None</option>
-              @for (one of milestones(); track one.number) {
-                <option [value]="one.number" [selected]="one.number === it.milestone">{{ one.title }}{{ one.state === 'closed' ? ' (closed)' : '' }}</option>
-              }
-            </select>
-          </dd>
+          @if (listed()) {
+            <dt><label [for]="'milestone-' + it.number">Milestone</label></dt>
+            <dd>
+              <select class="pick" [id]="'milestone-' + it.number" (change)="setMilestone(it.number, $any($event.target).value)">
+                <option value="" [selected]="it.milestone === null">None</option>
+                @for (one of milestones(); track one.number) {
+                  <option [value]="one.number" [selected]="one.number === it.milestone">{{ one.title }}{{ one.state === 'closed' ? ' (closed)' : '' }}</option>
+                }
+              </select>
+            </dd>
+          } @else {
+            <dt>Milestone</dt>
+            <dd class="ellipsis">{{ milestoneTitle(it.milestone) }}</dd>
+          }
           @for (placed of boards(); track placed.project) {
             <dt class="ellipsis" [title]="'Its Status on the board “' + placed.title + '”'"><label [for]="'status-' + placed.project">{{ boards().length > 1 ? placed.title : 'Status' }}</label></dt>
             <dd>
@@ -93,7 +99,9 @@ const REVIEW: Readonly<Record<string, string>> = { APPROVED: 'Approved', CHANGES
             }
           }
         </dl>
-        @if (it.state !== 'merged') {
+        @if (!listed()) {
+          <p class="faint">Not among the items read here, the open and the recently closed: change it on GitHub.</p>
+        } @else if (it.state !== 'merged') {
           <div class="acts">
             <button type="button" class="btn small" (click)="change.emit({ number: it.number, change: { state: it.state === 'open' ? 'closed' : 'open' } })">
               <app-icon [name]="it.state === 'open' ? 'check-circle' : 'refresh'" [size]="14" />
@@ -149,6 +157,16 @@ const REVIEW: Readonly<Record<string, string>> = { APPROVED: 'Approved', CHANGES
           <p class="faint loading">Reading #{{ it.number }}…</p>
         }
       </article>
+    } @else if (number(); as number) {
+      @if (error(); as e) {
+        <div class="empty-state">
+          <span class="glyph"><app-icon name="alert" [size]="20" /></span>
+          <h2>#{{ number }} could not be read</h2>
+          <p>{{ e }}</p>
+        </div>
+      } @else {
+        <p class="faint loading reading">Reading #{{ number }}…</p>
+      }
     } @else {
       <div class="empty-state">
         <span class="glyph"><app-icon name="issue" [size]="20" /></span>
@@ -191,6 +209,7 @@ const REVIEW: Readonly<Record<string, string>> = { APPROVED: 'Approved', CHANGES
     .body { border-top: 1px solid var(--border); padding-top: var(--s3); }
     .none, .faint { color: var(--faint); font-size: var(--fs-sm); margin: 0; }
     .loading { padding: var(--s2) 0; }
+    .reading { padding: var(--s3) var(--s4); }
     .linked { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
     .link-row { display: flex; align-items: center; gap: var(--s2); width: 100%; padding: 6px var(--s2); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text); text-align: left; font-size: var(--fs-sm); }
     .link-row:hover { background: var(--surface-2); }
@@ -203,7 +222,9 @@ const REVIEW: Readonly<Record<string, string>> = { APPROVED: 'Approved', CHANGES
 export class GitHubItemView {
   private readonly api = inject(Api);
   readonly projectId = input.required<string>();
-  /** The item selected on the surface, as the list knows it. */
+  /** The number of the item selected on the surface. */
+  readonly number = input.required<number | null>();
+  /** The item selected, as the list knows it: null when it is not among those read. */
   readonly item = input.required<GitHubItem | null>();
   /** The project's GitHub, for the names of its milestones and Projects; read again, the item is too. */
   readonly github = input.required<GitHubView | null>();
@@ -214,19 +235,26 @@ export class GitHubItemView {
 
   protected readonly detail = signal<GitHubDetail | null>(null);
   protected readonly error = signal<string | null>(null);
+  /** Whether the item is among those read, and so changed from here. */
+  protected readonly listed = computed(() => this.item() !== null);
+  /** The item as the list knows it; else as its own read has it. */
+  protected readonly shown = computed(() => {
+    const detail = this.detail();
+    return this.item() ?? (detail !== null && detail.number === this.number() ? detail.item : null);
+  });
   protected readonly state = computed(() => {
-    const item = this.item();
+    const item = this.shown();
     return item === null ? { label: '', tone: '' } : standing(item, this.detail()?.stateReason ?? null);
   });
   protected readonly boards = computed(() =>
-    (this.item()?.projects ?? []).map((placed) => {
+    (this.shown()?.projects ?? []).map((placed) => {
       const project = this.github()?.projects.find((found) => found.number === placed.project);
       return {
         project: placed.project,
         title: project?.title ?? `Project ${placed.project}`,
         status: placed.status,
-        // A closed Project, or one without a Status field, is not changed from here.
-        statuses: project !== undefined && !project.closed && project.statusField !== null ? project.statuses.map((status) => status.name) : [],
+        // A closed Project, or one without a Status field, is not changed from here; nor is an item not read.
+        statuses: this.listed() && project !== undefined && !project.closed && project.statusField !== null ? project.statuses.map((status) => status.name) : [],
       };
     }),
   );
@@ -246,7 +274,7 @@ export class GitHubItemView {
     // Read the item when it is selected, and again when GitHub is read again (its comments may have changed).
     effect(() => {
       const projectId = this.projectId();
-      const number = this.item()?.number ?? null;
+      const number = this.number();
       this.github()?.fetchedAt;
       untracked(() => void this.read(projectId, number));
     });
@@ -268,6 +296,11 @@ export class GitHubItemView {
       if (asked !== this.asked) return;
       this.error.set(error instanceof Error ? error.message : String(error));
     }
+  }
+
+  protected milestoneTitle(number: number | null): string {
+    if (number === null) return 'None';
+    return this.github()?.milestones.find((milestone) => milestone.number === number)?.title ?? `Milestone ${number}`;
   }
 
   protected setMilestone(number: number, value: string): void {

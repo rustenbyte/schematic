@@ -45,7 +45,9 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
   - `surfaces.ts`: the workbench's surfaces as Claude meets them: what it shows the person on each (`<name>_show`) and
     what they have in sight there (`<name>_view`), by project. A surface registers its own; the hub keeps the sights.
   - `maps.ts`: each project's map: the schematic engine it asks for sheets, the scans it runs, and the map as a
-    surface (what Claude shows on it, what the person has in sight there).
+    surface (what Claude shows and proposes on it, what the person has in sight there). A proposal is a plan drawn on
+    the map as it is now (`schematic/src/schematic/proposals.py`): what it adds, changes and removes, marked as a
+    comparison is. In plan mode the plugin's reminder asks Claude to walk its plan on the map before ExitPlanMode.
   - `auth.ts`: Tailscale identity checks and CSRF.
   - `files.ts`: a project's files, read only and never outside it: folders, text, Go to file, search; and the files as a
     surface (the lines Claude shows, the file the person has open).
@@ -73,7 +75,8 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
   - `chat/*`: the chat's parts.
   - `files/*` and `pages/files.ts`: the code browser (tree, viewer, ⌘P, search), also the chat's Files panel.
   - `github/*`: the GitHub surface (`github-page.ts`: milestones, the board, issues and PRs; the Item tab in `item.ts`),
-    its pure logic in `model.ts`. No avatars or other pictures from GitHub; labels' colours are checked to be colours.
+    its pure logic in `model.ts`; `links.ts` opens a Markdown link to the project's own GitHub there, not on github.com.
+    No avatars or other pictures from GitHub; labels' colours are checked to be colours.
   - `sidebar.ts` and `workspace.ts`: the desktop shell.
   - `context-menu.ts`: the app's one menu (right-click, the menu key, a ⋯ button); `chat-actions.ts` is a chat's.
   - `pages/help.ts`: the in-app help, for the person using the app. Change it with any feature or key it describes:
