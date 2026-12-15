@@ -1,7 +1,19 @@
-# claude-interface
+# schematic
 
-A self-hosted web UI for Claude Code (desktop first, also a phone PWA). See README.md for what it does and
-docs/protocol.md for the messages.
+A self-hosted web UI for Claude Code (desktop first, also a phone PWA), with each project's architecture map beside its
+chats. See README.md for what it does and docs/protocol.md for the messages.
+
+The app is called schematic: it supersedes the old standalone schematic, whose engine is `schematic/` here. Call it
+schematic wherever people or Claude read its name. Its data is in `~/.schematic`, its chats in `tmux -L schematic`, and
+launchd runs the hub as `com.schematic.hub`. A few internal abbreviations come from its first name, claude-interface:
+the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
+
+## Workflow
+
+- The repository is `rustenbyte/schematic` on GitHub, private. `main` changes only through pull requests: work on a
+  branch, push it and open a PR. Never commit or push to `main`, and leave merging to the person.
+- The live hub runs from this checkout. After a change, rebuild the web app and restart the hub:
+  `launchctl kickstart -k gui/$(id -u)/com.schematic.hub`.
 
 ## Ground rules
 

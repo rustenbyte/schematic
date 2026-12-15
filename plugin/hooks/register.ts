@@ -1,7 +1,7 @@
 import type { EngineInterface, Register } from 'claude-code'
 
 /**
- * claude-interface's link from a chat's claude session to the hub.
+ * schematic's link from a chat's claude session to the hub.
  *
  * The hub starts each chat's claude in tmux with `CI_SOCKET`, `CI_CHAT` and `CI_SECRET` set; without them this plugin
  * does nothing. What it does:
@@ -31,7 +31,7 @@ const DELTA_MS = 120
 /** Claude's questions to the person: a dialog in the terminal, a form in the chat. */
 const QUESTION_TOOL = 'AskUserQuestion'
 /** What Claude hears when the person declines its questions in the chat, as Escape at the dialog. */
-const DECLINED = 'The person declined to answer these questions in claude-interface.'
+const DECLINED = 'The person declined to answer these questions in schematic.'
 
 /** The tool calls running now, by id, each with its tool and its input as `canonical` writes it. */
 const running = new Map<string, { tool: string; input: string }>()
@@ -79,7 +79,7 @@ const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp
 
 /** What Claude learns at each session start: the person sees images only where a tool result holds them. */
 const SHOWING_IMAGES =
-  'The person follows this session in claude-interface, a web app, often on their phone. Besides your text, it shows them ' +
+  'The person follows this session in schematic, a web app, often on their phone. Besides your text, it shows them ' +
   'the images your tool results hold: a Read of an image file, a screenshot tool\'s picture. To show them a screenshot ' +
   'or any other image, Read its file; a path alone shows them nothing.'
 
@@ -125,7 +125,7 @@ const MAP_TOOLS = [
   {
     name: 'map_show',
     description:
-      "Shows the person what you are talking about on this project's architecture map, which claude-interface draws beside this chat: schematic's sheets, each folder drawn as a C4 diagram of its parts and the calls between them. It opens the sheet of the nearest folder that holds everything you name and lights those parts and calls. Use it whenever you explain how the code is built, where a change goes or went, or how a call travels: point at the parts instead of only naming them, one sheet for each point you make. Name a part by its element id (as map_view and schematic's tools give them, such as `hub.chats`), its file or folder path, or a class or function name. It answers with what it showed and what it could not find.",
+      "Shows the person what you are talking about on this project's architecture map, which the schematic app draws beside this chat: its sheets, each folder drawn as a C4 diagram of its parts and the calls between them. It opens the sheet of the nearest folder that holds everything you name and lights those parts and calls. Use it whenever you explain how the code is built, where a change goes or went, or how a call travels: point at the parts instead of only naming them, one sheet for each point you make. Name a part by its element id (as map_view and schematic's tools give them, such as `hub.chats`), its file or folder path, or a class or function name. It answers with what it showed and what it could not find.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -292,7 +292,7 @@ function poll($: EngineInterface): void {
 
 /** What a tool's result says, and for a file edit its diff, small enough to send. */
 async function registerSchematic($: EngineInterface, bin: string): Promise<void> {
-  // schematic is not on the PATH: it lives in claude-interface's own folder.
+  // The schematic CLI is not on the PATH: it lives in the app's own folder (schematic/).
   const rescan = `If it says the project has no scan, or the code changed since, the user scans it from the project's Map, or scan it with Bash: \`'${bin}' --project . scan\` (with \`--package <folder>\` for each package it cannot find).`
   for (const spec of SCHEMATIC_TOOLS) {
     const argument = 'argument' in spec ? spec.argument : undefined
@@ -327,7 +327,7 @@ async function registerMap($: EngineInterface): Promise<void> {
 
 /** Shows the person parts of the map, or tells what they have in sight on it: the hub answers both. */
 async function map($: EngineInterface, name: string, input: Record<string, unknown>) {
-  if (!linked()) return { deny: 'the map is in claude-interface, which this session is not linked to' }
+  if (!linked()) return { deny: 'the map is in the schematic app, which this session is not linked to' }
   const show = name.endsWith('map_show')
   const asked = Object.fromEntries(['parts', 'wires', 'sheet', 'level', 'note'].filter((key) => input[key] !== undefined).map((key) => [key, input[key]]))
   let response: { ok: boolean; status: number; text: string }
@@ -340,10 +340,10 @@ async function map($: EngineInterface, name: string, input: Record<string, unkno
       timeoutMs: 300_000,
     })
   } catch (error) {
-    return { deny: `claude-interface did not answer: ${(error as Error).message}` }
+    return { deny: `the schematic app did not answer: ${(error as Error).message}` }
   }
   const answered = JSON.parse(response.text || '{}') as { text?: string; error?: string; show?: unknown; sight?: unknown }
-  if (!response.ok) return { deny: answered.error ?? `claude-interface answered ${response.status}` }
+  if (!response.ok) return { deny: answered.error ?? `the schematic app answered ${response.status}` }
   const text = answered.text ?? ''
   const id = input.tool_use_id
   if (show && typeof id === 'string' && answered.show !== null && typeof answered.show === 'object') shownBy.set(id, answered.show)
@@ -654,7 +654,7 @@ export const register: Register = (on) => {
     if (answered.allow === true) {
       return { decision: { behavior: 'allow', ...(answered.always && suggestions.length > 0 ? { updatedPermissions: suggestions } : {}) } }
     }
-    if (answered.allow === false) return { decision: { behavior: 'deny', message: 'Denied from claude-interface.' } }
+    if (answered.allow === false) return { decision: { behavior: 'deny', message: 'Denied from schematic.' } }
     return next(e) // no answer from the phone: the terminal dialog decides
   }).catch(($, e, next) => next(e))
 

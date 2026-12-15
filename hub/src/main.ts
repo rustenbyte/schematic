@@ -19,7 +19,7 @@ const link = await serveLink(chats, maps)
 const push = new Push(store, config.pushSubject)
 push.listen(chats)
 const web = await new Web(chats, store, config, push, maps).listen()
-console.log(`claude-interface hub on http://127.0.0.1:${config.port} (plugin link ${chats.socketPath})`)
+console.log(`schematic hub on http://127.0.0.1:${config.port} (plugin link ${chats.socketPath})`)
 
 // The chats keep running in tmux when the hub stops; the next hub finds them again.
 const shutdown = () => {

@@ -8,7 +8,7 @@ The three parts and how they talk:
 
 ## Plugin ↔ hub
 
-Everything goes over HTTP on the Unix socket `~/.claude-interface/run/link.sock`. The plugin uses `$.http.fetch` with
+Everything goes over HTTP on the Unix socket `~/.schematic/run/link.sock`. The plugin uses `$.http.fetch` with
 `socketPath`. Every request carries the header `x-ci-secret: <the chat's secret>`, and the hub answers 403 to a wrong
 secret.
 

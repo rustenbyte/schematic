@@ -136,8 +136,8 @@ What a drawing of a crate lacks:
 
 ## Draw
 
-The sheets are drawn in claude-interface, on the Map of each project (`web/src/app/map/`). Its hub runs schematic's
-engine and scans the project from there:
+The sheets are drawn by the schematic app this folder is part of, on the Map of each project (`web/src/app/map/`).
+Its hub runs the engine and scans the project from there:
 
 ```bash
 schematic engine --socket <path> --until-eof   # the sheets of any project as JSON, on a Unix socket

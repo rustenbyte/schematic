@@ -1,6 +1,6 @@
 # hub-link
 
-The Claude Code plugin (mod) that connects one chat of the claude-interface hub to its `claude` session. The hub starts
+The Claude Code plugin (mod) that connects one chat of the schematic hub to its `claude` session. The hub starts
 each chat with `--plugin-dir` pointing at this folder and puts these variables in its environment:
 
 - `CI_SOCKET`, `CI_CHAT` and `CI_SECRET`: the hub's Unix socket, the chat's id and the chat's secret;

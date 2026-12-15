@@ -22,8 +22,8 @@ const OPEN_KEY = 'ci.sidebar.open';
   template: `
     <div class="head">
       <a class="brand" routerLink="/">
-        <span class="mark"><app-icon name="logo" [size]="14" [stroke]="2.4" /></span>
-        <span>claude-interface</span>
+        <span class="mark"><app-icon name="logo" [size]="24" [stroke]="1.4" /></span>
+        <span>schematic</span>
       </a>
       <span class="conn" [class.on]="live.connected()" role="status" [attr.aria-label]="connLabel()" [title]="connLabel()"></span>
     </div>
@@ -130,8 +130,9 @@ const OPEN_KEY = 'ci.sidebar.open';
   styles: `
     :host { display: flex; flex-direction: column; height: 100dvh; background: var(--sidebar); border-right: 1px solid var(--border); }
     .head { display: flex; align-items: center; justify-content: space-between; height: var(--topbar-h); padding: 0 var(--s4) 0 var(--s3); flex: none; }
-    .brand { display: flex; align-items: center; gap: 10px; font-size: var(--fs-ui); font-weight: 650; color: var(--text-strong); text-decoration: none; letter-spacing: -0.01em; border-radius: var(--r); }
-    .mark { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 5px; background: var(--primary); color: var(--primary-text); }
+    /* schematic's mark: the chip, and its name set wide and heavy. */
+    .brand { display: flex; align-items: center; gap: 8px; font-size: var(--fs-md); font-weight: 760; font-stretch: expanded; color: var(--text-strong); text-decoration: none; letter-spacing: -0.015em; border-radius: var(--r); }
+    .mark { display: inline-flex; flex: none; }
     .conn { width: 8px; height: 8px; border-radius: 50%; background: var(--waiting); box-shadow: 0 0 0 3px var(--waiting-soft); }
     .conn.on { background: var(--idle); box-shadow: 0 0 0 3px color-mix(in srgb, var(--idle) 16%, transparent); }
     .find { margin: var(--s1) var(--s3) var(--s3); }

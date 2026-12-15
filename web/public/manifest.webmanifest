@@ -1,6 +1,6 @@
 {
-  "name": "claude-interface",
-  "short_name": "Claude UI",
+  "name": "schematic",
+  "short_name": "schematic",
   "display": "standalone",
   "scope": "./",
   "start_url": "./",
@@ -54,6 +54,6 @@
       "purpose": "maskable any"
     }
   ],
-  "theme_color": "#0b0d12",
-  "background_color": "#0b0d12"
+  "theme_color": "#0b2238",
+  "background_color": "#0b2238"
 }

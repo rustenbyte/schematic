@@ -13,5 +13,5 @@ fi
 tailscale serve --bg --https=443 "http://127.0.0.1:$PORT"
 tailscale serve status
 echo
-echo "Your login, for allowedLogins in ~/.claude-interface/config.json:"
+echo "Your login, for allowedLogins in ~/.schematic/config.json:"
 tailscale status --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);const u=j.User?.[j.Self?.UserID];console.log("  "+(u?.LoginName??"(unknown)"))})'

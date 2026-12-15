@@ -18,7 +18,7 @@ import { Workspace } from '../workspace';
       @if (layout.wide()) {
         <span class="title pad">Overview</span>
       } @else {
-        <span class="brand"><span class="mark"><app-icon name="logo" [size]="13" [stroke]="2.4" /></span> <span class="title">claude-interface</span></span>
+        <span class="brand"><span class="mark"><app-icon name="logo" [size]="24" [stroke]="1.4" /></span> <span class="title">schematic</span></span>
         <app-limits />
       }
     </header>
@@ -122,8 +122,10 @@ import { Workspace } from '../workspace';
   `,
   styles: `
     .title.pad { padding-left: var(--s2); }
-    .brand { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding-left: var(--s1); }
-    .mark { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 24px; height: 24px; border-radius: 7px; background: var(--accent); color: var(--accent-text); }
+    /* schematic's mark: the chip, and its name set wide and heavy. */
+    .brand { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding-left: var(--s1); color: var(--text-strong); }
+    .mark { display: inline-flex; flex: none; }
+    .brand .title { font-weight: 760; font-stretch: expanded; letter-spacing: -0.015em; }
     .section-title app-icon { color: var(--waiting); }
     .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
     .name { font-size: var(--fs-md); font-weight: 550; color: var(--text-strong); }
@@ -175,7 +177,7 @@ export class ProjectsPage {
   });
 
   constructor() {
-    document.title = 'claude-interface';
+    document.title = 'schematic';
     void this.workspace.refresh();
   }
 

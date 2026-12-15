@@ -1,8 +1,11 @@
-# claude-interface
+# schematic
 
-A private web app for Claude Code on your own Mac, for the desktop and the phone. It has projects, with several separate
-chats in each. Replies stream in, each edit shows as a diff, and permission requests are answered with a tap. Slash
-commands such as `/clear` work, and the app shows your usage and subscription limits.
+A private web app for Claude Code on your own Mac, for the desktop and the phone. It has projects, each with a map of
+its architecture and several separate chats. Replies stream in, each edit shows as a diff, and permission requests are
+answered with a tap. Slash commands such as `/clear` work, and the app shows your usage and subscription limits.
+
+This app supersedes schematic, the architecture mapper it grew from. That tool's engine lives on in `schematic/` and
+draws each project's map here; its own server and UI are gone.
 
 Every chat is an ordinary interactive `claude`, running in its own tmux session on your own subscription. There is no
 API key and no Agent SDK. A small Claude Code plugin (`plugin/`, named `hub-link`) connects each chat to the hub.
@@ -12,12 +15,12 @@ browser (desktop, or phone over Tailscale)
    │  HTTPS: tailscale serve, tailnet only
    ▼
 hub  127.0.0.1:4400        Node 24, no framework: REST + server-sent events, serves web/
-   ▲  Unix socket ~/.claude-interface/run/link.sock (0600)
+   ▲  Unix socket ~/.schematic/run/link.sock (0600)
    │
-tmux -L claude-interface   one session per chat: claude --plugin-dir plugin/ --session-id … (in the project folder)
+tmux -L schematic         one session per chat: claude --plugin-dir plugin/ --session-id … (in the project folder)
    └─ hub-link plugin      streams turns, tool calls, diffs, permission requests and usage to the hub
 
-hub ─ Unix socket ~/.claude-interface/run/schematic.sock (0600)
+hub ─ Unix socket ~/.schematic/run/schematic.sock (0600)
    └─ schematic engine     Python (schematic/): the sheets of every project's map, from its last scan
 ```
 
@@ -36,7 +39,7 @@ hub ─ Unix socket ~/.claude-interface/run/schematic.sock (0600)
   edits, plan, auto…), and the line under the box shows the mode the way the terminal's footer does. Click it, or tap
   it on the phone, for the next mode. A chat keeps its mode when it is stopped and resumed.
 - **The Console** shows a chat's live terminal and has the keys its dialogs need, such as the folder trust question.
-  `tmux -L claude-interface attach -t ci-<chat id>` opens the same terminal on the Mac.
+  `tmux -L schematic attach -t ci-<chat id>` opens the same terminal on the Mac.
 - **Screenshots** show in the chat. Whatever image a tool brought back (a screenshot from a browser or the screen, an
   image file Claude read) stays in sight under its step, even in a quiet chat, sized to fit; a click shows it full size
   (arrow keys go through several, Escape closes). Each chat's Claude knows this: asked for a screenshot, it reads the
@@ -54,13 +57,13 @@ hub ─ Unix socket ~/.claude-interface/run/schematic.sock (0600)
 
 ## Maps
 
-Each project has a map: its architecture as drawn by schematic (`schematic/`, see its README). schematic reads the code
-with the project's own tools (mypy, the TypeScript and Angular compilers, rust-analyzer) and draws every folder as a
-sheet at the four C4 levels, with the HTTP routes, the call paths and the flows its tests take.
+Each project has a map: its architecture as drawn by the map engine (`schematic/`, see its README). The engine reads
+the code with the project's own tools (mypy, the TypeScript and Angular compilers, rust-analyzer) and draws every folder
+as a sheet at the four C4 levels, with the HTTP routes, the call paths and the flows its tests take.
 
 - **The map is a page of the project**, as its chats are: its sheets stand in the sidebar under the project's Map,
   and a chat, a part's details and the flows open in the side panel beside the drawing. The whole app is drawn in
-  schematic's Paper and Blueprint (the theme switch), set in Mona Sans.
+  Paper and Blueprint (the theme switch), set in Mona Sans.
 - **You talk about the map with Claude.** In the chat beside the map, Claude shows you what it talks about with
   `map_show`: the map opens the sheet that holds it, lights those parts and the calls between them, zooms to them on a
   large sheet, and shows what Claude says of them. With `map_view` Claude sees what you have in sight there and what
@@ -87,8 +90,8 @@ Requirements: macOS, Node 24.15 or later, tmux (`brew install tmux`), uv for sch
 ops/install.sh
 ```
 
-The script builds the web app, writes `~/.claude-interface/config.json` if it isn't there yet, and installs the hub as a
-launchd agent (`com.claude-interface.hub`). The agent starts at login and restarts the hub if it stops. Open
+The script builds the web app, writes `~/.schematic/config.json` if it isn't there yet, and installs the hub as a
+launchd agent (`com.schematic.hub`). The agent starts at login and restarts the hub if it stops. Open
 <http://127.0.0.1:4400> on the Mac.
 
 ### On your phone
@@ -97,8 +100,8 @@ launchd agent (`com.claude-interface.hub`). The agent starts at login and restar
    certificates.
 2. Run `ops/tailscale-serve.sh`. It serves the hub at `https://<mac>.<tailnet>.ts.net` to your own devices only, and
    prints your login.
-3. Add that login to `allowedLogins` in `~/.claude-interface/config.json`, then restart the hub:
-   `launchctl kickstart -k gui/$(id -u)/com.claude-interface.hub`.
+3. Add that login to `allowedLogins` in `~/.schematic/config.json`, then restart the hub:
+   `launchctl kickstart -k gui/$(id -u)/com.schematic.hub`.
 4. Open the address on your phone and add it to the Home Screen.
 5. Open the app from the Home Screen and set Notifications to On. A first notification arrives at once.
 
@@ -108,7 +111,7 @@ finds your subscription in the Keychain.
 
 ## Settings
 
-All settings live in `~/.claude-interface/config.json`. Everything is optional:
+All settings live in `~/.schematic/config.json`. Everything is optional:
 
 | Key | Default | |
 | --- | --- | --- |
@@ -120,7 +123,7 @@ All settings live in `~/.claude-interface/config.json`. Everything is optional:
 | `permissionTimeoutSeconds` | `540` | how long a permission request waits for the app |
 | `claudeBin`, `tmuxBin` | `~/.local/bin/claude`, `/opt/homebrew/bin/tmux` | |
 | `schematicBin` | `schematic/.venv/bin/schematic` of this repository | `""` turns maps and schematic's tools off |
-| `pushSubject` | `mailto:claude-interface@example.com` | the contact in each notification's VAPID signature, which push services ask for; a plain `mailto:` or `https:` URL |
+| `pushSubject` | `mailto:schematic@example.com` | the contact in each notification's VAPID signature, which push services ask for; a plain `mailto:` or `https:` URL |
 
 New chat opens a chat at once, with nothing to fill in: its first message names it. The chat's header shows the model
 and effort it runs on. `/model opus` or `/effort high` (or `default`) changes them for that chat alone: the hub restarts
@@ -138,7 +141,7 @@ or `/effort` into a chat, because they would save the value as your default for 
 - Claude's markdown is sanitized: raw HTML shows as text, and images show as links, so a page never loads a remote URL
   by itself.
 - Files open read only and only inside the project: the hub refuses a path that leaves it, by `..` or through a link.
-- There is no telemetry and nothing loads from third parties. Data stays in `~/.claude-interface` (`hub.db` is SQLite).
+- There is no telemetry and nothing loads from third parties. Data stays in `~/.schematic` (`hub.db` is SQLite).
 - Notifications are the one thing that leaves the tailnet: the hub posts them to the push service of the device's
   browser (Apple's for the iPhone), which is the only way to wake a phone. Each is encrypted for that device alone
   (RFC 8291) and signed with the hub's own key (VAPID, kept in `hub.db`), so the push service carries the chat's title

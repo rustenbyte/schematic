@@ -38,7 +38,7 @@ export function expandHome(path: string): string {
 const repo = resolve(import.meta.dirname, '../..')
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
-  const dataDir = expandHome(env.CI_DATA_DIR ?? '~/.claude-interface')
+  const dataDir = expandHome(env.CI_DATA_DIR ?? '~/.schematic')
   let file: Partial<Config> = {}
   try {
     file = JSON.parse(readFileSync(join(dataDir, 'config.json'), 'utf8')) as Partial<Config>
@@ -58,7 +58,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     schematicBin: join(repo, 'schematic/.venv/bin/schematic'),
     idleStopMinutes: 60,
     permissionTimeoutSeconds: 540,
-    pushSubject: 'mailto:claude-interface@example.com',
+    pushSubject: 'mailto:schematic@example.com',
     ...file,
   }
   if (env.CI_PORT !== undefined) config.port = Number(env.CI_PORT)

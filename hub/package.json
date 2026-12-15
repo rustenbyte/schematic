@@ -1,5 +1,5 @@
 {
-  "name": "claude-interface-hub",
+  "name": "schematic-hub",
   "private": true,
   "type": "module",
   "engines": { "node": ">=24.15" },

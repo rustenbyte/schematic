@@ -1,4 +1,4 @@
-"""The sheets of every project, as JSON, for the claude-interface hub.
+"""The sheets of every project, as JSON, for the hub of the schematic app.
 
 The hub starts one engine and asks it on a Unix socket in its private run folder, naming the project of each request
 with `?project=`. Only the hub's user can open the socket; the hub decides which projects are asked for.

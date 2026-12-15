@@ -164,7 +164,7 @@ function isTyping(target: EventTarget | null): boolean {
             </button>
             <hr />
             <button role="menuitem" (click)="menu.set(false); copy('claude --resume ' + chat()?.sessionId)"><app-icon name="copy" /> Copy resume command</button>
-            <button role="menuitem" (click)="menu.set(false); copy('tmux -L claude-interface attach -t ci-' + chat()?.id)"><app-icon name="terminal" /> Copy terminal attach command</button>
+            <button role="menuitem" (click)="menu.set(false); copy('tmux -L schematic attach -t ci-' + chat()?.id)"><app-icon name="terminal" /> Copy terminal attach command</button>
             <hr />
             <button role="menuitem" class="danger" (click)="menu.set(false); archive()"><app-icon name="archive" /> Archive</button>
           </div>

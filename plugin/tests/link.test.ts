@@ -196,7 +196,7 @@ test('a permission the phone denies is denied', async ($, on) => {
   const w = world(on, { permission: { allow: false } })
   await $.session.start(start)
   const answer = await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: { command: 'rm x' } } as never)
-  expect(answer).toEqual({ decision: { behavior: 'deny', message: 'Denied from claude-interface.' } })
+  expect(answer).toEqual({ decision: { behavior: 'deny', message: 'Denied from schematic.' } })
   expect(w.asked.length).toBe(1)
 })
 
@@ -228,7 +228,7 @@ test('Claude’s questions declined in the chat are refused, with what Claude he
   world(on, { permission: { allow: false } })
   await $.session.start(start)
   const declined = await $.classic.PermissionRequest({ tool_name: 'AskUserQuestion', tool_input: QUESTIONS } as never)
-  expect(declined).toEqual({ decision: { behavior: 'deny', message: 'The person declined to answer these questions in claude-interface.' } })
+  expect(declined).toEqual({ decision: { behavior: 'deny', message: 'The person declined to answer these questions in schematic.' } })
 })
 
 test('a bare allow of Claude’s questions does not answer them', async ($, on) => {

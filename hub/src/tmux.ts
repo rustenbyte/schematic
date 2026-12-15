@@ -19,7 +19,7 @@ export interface Terminal {
 }
 
 /**
- * tmux on a socket of its own (`tmux -L claude-interface`), so the chats stay apart from the person's own tmux. The
+ * tmux on a socket of its own (`tmux -L schematic`), so the chats stay apart from the person's own tmux. The
  * server starts with a clean environment: nothing of the process that started the hub (a Claude Code session's
  * variables above all) leaks into the chats.
  */
@@ -28,7 +28,7 @@ export class Tmux implements Terminal {
   private readonly bin: string
   private readonly socket: string
 
-  constructor(bin: string, socket = 'claude-interface') {
+  constructor(bin: string, socket = 'schematic') {
     this.bin = bin
     this.socket = socket
     const keep = ['HOME', 'USER', 'LOGNAME', 'PATH', 'SHELL', 'LANG', 'TMPDIR']
