@@ -518,6 +518,39 @@ test('in a comparison a wire takes the status of its calls, and changed when the
   );
 });
 
+test('in a comparison a box that holds parts says what they did, and changed where they differ', () => {
+  const statuses = ['same', 'same', 'added', 'changed', 'same'] as const;
+  const comparison: SheetComparison = {
+    base: 'v1',
+    head: 'v2',
+    sheet: SHEET,
+    parts: SHEET.parts.map((_, index) => ({
+      status: statuses[index] ?? 'same',
+      methods: {},
+      doc: false,
+      changes: 0,
+    })),
+    calls: SHEET.calls.map(() => 'same'),
+  };
+  // The neighbour outside (shop.app) changed, but is not held by the boundary.
+  const byFile = drawing(SHEET, state({ grouping: 'file' }), FUNCTIONS, comparison).frames;
+  assert.deepEqual(Object.fromEntries(byFile), {
+    [BOUNDARY]: 'changed',
+    'g:/shop/store.py': 'same',
+    'g:/shop/rules.py': 'added',
+  });
+  // A module's own code changed where only its classes stand: the box holding them changed.
+  const own = drawing(SHEET, state({ grouping: 'file' }), FUNCTIONS, {
+    ...comparison,
+    loose: ['shop.store'],
+  }).frames;
+  assert.equal(own.get('g:/shop/store.py'), 'changed');
+  const none = comparison.parts.map((change) => ({ ...change, status: 'same' as const }));
+  const same = drawing(SHEET, state(), FUNCTIONS, { ...comparison, parts: none }).frames;
+  assert.deepEqual(Object.fromEntries(same), { [BOUNDARY]: 'same' });
+  assert.equal(drawing(SHEET, state(), FUNCTIONS).frames.size, 0);
+});
+
 test('a flow finds its parts by id, so it also fits a sheet merged from two states', () => {
   const merged: Sheet = {
     ...SHEET,

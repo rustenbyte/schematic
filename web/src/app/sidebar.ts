@@ -6,7 +6,7 @@ import { Api, type Chat } from './api';
 import { ChatActions } from './chat-actions';
 import { copyText } from './clipboard';
 import { MenuTrigger, type MenuEntry } from './context-menu';
-import { ago } from './format';
+import { ago, asksYou, needsYou } from './format';
 import { Icon } from './icon';
 import { Layout } from './layout';
 import { Limits } from './limits';
@@ -78,7 +78,7 @@ const OPEN_KEY = 'ci.sidebar.open';
               @for (chat of project.recent.slice(0, 12); track chat.id) {
                 @if (renaming() === chat.id) {
                   <div class="chat-row renaming">
-                    <span class="dot" [class]="chat.status" [class.waiting]="chat.asks.length > 0"></span>
+                    <span class="dot" [class]="chat.status" [class.waiting]="asksYou(chat)"></span>
                     <input
                       #rename
                       class="row-rename"
@@ -98,7 +98,7 @@ const OPEN_KEY = 'ci.sidebar.open';
                     [attr.data-chat]="chat.id"
                     [appMenu]="chatMenu(chat)"
                   >
-                    <span class="dot" [class]="chat.status" [class.waiting]="chat.asks.length > 0"></span>
+                    <span class="dot" [class]="chat.status" [class.waiting]="asksYou(chat)"></span>
                     <span class="chat-title ellipsis">{{ chat.title }}</span>
                     @if (live.apps().get(chat.id)?.run) {
                       <app-icon class="app-mark" name="monitor" [size]="12" title="Its app is running" />
@@ -214,8 +214,9 @@ export class Sidebar {
   private readonly search = viewChild.required<ElementRef<HTMLInputElement>>('search');
   protected readonly query = signal('');
   protected readonly ago = ago;
+  protected readonly asksYou = asksYou;
   protected readonly connLabel = computed(() => (this.live.connected() ? 'Connected to the hub' : 'Reconnecting to the hub…'));
-  protected readonly waitingCount = computed(() => this.workspace.chats().filter((chat) => chat.status === 'waiting' || chat.asks.length > 0).length);
+  protected readonly waitingCount = computed(() => this.workspace.chats().filter(needsYou).length);
   private readonly opened = signal<ReadonlySet<string>>(new Set(JSON.parse(localStorage.getItem(OPEN_KEY) ?? '[]') as string[]));
 
   private readonly url = toSignal(

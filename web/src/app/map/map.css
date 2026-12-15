@@ -184,6 +184,13 @@
   .part.changed .body { stroke: var(--changed); stroke-width: 1.9; fill: var(--changed-soft); }
   .part.removed .body { stroke: var(--removed); stroke-dasharray: 5 3; fill: transparent; }
   .part.removed .title, .part.removed .row { fill: var(--removed); }
+  /* a box that holds parts (the boundary, a group) says the same of what it holds, by its line and its title */
+  .group.added { stroke: var(--added); }
+  .group.changed { stroke: var(--changed); }
+  .group.removed { stroke: var(--removed); }
+  .group-title.added { fill: var(--added); }
+  .group-title.changed { fill: var(--changed); }
+  .group-title.removed { fill: var(--removed); }
   .row.added { fill: var(--added); font-weight: 650; }
   .row.removed { fill: var(--removed); text-decoration: line-through; }
   .row.changed { fill: var(--changed); font-weight: 650; }

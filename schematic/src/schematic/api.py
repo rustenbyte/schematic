@@ -21,7 +21,13 @@ def answer(states: States, parts: list[str], query: dict[str, list[str]]) -> Bas
         case ["states", state, *rest]:
             return _state(states.sheets(state), rest, query)
         case ["compare", base, head, *rest]:
-            comparison = Comparison(base=states.sheets(base), head=states.sheets(head), base_id=base, head_id=head)
+            comparison = Comparison(
+                base=states.sheets(base),
+                head=states.sheets(head),
+                base_id=base,
+                head_id=head,
+                touched=states.touched(base, head),
+            )
             return _compare(comparison, rest, query)
     return None
 

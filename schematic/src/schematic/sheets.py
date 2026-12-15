@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from schematic.board import Board, LinkKind
 from schematic.errors import UnknownNameError
 from schematic.recording import Recording
-from schematic.scan import FROZEN, CallKind, CallSite, ClassKind, ClassScan, ParamKind
+from schematic.scan import FROZEN, CallKind, CallSite, ClassKind, ClassScan, ParamKind, StaticScan
 
 VALUE_KINDS = frozenset(
     {
@@ -502,6 +502,20 @@ class Sheets:
     @property
     def top(self) -> str:
         return self._public(self._top)
+
+    @property
+    def scan(self) -> StaticScan:
+        return self._board.scan
+
+    @property
+    def classes(self) -> frozenset[str]:
+        """The full names of the classes: each is a part of its own at the Component and Code levels."""
+        return frozenset(self._classes)
+
+    def function_of(self, part: str, method: str) -> str:
+        """The full name of a part's method as its function goes by: building is `new` here, `__init__` there."""
+        builder = self._board.builder(part)
+        return f"{part}.{builder}" if method == BUILD and builder else f"{part}.{method}"
 
     @property
     def ids(self) -> tuple[str, ...]:

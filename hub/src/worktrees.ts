@@ -70,14 +70,19 @@ export async function canBranch(project: string): Promise<boolean> {
 
 const hasBranch = (cwd: string, name: string): Promise<boolean> => succeeds(git(cwd, ['show-ref', '--verify', '-q', `refs/heads/${name}`]))
 
+/** The remote a project's branches go to: `origin`, else the first; null without one. */
+export async function remoteOf(cwd: string): Promise<string | null> {
+  const remotes = (await git(cwd, ['remote']).catch(() => '')).split('\n').filter(Boolean)
+  return remotes.includes('origin') ? 'origin' : (remotes[0] ?? null)
+}
+
 /**
  * What a new chat's branch starts from: the remote's default branch, fetched first when the remote answers in time,
  * so that it starts from what was merged last. Without a remote, the commit checked out in the project's folder.
  */
 async function baseOf(project: string): Promise<string> {
-  const remotes = (await git(project, ['remote']).catch(() => '')).split('\n').filter(Boolean)
-  const remote = remotes.includes('origin') ? 'origin' : remotes[0]
-  if (remote === undefined) return 'HEAD'
+  const remote = await remoteOf(project)
+  if (remote === null) return 'HEAD'
   let head = await git(project, ['symbolic-ref', '-q', '--short', `refs/remotes/${remote}/HEAD`]).catch(() => '')
   for (const name of ['main', 'master']) {
     if (head === '' && (await succeeds(git(project, ['rev-parse', '--verify', '-q', `refs/remotes/${remote}/${name}`])))) {

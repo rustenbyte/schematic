@@ -19,6 +19,8 @@ const OUTPUT_EVERY_MS = 400
 /** What the engine may take to build a sheet the first time it is asked for: a large project resolves every call. */
 const ASK_TIMEOUT_MS = 5 * 60_000
 const ENGINE_START_MS = 30_000
+/** The most a scan of one commit may take. */
+const COMMIT_SCAN_MS = 15 * 60_000
 
 /** Files whose change can change the map: code, and the manifests that say how it is built. */
 const CODE = /\.(py|pyi|ts|tsx|mts|cts|js|mjs|cjs|html|rs)$|(^|\/)(pyproject\.toml|Cargo\.toml|Cargo\.lock|angular\.json|package\.json|tsconfig[\w.-]*\.json)$/
@@ -127,6 +129,12 @@ type ScanJob = { child: ChildProcess; run: ScanRun; timer?: ReturnType<typeof se
 /** What the engine answered: its status and its JSON, as it sent them. */
 export type EngineReply = { status: number; body: Buffer }
 
+/** A folder's sheet in a comparison of two states: whether it is new, gone or changed, and how many of its parts changed. */
+export type SheetChanges = { id: string; title: string; parent: string | null; status: 'same' | 'added' | 'removed' | 'changed'; changes: number }
+/** Two states of the code compared, sheet by sheet, as the engine answers `compare/<base>/<head>`. */
+export type ComparisonIndex = { base: string; head: string; top: string; sheets: SheetChanges[] }
+
+
 /**
  * schematic in the hub: one engine answers the sheets of every project, and each project's scan runs as a job.
  *
@@ -140,6 +148,9 @@ export class Maps extends EventEmitter<{ map: [MapEvent] }> {
   readonly socketPath: string
   private engine: { child: ChildProcess; ready: Promise<void> } | undefined
   private readonly scans = new Map<string, ScanJob>()
+  /** The scans of commits for comparisons, by project: the last one asked for, which runs after those before it. */
+  private readonly commitScans = new Map<string, Promise<void>>()
+  private readonly commitJobs = new Set<ChildProcess>()
 
   constructor(store: Store, config: Config) {
     super()
@@ -362,6 +373,66 @@ export class Maps extends EventEmitter<{ map: [MapEvent] }> {
     return body
   }
 
+  /**
+   * Two commits of the project compared on its map, as the gate shows a chat's work: each is scanned first unless the
+   * engine has it already (scans of commits stay, so a base is scanned once for every branch made from it).
+   */
+  async compareCommits(projectPath: string, base: string, head: string): Promise<ComparisonIndex> {
+    const reason = await this.unavailable()
+    if (reason !== undefined) throw new UserError(reason)
+    await this.scanCommit(projectPath, base)
+    await this.scanCommit(projectPath, head)
+    return this.engineJson<ComparisonIndex>(projectPath, `compare/${base}/${head}`, new URLSearchParams())
+  }
+
+  /** Scans a commit of the project unless the engine has it: one at a time for each project, after a running scan of its working tree. */
+  private scanCommit(projectPath: string, sha: string): Promise<void> {
+    if (!/^[0-9a-f]{40,64}$/.test(sha)) return Promise.reject(new UserError(`not a commit: ${sha}`))
+    const before = this.commitScans.get(projectPath) ?? Promise.resolve()
+    const scanned = before
+      .catch(() => undefined)
+      .then(async () => {
+        await this.scans.get(projectPath)?.done
+        const known = await this.engineJson<{ states: { id: string }[] }>(projectPath, 'states', new URLSearchParams()).catch(() => ({ states: [] }))
+        if (!known.states.some((state) => state.id === sha)) await this.runCommitScan(projectPath, sha)
+      })
+    this.commitScans.set(projectPath, scanned)
+    const forget = () => {
+      if (this.commitScans.get(projectPath) === scanned) this.commitScans.delete(projectPath)
+    }
+    scanned.then(forget, forget)
+    return scanned
+  }
+
+  /** `schematic scan --revision`: the commit's files as git has them, scanned apart from the working tree. */
+  private runCommitScan(projectPath: string, sha: string): Promise<void> {
+    const packages = this.store.map(projectPath).packages.flatMap((name) => ['--package', name])
+    const args = ['--project', projectPath, 'scan', '--revision', sha, ...packages]
+    return new Promise((resolve, reject) => {
+      const child = spawn(this.config.schematicBin, args, { cwd: projectPath, env: scanEnvironment(), stdio: ['ignore', 'pipe', 'pipe'], detached: true })
+      this.commitJobs.add(child)
+      let said = ''
+      const take = (chunk: Buffer) => {
+        said = (said + chunk.toString('utf8')).slice(-4000)
+      }
+      child.stdout?.on('data', take)
+      child.stderr?.on('data', take)
+      const timer = setTimeout(() => killGroup(child), COMMIT_SCAN_MS)
+      child.on('error', (error) => {
+        clearTimeout(timer)
+        this.commitJobs.delete(child)
+        reject(new Error(`schematic did not start: ${error.message}`))
+      })
+      child.on('close', (code, signal) => {
+        clearTimeout(timer)
+        this.commitJobs.delete(child)
+        if (code === 0) return resolve()
+        const last = said.trim().split('\n').at(-1) ?? ''
+        reject(new Error(`the scan of ${sha.slice(0, 10)} failed${last ? `: ${last}` : signal ? ` (${signal})` : ''}`))
+      })
+    })
+  }
+
   /** Stops the project's running scan, with what it started. */
   stopScan(projectPath: string): void {
     const job = this.scans.get(projectPath)
@@ -457,6 +528,7 @@ export class Maps extends EventEmitter<{ map: [MapEvent] }> {
 
   close(): void {
     for (const job of this.scans.values()) killGroup(job.child)
+    for (const child of this.commitJobs) killGroup(child)
     this.stopEngine()
   }
 }

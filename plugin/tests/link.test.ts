@@ -21,7 +21,19 @@ const EDIT_RESULT = {
  */
 function world(
   on: On,
-  options: { linked?: boolean; permission?: Record<string, unknown> | Record<string, unknown>[]; schematic?: string; github?: string; project?: string; toolResult?: unknown; during?: () => Promise<unknown> } = {},
+  options: {
+    linked?: boolean
+    permission?: Record<string, unknown> | Record<string, unknown>[]
+    schematic?: string
+    github?: string
+    project?: string
+    toolResult?: unknown
+    during?: () => Promise<unknown>
+    /** What the hub's inbox answers the first time it is asked. */
+    inbox?: Record<string, unknown>[]
+    /** What the small model replies, or nothing for none. */
+    reply?: string
+  } = {},
 ) {
   const posted: Posted[] = []
   const uploaded: { type: string | undefined; base64: string }[] = []
@@ -30,6 +42,7 @@ function world(
   const described: string[] = []
   const ran: string[][] = []
   const fetched: string[] = []
+  const completions: { model: string; system?: unknown; prompt: unknown }[] = []
   const env: Record<string, string> = options.linked === false ? {} : { CI_SOCKET: '/tmp/ci-test.sock', CI_CHAT: 'chat1', CI_SECRET: 'secret1' }
   if (options.schematic !== undefined) env['CI_SCHEMATIC'] = options.schematic
   if (options.github !== undefined) env['CI_GITHUB'] = options.github
@@ -55,6 +68,10 @@ function world(
     const body = typeof e.init?.body === 'string' ? e.init.body : '[]'
     if (e.url.endsWith('/events')) posted.push(...(JSON.parse(body) as Posted[]))
     let text = '[]'
+    if (e.url.endsWith('/inbox') && options.inbox !== undefined) {
+      text = JSON.stringify(options.inbox)
+      options.inbox = undefined
+    }
     if (e.url.endsWith('/images')) {
       const type = e.init?.headers?.['content-type']
       uploaded.push({ type, base64: (e.init?.body as { base64: string }).base64 })
@@ -78,6 +95,12 @@ function world(
       asked.push(JSON.parse(body))
       text = JSON.stringify({ text: 'Shown on GitHub: the board of “Shop”, with #1 lit.', show: { view: 'board', items: [1] } })
     }
+    if (e.url.endsWith('/work')) {
+      asked.push(JSON.parse(body))
+      const { summary } = JSON.parse(body) as { summary?: string }
+      if (!summary) return { value: { status: 400, ok: false, headers: {}, text: JSON.stringify({ error: 'give a summary' }) } }
+      text = JSON.stringify({ text: 'Put to the person as pull request #7. End your turn now.' })
+    }
     if (e.url.endsWith('/files/sight')) text = JSON.stringify({ text: 'The person has `src/a.ts` open in the files.', sight: { path: 'src/a.ts' } })
     if (e.url.endsWith('/app/show')) {
       asked.push(JSON.parse(body))
@@ -90,6 +113,11 @@ function world(
       text = JSON.stringify((Array.isArray(replies) ? replies.shift() : replies) ?? {})
     }
     return { value: { status: 200, ok: true, headers: {}, text } }
+  })
+  on('model.complete', (_$, e) => {
+    completions.push({ model: e.model, system: e.system, prompt: e.prompt })
+    const usage = { input_tokens: 1, output_tokens: 1 }
+    return { value: (options.reply === undefined ? { isAnswered: false, reason: 'empty-reply', usage } : { isAnswered: true, text: options.reply, usage, model: e.model }) as never }
   })
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
   on('session.state', (_$, e) => ({ status: e.status }))
@@ -109,7 +137,7 @@ function world(
     return { turnId: e.turnId, index: e.index, answer: 'Hello', toolUses: [], stopReason: 'end_turn', usage: null } as never
   })
   on('turn.complete', () => ({ text: 'Hello', usage: { input_tokens: 1, output_tokens: 2 } }) as never)
-  return { posted, uploaded, asked, clock, registered, described, ran, fetched, types: () => posted.map((event) => event.type) }
+  return { posted, uploaded, asked, clock, registered, described, ran, fetched, completions, types: () => posted.map((event) => event.type) }
 }
 
 const start = { cwd: '/tmp/project', surface: 'terminal' as const, isInteractive: true }
@@ -209,6 +237,41 @@ test('a chat in a worktree of its own hears to work there, apart from the projec
   expect(answer.additionalContext?.[1]).toContain('own git worktree')
   expect(answer.additionalContext?.[1]).toContain('never in /tmp/project')
   expect(answer.additionalContext?.[1]).toContain('pull request')
+})
+
+test('a worktree chat on GitHub hears to put its finished work to the person, who accepts it in the app', async ($, on) => {
+  world(on, { project: '/tmp/project', github: 'acme/shop' })
+  await $.session.start(start)
+  const told = (await $.classic.SessionStart({ source: 'startup' } as never)).additionalContext?.[1] ?? ''
+  expect(told).toContain('work_ready')
+  expect(told).toContain('Never merge it yourself')
+  expect(told).not.toContain('leave merging to the person')
+})
+
+test('work_ready is there for a worktree chat on GitHub only, never asks, and says what the hub said', async ($, on) => {
+  let engine = 0
+  const w = world(on, { project: '/tmp/project', github: 'acme/shop', permission: { allow: false }, during: async () => void engine++ })
+  await $.session.start(start)
+  expect(w.registered).toContain('work_ready')
+  await $.tool.call({ tool: 'mcp__hub-link__work_ready', tool_use_id: 'u1', title: 'Passkeys', summary: 'Adds **passkeys**.' } as never)
+  await $.tool.call({ tool: 'mcp__hub-link__work_ready', tool_use_id: 'u2', title: 'Passkeys' } as never)
+  expect(engine).toBe(0)
+  expect(w.fetched).toContain('POST http://hub/link/chat1/work')
+  expect(w.asked).toEqual([
+    { title: 'Passkeys', summary: 'Adds **passkeys**.', toolUseId: 'u1' },
+    { title: 'Passkeys', toolUseId: 'u2' },
+  ])
+  const results = w.posted.filter((event) => event.type === 'tool.result')
+  expect(results.map((event) => [event.id, event.ok, event.text])).toEqual([
+    ['u1', true, 'Put to the person as pull request #7. End your turn now.'],
+    ['u2', false, 'give a summary'],
+  ])
+})
+
+test('without GitHub or a worktree there is no work_ready', async ($, on) => {
+  const w = world(on, { project: '/tmp/project' })
+  await $.session.start(start)
+  expect(w.registered).not.toContain('work_ready')
 })
 
 test('an unlinked session adds nothing at its start', async ($, on) => {
@@ -335,6 +398,28 @@ test('a permission request names the call it is for, and the result of a questio
   await $.tool.call({ tool: 'AskUserQuestion', tool_use_id: 'toolu_9', ...QUESTIONS } as never)
   expect((w.asked[0] as { toolUseId?: string }).toolUseId).toBe('toolu_9')
   expect(w.posted.find((event) => event.type === 'tool.result')?.answers).toEqual(['Postgres', null])
+})
+
+test("a new workflow's first message is said in a few words by a small model, for the hub to name it by", async ($, on) => {
+  const text = 'De namen van workflows zijn nu altijd veel te lang, dat moet korter.'
+  const w = world(on, { inbox: [{ type: 'title', text, provisional: 'De namen van workflows zijn nu altijd veel te lang, dat moet…' }], reply: ' Kortere workflownamen\n' })
+  await $.session.start(start)
+  await w.clock.advance(1)
+  expect(w.completions).toHaveLength(1)
+  expect(w.completions[0]?.model).toBe('haiku')
+  expect(String(w.completions[0]?.prompt)).toContain(text)
+  expect(w.posted.find((event) => event.type === 'title')).toEqual({
+    type: 'title',
+    provisional: 'De namen van workflows zijn nu altijd veel te lang, dat moet…',
+    title: 'Kortere workflownamen',
+  })
+})
+
+test('when the small model gives no words, the hub hears so and keeps the first line', async ($, on) => {
+  const w = world(on, { inbox: [{ type: 'title', text: 'fix the toolbar', provisional: 'Fix the toolbar' }] })
+  await $.session.start(start)
+  await w.clock.advance(1)
+  expect(w.posted.find((event) => event.type === 'title')).toEqual({ type: 'title', provisional: 'Fix the toolbar', title: null })
 })
 
 test('a /clear tells the hub the session it goes on in', async ($, on) => {

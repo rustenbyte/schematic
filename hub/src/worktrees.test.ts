@@ -153,11 +153,15 @@ chatsTest("a new chat's claude runs in its own worktree, and Claude hears where 
   assert.match(JSON.stringify(r.chats.events(chat.id)), /own worktree, on branch chat\//)
 })
 
-chatsTest('its first message names its branch, and archiving puts the worktree away until the chat is opened again', async () => {
+chatsTest('the few words of its first message name its branch, and archiving puts the worktree away until the chat is opened again', async () => {
   const chat = await r.chats.create({ projectPath: project })
-  await r.chats.send(chat.id, 'Fix the toolbar')
+  await r.chats.send(chat.id, 'The toolbar wraps on a phone and its buttons overlap the title, can you fix that')
+  // The branch waits for the plugin's few words.
+  assert.equal(r.chats.get(chat.id).branch, `chat/${chat.id}`)
+  r.chats.receive(chat.id, [{ type: 'title', provisional: r.chats.get(chat.id).title, title: 'Fix the toolbar' }])
   for (let i = 0; i < 50 && r.chats.get(chat.id).branch !== 'chat/fix-the-toolbar'; i++) await new Promise((resolve) => setTimeout(resolve, 20))
   assert.equal(r.chats.get(chat.id).branch, 'chat/fix-the-toolbar')
+  assert.equal(r.chats.get(chat.id).title, 'Fix the toolbar')
   await r.chats.archive(chat.id)
   assert.equal(await exists(chat.worktree!), false)
   assert.match(JSON.stringify(r.chats.events(chat.id)), /worktree is put away/)

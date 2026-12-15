@@ -110,7 +110,44 @@ create table if not exists maps (
   packages text not null default '[]',
   last_scan text
 );
+create table if not exists works (
+  id text primary key,
+  chat_id text not null,
+  state text not null,
+  at integer not null,
+  data text not null
+);
+create index if not exists works_chat on works (chat_id, at);
 `
+
+/** Where a chat's work stands at the gate: waiting for the person, accepted (merged), sent back, or presented again. */
+export type WorkState = 'open' | 'accepted' | 'returned' | 'superseded'
+
+/** A pull request as the gate keeps it. */
+export type WorkPull = { number: number; url: string; title: string }
+
+/**
+ * Work a chat's Claude put to the person to accept (`work_ready`): its branch at the commit presented (`head`), the
+ * commit it starts from on the default branch (`base`), and its pull request. `map` says whether the map compared the
+ * two yet; `merged` is the commit accepting made.
+ */
+export type WorkRecord = {
+  id: string
+  chatId: string
+  projectPath: string
+  state: WorkState
+  title: string
+  branch: string
+  /** The branch it goes into: the pull request's base, as `main`. */
+  into: string
+  remote: string
+  base: string
+  head: string
+  pull: WorkPull
+  map: 'pending' | 'done'
+  merged: string | null
+  at: number
+}
 
 /** One run of `schematic scan` on a project. */
 export type ScanRun = {
@@ -152,6 +189,11 @@ function chatOf(row: Row): ChatRecord {
     worktree: row.worktree === null || row.worktree === undefined ? null : String(row.worktree),
     branch: row.branch === null || row.branch === undefined ? null : String(row.branch),
   }
+}
+
+function workOf(row: Row): WorkRecord {
+  const data = JSON.parse(String(row.data)) as Omit<WorkRecord, 'id' | 'chatId' | 'state' | 'at'>
+  return { ...data, id: String(row.id), chatId: String(row.chat_id), state: String(row.state) as WorkState, at: Number(row.at) }
 }
 
 const COLUMNS: Record<keyof Omit<ChatRecord, 'id'>, string> = {
@@ -383,6 +425,34 @@ export class Store {
       const ended: ScanRun = { ...scan, finishedAt: at, ok: false, output: [...scan.output, 'stopped: the hub restarted'] }
       this.db.prepare('update maps set last_scan = ? where project_path = ?').run(JSON.stringify(ended), String(row.project_path))
     }
+  }
+
+  addWork(work: WorkRecord): void {
+    const { id, chatId, state, at, ...data } = work
+    this.db.prepare('insert into works (id, chat_id, state, at, data) values (?, ?, ?, ?, ?)').run(id, chatId, state, at, JSON.stringify(data))
+  }
+
+  work(id: string): WorkRecord | undefined {
+    const row = this.db.prepare('select * from works where id = ?').get(id) as Row | undefined
+    return row === undefined ? undefined : workOf(row)
+  }
+
+  /** The work of a chat waiting for the person, the newest: there is one at most. */
+  openWork(chatId: string): WorkRecord | undefined {
+    const row = this.db.prepare(`select * from works where chat_id = ? and state = 'open' order by at desc limit 1`).get(chatId) as Row | undefined
+    return row === undefined ? undefined : workOf(row)
+  }
+
+  /** Every work waiting for the person, in any chat. */
+  openWorks(): WorkRecord[] {
+    return (this.db.prepare(`select * from works where state = 'open' order by at`).all() as Row[]).map(workOf)
+  }
+
+  updateWork(id: string, patch: Partial<Omit<WorkRecord, 'id' | 'chatId'>>): void {
+    const work = this.work(id)
+    if (work === undefined) return
+    const { id: _id, chatId: _chatId, state, at, ...data } = { ...work, ...patch }
+    this.db.prepare('update works set state = ?, at = ?, data = ? where id = ?').run(state, at, JSON.stringify(data), id)
   }
 
   get(key: string): string | undefined {

@@ -148,6 +148,54 @@ describe('ChatModel', () => {
     expect(items).toEqual([expect.objectContaining({ kind: 'plan', key: 'ask:k', askId: 'k', ask: 'closed', plan: '# Plan' })]);
   });
 
+  it('makes work Claude presented a card in the place of its call, with what it showed since the person last wrote', () => {
+    const model = new ChatModel();
+    const shown = (id: string, tool: string) => [
+      event('tool', { id, tool: `mcp__hub-link__${tool}`, input: {} }),
+      event('tool.result', { id, ok: true, text: 'Shown', show: { chatId: 'c' } }),
+    ];
+    const ready = { workId: 'w1', toolUseId: 'u9', title: 'Passkeys', summary: 'Adds **passkeys**.', branch: 'chat/passkeys', into: 'main', base: 'b'.repeat(40), head: 'h'.repeat(40), pull: { number: 7, url: 'https://github.com/acme/shop/pull/7', title: 'Passkeys' }, commits: [{ sha: 'h'.repeat(40), subject: 'Add passkeys' }], files: [{ path: 'src/a.ts', status: 'modified', added: 3, removed: 1 }], more: { commits: 0, files: 2 } };
+    let items = model.apply([
+      ...shown('u1', 'files_show'),
+      event('prompt', { text: 'Make it so', origin: { kind: 'composer' } }),
+      ...shown('u2', 'app_show'),
+      event('tool', { id: 'u3', tool: 'Bash', input: { command: 'gh pr create' } }),
+      ...shown('u4', 'files_show'),
+      event('tool', { id: 'u9', tool: 'mcp__hub-link__work_ready', input: { title: 'Passkeys', summary: 'Adds **passkeys**.' } }),
+      event('work.ready', ready),
+      event('tool.result', { id: 'u9', ok: true, text: 'Put to the person.' }),
+    ]);
+    const work = items.at(-1);
+    expect(work).toMatchObject({ kind: 'work', key: 'work:w1', toolId: 'u9', title: 'Passkeys', state: 'open', map: null, more: { commits: 0, files: 2 } });
+    expect(work?.kind === 'work' && work.steps.map((step) => step.id)).toEqual(['u2', 'u4']);
+    expect(items.some((item) => item.key === 'tool:u9')).toBe(false);
+
+    items = model.apply([event('work.map', { workId: 'w1', base: 'b', head: 'h', top: 'shop', focus: 'shop.cart', sheets: [] })]);
+    expect(items.at(-1)).toMatchObject({ map: { focus: 'shop.cart' } });
+    items = model.apply([event('work.failed', { workId: 'w1', error: 'GitHub did not merge it: checks' })]);
+    expect(items.at(-1)).toMatchObject({ state: 'open', error: 'GitHub did not merge it: checks' });
+    items = model.apply([event('work.accepted', { workId: 'w1', merged: 'm'.repeat(40), deleted: true, checkout: { updated: false, reason: 'it is on experiment, not main' } })]);
+    expect(items.at(-1)).toMatchObject({ state: 'accepted', merged: 'm'.repeat(40), deleted: true, error: '', checkout: { updated: false } });
+  });
+
+  it('marks work sent back with its note, and work presented again as such; a refused call stays a step', () => {
+    const model = new ChatModel();
+    const ready = (workId: string, toolUseId: string) => event('work.ready', { workId, toolUseId, title: 'T', summary: '', branch: 'b', into: 'main', base: '', head: '', pull: { number: 1, url: '', title: '' }, commits: [], files: [], more: {} });
+    const items = model.apply([
+      event('tool', { id: 'r0', tool: 'mcp__hub-link__work_ready', input: {} }),
+      event('tool.result', { id: 'r0', ok: false, text: 'is not pushed: push it' }),
+      event('tool', { id: 'r1', tool: 'mcp__hub-link__work_ready', input: {} }),
+      ready('w1', 'r1'),
+      event('work.returned', { workId: 'w1', note: 'Rename the button' }),
+      event('tool', { id: 'r2', tool: 'mcp__hub-link__work_ready', input: {} }),
+      event('work.superseded', { workId: 'w1', by: 'w2' }),
+      ready('w2', 'r2'),
+    ]);
+    expect(items.map((item) => (item.kind === 'work' ? `${item.workId} ${item.state}` : item.kind))).toEqual(['tool', 'w1 returned', 'w2 open']);
+    expect(items[1]).toMatchObject({ note: 'Rename the button' });
+    expect(quiet(items).map((entry) => entry.kind)).toEqual(['steps', 'work', 'work']);
+  });
+
   it('ends a turn, ending text that was still streaming', () => {
     const model = new ChatModel();
     model.stream({ chatId: 'c', turnId: 't', step: 0, index: 0, text: 'cut' });

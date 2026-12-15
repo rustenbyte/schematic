@@ -3,6 +3,7 @@ import { chmod, mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { Apps, appSurface } from './apps.ts'
+import { Acceptance } from './accept.ts'
 import { Chats } from './chats.ts'
 import type { Config } from './config.ts'
 import { filesSurface, ProjectFiles } from './files.ts'
@@ -88,6 +89,7 @@ export type Rig = {
   github: GitHub
   speech: Speech
   apps: Apps
+  acceptance: Acceptance
   done: () => Promise<void>
 }
 
@@ -137,6 +139,7 @@ export async function rig(overrides: Partial<Config> = {}): Promise<Rig> {
   const apps = new Apps((id) => chats.get(id))
   apps.follow(chats)
   surfaces.register(appSurface(apps))
+  const acceptance = new Acceptance(store, chats, github, maps)
   return {
     dir,
     config,
@@ -150,6 +153,7 @@ export async function rig(overrides: Partial<Config> = {}): Promise<Rig> {
     github,
     speech,
     apps,
+    acceptance,
     done: async () => {
       speech.close()
       apps.close()
@@ -178,15 +182,21 @@ export function png(width: number, height: number): Buffer {
 /**
  * A stand-in for schematic's CLI, written into `dir`. As `engine` it serves on its socket what it was asked, with the
  * project; `results` says the scan was written at 1000 ms, and a state named `missing` has no scan. As `scan` it says
- * what it was given; the package `broken` fails it, and `slow` keeps it running until it is stopped.
+ * what it was given; the package `broken` fails it, and `slow` keeps it running until it is stopped. A scan of a
+ * commit (`--revision`) is noted in `scans.log`, one line each, and the engine lists it among its states after; it
+ * compares two states as one changed sheet, `shop.cart`. The commit `bad…` fails to scan.
  */
 export async function fakeSchematic(dir: string): Promise<string> {
   const path = join(dir, 'schematic')
+  const scans = join(dir, 'scans.log')
   await writeFile(
     path,
     `#!${process.execPath}
 const http = require('node:http')
+const fs = require('node:fs')
 const args = process.argv.slice(2)
+const scans = ${JSON.stringify(scans)}
+const scanned = () => (fs.existsSync(scans) ? fs.readFileSync(scans, 'utf8').split('\\n').filter(Boolean) : [])
 if (args[0] === 'engine') {
   const socket = args[args.indexOf('--socket') + 1]
   require('node:fs').rmSync(socket, { force: true })
@@ -195,7 +205,15 @@ if (args[0] === 'engine') {
     const project = url.searchParams.get('project')
     response.setHeader('content-type', 'application/json')
     if (url.pathname === '/results') return response.end(JSON.stringify({ scanned_at: 1000, recorded_at: null }))
-    if (url.pathname === '/states') return response.end(JSON.stringify({ current: 'working', states: [{ id: 'working' }] }))
+    if (url.pathname === '/states') return response.end(JSON.stringify({ current: 'working', states: [{ id: 'working' }, ...scanned().map((id) => ({ id }))] }))
+    if (url.pathname.startsWith('/compare/')) {
+      const [, , base, head] = url.pathname.split('/')
+      return response.end(JSON.stringify({ base, head, top: 'shop', sheets: [
+        { id: 'shop', title: 'shop', parent: null, status: 'changed', changes: 1 },
+        { id: 'shop.cart', title: 'cart', parent: 'shop', status: 'changed', changes: 2 },
+        { id: 'shop.pay', title: 'pay', parent: 'shop', status: 'same', changes: 0 },
+      ] }))
+    }
     if (url.pathname === '/states/working/point') {
       // Names that begin with "no" are not on the map; the rest are modules of shop.
       const names = url.searchParams.getAll('name')
@@ -243,10 +261,97 @@ if (args[0] === 'engine') {
     process.exit(2)
   }
   if (packages.includes('slow')) setInterval(() => {}, 1000)
+  const revision = args.includes('--revision') ? args[args.indexOf('--revision') + 1] : null
+  if (revision !== null && revision.startsWith('bad')) {
+    console.error('schematic: no package in that commit')
+    process.exit(2)
+  }
+  if (revision !== null) fs.appendFileSync(scans, revision + '\\n')
 }
 `,
   )
   await chmod(path, 0o755)
+  return path
+}
+
+/**
+ * A stand-in for gh's pull requests, over a git remote on disk (`remote`, a bare repository): the pull requests are
+ * those `pulls.json` in `dir` lists (`[{number, branch, into, title, draft?, mergeable?, checks?}]`), their branch's
+ * head read from the remote. Merging (`api -X PUT …/pulls/N/merge`) merges for real: a merge commit pushed to the
+ * remote's `into`, refused when `sha` is not the branch's head. Each call goes to `gh.log` in `dir`, one JSON line.
+ */
+export async function fakePullGh(dir: string, remote: string): Promise<string> {
+  const path = join(dir, 'gh')
+  await writeFile(
+    path,
+    `#!${process.execPath}
+const fs = require('node:fs')
+const { execFileSync } = require('node:child_process')
+const args = process.argv.slice(2)
+const remote = ${JSON.stringify(remote)}
+const listed = ${JSON.stringify(join(dir, 'pulls.json'))}
+const pulls = fs.existsSync(listed) ? JSON.parse(fs.readFileSync(listed, 'utf8')) : []
+const save = () => fs.writeFileSync(listed, JSON.stringify(pulls))
+const log = (entry) => fs.appendFileSync(${JSON.stringify(join(dir, 'gh.log'))}, JSON.stringify(entry) + '\\n')
+const git = (...rest) => execFileSync('git', ['-c', 'user.name=GitHub', '-c', 'user.email=gh@example.com', '-c', 'commit.gpgsign=false', ...rest], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+const headOf = (branch) => { try { return git('-C', remote, 'rev-parse', 'refs/heads/' + branch) } catch { return '' } }
+const fieldsOf = (list) => {
+  const fields = {}
+  for (let i = 0; i < list.length; i += 2) {
+    const [key, ...rest] = list[i + 1].split('=')
+    fields[key] = list[i] === '-F' ? JSON.parse(rest.join('=')) : rest.join('=')
+  }
+  return fields
+}
+const raw = (pull) => ({
+  id: 'PR_' + pull.number, number: pull.number, title: pull.title, url: 'https://github.com/acme/shop/pull/' + pull.number,
+  headRefOid: pull.state === 'MERGED' ? pull.head : headOf(pull.branch), baseRefName: pull.into, isDraft: pull.draft === true,
+  state: pull.state ?? 'OPEN', mergeable: pull.mergeable ?? 'MERGEABLE', mergeCommit: pull.merged ? { oid: pull.merged } : null,
+  commits: { nodes: [{ commit: { statusCheckRollup: pull.checks ? { state: pull.checks } : null } }] },
+})
+if (args[1] === '-X') {
+  const [, , method, path, ...rest] = args
+  const fields = fieldsOf(rest)
+  log({ kind: 'rest', method, path, ...fields })
+  const pull = pulls.find((found) => found.number === Number(path.split('/').at(-2)))
+  const fail = (message) => {
+    process.stdout.write(JSON.stringify({ message }))
+    process.stderr.write('gh: ' + message + '\\n')
+    process.exit(1)
+  }
+  if (pull === undefined || (pull.state ?? 'OPEN') !== 'OPEN') fail('Pull Request is not mergeable')
+  if (pull.draft) fail('Pull Request is still a draft')
+  if (fields.sha !== headOf(pull.branch)) fail('Head branch was modified. Review and try the merge again.')
+  const work = fs.mkdtempSync(${JSON.stringify(join(dir, 'merge-'))})
+  git('clone', '-q', remote, work)
+  git('-C', work, 'checkout', '-q', pull.into)
+  git('-C', work, 'merge', '-q', '--no-ff', '-m', 'Merge pull request #' + pull.number, 'origin/' + pull.branch)
+  git('-C', work, 'push', '-q', 'origin', 'HEAD:refs/heads/' + pull.into)
+  Object.assign(pull, { state: 'MERGED', head: fields.sha, merged: git('-C', work, 'rev-parse', 'HEAD') })
+  save()
+  process.stdout.write(JSON.stringify({ sha: pull.merged, merged: true, message: 'Pull Request successfully merged' }))
+  process.exit(0)
+}
+const vars = fieldsOf(args.slice(2))
+const query = vars.query
+delete vars.query
+if (/markPullRequestReadyForReview/.test(query)) {
+  log({ kind: 'ready', ...vars })
+  for (const pull of pulls) if ('PR_' + pull.number === vars.id) pull.draft = false
+  save()
+  process.stdout.write(JSON.stringify({ data: { markPullRequestReadyForReview: { pullRequest: { id: vars.id } } } }))
+} else if (/pullRequests\\(headRefName/.test(query)) {
+  log({ kind: 'pullFor', ...vars })
+  const nodes = pulls.filter((pull) => pull.branch === vars.branch && (pull.state ?? 'OPEN') === 'OPEN').map(raw)
+  process.stdout.write(JSON.stringify({ data: { repository: { pullRequests: { nodes } } } }))
+} else {
+  log({ kind: 'pull', ...vars })
+  const pull = pulls.find((found) => found.number === vars.number)
+  process.stdout.write(JSON.stringify({ data: { repository: { pullRequest: pull === undefined ? null : raw(pull) } } }))
+}
+`,
+    { mode: 0o755 },
+  )
   return path
 }
 

@@ -17,8 +17,8 @@ let web: Server
 let link: Server
 beforeEach(async () => {
   r = await rig()
-  web = await new Web(r.chats, r.store, r.config, r.push, r.maps, r.surfaces, r.github, r.speech, r.apps).listen()
-  link = await serveLink(r.chats, r.surfaces)
+  web = await new Web(r.chats, r.store, r.config, r.push, r.maps, r.surfaces, r.github, r.speech, r.apps, r.acceptance).listen()
+  link = await serveLink(r.chats, r.surfaces, r.acceptance)
 })
 afterEach(async () => {
   web.closeAllConnections()

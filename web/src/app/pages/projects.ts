@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { ago, plain, STATUS_LABEL, waitsFor } from '../format';
+import { ago, asksYou, needsYou, plain, STATUS_LABEL, waitsFor } from '../format';
 import { Icon } from '../icon';
 import { Layout } from '../layout';
 import { Limits } from '../limits';
@@ -49,7 +49,7 @@ import { SidebarToggle } from '../sidebar-toggle';
         <div class="rows">
           @for (chat of recent(); track chat.id) {
             <a class="row" [routerLink]="['/c', chat.id]">
-              <span class="dot" [class]="chat.status" [class.waiting]="chat.asks.length > 0"></span>
+              <span class="dot" [class]="chat.status" [class.waiting]="asksYou(chat)"></span>
               <span class="grow">
                 <span class="name ellipsis">{{ chat.title }}</span>
                 <span class="meta"><span class="proj ellipsis">{{ projectName(chat.projectId) }}</span><span class="ellipsis">{{ plain(chat.lastText) || 'Nothing said yet' }}</span></span>
@@ -180,10 +180,11 @@ export class ProjectsPage {
   protected readonly query = signal('');
   protected readonly ago = ago;
   protected readonly plain = plain;
+  protected readonly asksYou = asksYou;
   protected readonly waitsFor = waitsFor;
   protected readonly label = STATUS_LABEL;
 
-  protected readonly waiting = computed(() => this.workspace.chats().filter((chat) => chat.status === 'waiting' || chat.asks.length > 0));
+  protected readonly waiting = computed(() => this.workspace.chats().filter(needsYou));
   protected readonly recent = computed(() => this.workspace.chats().slice(0, 6));
   protected readonly projects = computed(() => {
     const words = this.query().toLowerCase().split(/\s+/).filter(Boolean);

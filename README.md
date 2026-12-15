@@ -92,11 +92,17 @@ hub ─ 127.0.0.1:4410…4419  a port of its own for each chat's running app (it
 - **Each workflow has its own worktree.** A new workflow in a git project works in its own worktree
   (`.claude/worktrees/<chat id>`, where `claude --worktree` puts them) on its own branch, made from the remote's
   default branch as fetched just then. Workflows then work side by side without touching each other's files or the
-  project's own folder, and each one's work goes in as a pull request. The branch takes the workflow's name from its first
-  message (`chat/fix-the-toolbar`) and shows under its title. The worktree shares the project's local Claude
+  project's own folder, and each one's work goes in as a pull request. The branch takes the workflow's name
+  (`chat/fix-the-toolbar`) and shows under its title. The worktree shares the project's local Claude
   settings and copies what `.worktreeinclude` names (an `.env`, say); dependencies are installed in it as needed. The
   workflow's Files view reads the worktree. Archiving a workflow puts its worktree away if nothing would be lost, and its
   branch too when all of it is merged; opening the workflow again brings the worktree back.
+- **Work to accept.** When a workflow's work is done, Claude pushes it, opens its pull request and puts it to you
+  (`work_ready`): a card of its own in the chat, and "Work to accept" in the sidebar and in a notification. The card
+  holds Claude's summary, the commits and files, the pull request's checks, the change on the schema (the default
+  branch and the work's branch scanned and compared) and what Claude showed you while finishing, the app included.
+  **Accept changes** merges the pull request at the commit you were shown and brings the project's folder up to date;
+  **Send back** (N) tells Claude what to change, as your own message. Claude never merges.
 - **Stopped workflows** resume with `claude --resume`. Workflows left idle for an hour are stopped to save memory (their
   apps with them), and your next message starts them again.
 - **Menus**: right-click a workflow or a project in the sidebar, or a part of the schema (Shift+F10 or the menu key from
@@ -122,6 +128,10 @@ as a sheet at the four C4 levels, with the HTTP routes, the call paths and the f
   `~/.cache/schematic/`, never into the project. With no packages set, schematic finds them itself; otherwise the
   project's packages are passed as `--package` (`web`, `api=server/src`, …).
 - **Out of date**: the app tells when code files changed after the last scan.
+- **Comparing two states** of the code (two scanned commits, or one and the working tree) draws what was added, changed
+  and removed. A part changed when any of its code did: git tells which lines changed, and whatever holds each one is
+  changed: its method, its component, its container, and every box drawn round them (the sheet's boundary, a group of
+  roles, files or services), a neighbour's box on another sheet too.
 - **In every workflow**, Claude has schematic's read-only queries as tools (`schematic_routes`, `schematic_trace`,
   `schematic_chip`, `schematic_flows`, `schematic_flow`), allowed without asking.
 - **Ask about this** (A, or a part's right-click menu) puts what is selected on the schema, a part, a wire, a flow or
@@ -198,7 +208,9 @@ All settings live in `~/.schematic/config.json`. Everything is optional:
 | `appPorts` | `[4410, …, 4419]` | the ports a chat's running app is shown on, one each, on 127.0.0.1; `ops/tailscale-serve.sh` serves them on the tailnet |
 | `overlayFile` | `web/src/overlay/overlay.ts` of this repository | the script added to the app's pages, to point at its elements |
 
-New workflow opens one at once, with nothing to fill in: its first message names it. The chat shows the model
+New workflow opens one at once, with nothing to fill in: its first message names it. Its first line stands for a
+moment, until the chat's own claude has said the message in a few words (Haiku, through your subscription, as Claude
+Code names its sessions); those words become the workflow's name and its branch's. The chat shows the model
 and effort it runs on. `/model opus` or `/effort high` (or `default`) changes them for that chat alone: the hub restarts
 its claude with `--model` and `--effort`, and the conversation goes on. The app never types Claude Code's own `/model`
 or `/effort` into a chat, because they would save the value as your default for every new session.

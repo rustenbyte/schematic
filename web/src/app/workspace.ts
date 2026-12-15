@@ -3,6 +3,7 @@ import { Router } from '@angular/router';
 import { Api, type Chat, type Project } from './api';
 import { Live } from './live';
 import { addToDraft } from './drafts';
+import { needsYou } from './format';
 
 export type ProjectSummary = Project & { recent: Chat[] };
 
@@ -40,7 +41,7 @@ export class Workspace {
           recent: own,
           chats: own.length,
           running: own.filter((chat) => chat.status !== 'stopped').length,
-          waiting: own.filter((chat) => chat.status === 'waiting' || chat.asks.length > 0).length,
+          waiting: own.filter(needsYou).length,
           updatedAt: Math.max(0, ...own.map((chat) => chat.updatedAt)),
         };
       })
