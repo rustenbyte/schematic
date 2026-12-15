@@ -46,7 +46,7 @@ import {
 } from './api';
 import { aboutFlow, aboutPart, aboutSheet, aboutWire } from './ask';
 import { Inspector, type PanelContext, type WireData } from './inspector';
-import { LayoutEngine, type PlacedPart } from './layout';
+import { LayoutEngine, type Layout as SheetLayout, type PlacedPart } from './layout';
 import { MapNav, type SheetLink } from './map-nav';
 import { isPlanned, marksLine, marksOf, proposalOf } from './proposal';
 import { type Comparison, Shows } from './shows';
@@ -63,11 +63,13 @@ import {
   type Drawing,
   type Grouping,
   type Highlight,
+  type Orientation,
   type Point,
   type ViewState,
   type Wire,
 } from './model';
 import { readableTest, testFile } from './names';
+import { ORIENTATIONS, SchemaOrientation } from './orientation';
 import { fillTitleBlock, NO_FLOWS, SidePane, sheetTitle, type Drawn } from './pane';
 import {
   besideOf,
@@ -128,14 +130,18 @@ function part(value: string): string {
 
 /**
  * What Fit shows of a sheet whose whole is too small to read: from its top left to the right of what the layout placed,
- * the libraries' rail cut where it runs on past the folder's own parts. Null when the rail runs on past nothing.
+ * the libraries' rail cut where it runs on past the folder's own parts; in portrait, where the rail stands down the
+ * right, cut below them too. Null when the rail runs on past nothing.
  */
-function focusOf(sheet: Sheet, layout: { width: number; height: number; parts: ReadonlyMap<number, PlacedPart>; groups: ReadonlyMap<string, { x: number; w: number }> }): Region | null {
+function focusOf(sheet: Sheet, layout: Pick<SheetLayout, 'orientation' | 'width' | 'height' | 'parts' | 'groups'>): Region | null {
   const own = [...layout.parts].filter(([index]) => sheet.parts[index]?.kind !== 'library').map(([, placed]) => placed);
   const boundary = layout.groups.get(BOUNDARY);
-  const right = Math.max(0, ...own.map((placed) => placed.x + placed.w), ...(boundary === undefined ? [] : [boundary.x + boundary.w]));
+  const boxes = boundary === undefined ? own : [...own, boundary];
+  const right = Math.max(0, ...boxes.map((box) => box.x + box.w));
+  const bottom = Math.max(0, ...boxes.map((box) => box.y + box.h));
   const width = right + 50;
-  return right > 0 && width < layout.width * 0.8 ? { x: 0, y: 0, width, height: layout.height } : null;
+  const height = layout.orientation === 'portrait' ? Math.min(layout.height, bottom + 50) : layout.height;
+  return right > 0 && width < layout.width * 0.8 ? { x: 0, y: 0, width, height } : null;
 }
 
 /**
@@ -260,6 +266,19 @@ function focusOf(sheet: Sheet, layout: { width: number; height: number; parts: R
             <span class="divider" aria-hidden="true"></span>
             <button class="tool" (click)="expandAll()">Expand all</button>
             <button class="tool" (click)="collapseAll()">Collapse all</button>
+            <span class="divider" aria-hidden="true"></span>
+            <div class="segmented" role="group" aria-label="Orientation">
+              @for (one of orientations; track one.id) {
+                <button
+                  [attr.aria-pressed]="orientation.current() === one.id"
+                  [attr.aria-label]="one.label"
+                  [title]="one.label + ': ' + one.title.toLowerCase()"
+                  (click)="reorient(one.id)"
+                >
+                  <app-icon [name]="one.id" [size]="15" />
+                </button>
+              }
+            </div>
           </div>
           <div class="toolbar zoom" role="group" aria-label="Zoom">
             <button class="tool" aria-label="Zoom out" (click)="viewport?.zoomBy(0.8)">−</button>
@@ -556,6 +575,8 @@ export class MapPage implements OnDestroy {
   protected readonly levels = LEVELS;
   protected readonly levelLabel = LEVEL_LABELS;
   protected readonly groupings = GROUPINGS;
+  protected readonly orientations = ORIENTATIONS;
+  protected readonly orientation = inject(SchemaOrientation);
 
   protected readonly project = computed(() => this.workspace.project(this.projectId()));
   /** The project's map: as last loaded or as the stream last told it, whichever came later. */
@@ -828,6 +849,8 @@ export class MapPage implements OnDestroy {
   private working: string | null = null;
   /** A show that came before the map was drawn, to show once it is. */
   private pendingShow: { show: MapShow; reveal: boolean } | null = null;
+  /** How the schema stood when last drawn, so a change of it draws it again. */
+  private drawnOrientation: Orientation | null = null;
   /** The last show the stream told of: the one before the page opened is not shown again. */
   private lastTold: object | null = inject(Live).shown()?.show ?? null;
 
@@ -935,6 +958,18 @@ export class MapPage implements OnDestroy {
         this.now.set(Date.now());
       });
     });
+    // The schema stood the other way (chosen here, or the screen grew or shrank past the usual one): drawn again.
+    effect(() => {
+      const orientation = this.orientation.current();
+      untracked(() => {
+        if (orientation === this.drawnOrientation) return;
+        this.drawnOrientation = orientation;
+        if (!this.mounted || this.phase() !== 'ready') return;
+        this.placed = new Map();
+        this.go(this.relayout(true));
+        this.go(this.side?.redraw(true) ?? Promise.resolve());
+      });
+    });
     // The scan's output stays scrolled to its end while it runs.
     effect(() => {
       this.output();
@@ -985,6 +1020,7 @@ export class MapPage implements OnDestroy {
         baseLabel: this.state(this.base())?.label ?? null,
         recorded: this.state(this.head())?.flows ?? false,
         grouping: this.grouping(),
+        orientation: this.orientation.current(),
         flow: this.flow()?.test ?? null,
         project: this.index()?.project ?? '',
         nodes: this.nodes(),
@@ -1184,7 +1220,7 @@ export class MapPage implements OnDestroy {
     return nearest;
   }
 
-  /** The phone's menu for the schema: the scan, how parts are grouped, and their methods shown or hidden. */
+  /** The phone's menu for the schema: the scan, how parts are grouped, their methods shown or hidden, and how it stands. */
   protected openMore(button: HTMLElement): void {
     const items: MenuEntry[] = [
       { label: 'Scan…', icon: 'refresh', run: () => this.scanOpen.set(true) },
@@ -1197,6 +1233,12 @@ export class MapPage implements OnDestroy {
       'separator',
       { label: 'Expand all', icon: 'list', run: () => this.expandAll() },
       { label: 'Collapse all', run: () => this.collapseAll() },
+      'separator',
+      ...ORIENTATIONS.map((one) => ({
+        label: one.label,
+        checked: this.orientation.current() === one.id,
+        run: () => this.reorient(one.id),
+      })),
     ];
     this.contextMenu.toggle(items, button);
   }
@@ -1504,6 +1546,7 @@ export class MapPage implements OnDestroy {
       grouping: this.grouping(),
       expanded: this.expanded,
       flow: this.flow(),
+      orientation: this.orientation.current(),
     };
     const d = drawing(sheet, state, this.flows().functions, this.comparison);
     const layout = await this.engine.arrange(elkGraph(d, state, this.placed));
@@ -1594,6 +1637,11 @@ export class MapPage implements OnDestroy {
   protected collapseAll(): void {
     this.expanded.clear();
     this.go(this.relayout(true));
+  }
+
+  /** Stands the schema on its side or upright, on this device; both panes are drawn again. */
+  protected reorient(orientation: Orientation): void {
+    this.orientation.set(orientation);
   }
 
   protected regroup(grouping: Grouping): void {

@@ -1,7 +1,7 @@
 import type { FlowPath, FunctionRef, Level, Sheet, SheetComparison, SheetFlows } from './api';
 import { LEVELS, type Fetch } from './api';
 import { LayoutEngine } from './layout';
-import type { Drawing, Grouping, Highlight, Choice, Point } from './model';
+import type { Drawing, Grouping, Highlight, Choice, Orientation, Point } from './model';
 import { at, drawing, elkGraph, highlight, pickPart, pickWire } from './model';
 import { readableTest } from './names';
 import type { Node, SheetAt } from './tree';
@@ -107,7 +107,7 @@ export interface Drawn {
   readonly highlight: Highlight | null;
 }
 
-/** What the page tells the pane beside: the states, the folder tree, the grouping and the flow chosen. */
+/** What the page tells the pane beside: the states, the folder tree, the grouping, how it stands and the flow chosen. */
 export interface PaneSource {
   readonly head: string;
   readonly headLabel: string;
@@ -115,6 +115,7 @@ export interface PaneSource {
   readonly baseLabel: string | null;
   readonly recorded: boolean;
   readonly grouping: Grouping;
+  readonly orientation: Orientation;
   readonly flow: string | null;
   readonly project: string;
   readonly nodes: readonly Node[];
@@ -156,6 +157,7 @@ export class SidePane {
   private current: Drawing | null = null;
   private pick: Choice | null = null;
   private placed = new Map<string, Point>();
+  private orientation: Orientation | null = null;
   private size = { width: 0, height: 0 };
   private run = 0;
 
@@ -275,7 +277,7 @@ export class SidePane {
     await this.redraw(true);
   }
 
-  /** Draw the sheet beside again, with the grouping and the flow the page has now. */
+  /** Draw the sheet beside again, with the grouping, the orientation and the flow the page has now. */
   async redraw(fit: boolean): Promise<void> {
     const sheet = this.sheet;
     if (sheet === null || this.box.hidden) {
@@ -284,7 +286,17 @@ export class SidePane {
     const source = this.source();
     const run = ++this.run;
     const flow = this.lit();
-    const state = { grouping: source.grouping, expanded: this.expanded, flow };
+    // Stood the other way, it is laid out afresh rather than in the order it had.
+    if (source.orientation !== this.orientation) {
+      this.placed = new Map();
+      this.orientation = source.orientation;
+    }
+    const state = {
+      grouping: source.grouping,
+      expanded: this.expanded,
+      flow,
+      orientation: source.orientation,
+    };
     const d = drawing(sheet, state, this.flows.functions, this.comparison);
     const layout = await this.engine.arrange(elkGraph(d, state, this.placed));
     if (run !== this.run) {

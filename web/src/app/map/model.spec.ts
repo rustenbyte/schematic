@@ -2,10 +2,12 @@ import { assert, test } from 'vitest';
 import type { FlowPath, FunctionRef, Part, Sheet, SheetComparison } from './api';
 import type { Layout } from './layout';
 import {
+  BAND,
   BOUNDARY,
   OTHER,
   ROWS_TOP,
   ROW,
+  STUB,
   at,
   combine,
   detourKey,
@@ -17,10 +19,11 @@ import {
   pickWire,
   reference,
   standIns,
+  tagRoom,
   wireKey,
 } from './model';
 import type { Drawing, ViewState } from './model';
-import { RAIL_TOP, STUB, railLayout } from './rail';
+import { RAIL_HEAD, RAIL_TOP, railLayout } from './rail';
 import { detourTotal } from './view';
 
 function part(changes: Partial<Part> & Pick<Part, 'id' | 'title' | 'kind' | 'role'>): Part {
@@ -156,7 +159,13 @@ const FLOW: FlowPath = {
 };
 
 function state(changes: Partial<ViewState> = {}): ViewState {
-  return { grouping: 'none', expanded: new Set<number>(), flow: null, ...changes };
+  return {
+    grouping: 'none',
+    expanded: new Set<number>(),
+    flow: null,
+    orientation: 'landscape',
+    ...changes,
+  };
 }
 
 function wires(d: Drawing): string[] {
@@ -791,6 +800,7 @@ test('the rail puts each library above the parts that call it, and moves the res
   const graph = elkGraph(d, state(), new Map());
   const placed = (x: number, y: number, w: number) => ({ x, y, w, h: 30, ports: new Map() });
   const base: Layout = {
+    orientation: 'landscape',
     width: 600,
     height: 300,
     parts: new Map([
@@ -837,10 +847,118 @@ test('the rail puts each library above the parts that call it, and moves the res
   });
 });
 
+test('in portrait the calls run down: a part takes them at its top and sends them from its bottom', () => {
+  const portrait = state({ orientation: 'portrait' });
+  const graph = elkGraph(drawing(SHEET, portrait, FUNCTIONS), portrait, new Map());
+  assert.strictEqual(graph.root.layoutOptions?.['elk.direction'], 'DOWN');
+  const orders = graph.root.children?.[0]?.children?.find((node) => node.id === 'p0');
+  assert.deepEqual(
+    orders?.ports?.map((port) => [port.id, port.layoutOptions?.['elk.port.side']]),
+    [
+      ['0|w|c3', 'NORTH'],
+      ['0|e|c1', 'SOUTH'],
+    ],
+  );
+  assert.strictEqual(
+    elkGraph(drawing(SHEET, state(), FUNCTIONS), state(), new Map()).root.layoutOptions?.[
+      'elk.direction'
+    ],
+    'RIGHT',
+  );
+});
+
+test('in portrait a part with rows still takes each call at its row, at its side', () => {
+  const portrait = state({ orientation: 'portrait', expanded: new Set([1]) });
+  const graph = elkGraph(drawing(SHEET, portrait, FUNCTIONS), portrait, new Map());
+  const ledger = graph.root.children?.[0]?.children?.find((node) => node.id === 'p1');
+  assert.deepEqual(
+    ledger?.ports?.map((port) => [port.id, port.layoutOptions?.['elk.port.side'], port.y]),
+    [
+      ['1|w|read', 'WEST', ROWS_TOP],
+      ['1|w|write', 'WEST', ROWS_TOP + ROW],
+      ['1|e|read', 'EAST', ROWS_TOP],
+      [tagRoom(1), 'EAST', 0],
+    ],
+  );
+});
+
+test('in portrait a part keeps room at its right for the tags of its detours, and is tall enough for them', () => {
+  const portrait = state({ orientation: 'portrait' });
+  const graph = elkGraph(drawing(SHEET, portrait, FUNCTIONS), portrait, new Map());
+  const ledger = graph.root.children?.[0]?.children?.find((node) => node.id === 'p1');
+  const room = ledger?.ports?.find((port) => port.id === tagRoom(1));
+  assert.strictEqual(room?.layoutOptions?.['elk.port.side'], 'EAST');
+  // The stub, and "pyoxigraph" beside it.
+  assert.ok((room?.width ?? 0) >= STUB + 'pyoxigraph'.length * 5);
+  assert.ok((ledger?.height ?? 0) >= 19);
+  // Landscape keeps the tags above the part, in the room between parts.
+  const flat = elkGraph(drawing(SHEET, state(), FUNCTIONS), state(), new Map());
+  assert.strictEqual(
+    flat.root.children?.[0]?.children
+      ?.flatMap((node) => node.ports ?? [])
+      .some((port) => port.id === tagRoom(1)),
+    false,
+  );
+});
+
+test('each layer inside the folder stands as a row in portrait, the top layer at the top', () => {
+  const portrait = state({ orientation: 'portrait' });
+  const graph = elkGraph(drawing(LAYERED, portrait, []), portrait, new Map());
+  assert.strictEqual(graph.root.layoutOptions?.['elk.direction'], 'DOWN');
+  assert.strictEqual(graph.root.layoutOptions?.['elk.partitioning.activate'], 'true');
+  assert.deepEqual(graph.frame?.members, [0, 1, 2]);
+});
+
+test('in portrait the rail stands down the right, each library beside the parts that call it, and moves nothing', () => {
+  const portrait = state({ orientation: 'portrait' });
+  const graph = elkGraph(drawing(SHEET, portrait, FUNCTIONS), portrait, new Map());
+  const placed = (x: number, y: number, w: number, h = 30) => ({ x, y, w, h, ports: new Map() });
+  const base: Layout = {
+    orientation: 'portrait',
+    width: 400,
+    height: 600,
+    parts: new Map([
+      [0, placed(50, 50, 100)],
+      [1, placed(50, 300, 120, 40)],
+      [2, placed(200, 500, 100)],
+      [3, placed(200, 50, 100)],
+    ]),
+    groups: new Map(),
+    routes: new Map(),
+    stubs: new Map(),
+    rail: null,
+  };
+  const laid = railLayout(base, graph.rail);
+  const library = laid.parts.get(4);
+  const ledger = laid.parts.get(1);
+  const detour = at(graph.rail.detours, 0);
+  assert.deepEqual(ledger, base.parts.get(1));
+  // Right of what the layout placed, beside the middle of the part's right edge.
+  assert.ok(library !== undefined && library.x > 400 - 50);
+  assert.strictEqual(Math.round((library?.y ?? 0) + (library?.h ?? 0) / 2), 320);
+  assert.deepEqual(laid.stubs.get(detour.id), {
+    anchor: { x: 170, y: 320 },
+    knee: { x: 170 + STUB, y: 320 },
+  });
+  assert.deepEqual(laid.routes.get(detour.id)?.sections[0]?.at(-1), { x: library?.x, y: 320 });
+  assert.strictEqual(laid.rail?.x1, laid.rail?.x2);
+  assert.ok(laid.width >= (library?.x ?? 0) + (library?.w ?? 0));
+  assert.strictEqual(laid.height, 600);
+
+  // With its rows shown, a part keeps its stubs in its band, clear of the rows' ports; a library stands no higher than
+  // the rail's head.
+  const rowed = { ...graph.rail, rowed: new Set([1]) };
+  const high: Layout = { ...base, parts: new Map([...base.parts, [1, placed(50, 20, 120, 80)]]) };
+  const banded = railLayout(high, rowed);
+  assert.strictEqual(banded.stubs.get(detour.id)?.anchor.y, 20 + BAND / 2);
+  assert.strictEqual(banded.parts.get(4)?.y, RAIL_HEAD);
+});
+
 test('a sheet without libraries has no rail', () => {
   const plain: Sheet = { ...SHEET, parts: SHEET.parts.slice(0, 4), calls: SHEET.calls.slice(0, 4) };
   const graph = elkGraph(drawing(plain, state(), FUNCTIONS), state(), new Map());
   const base: Layout = {
+    orientation: 'landscape',
     width: 10,
     height: 10,
     parts: new Map(),

@@ -1,7 +1,7 @@
 import ELK from 'elkjs/lib/elk.bundled.js';
 import type { ElkNode } from 'elkjs/lib/elk-api.js';
-import type { Graph, Point } from './model';
-import { BOUNDARY, BOUNDARY_PADDING } from './model';
+import type { Graph, Orientation, Point } from './model';
+import { BOUNDARY, BOUNDARY_PADDING, tagRoom } from './model';
 import { railLayout } from './rail';
 
 export interface Box {
@@ -24,20 +24,22 @@ export interface Route {
   readonly junctions: readonly Point[];
 }
 
-/** A detour's stub: from the top of its part (`anchor`) up to where its loop turns back (`knee`). */
+/** A detour's stub: from the top of its part (`anchor`) up to where its loop turns back (`knee`); in portrait, from its right. */
 export interface Stub {
   readonly anchor: Point;
   readonly knee: Point;
 }
 
-/** The line of the rail, under the libraries along the top of the sheet. */
+/** The line of the rail: under the libraries along the top of the sheet, or in portrait left of them down its right. */
 export interface RailLine {
-  readonly y: number;
   readonly x1: number;
+  readonly y1: number;
   readonly x2: number;
+  readonly y2: number;
 }
 
 export interface Layout {
+  readonly orientation: Orientation;
   readonly width: number;
   readonly height: number;
   readonly parts: ReadonlyMap<number, PlacedPart>;
@@ -68,10 +70,14 @@ export class LayoutEngine {
           place(child, x, y);
           continue;
         }
+        const index = Number(child.id.slice(1));
+        // The room kept for the tags of its detours is no port to draw.
         const ports = new Map(
-          (child.ports ?? []).map((port) => [port.id, { x: port.x ?? 0, y: port.y ?? 0 }]),
+          (child.ports ?? [])
+            .filter((port) => port.id !== tagRoom(index))
+            .map((port) => [port.id, { x: port.x ?? 0, y: port.y ?? 0 }]),
         );
-        parts.set(Number(child.id.slice(1)), { ...box, ports });
+        parts.set(index, { ...box, ports });
       }
     };
     place(laid, 0, 0);
@@ -102,6 +108,7 @@ export class LayoutEngine {
     }
     return railLayout(
       {
+        orientation: graph.orientation,
         width: laid.width ?? 0,
         height: laid.height ?? 0,
         parts,

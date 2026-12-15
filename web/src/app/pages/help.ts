@@ -373,7 +373,10 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
             </li>
             <li>
               Scroll or pinch to zoom, drag to move; Fit shows the sheet. When the whole sheet would be too small to read, Fit shows the folder's own
-              parts, and the libraries it uses stay beside them to move to. The toolbar picks the level and how parts are grouped.
+              parts, and the libraries it uses stay beside them to move to. The toolbar picks the level, how parts are grouped, and how the
+              schema stands: <strong>Landscape</strong>, its calls running from left to right with the libraries along the top, or
+              <strong>Portrait</strong>, its calls running down with the libraries down the right. A phone starts in portrait, a wide screen in
+              landscape; each device keeps what you choose.
             </li>
             <li>
               With nothing selected, Details lists the sheet's parts: inside the folder, then outside it, each with its calls. Tap one to select it on
@@ -383,7 +386,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               <strong>On a phone</strong>: pinch to zoom, drag with one finger or two. A tap selects a part, and the sheet rises with its details:
               <strong>Open</strong> goes into it, and the sheet lowers again. Drag the sheet up for the parts, down to see the whole schema.
               <app-icon class="inline" name="arrow-up" [size]="13" /> goes to the folder above, the folder's name opens Sheets, and
-              <app-icon class="inline" name="more" [size]="13" /> holds Scan, Group by, Expand all and Collapse all.
+              <app-icon class="inline" name="more" [size]="13" /> holds Scan, Group by, Expand all, Collapse all, and Landscape or Portrait.
             </li>
             <li>With more than one state scanned, the row above it compares two of them: a part is green where it was added, amber where it changed and dashed red where it was removed; a
               method in it is marked +, Δ or −. A part changed when any of its code did, not only its methods and calls: git tells which lines changed, and
