@@ -176,6 +176,8 @@ export interface Drawing {
   readonly rows: readonly (readonly string[] | null)[];
   readonly sides: readonly Sides[];
   readonly wires: readonly Wire[];
+  /** In a comparison, the status of each box that holds parts: the boundary and each group (`frameStatuses`). */
+  readonly frames: ReadonlyMap<string, Status>;
 }
 
 function baseRows(
@@ -358,7 +360,8 @@ export function drawing(
   const rows = base.map((found, index) =>
     found === null ? null : at(usesOther, index) ? [...found, OTHER] : found,
   );
-  return { sheet, comparison, facts, layers, rows, sides, wires: [...wires.values()] };
+  const frames = frameStatuses(sheet, comparison, state.grouping);
+  return { sheet, comparison, facts, layers, rows, sides, wires: [...wires.values()], frames };
 }
 
 export interface Group {
@@ -388,6 +391,45 @@ export function groupOf(part: Part, grouping: Grouping): Group | null {
   const shared = part.service === 'Shared by services';
   const direct = part.service === 'Reached from outside only';
   return { key: part.service, title: part.service, order: shared ? 1 : direct ? 2 : 0 };
+}
+
+/**
+ * In a comparison, the status of each box that holds parts: the boundary round the parts inside the sheet
+ * (`BOUNDARY`) and each group in it (`g:<key>`). A box changed when what it holds did, as a folder does: it takes
+ * the status of its parts (changed where they differ), and is changed when a module it holds changed its own code
+ * where no part stands for the module (`loose`), its classes only.
+ */
+export function frameStatuses(
+  sheet: Sheet,
+  comparison: SheetComparison | null,
+  grouping: Grouping,
+): ReadonlyMap<string, Status> {
+  const frames = new Map<string, Status>();
+  if (comparison === null) {
+    return frames;
+  }
+  const loose = comparison.loose ?? [];
+  const held = new Map<string, Status[]>();
+  const owning = new Set<string>(loose.length > 0 ? [BOUNDARY] : []);
+  sheet.parts.forEach((part, index) => {
+    if (part.outside || part.kind === 'library') {
+      return;
+    }
+    const group = groupOf(part, grouping);
+    const boxes = group === null ? [BOUNDARY] : [BOUNDARY, `g:${group.key}`];
+    const ownCode = loose.some((module) => part.id.startsWith(`${module}.`));
+    for (const box of boxes) {
+      held.set(box, [...(held.get(box) ?? []), comparison.parts[index]?.status ?? 'same']);
+      if (ownCode) {
+        owning.add(box);
+      }
+    }
+  });
+  for (const [box, statuses] of held) {
+    const status = combine(statuses);
+    frames.set(box, status === 'same' && owning.has(box) ? 'changed' : status);
+  }
+  return frames;
 }
 
 /** The reference a drawing gives a part: F for a folder, L for a library, U for any other, and its number. */

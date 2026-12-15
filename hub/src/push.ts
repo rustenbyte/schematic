@@ -109,10 +109,14 @@ export function summary(markdown: string, length = 180): string {
  * What a turn's end tells the devices: nothing for a subagent's turn, a turn you interrupted, or a chat with more
  * messages queued (the next turn starts at once); otherwise the chat and the start of the answer.
  */
-export function turnNotice(chat: ChatView, data: Record<string, unknown>): Notice | undefined {
+export function turnNotice(chat: ChatView, data: Record<string, unknown>, at = Date.now()): Notice | undefined {
   if (data.agentId !== undefined || data.reason === 'aborted' || chat.queue.length > 0) return undefined
+  const notice = { title: chat.title, tag: `chat-${chat.id}`, url: `/c/${chat.id}` }
+  // The turn put work to the person: that is what they are told, not its last words.
+  const began = at - (typeof data.durationMs === 'number' ? data.durationMs : 0) - 1000
+  if (chat.review !== null && chat.review.at >= began) return { ...notice, body: `Work to accept: ${summary(chat.review.title)}` }
   const answer = typeof data.answer === 'string' ? summary(data.answer) : ''
-  return { title: chat.title, body: answer || 'Done.', tag: `chat-${chat.id}`, url: `/c/${chat.id}` }
+  return { ...notice, body: answer || 'Done.' }
 }
 
 /** The push message as Angular's service worker reads it: it shows `notification`, and a tap opens `url` in the app. */
@@ -189,7 +193,7 @@ export class Push {
   listen(chats: Chats): void {
     chats.on('hub', (hub) => {
       if (hub.kind !== 'event' || hub.event.type !== 'turn.end') return
-      const notice = turnNotice(chats.get(hub.event.chatId), hub.event.data)
+      const notice = turnNotice(chats.get(hub.event.chatId), hub.event.data, hub.event.at)
       if (notice !== undefined && !this.watched(hub.event.chatId)) void this.notify(notice)
     })
   }

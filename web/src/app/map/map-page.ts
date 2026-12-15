@@ -49,7 +49,7 @@ import { Inspector, type PanelContext, type WireData } from './inspector';
 import { LayoutEngine, type PlacedPart } from './layout';
 import { MapNav, type SheetLink } from './map-nav';
 import { isPlanned, marksLine, marksOf, proposalOf } from './proposal';
-import { Shows } from './shows';
+import { type Comparison, Shows } from './shows';
 import {
   at,
   drawing,
@@ -793,6 +793,17 @@ export class MapPage implements OnDestroy {
         if (show !== null) this.go(this.showOnMap(show, true));
       });
     });
+    // A work's change, asked for from its card in the workflow's chat: once the map is drawn.
+    effect(() => {
+      const asked = this.shows.askedComparison();
+      const chatId = this.chatId();
+      if (asked === null || chatId === null || asked.chatId !== chatId) return;
+      untracked(() => {
+        if (this.phase() !== 'ready') return;
+        const comparison = this.shows.takeComparison(chatId);
+        if (comparison !== null) this.go(this.compareCommits(comparison));
+      });
+    });
     // What the stream tells of this project's map.
     effect(() => {
       const path = this.project()?.path;
@@ -938,6 +949,8 @@ export class MapPage implements OnDestroy {
         hash,
       );
       const chatId = this.chatId();
+      const comparison = chatId === null ? null : this.shows.takeComparison(chatId);
+      if (comparison !== null) return await this.compareCommits(comparison);
       const asked = chatId === null ? null : this.shows.take(chatId);
       const pending = asked === null ? this.pendingShow : { show: asked, reveal: true };
       this.pendingShow = null;
@@ -1001,6 +1014,27 @@ export class MapPage implements OnDestroy {
       this.reportSight();
     }
     this.bringIntoSight();
+  }
+
+  /**
+   * Compares two commits a work's card asked for (the default branch where the work left it, and the commit presented),
+   * at the sheet that holds the change: as choosing them in the toolbar does, as a step in the browser's history.
+   */
+  private async compareCommits(comparison: Comparison): Promise<void> {
+    const states = await this.fetch<StateList>('states');
+    this.states.set(states);
+    const known = (id: string) => states.states.some((s) => s.id === id);
+    if (!known(comparison.base) || !known(comparison.head)) {
+      throw new Error('the scans of this work are no longer on the schema');
+    }
+    this.bench().showSurface();
+    this.pick = null;
+    this.head.set(comparison.head);
+    this.base.set(comparison.base);
+    await this.loadIndex();
+    history.pushState(history.state, '', location.href);
+    await this.open(nearestSheet(this.nodes(), comparison.sheet));
+    this.closeBeside();
   }
 
   /** Shows the whole sheet, or zooms to what Claude lit where the whole sheet is too small to read it at. */

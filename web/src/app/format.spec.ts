@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { modelName, waitsFor } from './format';
+import { modelName, needsYou, waitsFor } from './format';
 
 describe('modelName', () => {
   it('names a model as people say it', () => {
@@ -25,5 +25,14 @@ describe('waitsFor', () => {
     expect(waitsFor({ asks: ['a1'] })).toBe('Wants your permission');
     expect(waitsFor({ asks: [], waitingFor: 'Trust this folder?' })).toBe('Trust this folder?');
     expect(waitsFor({ asks: [] })).toBe('Waiting in the terminal');
+    expect(waitsFor({ asks: [], review: { workId: 'w1', title: 'Passkeys', at: 1 } })).toBe('Work to accept');
+  });
+
+  it('counts work to accept as needing the person, beside a request and the terminal', () => {
+    const work = { workId: 'w1', title: 'Passkeys', at: 1 };
+    expect(needsYou({ status: 'idle', asks: [], review: work })).toBe(true);
+    expect(needsYou({ status: 'idle', asks: ['a1'], review: null })).toBe(true);
+    expect(needsYou({ status: 'waiting', asks: [] })).toBe(true);
+    expect(needsYou({ status: 'idle', asks: [], review: null })).toBe(false);
   });
 });

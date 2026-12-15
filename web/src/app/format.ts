@@ -45,13 +45,24 @@ export function modelName(model: string): string {
   return `${family.charAt(0).toUpperCase()}${family.slice(1)}${version}${wide ? ' (1M)' : ''}`;
 }
 
-/** What a chat waits for from the person, in words: Claude's question, a tool it wants to use, or the terminal. */
-export function waitsFor(chat: Pick<Chat, 'asks' | 'asking' | 'waitingFor'>): string {
+/** Whether a chat waits for the person: an answer to a request, the terminal, or work to accept. */
+export function needsYou(chat: Pick<Chat, 'status' | 'asks' | 'review'>): boolean {
+  return chat.status === 'waiting' || chat.asks.length > 0 || (chat.review ?? null) !== null;
+}
+
+/** Whether a chat waits for the person here, in the app: a request to answer, or work to accept (not the terminal). */
+export function asksYou(chat: Pick<Chat, 'asks' | 'review'>): boolean {
+  return chat.asks.length > 0 || (chat.review ?? null) !== null;
+}
+
+/** What a chat waits for from the person, in words: Claude's question, a tool it wants to use, work to accept, or the terminal. */
+export function waitsFor(chat: Pick<Chat, 'asks' | 'asking' | 'waitingFor' | 'review'>): string {
   const asking = chat.asking ?? null;
   if (asking !== null && asking.questions > 0) return asking.questions === 1 ? 'Asks you a question' : `Asks you ${asking.questions} questions`;
   if (asking !== null && asking.tool === 'ExitPlanMode') return 'A plan to approve';
   if (asking !== null) return `Wants to use ${asking.tool}`;
   if (chat.asks.length > 0) return 'Wants your permission';
+  if ((chat.review ?? null) !== null) return 'Work to accept';
   return chat.waitingFor ?? 'Waiting in the terminal';
 }
 

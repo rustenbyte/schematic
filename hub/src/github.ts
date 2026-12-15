@@ -262,6 +262,66 @@ const CLEAR_STATUS = `mutation($project: ID!, $item: ID!, $field: ID!) {
 const SETTLE_MS = 1500
 
 /**
+ * A pull request as the gate needs it: where its branch is (`head`, a commit), what it goes into, whether it can be
+ * merged and how its checks went. `merged` is the commit merging it made, once it is merged.
+ */
+export type PullState = {
+  id: string
+  number: number
+  title: string
+  url: string
+  head: string
+  into: string
+  draft: boolean
+  state: 'open' | 'closed' | 'merged'
+  mergeable: 'yes' | 'conflicts' | 'unknown'
+  checks: 'passing' | 'failing' | 'running' | 'none'
+  merged: string | null
+}
+
+const PULL_FIELDS = `id number title url headRefOid baseRefName isDraft state mergeable mergeCommit { oid } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }`
+const PULL_FOR_QUERY = `query($owner: String!, $name: String!, $branch: String!) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(headRefName: $branch, states: OPEN, first: 5, orderBy: { field: CREATED_AT, direction: DESC }) { nodes { ${PULL_FIELDS} } }
+  }
+}`
+const PULL_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) { ${PULL_FIELDS} } }
+}`
+const READY_MUTATION = `mutation($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { id } } }`
+
+type RawPull = {
+  id: string
+  number: number
+  title: string
+  url: string
+  headRefOid: string
+  baseRefName: string
+  isDraft: boolean
+  state: string
+  mergeable: string
+  mergeCommit: { oid: string } | null
+  commits: { nodes: { commit: { statusCheckRollup: { state: string } | null } }[] }
+}
+
+function pullState(raw: RawPull): PullState {
+  const rollup = raw.commits.nodes[0]?.commit.statusCheckRollup?.state ?? null
+  return {
+    id: raw.id,
+    number: raw.number,
+    title: raw.title,
+    url: raw.url,
+    head: raw.headRefOid,
+    into: raw.baseRefName,
+    draft: raw.isDraft,
+    state: raw.state === 'MERGED' ? 'merged' : raw.state === 'OPEN' ? 'open' : 'closed',
+    mergeable: raw.mergeable === 'MERGEABLE' ? 'yes' : raw.mergeable === 'CONFLICTING' ? 'conflicts' : 'unknown',
+    checks: rollup === null ? 'none' : rollup === 'SUCCESS' ? 'passing' : rollup === 'FAILURE' || rollup === 'ERROR' ? 'failing' : 'running',
+    merged: raw.mergeCommit?.oid ?? null,
+  }
+}
+
+/**
  * Each project's GitHub, read with `gh` (the person's own login) and kept a while. It is read when the surface
  * opens, when asked, when a chat of the project ends a turn while the surface is in sight, and every two minutes while
  * it is. Webhooks cannot reach a hub on the tailnet. No avatar or other picture of GitHub's is fetched.
@@ -442,6 +502,48 @@ export class GitHub extends EventEmitter<{ github: [GitHubEvent] }> {
     }
   }
 
+  /** The open pull request of a branch, the newest when there are more; null when it has none. */
+  async pullFor(projectPath: string, branch: string): Promise<PullState | null> {
+    const [owner, name] = await this.repoOf(projectPath)
+    const data = await this.graphql<{ repository: { pullRequests: { nodes: RawPull[] } } }>(PULL_FOR_QUERY, { owner, name, branch })
+    const found = data.repository.pullRequests.nodes[0]
+    return found === undefined ? null : pullState(found)
+  }
+
+  /** One pull request as it is now. */
+  async pull(projectPath: string, number: number): Promise<PullState> {
+    const [owner, name] = await this.repoOf(projectPath)
+    const data = await this.graphql<{ repository: { pullRequest: RawPull | null } }>(PULL_QUERY, { owner, name, number })
+    if (data.repository.pullRequest === null) throw new UserError(`#${number} is not a pull request of ${owner}/${name}`)
+    return pullState(data.repository.pullRequest)
+  }
+
+  /**
+   * Merges a pull request with a merge commit, only while its branch is still at `head`: a branch that moved since is
+   * not what the person accepted. A draft is marked ready first. Answers the merge commit.
+   */
+  async merge(projectPath: string, pull: Pick<PullState, 'id' | 'number' | 'draft'>, head: string): Promise<string> {
+    const [owner, name] = await this.repoOf(projectPath)
+    if (pull.draft) await this.write(() => this.graphql(READY_MUTATION, { id: pull.id }))
+    let merged: { sha?: unknown }
+    try {
+      merged = (await this.rest('PUT', `repos/${owner}/${name}/pulls/${pull.number}/merge`, { sha: head, merge_method: 'merge' })) as { sha?: unknown }
+    } catch (error) {
+      const said = (error as Error).message
+      if (/head branch was modified/i.test(said)) throw new UserError('the branch moved since it was presented: ask Claude to present it again')
+      throw new UserError(`GitHub did not merge it: ${said.replace(/^gh: /, '')}`)
+    }
+    if (typeof merged.sha !== 'string') throw new UserError('GitHub did not say which commit merged it')
+    void this.refresh(projectPath).catch(() => undefined)
+    return merged.sha
+  }
+
+  private async repoOf(projectPath: string): Promise<[string, string]> {
+    const off = await this.unavailable(projectPath)
+    if (off !== null) throw new UserError(off.reason ?? 'no GitHub here')
+    return ((await githubRepo(projectPath)) as string).split('/') as [string, string]
+  }
+
   /** What the project has of GitHub, as last read, without reading it: for a show. */
   cached(projectPath: string): GitHubView | undefined {
     return this.cache.get(projectPath)?.view
@@ -536,9 +638,8 @@ export class GitHub extends EventEmitter<{ github: [GitHubEvent] }> {
     }
   }
 
-  /** One GraphQL request through `gh api graphql`: no shell, the query and variables as arguments. */
   /** A REST call through gh (`gh api -X <method> <path>`), its fields as JSON: numbers, null, text. */
-  private rest(method: 'PATCH', path: string, fields: Record<string, string | number | null>): Promise<unknown> {
+  private rest(method: 'PATCH' | 'PUT', path: string, fields: Record<string, string | number | null>): Promise<unknown> {
     const args = ['api', '-X', method, path]
     for (const [key, value] of Object.entries(fields)) args.push(typeof value === 'string' ? '-f' : '-F', `${key}=${value === null ? 'null' : value}`)
     return new Promise((resolvePromise, reject) => {
@@ -555,6 +656,7 @@ export class GitHub extends EventEmitter<{ github: [GitHubEvent] }> {
     })
   }
 
+  /** One GraphQL request through `gh api graphql`: no shell, the query and variables as arguments. */
   private graphql<T>(query: string, variables: Record<string, string | number | boolean>): Promise<T> {
     const args = ['api', 'graphql', '-f', `query=${query}`]
     for (const [key, value] of Object.entries(variables)) args.push(typeof value === 'string' ? '-f' : '-F', `${key}=${value}`)

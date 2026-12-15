@@ -69,7 +69,7 @@ test('a notice says the answer in one plain line', () => {
 })
 
 test('a main turn that ends tells the devices; a subagent’s, an interrupted one or one with more queued does not', () => {
-  const chat = { id: 'c1', title: 'Fix the login', queue: [] } as unknown as ChatView
+  const chat = { id: 'c1', title: 'Fix the login', queue: [], review: null } as unknown as ChatView
   assert.deepEqual(turnNotice(chat, { turnId: 't', reason: 'answer', answer: 'It **works** now.' }), {
     title: 'Fix the login',
     body: 'It works now.',
@@ -80,6 +80,13 @@ test('a main turn that ends tells the devices; a subagent’s, an interrupted on
   assert.equal(turnNotice(chat, { turnId: 't', agentId: 'a1', reason: 'answer', answer: 'x' }), undefined)
   assert.equal(turnNotice(chat, { turnId: 't', reason: 'aborted', answer: 'x' }), undefined)
   assert.equal(turnNotice({ ...chat, queue: ['next'] }, { turnId: 't', reason: 'answer', answer: 'x' }), undefined)
+})
+
+test('a turn that put work to the person says so; work from an earlier turn does not', () => {
+  const chat = { id: 'c1', title: 'Fix the login', queue: [], review: { workId: 'w1', title: 'Log in with a passkey', at: 9_000 } } as unknown as ChatView
+  const ended = { turnId: 't', reason: 'answer', answer: 'Done: PR #7.', durationMs: 5_000 }
+  assert.equal(turnNotice(chat, ended, 10_000)?.body, 'Work to accept: Log in with a passkey')
+  assert.equal(turnNotice(chat, ended, 60_000)?.body, 'Done: PR #7.')
 })
 
 test('a turn that ends goes to every device, unless someone is using its chat', async () => {

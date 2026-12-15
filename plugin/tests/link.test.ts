@@ -78,6 +78,12 @@ function world(
       asked.push(JSON.parse(body))
       text = JSON.stringify({ text: 'Shown on GitHub: the board of “Shop”, with #1 lit.', show: { view: 'board', items: [1] } })
     }
+    if (e.url.endsWith('/work')) {
+      asked.push(JSON.parse(body))
+      const { summary } = JSON.parse(body) as { summary?: string }
+      if (!summary) return { value: { status: 400, ok: false, headers: {}, text: JSON.stringify({ error: 'give a summary' }) } }
+      text = JSON.stringify({ text: 'Put to the person as pull request #7. End your turn now.' })
+    }
     if (e.url.endsWith('/files/sight')) text = JSON.stringify({ text: 'The person has `src/a.ts` open in the files.', sight: { path: 'src/a.ts' } })
     if (e.url.endsWith('/app/show')) {
       asked.push(JSON.parse(body))
@@ -209,6 +215,41 @@ test('a chat in a worktree of its own hears to work there, apart from the projec
   expect(answer.additionalContext?.[1]).toContain('own git worktree')
   expect(answer.additionalContext?.[1]).toContain('never in /tmp/project')
   expect(answer.additionalContext?.[1]).toContain('pull request')
+})
+
+test('a worktree chat on GitHub hears to put its finished work to the person, who accepts it in the app', async ($, on) => {
+  world(on, { project: '/tmp/project', github: 'acme/shop' })
+  await $.session.start(start)
+  const told = (await $.classic.SessionStart({ source: 'startup' } as never)).additionalContext?.[1] ?? ''
+  expect(told).toContain('work_ready')
+  expect(told).toContain('Never merge it yourself')
+  expect(told).not.toContain('leave merging to the person')
+})
+
+test('work_ready is there for a worktree chat on GitHub only, never asks, and says what the hub said', async ($, on) => {
+  let engine = 0
+  const w = world(on, { project: '/tmp/project', github: 'acme/shop', permission: { allow: false }, during: async () => void engine++ })
+  await $.session.start(start)
+  expect(w.registered).toContain('work_ready')
+  await $.tool.call({ tool: 'mcp__hub-link__work_ready', tool_use_id: 'u1', title: 'Passkeys', summary: 'Adds **passkeys**.' } as never)
+  await $.tool.call({ tool: 'mcp__hub-link__work_ready', tool_use_id: 'u2', title: 'Passkeys' } as never)
+  expect(engine).toBe(0)
+  expect(w.fetched).toContain('POST http://hub/link/chat1/work')
+  expect(w.asked).toEqual([
+    { title: 'Passkeys', summary: 'Adds **passkeys**.', toolUseId: 'u1' },
+    { title: 'Passkeys', toolUseId: 'u2' },
+  ])
+  const results = w.posted.filter((event) => event.type === 'tool.result')
+  expect(results.map((event) => [event.id, event.ok, event.text])).toEqual([
+    ['u1', true, 'Put to the person as pull request #7. End your turn now.'],
+    ['u2', false, 'give a summary'],
+  ])
+})
+
+test('without GitHub or a worktree there is no work_ready', async ($, on) => {
+  const w = world(on, { project: '/tmp/project' })
+  await $.session.start(start)
+  expect(w.registered).not.toContain('work_ready')
 })
 
 test('an unlinked session adds nothing at its start', async ($, on) => {

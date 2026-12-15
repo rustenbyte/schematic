@@ -1,6 +1,9 @@
 import { Injectable, signal, type WritableSignal } from '@angular/core';
 import type { AppShow, GitHubShow, MapShow } from '../api';
 
+/** Two commits to compare on a workflow's schema, opened at a sheet: the change of a work Claude presented. */
+export type Comparison = { chatId: string; base: string; head: string; sheet: string };
+
 /**
  * A show asked for again from a chat (a click on its card), for that workflow's view: the view takes it as it opens,
  * or at once when it is open. Each show names its chat, and only that workflow's view takes it.
@@ -10,6 +13,7 @@ export class Shows {
   readonly asked = signal<MapShow | null>(null);
   readonly askedGitHub = signal<GitHubShow | null>(null);
   readonly askedApp = signal<AppShow | null>(null);
+  readonly askedComparison = signal<Comparison | null>(null);
 
   ask(show: MapShow): void {
     this.asked.set(show);
@@ -36,6 +40,16 @@ export class Shows {
   /** The show asked for on this workflow's app, once. */
   takeApp(chatId: string): AppShow | null {
     return once(this.askedApp, chatId);
+  }
+
+  /** Asks the workflow's schema to compare two commits: a work's card. */
+  askComparison(comparison: Comparison): void {
+    this.askedComparison.set(comparison);
+  }
+
+  /** The comparison asked for on this workflow's schema, once. */
+  takeComparison(chatId: string): Comparison | null {
+    return once(this.askedComparison, chatId);
   }
 }
 

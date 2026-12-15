@@ -18,6 +18,7 @@ import { Api, type Answer, type Chat, type ChatEvent, type Delta } from '../api'
 import { AskCard } from '../chat/ask-card';
 import { QuestionCard } from '../chat/question-card';
 import { PlanCard } from '../chat/plan-card';
+import { WorkCard } from '../chat/work-card';
 import { Changes, fileChanges } from '../chat/changes';
 import { Composer, type Engine } from '../chat/composer';
 import { Console } from '../chat/console';
@@ -53,7 +54,7 @@ const FIRST_EVENTS = 800;
 
 @Component({
   selector: 'app-chat',
-  imports: [NgTemplateOutlet, Workbench, DockTabBody, Markdown, ToolRow, ShowCard, AskCard, QuestionCard, PlanCard, Composer, Changes, Console, StepsLine, TerminalWait, Icon],
+  imports: [NgTemplateOutlet, Workbench, DockTabBody, Markdown, ToolRow, ShowCard, AskCard, QuestionCard, PlanCard, WorkCard, Composer, Changes, Console, StepsLine, TerminalWait, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'onKey($event)', '(document:keyup)': 'onKeyUp($event)', '[class.embedded]': 'embedded()' },
   providers: [FileOpener],
@@ -160,6 +161,13 @@ const FIRST_EVENTS = 800;
                   [keys]="layout.desktop() && item.askId !== null && item.askId === openAsk()?.askId"
                   [error]="answerError(item.askId)"
                   (answer)="item.askId !== null && answer(item.askId, $event)"
+                />
+              } @else if (item.kind === 'work') {
+                <app-work-card
+                  [item]="item"
+                  [chatId]="chatId()"
+                  [projectId]="chat()?.projectId ?? ''"
+                  [keys]="layout.desktop() && item.workId === openAsk()?.askId"
                 />
               } @else if (item.kind === 'end') {
                 <div class="end" [class.stopped]="item.reason === 'aborted'" [attr.data-anchor]="item.key">
@@ -391,12 +399,13 @@ export class ChatPage implements OnDestroy {
     { id: 'console', label: 'Console', icon: 'terminal' },
   ]);
   /**
-   * The newest request open in the chat, which the keys answer: a permission (Y, A, N, taken here), Claude's questions
-   * or its plan (their cards take their own keys).
+   * The newest request open in the chat, which the keys answer: a permission (Y, A, N, taken here), Claude's questions,
+   * its plan or its work to accept (their cards take their own keys; a work's is its id).
    */
-  protected readonly openAsk = computed<{ askId: string; kind: 'ask' | 'question' | 'plan' } | null>(() => {
+  protected readonly openAsk = computed<{ askId: string; kind: 'ask' | 'question' | 'plan' | 'work' } | null>(() => {
     for (const item of [...this.items()].reverse()) {
       if (item.kind === 'ask' && item.state === 'open') return { askId: item.askId, kind: 'ask' };
+      if (item.kind === 'work' && item.state === 'open') return { askId: item.workId, kind: 'work' };
       if ((item.kind === 'question' || item.kind === 'plan') && item.ask === 'open' && item.askId !== null) return { askId: item.askId, kind: item.kind };
     }
     return null;
@@ -617,11 +626,15 @@ export class ChatPage implements OnDestroy {
     if (event.key === 'Control' || event.key.toLowerCase() === 'm') this.composer()?.dictateKeyUp();
   }
 
-  /** Whether a key is this chat's to take: y, a or n while a permission request waits and no text field has the keys. */
+  /**
+   * Whether a key is this chat's to take while a request waits and no text field has the keys: y, a or n for a
+   * permission, y or n for a plan, n for work to accept (never a key to accept it), a digit for Claude's questions.
+   */
   wantsKey(event: KeyboardEvent): boolean {
     const ask = this.openAsk();
     if (ask === null || isWriting(event.target)) return false;
     const key = event.key.toLowerCase();
+    if (ask.kind === 'work') return key === 'n';
     return ask.kind === 'ask' ? ['y', 'a', 'n'].includes(key) : ask.kind === 'plan' ? ['y', 'n'].includes(key) : /^[1-9]$/.test(key);
   }
 
