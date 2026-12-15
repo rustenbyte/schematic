@@ -354,6 +354,13 @@ kbd {
     width: 40px;
     height: 40px;
   }
+  /* iOS zooms the page in on a field whose text is under 16px, as it gets the focus. The fields set their own sizes in
+     their components, so this one has to win over them. */
+  input,
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
 }
 
 /* A row of exclusive choices. */
