@@ -5,6 +5,7 @@ import type { FilesShow, GitHubShow, MapShow, SurfaceName } from '../api';
 import type { Item } from '../chat-model';
 import { FileOpener } from '../files/opener';
 import { Icon } from '../icon';
+import { marksLine, marksOf } from '../map/proposal';
 import { Shows } from '../map/shows';
 import { ChatAtHand } from '../workbench/at-hand';
 
@@ -39,9 +40,13 @@ export function linesOf(show: Pick<FilesShow, 'line' | 'end'>): string {
         }
         <span class="what">
           @if (mapShow(); as show) {
-            On the map: <b>{{ sheet() }}</b>
-            @if (lit()) {
-              — {{ lit() }}
+            @if (marks()) {
+              Proposed on the map: <b>{{ sheet() }}</b> — {{ marks() }}
+            } @else {
+              On the map: <b>{{ sheet() }}</b>
+              @if (lit()) {
+                — {{ lit() }}
+              }
             }
           } @else if (filesShow(); as show) {
             In the files: <b>{{ show.path }}</b>
@@ -196,6 +201,12 @@ export class ShowCard {
   protected readonly note = computed(() => {
     const note = this.show()?.note ?? this.item().input['note'];
     return typeof note === 'string' ? note : '';
+  });
+  /** What a plan Claude proposed does, by the titles of what it touches: `+ notes, Δ Store, − app`. */
+  protected readonly marks = computed(() => {
+    const show = this.mapShow();
+    const marks = show === null ? null : marksOf(show);
+    return marks === null ? '' : marksLine(marks);
   });
   /** The parts and calls lit, by their titles. */
   protected readonly lit = computed(() => {

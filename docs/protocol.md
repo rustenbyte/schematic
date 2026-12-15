@@ -119,9 +119,22 @@ and answers `{text, show}`, `text` telling Claude what was shown, what was not, 
 open to see it. `sight` answers `{text, sight}`: what the app last said the person has in sight there, or that the
 surface is not open. A bad request answers 400 `{error}`; so does a surface there is not.
 
-- `map`: `show` takes `{parts?, wires?: [{from, to}], sheet?, level?, note?}`. Names are element ids, file or folder
-  paths, or class or function names. The hub asks the engine where they stand (`states/<current>/point?name=…`). A map
-  that cannot be drawn answers 400.
+- `map`: `show` takes `{parts?, wires?: [{from, to, status?}], sheet?, level?, note?, added?, changed?, removed?}`.
+  Names are element ids, file or folder paths, or class or function names. The hub asks the engine where they stand
+  (`states/<current>/point?name=…`). A map that cannot be drawn answers 400.
+
+  A plan is proposed with `added: [{name, in, kind?}]` (what it adds: a file with its extension, a folder ending in
+  `/`, a class or a function; `in` the folder, file or class it goes in, scanned or added before it; `kind` one of
+  `folder`, `file`, `class`, `function`), `changed` and `removed` (names, a function's too), and a wire's `status`
+  (`added`, `changed`, `removed`; a wire without one is lit, as before). If the code changed since the map was
+  scanned, the hub scans it again first and waits up to 150 s; `text` says when it drew on the last scan instead. The
+  engine places the plan (`states/<current>/plan?proposal=<json>&sheet=&level=`): the sheet that holds all it
+  touches, and the proposal with the ids a scan would give what it adds. The show carries it as `proposal`
+  (`{added: [{name, id, title, kind, holder, path}], changed: [id], removed: [id], members: [{part, name, status}],
+  calls: [{source, source_method, target, target_method, status}]}`; null for a plain show), and `text` names what
+  is added, changed and removed and counts the calls. The app draws every sheet with it while it is shown:
+  `states/<state>/sheets/<id>/proposed?level=&proposal=<json>` answers the sheet as a comparison of the state with
+  the plan (`base` the state, `head` `proposal`), as `compare/…/sheets/<id>` does for two states.
 - `files`: `show` takes `{path, line?, end?, note?}`. The path is relative to the project or absolute inside it; the
   file must be there and inside the project. `end`, with `line`, marks the lines from one to the other, cut at the
   file's end; a line past it is refused.

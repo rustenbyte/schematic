@@ -28,6 +28,7 @@ import { Sight } from '../workbench/sight';
 import { Workspace } from '../workspace';
 import { GitHubItemView, standing } from './item';
 import { GitHubLabelChip } from './label';
+import { GitHubLinks } from './links';
 import {
   aboutItem,
   applyEdit,
@@ -412,7 +413,7 @@ function byOpenThenRecent(a: GitHubItem, b: GitHubItem): number {
         <app-docked-chat [projectId]="projectId()" [selection]="selectedLabel()" [intro]="intro" (ask)="askAbout()" />
       </ng-template>
       <ng-template dockTab="item">
-        <app-github-item [projectId]="projectId()" [item]="selected()" [github]="github()" (select)="pick($event)" (change)="change($event.number, $event.change)" />
+        <app-github-item [projectId]="projectId()" [number]="selectedNumber()" [item]="selected()" [github]="github()" (select)="pick($event)" (change)="change($event.number, $event.change)" />
       </ng-template>
     </app-workbench>
     <ng-template #row let-it>
@@ -641,6 +642,7 @@ export class GitHubPage implements OnDestroy {
   private readonly workspace = inject(Workspace);
   private readonly live = inject(Live);
   private readonly shows = inject(Shows);
+  private readonly links = inject(GitHubLinks);
   private readonly sight = inject(Sight);
   private readonly injector = inject(Injector);
   protected readonly layout = inject(Layout);
@@ -825,6 +827,22 @@ export class GitHubPage implements OnDestroy {
       untracked(() => {
         const show = this.shows.takeGitHub(projectId);
         if (show !== null) this.apply(show);
+      });
+    });
+    // An issue or pull request a link opened (in a chat, or in an item here): selected, and in sight in the Item tab.
+    effect(() => {
+      const projectId = this.projectId();
+      if (this.links.asked() === null) return;
+      untracked(() => {
+        const number = this.links.take(projectId);
+        if (number === null) return;
+        afterNextRender(
+          () => {
+            this.bench().show('item');
+            this.reveal(number);
+          },
+          { injector: this.injector },
+        );
       });
     });
     // What a chat's Claude shows on this project's GitHub, while it is open: here, in place.
