@@ -23,6 +23,7 @@ import { Icon, type IconName } from '../icon';
 import { Layout } from '../layout';
 import { Live } from '../live';
 import { ChatPage } from '../pages/chat';
+import { ContextMenu, type MenuEntry } from '../context-menu';
 import { Workspace } from '../workspace';
 import {
   LEVELS,
@@ -45,7 +46,6 @@ import {
 import { aboutFlow, aboutPart, aboutSheet, aboutWire } from './ask';
 import { Inspector, type PanelContext, type WireData } from './inspector';
 import { LayoutEngine, type PlacedPart } from './layout';
-import { Menu, type MenuItem } from './menu';
 import { MapNav, type SheetLink } from './map-nav';
 import { besideChatKey, Shows } from './shows';
 import {
@@ -616,6 +616,7 @@ export class MapPage implements OnDestroy {
   private readonly host: ElementRef<HTMLElement> = inject(ElementRef);
   protected readonly layout = inject(Layout);
   private readonly nav = inject(MapNav);
+  private readonly contextMenu = inject(ContextMenu);
   /** Opens a sheet chosen in the app's sidebar. */
   private readonly openChosen = (sheetId: string): void => this.go(this.navigate(sheetId));
 
@@ -854,7 +855,6 @@ export class MapPage implements OnDestroy {
   private view: SheetView | null = null;
   private inspector: Inspector | null = null;
   private side: SidePane | null = null;
-  private menu: Menu | null = null;
   protected size = { width: 0, height: 0 };
   /** Where each part of the open sheet stands in its drawing. */
   private laidOut: ReadonlyMap<number, PlacedPart> = new Map();
@@ -907,6 +907,16 @@ export class MapPage implements OnDestroy {
     effect(() => {
       const id = this.projectId();
       untracked(() => this.chosenChat.set(localStorage.getItem(besideChatKey(id))));
+    });
+    // A chat asked to be beside this map (from its menu or its Map button) shows in the panel.
+    effect(() => {
+      const asked = this.shows.beside();
+      if (asked === null || asked.projectId !== this.projectId()) return;
+      untracked(() => {
+        this.shows.beside.set(null);
+        this.chosenChat.set(asked.chatId);
+        this.showPanel('chat');
+      });
     });
     // What a chat's Claude shows on this project's map, as it shows it.
     effect(() => {
@@ -989,13 +999,12 @@ export class MapPage implements OnDestroy {
     clearTimeout(this.sightTimer);
     this.api.setSight(this.projectId(), null).catch(() => undefined);
     clearInterval(this.ticking);
-    this.menu?.dispose();
+    this.contextMenu.close();
     this.run++;
     this.loads++;
   }
 
   private mount(): void {
-    const host = this.host.nativeElement;
     const svg = this.svg().nativeElement;
     this.viewport = new Viewport(svg, svg);
     this.view = new SheetView(svg, {
@@ -1007,7 +1016,6 @@ export class MapPage implements OnDestroy {
       clear: () => this.select('main', null),
       dragging: () => this.viewport?.dragging ?? false,
     });
-    this.menu = new Menu(host);
     this.inspector = new Inspector(this.inspectorBox().nativeElement, {
       go: (index) => this.go(this.goThere(this.focused, index)),
       beside: (index) => this.go(this.openBeside(this.focused, index)),
@@ -1336,7 +1344,7 @@ export class MapPage implements OnDestroy {
     // The chat beside asks to be answered: y, a and n are its.
     if (this.besideChatPage()?.wantsKey(event)) return;
     // The open menu takes its own keys.
-    if (this.menu?.open) return;
+    if (this.contextMenu.shown() !== null) return;
     if (event.key === 'Escape') {
       if (this.scanOpen()) this.scanOpen.set(false);
       else this.select(this.focused, null);
@@ -1761,20 +1769,31 @@ export class MapPage implements OnDestroy {
     if (drawn === null) return;
     this.select(pane, pickPart(drawn.drawing, index));
     const found = at(drawn.sheet.parts, index);
-    const items: MenuItem[] = [];
+    const items: MenuEntry[] = [];
     if (this.target(pane, index) !== null) {
-      items.push({ label: 'Go there', run: () => this.go(this.goThere(pane, index)) });
-      items.push({ label: 'Open beside', run: () => this.go(this.openBeside(pane, index)) });
+      items.push({ label: 'Go there', icon: 'goto', run: () => this.go(this.goThere(pane, index)) });
+      items.push({
+        label: 'Open beside',
+        icon: 'panel',
+        run: () => this.go(this.openBeside(pane, index)),
+      });
     }
     if (found.methods.length > 0 && found.kind !== 'library') {
       items.push({
         label: drawn.expanded.has(index) ? 'Hide methods' : 'Show methods',
+        icon: 'list',
         run: () => this.go(this.toggle(pane, index)),
       });
     }
+    if (items.length > 0) items.push('separator');
     const root = this.index()?.root ?? '';
-    items.push({ label: 'Ask about this', run: () => this.askAbout(aboutPart(found, root)) });
-    this.menu?.show(items, x, y);
+    items.push({
+      label: 'Ask about this',
+      icon: 'chat',
+      keys: 'A',
+      run: () => this.askAbout(aboutPart(found, root)),
+    });
+    this.contextMenu.open(items, { x, y });
   }
 
   /** Open the sheet a part stands for in the part's own pane: the open sheet as a step in the history, or the one beside. */

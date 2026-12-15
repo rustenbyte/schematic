@@ -30,8 +30,10 @@ import { Icon } from '../icon';
 import { ToolRow } from '../chat/tool-row';
 import { MapCard } from '../chat/map-card';
 import { ChatModel, isMapShow, quiet, type Entry, type Item } from '../chat-model';
+import { ChatActions } from '../chat-actions';
+import { ContextMenu } from '../context-menu';
 import { addToDraft, draftKey } from '../drafts';
-import { besideChatKey } from '../map/shows';
+import { Shows } from '../map/shows';
 import { modelName, seconds, STATUS_LABEL, tokens } from '../format';
 import { Layout } from '../layout';
 import { Live } from '../live';
@@ -145,31 +147,18 @@ function isTyping(target: EventTarget | null): boolean {
           </button>
         </div>
       }
-      <div class="menu-anchor">
-        <button class="icon-btn" [class.on]="menu()" (click)="menu.set(!menu())" aria-label="More" aria-haspopup="menu" [attr.aria-expanded]="menu()"><app-icon name="more" [size]="18" /></button>
-        @if (menu()) {
-          <div class="menu-backdrop" (click)="menu.set(false)"></div>
-          <div class="menu" role="menu">
-            @if (running()) {
-              <button role="menuitem" (click)="menu.set(false); stop()"><app-icon name="power" /> Stop session</button>
-            } @else {
-              <button role="menuitem" (click)="menu.set(false); start()"><app-icon name="play" [size]="14" /> Start session</button>
-            }
-            <button role="menuitem" (click)="menu.set(false); startRename()"><app-icon name="pencil" /> Rename</button>
-            <button role="menuitemcheckbox" [attr.aria-checked]="verbose()" (click)="menu.set(false); toggleVerbose()">
-              <app-icon name="list" /> Verbose mode
-              @if (verbose()) {
-                <app-icon class="tick" name="check" [stroke]="2.4" />
-              }
-            </button>
-            <hr />
-            <button role="menuitem" (click)="menu.set(false); copy('claude --resume ' + chat()?.sessionId)"><app-icon name="copy" /> Copy resume command</button>
-            <button role="menuitem" (click)="menu.set(false); copy('tmux -L schematic attach -t ci-' + chat()?.id)"><app-icon name="terminal" /> Copy terminal attach command</button>
-            <hr />
-            <button role="menuitem" class="danger" (click)="menu.set(false); archive()"><app-icon name="archive" /> Archive</button>
-          </div>
-        }
-      </div>
+      <button
+        #more
+        type="button"
+        class="icon-btn"
+        [class.on]="contextMenu.isFrom(more)"
+        (click)="openMore(more)"
+        aria-label="More"
+        aria-haspopup="menu"
+        [attr.aria-expanded]="contextMenu.isFrom(more)"
+      >
+        <app-icon name="more" [size]="18" />
+      </button>
     </header>
     }
 
@@ -357,9 +346,6 @@ function isTyping(target: EventTarget | null): boolean {
     .ctx-label { color: var(--faint); }
     .ctx-pct { font-variant-numeric: tabular-nums; min-width: 28px; }
     .cost { font-size: var(--fs-sm); color: var(--muted); font-variant-numeric: tabular-nums; padding: 0 var(--s1); }
-    .menu-anchor { position: relative; }
-    .menu-backdrop { position: fixed; inset: 0; z-index: 20; }
-    .menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 21; }
     .tabs { padding: var(--s2) var(--s3); border-bottom: 1px solid var(--border); background: var(--bg); }
     .tabs .seg { display: flex; }
     .tabs .seg button { flex: 1; height: 32px; font-size: var(--fs-ui); }
@@ -378,7 +364,6 @@ function isTyping(target: EventTarget | null): boolean {
     .origin { margin-top: var(--s1); font-size: var(--fs-xs); color: var(--faint); }
     .answer { color: var(--text); }
     .answer.agent, .thinking.agent { margin-left: var(--s5); padding-left: var(--s3); border-left: 2px solid var(--border-strong); font-size: var(--fs-md); }
-    .menu .tick { margin-left: auto; color: var(--accent); }
     .answer.streaming ::ng-deep .md > :last-child::after { content: ''; display: inline-block; width: 7px; height: 1em; margin-left: 3px; border-radius: 1px; background: var(--accent); vertical-align: -0.15em; animation: pulse 1s infinite; }
     .thinking { color: var(--muted); font-size: var(--fs-ui); }
     .thinking summary { display: inline-flex; align-items: center; gap: 6px; padding: 2px var(--s2) 2px 6px; margin-left: -6px; border-radius: var(--r-sm); cursor: pointer; list-style: none; color: var(--muted); user-select: none; transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
@@ -436,6 +421,9 @@ export class ChatPage implements OnDestroy {
   private readonly live = inject(Live);
   private readonly router = inject(Router);
   private readonly workspace = inject(Workspace);
+  private readonly actions = inject(ChatActions);
+  private readonly shows = inject(Shows);
+  protected readonly contextMenu = inject(ContextMenu);
   protected readonly layout = inject(Layout);
   private readonly scroller = viewChild<ElementRef<HTMLElement>>('scroller');
   private readonly composer = viewChild(Composer);
@@ -447,7 +435,6 @@ export class ChatPage implements OnDestroy {
   protected readonly partial = signal(false);
   protected readonly error = signal('');
   protected readonly renaming = signal(false);
-  protected readonly menu = signal(false);
   protected readonly panel = signal<Panel | null>(this.storedPanel());
   protected readonly panelWidth = signal(Number(localStorage.getItem(PANEL_WIDTH_KEY)) || 460);
   protected readonly view = signal<'chat' | Panel>('chat');
@@ -704,10 +691,6 @@ export class ChatPage implements OnDestroy {
     if (event.key === 'Escape') {
       // Beside the map, Esc there is the map's.
       if (this.embedded() && !this.host.nativeElement.contains(event.target as Node | null)) return;
-      if (this.menu()) {
-        this.menu.set(false);
-        return;
-      }
       if (this.chat()?.status === 'busy' && !event.defaultPrevented) {
         event.preventDefault();
         this.interrupt();
@@ -741,7 +724,20 @@ export class ChatPage implements OnDestroy {
   /** The map opens with this chat beside it. */
   protected besideMap(): void {
     const chat = this.chat();
-    if (chat !== null) localStorage.setItem(besideChatKey(chat.projectId), chat.id);
+    if (chat !== null) this.shows.putBeside(chat.projectId, chat.id);
+  }
+
+  /** The ⋯ button: the chat's menu, the same as on its row in the sidebar. */
+  protected openMore(button: HTMLElement): void {
+    const chat = this.chat();
+    if (chat === null) return;
+    const items = this.actions.menu(chat, {
+      page: true,
+      act: (action) => void this.act(action),
+      rename: () => this.startRename(),
+      verbose: () => this.toggleVerbose(),
+    });
+    this.contextMenu.toggle(items, button);
   }
 
   protected async send(text: string): Promise<void> {
@@ -766,21 +762,10 @@ export class ChatPage implements OnDestroy {
     void this.act(() => this.api.start(this.chatId()));
   }
 
-  protected stop(): void {
-    void this.act(() => this.api.stop(this.chatId()));
-  }
-
   /** Answers a permission request, or Claude's questions (`answers`, one per question; `allow: false` declines them). */
   protected async answer(askId: string, answer: { allow: boolean; always?: boolean; answers?: string[] }): Promise<void> {
     await this.act(() => this.api.answer(this.chatId(), askId, answer));
     this.composer()?.focus();
-  }
-
-  protected async archive(): Promise<void> {
-    const chat = this.chat();
-    if (chat === null || !confirm(`Archive "${chat.title}"? Its claude session stops; the history stays.`)) return;
-    await this.act(() => this.api.archive(chat.id));
-    await this.router.navigate(['/p', chat.projectId]);
   }
 
   protected startRename(): void {
@@ -791,14 +776,6 @@ export class ChatPage implements OnDestroy {
   protected async saveTitle(title: string): Promise<void> {
     this.renaming.set(false);
     if (title.trim() && title !== this.chat()?.title) await this.act(() => this.api.rename(this.chatId(), title.trim()));
-  }
-
-  protected async copy(text: string): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      prompt('Copy this:', text);
-    }
   }
 
   protected togglePanel(panel: Panel): void {
