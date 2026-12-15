@@ -135,6 +135,15 @@ describe('QuestionCard', () => {
     expect(quiet.element.querySelector('button.option.on')).toBeNull();
   });
 
+  it('takes its digits from an empty composer, which keeps the focus in a chat', async () => {
+    const { element, press } = await mount(asked());
+    const composer = document.body.appendChild(document.createElement('textarea'));
+    composer.dataset['composer'] = '';
+    await press('2', composer);
+    expect([...element.querySelectorAll('button.option.on .label')].map((label) => label.textContent)).toEqual(['Blue']);
+    composer.remove();
+  });
+
   it('declines', async () => {
     const { element, sent } = await mount(asked());
     [...element.querySelectorAll<HTMLButtonElement>('.buttons .btn')].find((button) => button.textContent?.includes('Decline'))!.click();

@@ -236,6 +236,9 @@ export type Shown = { projectPath: string } & ({ surface: 'map'; show: MapShow }
 
 export class ApiError extends Error {}
 
+/** An answer to a waiting request: `answers` for Claude's questions, `message` with a refusal (a plan sent back). */
+export type Answer = { allow: boolean; always?: boolean; answers?: string[]; message?: string };
+
 /** The hub's API. Every change carries `X-CI`, which another site's page cannot send. */
 @Injectable({ providedIn: 'root' })
 export class Api {
@@ -352,8 +355,14 @@ export class Api {
     return this.call<Chat>('POST', `/api/chats/${id}/archive`, {});
   }
   /** Answers a permission request (`allow`, `always`), or Claude's questions: `answers` in their order, or a decline. */
-  answer(id: string, askId: string, answer: { allow: boolean; always?: boolean; answers?: string[] }) {
-    return this.call<null>('POST', `/api/chats/${id}/asks/${askId}`, { allow: answer.allow, always: answer.always === true, ...(answer.answers ? { answers: answer.answers } : {}) });
+  /** Answers a request: a permission, Claude's questions (`answers`), or its plan; a refusal may say why (`message`). */
+  answer(id: string, askId: string, answer: Answer) {
+    return this.call<null>('POST', `/api/chats/${id}/asks/${askId}`, {
+      allow: answer.allow,
+      always: answer.always === true,
+      ...(answer.answers ? { answers: answer.answers } : {}),
+      ...(answer.message ? { message: answer.message } : {}),
+    });
   }
   /** A folder of the project. */
   tree(projectId: string, path: string) {

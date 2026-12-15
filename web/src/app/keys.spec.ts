@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isHelpKey } from './keys';
+import { isHelpKey, isWriting } from './keys';
 
 function press(key: string, target: Element, init: KeyboardEventInit = {}): KeyboardEvent {
   let seen: KeyboardEvent | null = null;
@@ -25,5 +25,20 @@ describe('the help key', () => {
       expect(isHelpKey(press('?', field))).toBe(false);
       field.remove();
     }
+  });
+});
+
+describe('writing', () => {
+  it('is any field, but the composer only once something is typed in it', () => {
+    const input = document.createElement('input');
+    const composer = document.createElement('textarea');
+    composer.dataset['composer'] = '';
+    const other = document.createElement('textarea');
+    expect(isWriting(input)).toBe(true);
+    expect(isWriting(other)).toBe(true);
+    expect(isWriting(composer)).toBe(false);
+    composer.value = 'y';
+    expect(isWriting(composer)).toBe(true);
+    expect(isWriting(document.createElement('div'))).toBe(false);
   });
 });

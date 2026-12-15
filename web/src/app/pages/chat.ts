@@ -16,9 +16,10 @@ import {
   viewChild,
 } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
-import { Api, type Chat, type ChatEvent, type Delta } from '../api';
+import { Api, type Answer, type Chat, type ChatEvent, type Delta } from '../api';
 import { AskCard } from '../chat/ask-card';
 import { QuestionCard } from '../chat/question-card';
+import { PlanCard } from '../chat/plan-card';
 import { Changes, fileChanges } from '../chat/changes';
 import { Composer, type Engine } from '../chat/composer';
 import { Console } from '../chat/console';
@@ -39,6 +40,7 @@ import { ChatAtHand } from '../workbench/at-hand';
 import type { DockIntro } from '../workbench/docked-chat';
 import { DockTabBody, Workbench, type DockTab } from '../workbench/frame';
 import { modelName, seconds, STATUS_LABEL, tokens } from '../format';
+import { isWriting } from '../keys';
 import { Layout } from '../layout';
 import { Live } from '../live';
 import { Markdown } from '../markdown';
@@ -50,13 +52,10 @@ type EndItem = Extract<Item, { kind: 'end' }>;
 /** How many of a chat's latest events open with it; the rest on request. */
 const FIRST_EVENTS = 800;
 
-function isTyping(target: EventTarget | null): boolean {
-  return target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
-}
 
 @Component({
   selector: 'app-chat',
-  imports: [NgTemplateOutlet, RouterLink, Workbench, DockTabBody, Markdown, ToolRow, ShowCard, AskCard, QuestionCard, Composer, Changes, Console, StepsLine, TerminalWait, FileBrowser, Icon],
+  imports: [NgTemplateOutlet, RouterLink, Workbench, DockTabBody, Markdown, ToolRow, ShowCard, AskCard, QuestionCard, PlanCard, Composer, Changes, Console, StepsLine, TerminalWait, FileBrowser, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'onKey($event)', '[class.embedded]': 'embedded()' },
   providers: [FileOpener],
@@ -180,13 +179,22 @@ function isTyping(target: EventTarget | null): boolean {
                   <app-tool [item]="item" [root]="root()" />
                 }
               } @else if (item.kind === 'ask') {
-                <app-ask [item]="item" [root]="root()" [keys]="layout.desktop() && item.askId === openAsk()?.askId" (answer)="answer(item.askId, $event)" />
+                <app-ask [item]="item" [root]="root()" [keys]="layout.desktop() && item.askId === openAsk()?.askId" [error]="answerError(item.askId)" (answer)="answer(item.askId, $event)" />
               } @else if (item.kind === 'question') {
                 <app-question
                   [item]="item"
                   [keys]="layout.desktop() && item.askId !== null && item.askId === openAsk()?.askId"
+                  [error]="answerError(item.askId)"
                   (answer)="item.askId !== null && answer(item.askId, $event)"
                   (openConsole)="showConsole()"
+                />
+              } @else if (item.kind === 'plan') {
+                <app-plan-card
+                  [item]="item"
+                  [projectId]="chat()?.projectId ?? ''"
+                  [keys]="layout.desktop() && item.askId !== null && item.askId === openAsk()?.askId"
+                  [error]="answerError(item.askId)"
+                  (answer)="item.askId !== null && answer(item.askId, $event)"
                 />
               } @else if (item.kind === 'end') {
                 <div class="end" [class.stopped]="item.reason === 'aborted'" [attr.data-anchor]="item.key">
@@ -439,14 +447,19 @@ export class ChatPage implements OnDestroy {
   });
   /** Moves with each tool Claude finishes: files may have changed, so the Files panel reads them again. */
   protected readonly toolStamp = computed(() => this.items().reduce((count, item) => count + (item.kind === 'tool' && item.result !== undefined ? 1 : 0), 0));
-  /** The newest request open in the chat, which the keys answer: a permission (Y, A, N), or Claude's questions. */
-  protected readonly openAsk = computed<{ askId: string; question: boolean } | null>(() => {
+  /**
+   * The newest request open in the chat, which the keys answer: a permission (Y, A, N, taken here), Claude's questions
+   * or its plan (their cards take their own keys).
+   */
+  protected readonly openAsk = computed<{ askId: string; kind: 'ask' | 'question' | 'plan' } | null>(() => {
     for (const item of [...this.items()].reverse()) {
-      if (item.kind === 'ask' && item.state === 'open') return { askId: item.askId, question: false };
-      if (item.kind === 'question' && item.ask === 'open' && item.askId !== null) return { askId: item.askId, question: true };
+      if (item.kind === 'ask' && item.state === 'open') return { askId: item.askId, kind: 'ask' };
+      if ((item.kind === 'question' || item.kind === 'plan') && item.ask === 'open' && item.askId !== null) return { askId: item.askId, kind: item.kind };
     }
     return null;
   });
+  /** Why an answer did not go through, by its request: said on the request's card. */
+  private readonly answerErrors = signal<ReadonlyMap<string, string>>(new Map());
 
   protected readonly context = computed(() => {
     const context = this.chat()?.usage?.context;
@@ -478,7 +491,8 @@ export class ChatPage implements OnDestroy {
       !(last?.kind === 'text' && last.streaming) &&
       !(last?.kind === 'tool' && last.result === undefined) &&
       last?.kind !== 'ask' &&
-      !(last?.kind === 'question' && !last.done)
+      !(last?.kind === 'question' && !last.done) &&
+      !(last?.kind === 'plan' && !last.done)
     );
   });
 
@@ -644,10 +658,10 @@ export class ChatPage implements OnDestroy {
       }
       return;
     }
-    // y, a or n answer the newest open permission request, when no text field has the keys. Claude's questions take
-    // their own keys (digits and Enter, in the question card).
+    // y, a or n answer the newest open permission request, when nothing is being written (an empty composer is not).
+    // Claude's questions take their own keys (digits and Enter, in the question card).
     const ask = this.openAsk();
-    if (ask !== null && !ask.question && !isTyping(event.target) && !event.metaKey && !event.ctrlKey && !event.altKey) {
+    if (ask?.kind === 'ask' && !isWriting(event.target) && !event.metaKey && !event.ctrlKey && !event.altKey) {
       const key = event.key.toLowerCase();
       if (key === 'y' || key === 'a' || key === 'n') {
         event.preventDefault();
@@ -659,7 +673,9 @@ export class ChatPage implements OnDestroy {
   /** Whether a key is this chat's to take: y, a or n while a permission request waits and no text field has the keys. */
   wantsKey(event: KeyboardEvent): boolean {
     const ask = this.openAsk();
-    return ask !== null && !ask.question && !isTyping(event.target) && ['y', 'a', 'n'].includes(event.key.toLowerCase());
+    if (ask === null || isWriting(event.target)) return false;
+    const key = event.key.toLowerCase();
+    return ask.kind === 'ask' ? ['y', 'a', 'n'].includes(key) : ask.kind === 'plan' ? ['y', 'n'].includes(key) : /^[1-9]$/.test(key);
   }
 
   /** Adds `text` to what is in the chat's box, as "Ask about this" on the map does, with the caret at its end. */
@@ -714,10 +730,28 @@ export class ChatPage implements OnDestroy {
     void this.act(() => this.api.start(this.chatId()));
   }
 
-  /** Answers a permission request, or Claude's questions (`answers`, one per question; `allow: false` declines them). */
-  protected async answer(askId: string, answer: { allow: boolean; always?: boolean; answers?: string[] }): Promise<void> {
-    await this.act(() => this.api.answer(this.chatId(), askId, answer));
+  /**
+   * Answers a permission request, Claude's questions (`answers`, one per question; `allow: false` declines them), or its
+   * plan (`allow: false` sends it back, with the person's `message`). What goes wrong is said on the request's card.
+   */
+  protected async answer(askId: string, answer: Answer): Promise<void> {
+    let failed = '';
+    try {
+      await this.api.answer(this.chatId(), askId, answer);
+    } catch (error) {
+      failed = (error as Error).message || 'the hub did not take the answer';
+    }
+    this.answerErrors.update((errors) => {
+      const next = new Map(errors);
+      if (failed) next.set(askId, failed);
+      else next.delete(askId);
+      return next;
+    });
     this.composer()?.focus();
+  }
+
+  protected answerError(askId: string | null): string {
+    return askId === null ? '' : (this.answerErrors().get(askId) ?? '');
   }
 
   protected startRename(): void {

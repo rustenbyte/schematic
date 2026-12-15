@@ -39,8 +39,10 @@ plugin's events, the hub stores:
 
 - `notice{text, level}`: such as started, resumed, stopped or exited;
 - `cleared` after `/clear`;
-- `permission.ask` (with `toolUseId` where the plugin named the call), `permission.answer` (`allow`, `always`, and
-  `answers` for Claude's questions), `permission.closed` (answered in the terminal) and `permission.expired`.
+- `permission.ask` (with `toolUseId` where the plugin named the call), `permission.answer` (`allow`, `always`,
+  `answers` for Claude's questions, and `message` with a refusal that says why), `permission.closed` (answered in the
+  terminal; with `reason: 'ended'` when nobody answered it because Claude stopped or the turn ended, and
+  `reason: 'restart'` when the hub before a restart left it open) and `permission.expired`.
 
 The mode a `hello` or `mode` reports becomes the chat's `permissionMode`, so that a resume (after an idle stop, say)
 starts claude in it again. The model and effort a `hello` or `model` reports are only shown (the chat's `reported`);
@@ -78,7 +80,8 @@ The body is the `classic.PermissionRequest` input: `tool`, `input`, `canAlways`,
 tell which running call it is for (the one with that tool and input, else the only call of that tool). The hub records
 a `permission.ask` and holds the request until one of these:
 
-- The web app answers. The response is `{allow, always}`.
+- The web app answers. The response is `{allow, always}`, with `message` when a refusal says why: the plugin denies
+  with it, as `Denied from schematic: <message>`.
 - The timeout passes (`permissionTimeoutSeconds`). The response is `{}`: the plugin leaves the decision to the
   terminal dialog, which stays open.
 - The dialog is answered in the terminal first: the plugin's hook is aborted, which closes the request. The hub also
@@ -91,6 +94,22 @@ picked, the labels picked joined with `, `, or the person's own words. The hub r
 only open the dialog again) and never offers `always`. The plugin gives the tool its answers as the dialog does,
 `{behavior: 'allow', updatedInput: {...input, answers: {<question>: <answer>}}}`, keyed by each question's full text.
 `{allow: false}` declines: the tool is denied, and Claude hears that the person declined to answer.
+
+Claude's plan comes this way as well: ExitPlanMode asks as it leaves plan mode, with the plan as `input.plan`, which the
+plugin sends whole (up to 100,000 characters) rather than cut short like other inputs. The web app shows it as a plan
+card and answers `{allow: true}` (approve: Claude starts) or `{allow: false, message?}` (keep planning: Claude hears
+that the person wants to keep planning, and their note). The hub never offers `always` for it. As with a question, the
+plan's dialog is the call itself, so the plugin allows it with its input given back (`updatedInput`): a bare allow
+leaves the terminal's dialog, and Claude, waiting. Claude then goes on in the mode it was in before planning.
+
+The plugin's own tools never come this way: `schematic_*` and the surfaces' `_show` and `_view` only read, or point
+the person at something, so the plugin runs them itself at `tool.call`, before the engine's permission check, in every
+permission mode. It has to: plan mode holds a tool a plugin registered as one that writes, and asks for it whatever
+`--allowedTools` or a permission hook's allow says.
+
+A hub that starts again holds none of the requests the hub before it held, and their plugins have gone to the terminal
+dialog: it closes every request it finds asked and never settled (`permission.closed`, `reason: 'restart'`), so no
+card waits on an answer that can no longer be given. A chat that stops closes its own the same way (`reason: 'ended'`).
 
 ### `POST /link/:chat/:surface/show` and `GET /link/:chat/:surface/sight`
 
@@ -151,7 +170,7 @@ All routes live under `/api`. Every request that changes something needs `X-CI: 
 | `GET /api/chats/:id/events?after=&last=` | stored events, oldest first |
 | `GET /api/chats/:id/commands`, `GET /api/chats/:id/screen` | slash commands; the terminal's text |
 | `POST /api/chats/:id/{send,unqueue,interrupt,keys,mode,start,stop,archive}` | `{text}`, `{index}`, `{}`, `{keys}`, `{}` (Shift+Tab), … |
-| `POST /api/chats/:id/asks/:ask` | `{allow, always}`; Claude's questions: `{allow: true, answers}` or `{allow: false}` |
+| `POST /api/chats/:id/asks/:ask` | `{allow, always, message?}`; Claude's questions: `{allow: true, answers}` or `{allow: false}`; its plan: `{allow: true}` or `{allow: false, message?}` |
 | `GET /api/usage?days=` | `{limits, days: [{day, projectPath, turns, …tokens}]}` |
 | `GET /api/projects/:id/tree?path=` | a folder: `{path, entries: [{name, kind: dir\|file, link?, ignored?}], truncated?}` |
 | `GET /api/projects/:id/file?path=` | `{path, size, modifiedAt, kind: text\|binary\|image, text?, truncated?}` (the first MiB) |

@@ -21,6 +21,7 @@ describe('waitsFor', () => {
     expect(waitsFor({ asks: ['a1'], asking: { tool: 'AskUserQuestion', questions: 1 } })).toBe('Asks you a question');
     expect(waitsFor({ asks: ['a1'], asking: { tool: 'AskUserQuestion', questions: 3 } })).toBe('Asks you 3 questions');
     expect(waitsFor({ asks: ['a1'], asking: { tool: 'Bash', questions: 0 } })).toBe('Wants to use Bash');
+    expect(waitsFor({ asks: ['a1'], asking: { tool: 'ExitPlanMode', questions: 0 } })).toBe('A plan to approve');
     expect(waitsFor({ asks: ['a1'] })).toBe('Wants your permission');
     expect(waitsFor({ asks: [], waitingFor: 'Trust this folder?' })).toBe('Trust this folder?');
     expect(waitsFor({ asks: [] })).toBe('Waiting in the terminal');

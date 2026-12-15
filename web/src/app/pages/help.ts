@@ -53,8 +53,9 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
       { keys: ['Shift+Tab'], what: 'The next permission mode, in the message box' },
       { keys: ['/'], what: 'Claude Code’s commands, at the start of a message: ↑ ↓ choose, Tab completes, Esc hides them' },
       { keys: ['Ctrl+O'], what: 'Verbose mode on or off' },
-      { keys: ['Y', 'A', 'N'], what: 'Allow, always allow, or deny the newest permission request, outside the message box' },
-      { keys: ['1–9'], what: 'Pick an option of Claude’s question; the number after the last option types your own. Enter sends' },
+      { keys: ['Y', 'A', 'N'], what: 'Allow, always allow, or deny the newest permission request, while the message box is empty' },
+      { keys: ['1–9'], what: 'Pick an option of Claude’s question, while the message box is empty; the number after the last option types your own. Enter sends' },
+      { keys: ['Y', 'N'], what: 'Approve Claude’s plan, or keep planning: N opens a note for Claude, Enter sends it back, Esc cancels' },
       { keys: ['⌘P'], what: 'Go to a file, in the Files panel' },
       { keys: ['⇧⌘F'], what: 'Search the project’s files' },
       { keys: ['←', '→'], what: 'The screenshots shown full size, one by one. Esc closes them' },
@@ -201,12 +202,19 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
           <ul>
             <li>
               <strong>Permission requests</strong> show as a card in the chat: Allow <kbd>Y</kbd>, Always allow <kbd>A</kbd> (for this in this
-              project), or Deny <kbd>N</kbd>. The keys work while the message box doesn't have the focus. The terminal asks at the same time, and the
-              first answer wins. With no answer from the app within nine minutes, the terminal's question stays open: answer it in the Console.
+              project), or Deny <kbd>N</kbd>. The keys work while nothing is typed in the message box. The terminal asks at the same time, and the
+              first answer wins. With no answer from the app within nine minutes, the terminal's question stays open: answer it in the Console. If an
+              answer doesn't go through, the card says why. schematic's own tools (showing you the map, the files or GitHub, and the map's
+              queries) never ask.
             </li>
             <li>
               <strong>Claude's questions</strong> are a form: pick an option for each question, several where it asks for several, or type your own
               answer. Decline answers none. On the Mac, <kbd>1</kbd>–<kbd>9</kbd> pick an option and <kbd>Enter</kbd> sends.
+            </li>
+            <li>
+              <strong>Claude's plan</strong>, as it leaves plan mode, is a card of its own: the plan, and what Claude showed you on the map while
+              planning, each step there to show again. Approve <kbd>Y</kbd> lets Claude start, in the mode it was in before planning. Keep planning <kbd>N</kbd> sends it back, with a note
+              for Claude if you write one (<kbd>Enter</kbd> sends it). The card stays in the chat with how it was answered.
             </li>
             <li>The chats waiting for an answer are counted in the sidebar, and listed under Needs you on the Overview.</li>
           </ul>

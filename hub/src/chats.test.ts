@@ -232,6 +232,52 @@ test('a permission request the terminal answered first is closed', async () => {
   assert.deepEqual(r.chats.get(chat.id).asks, [])
 })
 
+test('a refusal carries the person’s note to the plugin, an allow never does', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  const refused = r.chats.ask(chat.id, { tool: 'Bash', input: { command: 'rm x' }, canAlways: true }, new AbortController().signal)
+  const first = String(r.chats.events(chat.id).find((event) => event.type === 'permission.ask')!.data.askId)
+  r.chats.answer(chat.id, first, { allow: false, message: '  Not that folder.  ' })
+  assert.deepEqual(await refused, { allow: false, always: false, message: 'Not that folder.' })
+  const allowed = r.chats.ask(chat.id, { tool: 'Bash', input: { command: 'ls' }, canAlways: true }, new AbortController().signal)
+  const second = String(r.chats.events(chat.id).filter((event) => event.type === 'permission.ask')[1]!.data.askId)
+  r.chats.answer(chat.id, second, { allow: true, message: 'ignored' })
+  assert.deepEqual(await allowed, { allow: true, always: false })
+})
+
+test('Claude’s plan is asked with the plan whole, never with Always', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  const plan = `# Plan\n\n${'A step. '.repeat(500)}`
+  const pending = r.chats.ask(chat.id, { tool: 'ExitPlanMode', input: { plan }, canAlways: true }, new AbortController().signal)
+  const asked = r.chats.events(chat.id).find((event) => event.type === 'permission.ask')!
+  assert.deepEqual(asked.data.input, { plan })
+  assert.equal(asked.data.canAlways, false)
+  r.chats.answer(chat.id, String(asked.data.askId), { allow: true, always: true })
+  assert.deepEqual(await pending, { allow: true, always: false })
+})
+
+test('requests left open by an earlier hub are closed when the next one opens', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  r.store.addEvent(chat.id, 'permission.ask', { askId: 'left', tool: 'Bash', input: {}, canAlways: false })
+  r.store.addEvent(chat.id, 'permission.ask', { askId: 'done', tool: 'Bash', input: {}, canAlways: false })
+  r.store.addEvent(chat.id, 'permission.answer', { askId: 'done', allow: true, always: false })
+  await r.chats.open()
+  const closed = r.chats.events(chat.id).filter((event) => event.type === 'permission.closed').map((event) => event.data)
+  assert.deepEqual(closed, [{ askId: 'left', reason: 'restart' }])
+})
+
+test('a request nobody can answer any more is closed as ended: Claude stopped, or its turn ended', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  const ended = () => r.chats.events(chat.id).filter((event) => event.type === 'permission.closed').map((event) => event.data.reason)
+  const cut = r.chats.ask(chat.id, { tool: 'Bash', input: {}, canAlways: false }, new AbortController().signal)
+  r.chats.receive(chat.id, [{ type: 'turn.end', turnId: 't1', reason: 'interrupted' }])
+  assert.deepEqual(await cut, {})
+  const stopped = r.chats.ask(chat.id, { tool: 'ExitPlanMode', input: { plan: '# Plan' }, canAlways: false }, new AbortController().signal)
+  await r.chats.stop(chat.id)
+  assert.deepEqual(await stopped, {})
+  assert.deepEqual(ended(), ['ended', 'ended'])
+  assert.deepEqual(r.chats.get(chat.id).asks, [])
+})
+
 const QUESTIONS = {
   questions: [
     { question: 'Which database?', header: 'Database', options: [{ label: 'SQLite' }, { label: 'Postgres' }], multiSelect: false },

@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, ElementRef, inject, input, output, signal } from '@angular/core';
 import type { Item, Question } from '../chat-model';
 import { Icon } from '../icon';
+import { isWriting } from '../keys';
 
 type QuestionItem = Extract<Item, { kind: 'question' }>;
 
@@ -29,10 +30,6 @@ export function pickOption(question: Question, choice: Choice, index: number): C
 export function typeOther(question: Question, choice: Choice, text: string): Choice {
   const other = text === '' ? null : text;
   return question.multiSelect ? { ...choice, other } : { picked: other === null ? choice.picked : [], other };
-}
-
-function isTyping(target: EventTarget | null): boolean {
-  return target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
 }
 
 /**
@@ -150,6 +147,9 @@ function isTyping(target: EventTarget | null): boolean {
             <span class="left">{{ n === 1 ? 'One question' : n + ' questions' }} left</span>
           }
         </div>
+        @if (error()) {
+          <p class="error" role="alert"><app-icon name="alert" [size]="13" /> Couldn't answer: {{ error() }}</p>
+        }
       </div>
     } @else {
       <div class="settled" [class.declined]="outcome().declined" [class.waiting]="outcome().waiting" role="group" [attr.aria-label]="outcome().label">
@@ -221,6 +221,7 @@ function isTyping(target: EventTarget | null): boolean {
     .preview { margin: var(--s2) 0 0; max-height: 260px; overflow: auto; padding: 10px var(--s3); border: 1px solid var(--border); border-radius: var(--r); background: var(--code-bg); font-size: var(--fs-sm); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
     .buttons { display: flex; flex-wrap: wrap; gap: var(--s2); margin-top: var(--s4); align-items: center; }
     .left { font-size: var(--fs-sm); color: var(--faint); }
+    .error { display: flex; align-items: center; gap: 6px; margin: var(--s2) 0 0; font-size: var(--fs-sm); color: var(--danger); }
     .settled { display: flex; flex-direction: column; gap: var(--s2); padding: var(--s3); border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); font-size: var(--fs-ui); line-height: 1.5; }
     .settled.waiting { border-color: var(--border-strong); }
     .said-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--muted); font-size: var(--fs-sm); }
@@ -241,6 +242,8 @@ export class QuestionCard {
   readonly item = input.required<QuestionItem>();
   /** Whether digits and Enter answer it: the newest open request, on a keyboard. */
   readonly keys = input(false);
+  /** Why the last answer did not go through, from the page. */
+  readonly error = input('');
   /** The answers, one per question, or a decline (`allow: false`). */
   readonly answer = output<{ allow: boolean; answers?: string[] }>();
   readonly openConsole = output<void>();
@@ -273,7 +276,9 @@ export class QuestionCard {
         : { label: 'Answered in the terminal', icon: 'check-circle' as const, declined: false, waiting: false };
     }
     if (ask === 'closed') return { label: 'Answered in the terminal', icon: 'check-circle' as const, declined: false, waiting: false };
-    const label = ask === 'expired' ? 'No answer here in time: Claude waits for it in the terminal' : 'Claude asks in the terminal';
+    if (ask === 'ended') return { label: 'Ended without an answer', icon: 'x-circle' as const, declined: true, waiting: false };
+    const label =
+      ask === 'expired' ? 'No answer here in time: Claude waits for it in the terminal' : ask === 'left' ? 'The app restarted: Claude asks in the terminal' : 'Claude asks in the terminal';
     return { label, icon: 'question' as const, declined: false, waiting: true };
   });
 
@@ -337,8 +342,9 @@ export class QuestionCard {
   protected onKey(event: KeyboardEvent): void {
     if (!this.keys() || this.item().ask !== 'open' || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
     const target = event.target;
-    if (isTyping(target)) {
-      // In its own boxes Enter sends, or goes on to the question still open; elsewhere (the composer) it is not ours.
+    if (isWriting(target)) {
+      // In its own boxes Enter sends, or goes on to the question still open; elsewhere (what the composer holds) it is
+      // not ours. An empty composer is not being written in: digits pick an option from it.
       if (!(target instanceof HTMLElement) || !this.host.nativeElement.contains(target)) return;
       if (event.key === 'Enter') {
         event.preventDefault();

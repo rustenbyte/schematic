@@ -49,6 +49,7 @@ export function modelName(model: string): string {
 export function waitsFor(chat: Pick<Chat, 'asks' | 'asking' | 'waitingFor'>): string {
   const asking = chat.asking ?? null;
   if (asking !== null && asking.questions > 0) return asking.questions === 1 ? 'Asks you a question' : `Asks you ${asking.questions} questions`;
+  if (asking !== null && asking.tool === 'ExitPlanMode') return 'A plan to approve';
   if (asking !== null) return `Wants to use ${asking.tool}`;
   if (chat.asks.length > 0) return 'Wants your permission';
   return chat.waitingFor ?? 'Waiting in the terminal';

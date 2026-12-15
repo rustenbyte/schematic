@@ -224,6 +224,53 @@ test('a permission the phone denies is denied', async ($, on) => {
   expect(w.asked.length).toBe(1)
 })
 
+test("the plugin's own tools never ask, in any mode: it runs them itself, before the engine's permission check", async ($, on) => {
+  let engine = 0
+  const w = world(on, { schematic: '/opt/schematic', permission: { allow: false }, during: async () => void engine++ })
+  await $.session.start(start)
+  await $.tool.call({ tool: 'mcp__hub-link__map_show', tool_use_id: 'u1', parts: ['hub.chats'] } as never)
+  await $.tool.call({ tool: 'mcp__hub-link__schematic_routes', tool_use_id: 'u2' } as never)
+  expect(engine).toBe(0)
+  expect(w.asked).toEqual([{ parts: ['hub.chats'] }])
+  expect(w.ran).toEqual([['/opt/schematic', '--project', '/tmp/project', 'routes']])
+  expect(w.posted.filter((event) => event.type === 'tool.result').map((event) => [event.id, event.ok])).toEqual([
+    ['u1', true],
+    ['u2', true],
+  ])
+  // Should one reach the engine after all, its permission request is allowed at once, plan mode or not.
+  expect(await $.classic.PermissionRequest({ tool_name: 'mcp__hub-link__map_view', tool_input: {}, permission_mode: 'plan' } as never)).toEqual({ decision: { behavior: 'allow' } })
+  // Another server's tool of the same name is not ours: the engine runs it, and asks.
+  await $.tool.call({ tool: 'mcp__other__map_show', tool_use_id: 'u3' } as never)
+  await $.classic.PermissionRequest({ tool_name: 'mcp__other__map_show', tool_input: {} } as never)
+  expect(engine).toBe(1)
+  expect(w.asked.length).toBe(2)
+})
+
+test('a denial with a note tells Claude the note', async ($, on) => {
+  world(on, { permission: { allow: false, message: ' not that folder ' } })
+  await $.session.start(start)
+  const answer = await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: { command: 'rm x' } } as never)
+  expect(answer).toEqual({ decision: { behavior: 'deny', message: 'Denied from schematic: not that folder' } })
+})
+
+test('Claude’s plan goes to the chat whole, never with Always; approving it allows it', async ($, on) => {
+  const w = world(on, { permission: { allow: true, always: true } })
+  await $.session.start(start)
+  const plan = `# The plan\n\n${'A step. '.repeat(1000)}`
+  const setMode = { type: 'setMode', mode: 'acceptEdits', destination: 'session' }
+  const answer = await $.classic.PermissionRequest({ tool_name: 'ExitPlanMode', tool_input: { plan }, permission_suggestions: [setMode] } as never)
+  expect(w.asked).toEqual([{ tool: 'ExitPlanMode', input: { plan }, canAlways: false }])
+  // Its dialog is the call itself: it settles only when given its input back, as a question's does.
+  expect(answer).toEqual({ decision: { behavior: 'allow', updatedInput: { plan } } })
+})
+
+test('a plan sent back from the chat keeps Claude planning, with the person’s note', async ($, on) => {
+  world(on, { permission: { allow: false, message: 'Walk it on the map first.' } })
+  await $.session.start(start)
+  const answer = await $.classic.PermissionRequest({ tool_name: 'ExitPlanMode', tool_input: { plan: '# Plan' } } as never)
+  expect(answer).toEqual({ decision: { behavior: 'deny', message: 'The person wants to keep planning, and says: Walk it on the map first.' } })
+})
+
 test('a permission the phone leaves unanswered goes to the terminal dialog', async ($, on) => {
   world(on, { permission: {} })
   await $.session.start(start)
