@@ -3,7 +3,7 @@ import type { MapShow } from '../api';
 import { ChatAtHand } from '../workbench/at-hand';
 
 /**
- * A show to put on a project's map, asked for from a chat (its "Show on the map"): the map takes it as it opens, or
+ * A show to put on a project's map, asked for from a chat (a click on its map card): the map takes it as it opens, or
  * at once when it is open.
  */
 @Injectable({ providedIn: 'root' })
