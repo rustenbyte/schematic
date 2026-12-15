@@ -1,7 +1,8 @@
 import { createDecipheriv, createECDH, hkdfSync, randomBytes } from 'node:crypto'
 import { chmod, mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
+import { Apps, appSurface } from './apps.ts'
 import { Chats } from './chats.ts'
 import type { Config } from './config.ts'
 import { filesSurface, ProjectFiles } from './files.ts'
@@ -86,6 +87,7 @@ export type Rig = {
   surfaces: Surfaces
   github: GitHub
   speech: Speech
+  apps: Apps
   done: () => Promise<void>
 }
 
@@ -115,6 +117,8 @@ export async function rig(overrides: Partial<Config> = {}): Promise<Rig> {
     speechLanguage: 'nl',
     speechPrompt: 'Claude, tmux.',
     speechIdleMinutes: 10,
+    appPorts: [],
+    overlayFile: resolve(import.meta.dirname, '../../web/src/overlay/overlay.ts'),
     ...overrides,
   }
   const store = new Store(join(dir, 'hub.db'))
@@ -130,6 +134,9 @@ export async function rig(overrides: Partial<Config> = {}): Promise<Rig> {
   surfaces.register(githubSurface(github))
   github.follow(chats, (path) => surfaces.open(path, 'github'), 60_000)
   const speech = new Speech(config)
+  const apps = new Apps((id) => chats.get(id))
+  apps.follow(chats)
+  surfaces.register(appSurface(apps))
   return {
     dir,
     config,
@@ -142,8 +149,10 @@ export async function rig(overrides: Partial<Config> = {}): Promise<Rig> {
     surfaces,
     github,
     speech,
+    apps,
     done: async () => {
       speech.close()
+      apps.close()
       chats.close()
       github.close()
       maps.close()

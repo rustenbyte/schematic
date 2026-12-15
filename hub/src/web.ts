@@ -1,6 +1,7 @@
 import { readFile, stat } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { extname, join, normalize, sep } from 'node:path'
+import type { AppEvent, Apps } from './apps.ts'
 import { access, fromApp } from './auth.ts'
 import { type Chats, type HubEvent, UserError } from './chats.ts'
 import type { Config } from './config.ts'
@@ -67,10 +68,11 @@ export class Web {
   private readonly surfaces: Surfaces
   private readonly github: GitHub
   private readonly speech: Speech
+  private readonly apps: Apps
   /** The app's streams open now: none, and nobody is looking at anything. */
   private streams = 0
 
-  constructor(chats: Chats, store: Store, config: Config, push: Push, maps: Maps, surfaces: Surfaces, github: GitHub, speech: Speech) {
+  constructor(chats: Chats, store: Store, config: Config, push: Push, maps: Maps, surfaces: Surfaces, github: GitHub, speech: Speech, apps: Apps) {
     this.chats = chats
     this.store = store
     this.config = config
@@ -79,6 +81,7 @@ export class Web {
     this.surfaces = surfaces
     this.github = github
     this.speech = speech
+    this.apps = apps
     this.define()
   }
 
@@ -237,6 +240,35 @@ export class Web {
       if (!Number.isInteger(number) || number < 1) throw new UserError('an issue or pull request is a number')
       const project = await this.project(param(context, 0))
       return this.github.edit(project.path, number, readGitHubEdit(await this.body(context)))
+    })
+    // A chat's app: what its launch file names and how its servers are doing; started, stopped, another server shown.
+    const chatOf = async (context: Context) => {
+      const project = await this.project(param(context, 0))
+      const chat = context.request.method === 'GET' ? context.url.searchParams.get('chat') : (await this.body(context)).chat
+      return { project, chat: text(chat, 'chat') }
+    }
+    this.route('GET', '/api/projects/:id/app', async (context) => {
+      const { project, chat } = await chatOf(context)
+      return this.apps.view(project.path, chat)
+    })
+    this.route('POST', '/api/projects/:id/app/start', async (context) => {
+      const { project, chat } = await chatOf(context)
+      return this.apps.start(project.path, chat)
+    })
+    this.route('POST', '/api/projects/:id/app/restart', async (context) => {
+      const { project, chat } = await chatOf(context)
+      return this.apps.restart(project.path, chat)
+    })
+    this.route('POST', '/api/projects/:id/app/stop', async (context) => {
+      const { project, chat } = await chatOf(context)
+      await this.apps.view(project.path, chat)
+      this.apps.stop(chat)
+      return this.apps.view(project.path, chat)
+    })
+    this.route('POST', '/api/projects/:id/app/server', async (context) => {
+      const project = await this.project(param(context, 0))
+      const body = await this.body(context)
+      return this.apps.choose(project.path, text(body.chat, 'chat'), text(body.server, 'server'))
     })
     // What the person has in sight on a surface (the map, the files), for Claude to ask about; none once they leave it.
     this.route('PUT', '/api/projects/:id/:surface/sight', async (context) => {
@@ -448,6 +480,8 @@ export class Web {
     this.surfaces.on('show', shown)
     const github = (event: GitHubEvent) => write('github', event)
     this.github.on('github', github)
+    const app = (event: AppEvent) => write('app', event)
+    this.apps.on('app', app)
     if (chatId !== null) {
       try {
         for (const event of this.chats.events(chatId, sent)) deliver({ kind: 'event', event })
@@ -467,6 +501,7 @@ export class Web {
       this.maps.off('map', mapped)
       this.surfaces.off('show', shown)
       this.github.off('github', github)
+      this.apps.off('app', app)
     })
   }
 
