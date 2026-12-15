@@ -77,6 +77,11 @@ export const LAYOUT = [
   'overflow',
 ] as const;
 
+/** Where a label of `width` starts over an element at `left`: above it, and inside a page `page` wide. */
+export function labelLeft(left: number, width: number, page: number): number {
+  return Math.max(4, Math.min(left, page - width - 4));
+}
+
 /** Its parent's, a few. */
 export const PARENT_LAYOUT = ['display', 'flex-direction', 'flex-wrap', 'justify-content', 'align-items', 'gap', 'grid-template-columns', 'padding', 'width', 'height'] as const;
 
@@ -128,26 +133,48 @@ export function componentChain(element: Element, ng: AngularDebug | null): Overl
   return chain;
 }
 
-/** A selector that finds the element again after a reload: from an id that is unique, else from the body down. */
+/** The classes worth finding an element by: not the ones Angular or the CDK set as its state changes. */
+function stableClasses(element: Element): string[] {
+  return [...element.classList].filter((name) => /^[A-Za-z_][\w-]*$/.test(name) && !/^(ng-|cdk-)/.test(name)).slice(0, 2);
+}
+
+/**
+ * A selector that finds the element again after a reload, as short as it can be: from its own classes or a
+ * component's tag when those are unique (`button.pay`, `app-cart > ul > li:nth-of-type(2)`), else from an id that
+ * is unique, else from the body down.
+ */
 export function selectorFor(element: Element): string {
+  const doc = element.ownerDocument;
+  const unique = (selector: string) => {
+    try {
+      return doc.querySelectorAll(selector).length === 1;
+    } catch {
+      return false;
+    }
+  };
   const parts: string[] = [];
   let current: Element | null = element;
-  let anchored = false;
   while (current !== null && current.tagName !== 'BODY' && current.tagName !== 'HTML' && parts.length < 40) {
     const id = current.id;
-    if (id !== '' && /^[A-Za-z][\w-]*$/.test(id) && current.ownerDocument.querySelectorAll(`#${id}`).length === 1) {
+    if (id !== '' && /^[A-Za-z][\w-]*$/.test(id) && unique(`#${id}`)) {
       parts.unshift(`#${id}`);
-      anchored = true;
-      break;
+      return parts.join(' > ');
     }
     const tag = current.tagName.toLowerCase();
+    const classes = stableClasses(current);
+    // A class, or a component's own tag, says what the element is: a selector may start there.
+    const telling = classes.length > 0 || tag.includes('-');
+    let step = tag + classes.map((name) => `.${name}`).join('');
+    if (telling && unique([step, ...parts].join(' > '))) return [step, ...parts].join(' > ');
     const parent: Element | null = current.parentElement;
     const name = current.tagName;
     const same = parent === null ? [] : [...parent.children].filter((child) => child.tagName === name);
-    parts.unshift(same.length > 1 ? `${tag}:nth-of-type(${same.indexOf(current) + 1})` : tag);
+    if (same.length > 1) step += `:nth-of-type(${same.indexOf(current) + 1})`;
+    parts.unshift(step);
+    if (telling && unique(parts.join(' > '))) return parts.join(' > ');
     current = parent;
   }
-  if (!anchored && current?.tagName === 'BODY') parts.unshift('body');
+  if (current?.tagName === 'BODY') parts.unshift('body');
   return parts.join(' > ');
 }
 
@@ -373,7 +400,9 @@ export function start(win: Window & typeof globalThis): void {
     }
     one.label.textContent = one.text;
     const above = rect.top >= 24;
-    Object.assign(one.label.style, { display: 'block', left: `${Math.max(4, rect.left)}px`, top: above ? `${rect.top - 22}px` : `${rect.bottom + 4}px` });
+    Object.assign(one.label.style, { display: 'block', top: above ? `${rect.top - 22}px` : `${rect.bottom + 4}px` });
+    // In the page: an element at its right edge has its label end there, not past it.
+    one.label.style.left = `${labelLeft(rect.left, one.label.offsetWidth, win.innerWidth)}px`;
   };
   const placeAll = () => marks.forEach(place);
   const show = (one: Mark, target: Element | null, text = '') => {

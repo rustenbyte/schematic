@@ -16,6 +16,7 @@ import {
 import { Router, RouterLink } from '@angular/router';
 import type { OverlayComponent, OverlaySelection, ToOverlay } from '../../overlay/overlay';
 import { Api, type AppShow, type AppView } from '../api';
+import { ContextMenu, type MenuEntry } from '../context-menu';
 import { Icon } from '../icon';
 import { Layout } from '../layout';
 import { Live } from '../live';
@@ -72,11 +73,11 @@ export const WRITE_LAUNCH =
             <app-icon name="chevron-right" [size]="12" />
             <span aria-current="page">App</span>
           </nav>
-        } @else {
+        } @else if (!origin()) {
           <span class="title">{{ project()?.name ?? 'App' }}<span class="sub">App</span></span>
         }
         @if (view(); as v) {
-          @if (v.servers.length > 1 && v.run) {
+          @if (layout.wide() && v.servers.length > 1 && v.run) {
             <select class="input server" [value]="v.run.shown" (change)="showServer($any($event.target).value)" aria-label="The server shown" title="The server shown">
               @for (name of v.servers; track name) {
                 <option [value]="name">{{ name }}</option>
@@ -88,16 +89,33 @@ export const WRITE_LAUNCH =
               <input #address class="input" [value]="path()" aria-label="The page of the app" spellcheck="false" autocomplete="off" />
             </form>
             <button type="button" class="icon-btn" (click)="reload()" title="Reload the page" aria-label="Reload the page"><app-icon name="refresh" [size]="15" /></button>
-            <a class="icon-btn" [href]="origin() + path()" target="_blank" rel="noopener" title="Open the page in a tab of its own" aria-label="Open in a new tab"><app-icon name="open" [size]="15" /></a>
+            @if (layout.wide()) {
+              <a class="icon-btn" [href]="origin() + path()" target="_blank" rel="noopener" title="Open the page in a tab of its own" aria-label="Open in a new tab"><app-icon name="open" [size]="15" /></a>
+            }
             @if (!layout.desktop()) {
               <button type="button" class="btn small" [class.on]="picking()" [attr.aria-pressed]="picking()" (click)="setPicking(!picking())" title="The next tap selects an element">Select</button>
             }
           }
-          @if (running()) {
-            <button type="button" class="btn small ghost" (click)="restart()" title="Restart the app's servers"><app-icon name="refresh" [size]="14" /> Restart</button>
-            <button type="button" class="btn small ghost" (click)="stop()" title="Stop the app's servers"><app-icon name="stop" [size]="14" /> Stop</button>
+          @if (layout.wide()) {
+            @if (running()) {
+              <button type="button" class="btn small ghost" (click)="restart()" title="Restart the app's servers"><app-icon name="refresh" [size]="14" /> Restart</button>
+              <button type="button" class="btn small ghost" (click)="stop()" title="Stop the app's servers"><app-icon name="stop" [size]="14" /> Stop</button>
+            } @else if (v.servers.length) {
+              <button type="button" class="btn small" (click)="start()" title="Run the app from the chat's worktree"><app-icon name="play" [size]="14" /> Start</button>
+            }
           } @else if (v.servers.length) {
-            <button type="button" class="btn small" (click)="start()" title="Run the app from the chat's worktree"><app-icon name="play" [size]="14" /> Start</button>
+            <button
+              #more
+              type="button"
+              class="icon-btn"
+              [class.on]="contextMenu.isFrom(more)"
+              (click)="openMore(more)"
+              aria-label="More"
+              aria-haspopup="menu"
+              [attr.aria-expanded]="contextMenu.isFrom(more)"
+            >
+              <app-icon name="more" [size]="18" />
+            </button>
           }
         }
       </ng-container>
@@ -217,7 +235,7 @@ export const WRITE_LAUNCH =
     .crumbs a:hover { color: var(--text); }
     .crumbs app-icon { color: var(--faint); }
     .server { width: auto; max-width: 9rem; padding-block: 3px; }
-    .address { flex: 1; min-width: 6rem; max-width: 26rem; }
+    .address { flex: 1; min-width: 3rem; max-width: 26rem; }
     .address .input { width: 100%; padding-block: 3px; font-family: var(--mono, ui-monospace, monospace); font-size: var(--fs-sm); }
     .btn.on { background: var(--surface-2); border-color: var(--accent); color: var(--text); }
     .app-surface { display: flex; flex-direction: column; min-width: 0; min-height: 0; outline: none; }
@@ -254,6 +272,7 @@ export class AppPage implements OnDestroy {
   private readonly sight = inject(Sight);
   private readonly injector = inject(Injector);
   protected readonly layout = inject(Layout);
+  protected readonly contextMenu = inject(ContextMenu);
   private readonly bench = viewChild.required(Workbench);
   protected readonly docked = viewChild(DockedChat);
   private readonly frame = viewChild<ElementRef<HTMLIFrameElement>>('frame');
@@ -456,6 +475,26 @@ export class AppPage implements OnDestroy {
   protected showServer(name: string): void {
     this.wanted = '/';
     void this.act((projectId, chatId) => this.api.showServer(projectId, chatId, name));
+  }
+
+  /** On a phone, the ⋯ button: which server to see, the page in a tab of its own, and Start, Restart or Stop. */
+  protected openMore(button: HTMLElement): void {
+    const view = this.view();
+    if (view === null) return;
+    const shown = view.run?.shown ?? null;
+    const items: MenuEntry[] = [];
+    if (view.run !== null && view.servers.length > 1) {
+      for (const name of view.servers) items.push({ label: `Show ${name}`, icon: 'monitor', checked: name === shown, run: () => this.showServer(name) });
+      items.push('separator');
+    }
+    const origin = this.origin();
+    if (origin !== '') items.push({ label: 'Open in a new tab', icon: 'open', run: () => void window.open(`${origin}${this.path()}`, '_blank', 'noopener') });
+    if (this.running()) {
+      items.push({ label: 'Restart', icon: 'refresh', run: () => this.restart() }, { label: 'Stop', icon: 'stop', run: () => this.stop() });
+    } else {
+      items.push({ label: 'Start', icon: 'play', run: () => this.start() });
+    }
+    this.contextMenu.toggle(items, button);
   }
 
   /** Opens a page of the app in the frame. */

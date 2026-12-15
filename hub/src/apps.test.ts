@@ -4,7 +4,7 @@ import { request, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { answers, type AppShow, type AppView, freePort, installSteps, NO_LAUNCH, parseLaunch, plain, portVariable, stripJsonComments, withPort } from './apps.ts'
+import { answers, appEnvironment, type AppShow, type AppView, freePort, installSteps, NO_LAUNCH, parseLaunch, plain, portVariable, stripJsonComments, withPort } from './apps.ts'
 import type { ShowEvent } from './surfaces.ts'
 import { type Rig, rig } from './testing.ts'
 import { Web } from './web.ts'
@@ -49,6 +49,11 @@ test('a server gets its own port: in its arguments, and its name for the others'
   assert.equal(portVariable('api'), 'PORT_API')
   assert.equal(portVariable('admin-web 2'), 'PORT_ADMIN_WEB_2')
   assert.equal(plain('\u001b[32mready\u001b[0m in 3s\r'), 'ready in 3s')
+})
+
+test("an app runs without schematic's or Claude Code's variables, even from a hub started in a chat", () => {
+  const env = appEnvironment({ PATH: '/bin', HOME: '/h', CI_SECRET: 's', CI_CHAT: 'c', CLAUDECODE: '1', CLAUDE_CODE_SSE_PORT: '1', CLAUDE_CONFIG_DIR: '/c', NODE_ENV: 'development' })
+  assert.deepEqual(Object.keys(env).sort(), ['CLAUDE_CONFIG_DIR', 'HOME', 'NODE_ENV', 'PATH'])
 })
 
 test('a folder with a lockfile and nothing installed gets its install first', async () => {

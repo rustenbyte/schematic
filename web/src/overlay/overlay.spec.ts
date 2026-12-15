@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type AngularDebug, cleanHtml, componentChain, consoleText, describe as describeElement, hostSelector, labelFor, type OverlaySelection, scopeCss, selectorFor, start } from './overlay';
+import { type AngularDebug, cleanHtml, componentChain, consoleText, describe as describeElement, hostSelector, labelFor, labelLeft, type OverlaySelection, scopeCss, selectorFor, start } from './overlay';
 
 function page(html: string): Document {
   document.body.innerHTML = html;
@@ -46,10 +46,31 @@ describe('selectorFor', () => {
     expect(doc.querySelector(selectorFor(span))).toBe(span);
   });
 
+  it('starts from the element’s own classes, or a component’s tag, when they are unique', () => {
+    const doc = page('<app-cart><div class="bar ng-star-inserted"><button class="pay">Pay</button></div><ul><li>a</li><li>b</li></ul></app-cart><app-list><ul><li>c</li><li>d</li></ul></app-list>');
+    expect(selectorFor(doc.querySelector('.pay') as Element)).toBe('button.pay');
+    const second = doc.querySelectorAll('app-cart li')[1] as Element;
+    expect(selectorFor(second)).toBe('app-cart > ul > li:nth-of-type(2)');
+    expect(doc.querySelector(selectorFor(second))).toBe(second);
+    const both = page('<div class="row"><b class="x">1</b></div><div class="row"><b class="x">2</b></div>');
+    const two = both.querySelectorAll('b')[1] as Element;
+    expect(selectorFor(two)).toBe('div.row:nth-of-type(2) > b.x');
+    expect(both.querySelector(selectorFor(two))).toBe(two);
+  });
+
   it('passes over an id used twice', () => {
     const doc = page('<div id="x"><b>1</b></div><div id="x"><b>2</b></div>');
     const bold = doc.querySelectorAll('b')[1] as Element;
     expect(doc.querySelector(selectorFor(bold))).toBe(bold);
+  });
+});
+
+describe('labelLeft', () => {
+  it('starts a label over its element, inside the page', () => {
+    expect(labelLeft(100, 200, 1000)).toBe(100);
+    expect(labelLeft(900, 200, 1000)).toBe(796);
+    expect(labelLeft(-50, 200, 1000)).toBe(4);
+    expect(labelLeft(10, 2000, 1000)).toBe(4);
   });
 });
 

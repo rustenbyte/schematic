@@ -190,6 +190,16 @@ function folderOf(value: unknown, name: string): string {
   return folder
 }
 
+/**
+ * What an app's commands run with: the hub's environment, as a scan's, without schematic's own variables (`CI_*`)
+ * or Claude Code's, which a hub started from a chat has: the app is not in a chat.
+ */
+export function appEnvironment(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const clean = scanEnvironment(env)
+  for (const key of Object.keys(clean)) if (/^(CI_|CLAUDE_CODE_|CLAUDECODE$)/.test(key)) delete clean[key]
+  return clean
+}
+
 /** The arguments with the port they name (`--port 4200`, `--port=4200`, `-p 4200`) made `port`. */
 export function withPort(args: readonly string[], port: number): string[] {
   const out = [...args]
@@ -414,7 +424,7 @@ export class Apps extends EventEmitter<{ app: [AppEvent] }> {
         for (const server of servers) server.state = 'installing'
         first.output = [...first.output, `$ ${[step.command, ...step.args].join(' ')}${folder === '' ? '' : ` (in ${folder})`}`]
         this.announce(run, true)
-        const code = await this.watch(run, first, step.command, step.args, join(run.workdir, folder), scanEnvironment())
+        const code = await this.watch(run, first, step.command, step.args, join(run.workdir, folder), appEnvironment())
         if (run.stopped) return
         if (code !== 0) {
           failed.add(folder)
@@ -430,7 +440,7 @@ export class Apps extends EventEmitter<{ app: [AppEvent] }> {
       if (run.stopped) return
       if (failed.has(server.spec.cwd)) continue
       server.state = 'starting'
-      const env = { ...scanEnvironment(), ...server.spec.env, ...ports, PORT: String(server.port) }
+      const env = { ...appEnvironment(), ...server.spec.env, ...ports, PORT: String(server.port) }
       void this.watch(run, server, server.spec.command, withPort(server.spec.args, server.port), join(run.workdir, server.spec.cwd), env).then((code) => {
         if (run.stopped || server.state === 'exited') return
         Object.assign(server, { state: 'exited', code })
