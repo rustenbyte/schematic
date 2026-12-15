@@ -1,4 +1,4 @@
-import type { ChatEvent, Delta, MapShow } from './api';
+import type { ChatEvent, Delta, FilesShow, MapShow, SurfaceName } from './api';
 
 export type Hunk = { oldStart: number; oldLines: number; newStart: number; newLines: number; lines: string[] };
 
@@ -15,8 +15,8 @@ export type ToolResult = {
   patch?: Hunk[];
   content?: string;
   truncated?: boolean;
-  /** What map_show showed on the map. */
-  show?: MapShow;
+  /** What a `_show` tool showed: on the map (map_show), or in the files (files_show). */
+  show?: MapShow | FilesShow;
 };
 
 export type AskState = 'open' | 'allowed' | 'denied' | 'closed' | 'expired';
@@ -319,9 +319,13 @@ export function imagesOf(item: Item): readonly ImageRef[] {
   return item.kind === 'tool' ? (item.result?.images ?? []) : [];
 }
 
-/** Whether a tool is map_show: Claude showing you something on the map, which is said to you, not work. */
-export function isMapShow(tool: string): boolean {
-  return /(^|__)map_show$/.test(tool);
+/**
+ * The surface a tool shows you something on (map_show: the map, files_show: the files), or null: what Claude shows
+ * you is said to you, not work.
+ */
+export function isShow(tool: string): SurfaceName | null {
+  const match = /(?:^|__)(map|files)_show$/.exec(tool);
+  return match === null ? null : (match[1] as SurfaceName);
 }
 
 /**
@@ -333,7 +337,7 @@ export function isStep(item: Item): boolean {
     case 'thinking':
       return true;
     case 'tool':
-      return !SAYING.has(item.tool) && !isMapShow(item.tool) && imagesOf(item).length === 0;
+      return !SAYING.has(item.tool) && isShow(item.tool) === null && imagesOf(item).length === 0;
     case 'text':
       return item.agent; // a subagent's text is its own work, never the answer
     case 'ask':

@@ -39,10 +39,13 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
   - `chats.ts`: chat lifecycle and the events coming from the plugin.
   - `web.ts`: the REST API and SSE.
   - `link.ts`: the plugin's Unix socket.
-  - `maps.ts`: each project's map: the schematic engine it asks for sheets, the scans it runs, what Claude shows on it
-    and what the person has in sight there.
+  - `surfaces.ts`: the workbench's surfaces as Claude meets them: what it shows the person on each (`<name>_show`) and
+    what they have in sight there (`<name>_view`), by project. A surface registers its own; the hub keeps the sights.
+  - `maps.ts`: each project's map: the schematic engine it asks for sheets, the scans it runs, and the map as a
+    surface (what Claude shows on it, what the person has in sight there).
   - `auth.ts`: Tailscale identity checks and CSRF.
-  - `files.ts`: a project's files, read only and never outside it: folders, text, Go to file, search.
+  - `files.ts`: a project's files, read only and never outside it: folders, text, Go to file, search; and the files as a
+    surface (the lines Claude shows, the file the person has open).
   - `worktrees.ts`: each chat's own git worktree and branch: made from the remote's default branch, named after the
     chat, put away when it is archived (if nothing would be lost) and made again when it is opened.
   - `images.ts`: the images tool results held (screenshots), known by their bytes: PNG, JPEG, GIF, WebP only.
@@ -63,8 +66,9 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
   - `pages/help.ts`: the in-app help, for the person using the app. Change it with any feature or key it describes:
     its `SHORTCUTS` must list every key the app answers.
   - `workbench/*`: the frame every page in the middle is built on: a surface (the chat, the map, the files) with the
-    dock beside it (`frame.ts`), the chat at hand in each project (`at-hand.ts`) and that chat docked (`docked-chat.ts`).
-    A new view of a project is another surface on the frame, not a page with a side panel of its own.
+    dock beside it (`frame.ts`), the chat at hand in each project (`at-hand.ts`), that chat docked (`docked-chat.ts`)
+    and what the person has in sight on each surface, for Claude (`sight.ts`). A new view of a project is another
+    surface on the frame, not a page with a side panel of its own; Claude's shows on it offer, and never switch.
   - `notify.ts` (this device's push subscription, the Off/On switch) and `presence.ts` (tells the hub which chat
     someone is using). Angular's own service worker shows the notifications; there is no worker code of ours.
 

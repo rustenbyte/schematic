@@ -2,10 +2,12 @@ import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Chats } from './chats.ts'
 import { loadConfig } from './config.ts'
+import { filesSurface, ProjectFiles } from './files.ts'
 import { serveLink } from './link.ts'
-import { Maps } from './maps.ts'
+import { Maps, mapSurface } from './maps.ts'
 import { Push } from './push.ts'
 import { Store } from './store.ts'
+import { Surfaces } from './surfaces.ts'
 import { Tmux } from './tmux.ts'
 import { Web } from './web.ts'
 
@@ -15,10 +17,14 @@ const store = new Store(join(config.dataDir, 'hub.db'))
 const chats = new Chats(store, new Tmux(config.tmuxBin), config)
 await chats.open()
 const maps = new Maps(store, config)
-const link = await serveLink(chats, maps)
+// The workbench's surfaces Claude points at and asks about: the map, and the project's files.
+const surfaces = new Surfaces()
+surfaces.register(mapSurface(maps))
+surfaces.register(filesSurface(new ProjectFiles()))
+const link = await serveLink(chats, surfaces)
 const push = new Push(store, config.pushSubject)
 push.listen(chats)
-const web = await new Web(chats, store, config, push, maps).listen()
+const web = await new Web(chats, store, config, push, maps, surfaces).listen()
 console.log(`schematic hub on http://127.0.0.1:${config.port} (plugin link ${chats.socketPath})`)
 
 // The chats keep running in tmux when the hub stops; the next hub finds them again.

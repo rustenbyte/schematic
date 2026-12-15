@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatEvent } from './api';
-import { ChatModel, isMapShow, quiet, summarize, toolSummary, type Entry, type Item } from './chat-model';
+import { ChatModel, isShow, quiet, summarize, toolSummary, type Entry, type Item } from './chat-model';
 
 let seq = 0;
 const event = (type: string, data: Record<string, unknown>): ChatEvent => ({ seq: ++seq, chatId: 'c', at: 0, type, data });
@@ -140,7 +140,14 @@ describe('quiet', () => {
       ]),
     );
     expect(outline(quiet(items))).toEqual(['p', 'steps(1)', 'say:This is where it goes.', 'tool', 'steps(1)', 'say:Done.', 'end']);
-    expect([isMapShow('mcp__hub-link__map_show'), isMapShow('map_show'), isMapShow('mcp__hub-link__map_view')]).toEqual([true, true, false]);
+    expect(['mcp__hub-link__map_show', 'map_show', 'mcp__hub-link__files_show', 'mcp__hub-link__map_view', 'files_view', 'xmap_show'].map(isShow)).toEqual([
+      'map',
+      'map',
+      'files',
+      null,
+      null,
+      null,
+    ]);
   });
 
   it('keeps what map_show showed with its result', () => {

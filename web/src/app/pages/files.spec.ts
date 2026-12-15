@@ -5,5 +5,7 @@ describe('aboutFile', () => {
   it('names the file, and the line when one is marked, for the question to follow', () => {
     expect(aboutFile('hub/src/chats.ts', null)).toBe('About `hub/src/chats.ts`:');
     expect(aboutFile('hub/src/chats.ts', 12)).toBe('About `hub/src/chats.ts` at line 12:');
+    expect(aboutFile('hub/src/chats.ts', 12, 18)).toBe('About `hub/src/chats.ts` at lines 12–18:');
+    expect(aboutFile('hub/src/chats.ts', 12, 12)).toBe('About `hub/src/chats.ts` at line 12:');
   });
 });

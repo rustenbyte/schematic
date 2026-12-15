@@ -8,6 +8,7 @@ import { promisify } from 'node:util'
 import { UserError } from './chats.ts'
 import type { Config } from './config.ts'
 import type { ScanRun, Store } from './store.ts'
+import type { Surface } from './surfaces.ts'
 
 const run = promisify(execFile)
 
@@ -61,8 +62,6 @@ export type MapShow = {
   at: number
 }
 
-export type ShowEvent = { kind: 'show'; projectPath: string; show: MapShow }
-
 /** What the person has in sight on a project's map, as the app last told the hub. */
 export type MapSight = {
   state: string
@@ -96,14 +95,12 @@ export type EngineReply = { status: number; body: Buffer }
  * and stops with the hub: it ends when its standard input closes. A scan is `schematic scan` in the project's folder;
  * one runs per project at a time, and its output reaches the app as it goes.
  */
-export class Maps extends EventEmitter<{ map: [MapEvent]; show: [ShowEvent] }> {
+export class Maps extends EventEmitter<{ map: [MapEvent] }> {
   private readonly store: Store
   private readonly config: Config
   readonly socketPath: string
   private engine: { child: ChildProcess; ready: Promise<void> } | undefined
   private readonly scans = new Map<string, { child: ChildProcess; run: ScanRun; timer?: ReturnType<typeof setTimeout> }>()
-  /** What the person has in sight on each project's map, by the project's folder; none while no map is open. */
-  private readonly sights = new Map<string, MapSight>()
 
   constructor(store: Store, config: Config) {
     super()
@@ -190,9 +187,9 @@ export class Maps extends EventEmitter<{ map: [MapEvent]; show: [ShowEvent] }> {
   /**
    * Shows the person what a chat's Claude names, on the project's map: the engine places the names on the sheet that
    * holds them all, the app opens that sheet and lights them. What is said back tells Claude what it showed, and
-   * what it named that the map does not have.
+   * what it named that the map does not have, and whether the person has the map open to see it.
    */
-  async show(projectPath: string, chatId: string, asked: ShowRequest): Promise<{ text: string; show: MapShow | null }> {
+  async show(projectPath: string, chatId: string, asked: ShowRequest, open: boolean): Promise<{ text: string; show: MapShow | null }> {
     const reason = await this.unavailable()
     if (reason !== undefined) throw new UserError(reason)
     const parts = names(asked.parts, 'parts')
@@ -236,47 +233,16 @@ export class Maps extends EventEmitter<{ map: [MapEvent]; show: [ShowEvent] }> {
       elements,
       at: Date.now(),
     }
-    this.emit('show', { kind: 'show', projectPath, show })
     const title = new Map(elements.map((element) => [element.id, element.title]))
     const lit = [
       ...shownParts.map((id) => `${title.get(id)} (\`${id}\`)`),
       ...shownWires.map(([from, to]) => `the wire ${title.get(from)} → ${title.get(to)}`),
     ]
-    const open = this.sights.has(projectPath)
-      ? ''
-      : '\nThe map is not open now: the person sees this when they open it from your message.'
+    const closed = open ? '' : '\nThe map is not open now: the person sees this when they open it from your message.'
     return {
-      text: `Shown on the map: the sheet \`${pointing.sheet}\` at the ${pointing.level} level${lit.length > 0 ? `, with ${lit.join(', ')} lit` : ''}.${missing}${open}`,
+      text: `Shown on the map: the sheet \`${pointing.sheet}\` at the ${pointing.level} level${lit.length > 0 ? `, with ${lit.join(', ')} lit` : ''}.${missing}${closed}`,
       show,
     }
-  }
-
-  /** Keeps what the person has in sight on the project's map; null when they leave it. */
-  setSight(projectPath: string, sight: MapSight | null): void {
-    if (sight === null) this.sights.delete(projectPath)
-    else this.sights.set(projectPath, { ...sight, parts: sight.parts.slice(0, SIGHT_PARTS), at: Date.now() })
-  }
-
-  /** What the person has in sight on the project's map, told for Claude. */
-  sight(projectPath: string): { text: string; sight: MapSight | null } {
-    const sight = this.sights.get(projectPath)
-    if (sight === undefined) {
-      return { text: 'The person does not have the map open. Show them something on it with map_show.', sight: null }
-    }
-    const element = (found: Element) => `${found.title} (\`${found.id}\`, ${found.kind}${found.path ? `, ${found.path}` : ''})`
-    const selected =
-      sight.selected.length === 0
-        ? 'Nothing is selected.'
-        : sight.selected.length === 1
-          ? `Selected: ${element(sight.selected[0] as Element)}.`
-          : `Selected: the wire ${sight.selected.map(element).join(' → ')}.`
-    const lines = [
-      `The person is looking at the sheet \`${sight.sheet}\` (${sight.sheetTitle}) at the ${sight.level} level, drawn from ${sight.state}${sight.base === null ? '' : `, compared with ${sight.base}`}.`,
-      selected,
-      ...(sight.flow === null ? [] : [`The recorded flow of the test ${sight.flow} is drawn on it.`]),
-      `On the sheet: ${sight.parts.map((found) => `${found.title} (\`${found.id}\`)`).join(', ')}.`,
-    ]
-    return { text: lines.join('\n'), sight }
   }
 
   /** The state the engine draws by default: the working tree, or the last commit scanned. */
@@ -389,6 +355,34 @@ export class Maps extends EventEmitter<{ map: [MapEvent]; show: [ShowEvent] }> {
     for (const job of this.scans.values()) killGroup(job.child)
     this.stopEngine()
   }
+}
+
+/** The map as a surface of the workbench: Claude shows the person parts of it, and asks what they have in sight. */
+export function mapSurface(maps: Maps): Surface<MapSight, MapShow> {
+  return {
+    name: 'map',
+    title: 'the map',
+    readSight,
+    tell: tellSight,
+    show: (projectPath, chatId, asked, open) => maps.show(projectPath, chatId, asked as ShowRequest, open),
+  }
+}
+
+/** What the person has in sight on the map, told for Claude. */
+export function tellSight(sight: MapSight): string {
+  const element = (found: Element) => `${found.title} (\`${found.id}\`, ${found.kind}${found.path ? `, ${found.path}` : ''})`
+  const selected =
+    sight.selected.length === 0
+      ? 'Nothing is selected.'
+      : sight.selected.length === 1
+        ? `Selected: ${element(sight.selected[0] as Element)}.`
+        : `Selected: the wire ${sight.selected.map(element).join(' → ')}.`
+  return [
+    `The person is looking at the sheet \`${sight.sheet}\` (${sight.sheetTitle}) at the ${sight.level} level, drawn from ${sight.state}${sight.base === null ? '' : `, compared with ${sight.base}`}.`,
+    selected,
+    ...(sight.flow === null ? [] : [`The recorded flow of the test ${sight.flow} is drawn on it.`]),
+    `On the sheet: ${sight.parts.map((found) => `${found.title} (\`${found.id}\`)`).join(', ')}.`,
+  ].join('\n')
 }
 
 /** A sight as the app sends it, checked. */

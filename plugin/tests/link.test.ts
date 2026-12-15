@@ -28,6 +28,7 @@ function world(
   const registered: string[] = []
   const described: string[] = []
   const ran: string[][] = []
+  const fetched: string[] = []
   const env: Record<string, string> = options.linked === false ? {} : { CI_SOCKET: '/tmp/ci-test.sock', CI_CHAT: 'chat1', CI_SECRET: 'secret1' }
   if (options.schematic !== undefined) env['CI_SCHEMATIC'] = options.schematic
   if (options.project !== undefined) env['CI_PROJECT'] = options.project
@@ -48,6 +49,7 @@ function world(
     return { value: { exitCode: 0, stdout: 'GET /api/items\n  -> ItemsService.list', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } as never
   })
   on('http.fetch', (_$, e) => {
+    fetched.push(`${e.init?.method ?? 'GET'} ${e.url}`)
     const body = typeof e.init?.body === 'string' ? e.init.body : '[]'
     if (e.url.endsWith('/events')) posted.push(...(JSON.parse(body) as Posted[]))
     let text = '[]'
@@ -56,13 +58,19 @@ function world(
       uploaded.push({ type, base64: (e.init?.body as { base64: string }).base64 })
       text = JSON.stringify({ id: `img${uploaded.length}`, type, width: 2, height: 1 })
     }
-    if (e.url.endsWith('/show')) {
+    if (e.url.endsWith('/map/show')) {
       asked.push(JSON.parse(body))
       const parts = (JSON.parse(body) as { parts?: string[] }).parts ?? []
       if (parts.length === 0) return { value: { status: 400, ok: false, headers: {}, text: JSON.stringify({ error: 'name a sheet, parts or wires to show' }) } }
       text = JSON.stringify({ text: 'Shown on the map: the sheet `hub`.', show: { sheet: 'hub', parts } })
     }
+    if (e.url.endsWith('/files/show')) {
+      asked.push(JSON.parse(body))
+      const { path, line } = JSON.parse(body) as { path: string; line?: number }
+      text = JSON.stringify({ text: `Shown in the files: \`${path}\`.`, show: { path, line: line ?? null } })
+    }
     if (e.url.endsWith('/sight')) text = JSON.stringify({ text: 'The person is looking at the sheet `hub`.', sight: { sheet: 'hub' } })
+    if (e.url.endsWith('/files/sight')) text = JSON.stringify({ text: 'The person has `src/a.ts` open in the files.', sight: { path: 'src/a.ts' } })
     if (e.url.endsWith('/permission')) {
       asked.push(JSON.parse(body))
       text = JSON.stringify(options.permission ?? {})
@@ -86,7 +94,7 @@ function world(
     return { turnId: e.turnId, index: e.index, answer: 'Hello', toolUses: [], stopReason: 'end_turn', usage: null } as never
   })
   on('turn.complete', () => ({ text: 'Hello', usage: { input_tokens: 1, output_tokens: 2 } }) as never)
-  return { posted, uploaded, asked, clock, registered, described, ran, types: () => posted.map((event) => event.type) }
+  return { posted, uploaded, asked, clock, registered, described, ran, fetched, types: () => posted.map((event) => event.type) }
 }
 
 const start = { cwd: '/tmp/project', surface: 'terminal' as const, isInteractive: true }
@@ -270,7 +278,7 @@ test('a /clear tells the hub the session it goes on in', async ($, on) => {
 test('with schematic set up, its queries are tools that run the CLI in the project', async ($, on) => {
   const w = world(on, { schematic: '/opt/schematic' })
   await $.session.start(start)
-  expect(w.registered).toEqual(['schematic_routes', 'schematic_trace', 'schematic_chip', 'schematic_flows', 'schematic_flow', 'map_show', 'map_view'])
+  expect(w.registered).toEqual(['schematic_routes', 'schematic_trace', 'schematic_chip', 'schematic_flows', 'schematic_flow', 'files_show', 'files_view', 'map_show', 'map_view'])
   // schematic is not on the PATH, so the way to scan names it in full.
   expect(w.described[0]).toContain("`'/opt/schematic' --project . scan`")
   const answer = await $.tool.run({ tool: 'mcp__hub-link__schematic_trace', tool_use_id: 'u1', start: 'GET /api/items' } as never)
@@ -290,6 +298,30 @@ test('Claude shows the person parts of the map and asks what they have in sight,
   expect(await $.tool.run({ tool: 'map_show', tool_use_id: 'u2' } as never)).toEqual({ deny: 'name a sheet, parts or wires to show' })
   const seen = await $.tool.run({ tool: 'mcp__hub-link__map_view', tool_use_id: 'u3' } as never)
   expect((seen as { content?: { text: string }[] }).content?.[0]?.text).toBe('The person is looking at the sheet `hub`.')
+  // The map is a surface of the workbench: the hub knows it by name.
+  expect(w.fetched.filter((call) => !call.endsWith('/events') && !call.endsWith('/inbox'))).toEqual([
+    'POST http://hub/link/chat1/map/show',
+    'POST http://hub/link/chat1/map/show',
+    'GET http://hub/link/chat1/map/sight',
+  ])
+})
+
+test('Claude opens a file at the lines it means and asks what the person has open, through the hub', async ($, on) => {
+  const w = world(on)
+  await $.session.start(start)
+  await $.tool.call({ tool: 'mcp__hub-link__files_show', tool_use_id: 'u5', path: 'src/a.ts', line: 3, end: 9, note: 'Here', other: 1 } as never)
+  expect(w.asked).toEqual([{ path: 'src/a.ts', line: 3, end: 9, note: 'Here' }])
+  expect(w.posted.find((event) => event.type === 'tool.result')).toEqual({
+    type: 'tool.result',
+    id: 'u5',
+    tool: 'mcp__hub-link__files_show',
+    ok: true,
+    text: 'Shown in the files: `src/a.ts`.',
+    show: { path: 'src/a.ts', line: 3 },
+  })
+  const seen = await $.tool.run({ tool: 'files_view', tool_use_id: 'u6' } as never)
+  expect((seen as { content?: { text: string }[] }).content?.[0]?.text).toBe('The person has `src/a.ts` open in the files.')
+  expect(w.fetched.filter((call) => call.includes('/files/'))).toEqual(['POST http://hub/link/chat1/files/show', 'GET http://hub/link/chat1/files/sight'])
 })
 
 test('what map_show showed goes with its result, for the chat to show again', async ($, on) => {
@@ -306,8 +338,14 @@ test('what map_show showed goes with its result, for the chat to show again', as
   })
 })
 
-test('without schematic the tools are not there', async ($, on) => {
+test("without schematic only the files' tools are there", async ($, on) => {
   const w = world(on)
+  await $.session.start(start)
+  expect(w.registered).toEqual(['files_show', 'files_view'])
+})
+
+test('an unlinked session gets no tools of the workbench', async ($, on) => {
+  const w = world(on, { linked: false })
   await $.session.start(start)
   expect(w.registered).toEqual([])
 })

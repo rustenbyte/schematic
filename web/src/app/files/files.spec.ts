@@ -7,7 +7,7 @@ import { ancestors, bytes, inProject, marked, recentFiles, rememberFile } from '
 import { splitLine } from './quick-open';
 import { around, matchRuns, searchPattern } from './search';
 import { FileTree } from './tree';
-import { FileView } from './viewer';
+import { FileView, markedLabel, visibleLines } from './viewer';
 
 describe('paths', () => {
   it('lists the folders that hold a file, outermost first', () => {
@@ -175,12 +175,13 @@ describe('FileTree', () => {
 });
 
 describe('FileView', () => {
-  async function mount(file: FileText, line: number | null = null) {
+  async function mount(file: FileText, line: number | null = null, end: number | null = null) {
     TestBed.configureTestingModule({ imports: [FileView], providers: [{ provide: Api, useValue: fakeApi({}, { [file.path]: file }) }] });
     const fixture = TestBed.createComponent(FileView);
     fixture.componentRef.setInput('projectId', 'p');
     fixture.componentRef.setInput('path', file.path);
     fixture.componentRef.setInput('line', line);
+    fixture.componentRef.setInput('end', end);
     for (let i = 0; i < 4; i++) {
       await fixture.whenStable();
       await settle();
@@ -199,9 +200,34 @@ describe('FileView', () => {
     expect([...element.querySelectorAll('.crumb')].map((crumb) => crumb.textContent)).toEqual(['src']);
   });
 
+  it('marks the lines Claude showed, from the first to the last', async () => {
+    const text = Array.from({ length: 12 }, (_, index) => `line ${index + 1}`).join('\n');
+    const element = await mount({ path: 'src/a.ts', size: 90, modifiedAt: 1, kind: 'text', text }, 3, 7);
+    expect(element.querySelector('.facts .at')?.textContent).toContain('Lines 3–7');
+    expect((element.querySelector('.mark') as HTMLElement).style.height).toBe('100px');
+  });
+
   it('says a binary file has nothing to read, and shows an image', async () => {
     expect((await mount({ path: 'x.bin', size: 2048, modifiedAt: 1, kind: 'binary' })).textContent).toContain('A binary file');
     TestBed.resetTestingModule();
     expect((await mount({ path: 'logo.png', size: 10, modifiedAt: 1, kind: 'image' })).querySelector('img')?.getAttribute('src')).toBe('/raw/logo.png');
+  });
+});
+
+describe('the lines of a file', () => {
+  it('in sight: the first and the last, partly shown, within the file', () => {
+    // 20px a line, 12px above the first.
+    expect(visibleLines(0, 400, 100)).toEqual([1, 20]);
+    expect(visibleLines(212, 400, 100)).toEqual([11, 30]);
+    expect(visibleLines(1900, 400, 100)).toEqual([95, 100]);
+    expect(visibleLines(0, 400, 5)).toEqual([1, 5]);
+    expect(visibleLines(0, 0, 5)).toBeNull();
+    expect(visibleLines(0, 400, 0)).toBeNull();
+  });
+
+  it('marked: one line, or a range', () => {
+    expect(markedLabel(7, null)).toBe('Line 7');
+    expect(markedLabel(7, 7)).toBe('Line 7');
+    expect(markedLabel(7, 12)).toBe('Lines 7–12');
   });
 });

@@ -158,7 +158,9 @@ export function titleFrom(text: string): string {
 const KEYS = new Set(['Enter', 'Escape', 'Up', 'Down', 'Left', 'Right', 'Tab', 'BTab', 'Space', 'BSpace', 'C-c', 'y', 'n', '1', '2', '3', '4', '5'])
 
 /** The plugin's read-only schematic tools (plugin/hooks/register.ts). */
-const SCHEMATIC_TOOLS = ['schematic_routes', 'schematic_trace', 'schematic_chip', 'schematic_flows', 'schematic_flow']
+const SCHEMATIC_TOOLS = ['schematic_routes', 'schematic_trace', 'schematic_chip', 'schematic_flows', 'schematic_flow', 'map_show', 'map_view']
+/** The workbench's tools that need nothing but the hub: they point at the files, and ask what is open there. */
+const WORKBENCH_TOOLS = ['files_show', 'files_view']
 
 const TYPED_TIMEOUT_MS = 5000
 const POLL_MS = 25_000
@@ -342,8 +344,10 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     if (chat.model) args.push('--model', chat.model)
     if (chat.effort) args.push('--effort', chat.effort)
     if (chat.permissionMode) args.push('--permission-mode', chat.permissionMode)
-    // schematic's queries only read: asking before each would only be in the way.
-    if (this.config.schematicBin) args.push('--allowedTools', SCHEMATIC_TOOLS.map((tool) => `mcp__hub-link__${tool}`).join(','))
+    // schematic's queries and the workbench's tools only read, or point the person at something: asking before each
+    // would only be in the way.
+    const allowed = [...(this.config.schematicBin ? SCHEMATIC_TOOLS : []), ...WORKBENCH_TOOLS]
+    args.push('--allowedTools', allowed.map((tool) => `mcp__hub-link__${tool}`).join(','))
     // A new secret for each launch: the claude a restart (/model, /effort) replaced lives on a moment, polls and says
     // hello again, and must not pass for the new one.
     const secret = randomBytes(24).toString('base64url')

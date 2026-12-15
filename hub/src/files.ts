@@ -1,8 +1,10 @@
 import { execFile, spawn } from 'node:child_process'
 import { open, readdir, readFile, realpath, stat } from 'node:fs/promises'
-import { extname, join, relative, resolve, sep } from 'node:path'
+import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { UserError } from './chats.ts'
+import type { Surface } from './surfaces.ts'
+import { worktreePath } from './worktrees.ts'
 
 const run = promisify(execFile)
 
@@ -397,4 +399,90 @@ export class ProjectFiles {
     }
     return { matches }
   }
+}
+
+/** What the person has in sight in a project's files, as the app last told the hub. */
+export type FilesSight = {
+  /** The file open, relative to the project; null with none open. */
+  path: string | null
+  /** The line marked, and with a range marked, its last line. */
+  line: number | null
+  end: number | null
+  /** The first and the last line in sight. */
+  visible: [number, number] | null
+  at: number
+}
+
+/** What a chat's Claude showed the person in the project's files: a file, and the lines it marked there. */
+export type FilesShow = { chatId: string; path: string; line: number | null; end: number | null; note: string; at: number }
+
+/** The project's files as a surface of the workbench: Claude opens a file at the lines it means, and asks what is open. */
+export function filesSurface(files: ProjectFiles): Surface<FilesSight, FilesShow> {
+  return {
+    name: 'files',
+    title: "the project's files",
+    readSight: readFilesSight,
+    tell: tellFilesSight,
+    async show(projectPath, chatId, asked, open) {
+      if (typeof asked.path !== 'string' || asked.path.trim() === '') throw new UserError('path names the file to show')
+      // A chat in a worktree of its own names its files there: the same path in the project.
+      const own = worktreePath(projectPath, chatId)
+      const given = asked.path.trim()
+      const path = given.startsWith(own + sep) ? relative(own, given) : given
+      const file = await files.read(projectPath, inProject(projectPath, path))
+      let line = lineNumber(asked.line, 'line')
+      let end = lineNumber(asked.end, 'end')
+      if (file.kind === 'text') {
+        const count = lines(file.text ?? '')
+        if (line === null && end !== null) [line, end] = [end, null]
+        if (line !== null && line > count) throw new UserError(`${file.path} has ${count} lines`)
+        end = line === null || end === null || end <= line ? null : Math.min(end, count)
+      } else {
+        line = end = null
+      }
+      const show: FilesShow = { chatId, path: file.path, line, end, note: typeof asked.note === 'string' ? asked.note.slice(0, 500) : '', at: Date.now() }
+      const marked = line === null ? '' : end === null ? `, line ${line} marked` : `, lines ${line}–${end} marked`
+      const closed = open ? '' : "\nThe files are not open now: the person sees this when they open it from your message."
+      return { text: `Shown in the files: \`${file.path}\`${marked}.${closed}`, show }
+    },
+  }
+}
+
+/** What the person has in sight in the files, told for Claude. */
+export function tellFilesSight(sight: FilesSight): string {
+  if (sight.path === null) return "The person has the project's files open, with no file open in them."
+  const visible = sight.visible === null ? '' : `, lines ${sight.visible[0]}–${sight.visible[1]} in sight`
+  const marked = sight.line === null ? '' : sight.end === null ? ` Line ${sight.line} is marked.` : ` Lines ${sight.line}–${sight.end} are marked.`
+  return `The person has \`${sight.path}\` open in the files${visible}.${marked}`
+}
+
+/** A sight of the files as the app sends it, checked. */
+export function readFilesSight(given: Record<string, unknown>): FilesSight {
+  const path = given.path === null || given.path === undefined ? null : given.path
+  if (path !== null && typeof path !== 'string') throw new UserError('path must be text, or null')
+  const visible = given.visible
+  const range =
+    Array.isArray(visible) && visible.length === 2 && visible.every((line) => Number.isInteger(line) && (line as number) > 0)
+      ? ([visible[0], visible[1]] as [number, number])
+      : null
+  return { path: path === null ? null : cleanPath(path.slice(0, 1000)) || null, line: lineNumber(given.line, 'line'), end: lineNumber(given.end, 'end'), visible: range, at: Date.now() }
+}
+
+/** A path as Claude gives it, absolute or relative to the project, made relative to the project. */
+function inProject(projectPath: string, path: string): string {
+  if (!isAbsolute(path)) return path
+  const inside = relative(projectPath, path)
+  if (inside === '' || inside.startsWith('..') || isAbsolute(inside)) throw new UserError(`${path} is not in this project`)
+  return inside.split(sep).join('/')
+}
+
+function lineNumber(value: unknown, what: string): number | null {
+  if (value === undefined || value === null) return null
+  if (!Number.isInteger(value) || (value as number) < 1) throw new UserError(`${what} is a line number, from 1`)
+  return value as number
+}
+
+function lines(text: string): number {
+  const count = text.split('\n').length
+  return text.endsWith('\n') ? count - 1 : count
 }

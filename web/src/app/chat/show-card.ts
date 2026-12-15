@@ -1,7 +1,9 @@
 import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 import { Router } from '@angular/router';
+import type { FilesShow, MapShow, SurfaceName } from '../api';
 import type { Item } from '../chat-model';
+import { FileOpener } from '../files/opener';
 import { Icon } from '../icon';
 import { Shows } from '../map/shows';
 import { ChatAtHand } from '../workbench/at-hand';
@@ -13,40 +15,57 @@ function sheetName(id: string): string {
   return id === '*' ? 'the top sheet' : id.slice(id.lastIndexOf('.') + 1);
 }
 
+/** The lines a show of the files marks, for the person: "line 7", "lines 7–12", or none. */
+export function linesOf(show: Pick<FilesShow, 'line' | 'end'>): string {
+  if (show.line === null) return '';
+  return show.end === null ? `line ${show.line}` : `lines ${show.line}–${show.end}`;
+}
+
 /**
- * What Claude showed on the map, in the conversation: the sheet and the parts and calls it lit, and what it said
- * of them. A click on the card puts it on the map again, with this chat beside it.
+ * What Claude showed on a surface of the workbench, in the conversation, and what it said of it: on the map the
+ * sheet and the parts and calls it lit, in the files a file and its lines. A click on the card shows it there again:
+ * the map, with this chat beside it; the file, in the Files beside the chat or in the middle.
  */
 @Component({
-  selector: 'app-map-card',
+  selector: 'app-show-card',
   imports: [Icon, NgTemplateOutlet],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <ng-template #body>
-      <span class="mark" [class.run]="!item().result"><app-icon name="sheet" [size]="14" /></span>
+      <span class="mark" [class.run]="!item().result"><app-icon [name]="surface() === 'map' ? 'sheet' : 'code'" [size]="14" /></span>
       <span class="text">
         @if (note()) {
           <span class="note">{{ note() }}</span>
         }
         <span class="what">
-          @if (show()) {
+          @if (mapShow(); as show) {
             On the map: <b>{{ sheet() }}</b>
             @if (lit()) {
               — {{ lit() }}
             }
+          } @else if (filesShow(); as show) {
+            In the files: <b>{{ show.path }}</b>
+            @if (lines()) {
+              — {{ lines() }}
+            }
           } @else if (!item().result) {
-            Showing you on the map…
+            {{ surface() === 'map' ? 'Showing you on the map…' : 'Showing you in the files…' }}
           } @else {
             {{ item().result?.text }}
           }
         </span>
       </span>
     </ng-template>
-    @if (show()) {
-      <!-- The whole card puts it on the map again: a wide target, and no line of its own for the button. -->
-      <button type="button" class="card" [class.agent]="item().agent" (click)="showIt()" title="Show this on the map, with this chat beside it">
+    @if (mapShow()) {
+      <!-- The whole card shows it again: a wide target, and no line of its own for the button. -->
+      <button type="button" class="card" [class.agent]="item().agent" (click)="showOnMap()" title="Show this on the map, with this chat beside it">
         <ng-container [ngTemplateOutlet]="body" />
         <span class="go">Show <app-icon name="chevron-right" [size]="12" [stroke]="2.2" /></span>
+      </button>
+    } @else if (filesShow() && opener) {
+      <button type="button" class="card" [class.agent]="item().agent" (click)="openFile()" title="Open the file at these lines">
+        <ng-container [ngTemplateOutlet]="body" />
+        <span class="go">Open <app-icon name="chevron-right" [size]="12" [stroke]="2.2" /></span>
       </button>
     } @else {
       <div class="card" [class.failed]="failed()" [class.agent]="item().agent">
@@ -142,23 +161,33 @@ function sheetName(id: string): string {
     }
   `,
 })
-export class MapCard {
+export class ShowCard {
   readonly item = input.required<ToolItem>();
   readonly projectId = input.required<string>();
+  /** Where Claude showed it: as the tool's name says. */
+  readonly surface = input.required<SurfaceName>();
   private readonly shows = inject(Shows);
   private readonly router = inject(Router);
   private readonly atHand = inject(ChatAtHand);
+  /** Opens a file beside the chat, or in the middle: none outside a chat. */
+  protected readonly opener = inject(FileOpener, { optional: true });
 
-  protected readonly show = computed(() => this.item().result?.show ?? null);
+  private readonly show = computed(() => this.item().result?.show ?? null);
+  protected readonly mapShow = computed(() => (this.surface() === 'map' ? (this.show() as MapShow | null) : null));
+  protected readonly filesShow = computed(() => (this.surface() === 'files' ? (this.show() as FilesShow | null) : null));
   protected readonly failed = computed(() => this.item().result?.ok === false);
-  protected readonly sheet = computed(() => sheetName(this.show()?.sheet ?? ''));
+  protected readonly sheet = computed(() => sheetName(this.mapShow()?.sheet ?? ''));
+  protected readonly lines = computed(() => {
+    const show = this.filesShow();
+    return show === null ? '' : linesOf(show);
+  });
   protected readonly note = computed(() => {
     const note = this.show()?.note ?? this.item().input['note'];
     return typeof note === 'string' ? note : '';
   });
   /** The parts and calls lit, by their titles. */
   protected readonly lit = computed(() => {
-    const show = this.show();
+    const show = this.mapShow();
     if (show === null) return '';
     const title = new Map(show.elements.map((element) => [element.id, element.title]));
     const name = (id: string) => title.get(id) ?? id;
@@ -168,13 +197,18 @@ export class MapCard {
     ].join(', ');
   });
 
-  protected showIt(): void {
-    const show = this.show();
+  protected showOnMap(): void {
+    const show = this.mapShow();
     const projectId = this.projectId();
     if (show === null || projectId === '') return;
     this.atHand.set(projectId, show.chatId);
     this.shows.ask(projectId, show);
     const map = `/p/${projectId}/map`;
     if (this.router.url.split('#')[0] !== map) void this.router.navigate(['/p', projectId, 'map']);
+  }
+
+  protected openFile(): void {
+    const show = this.filesShow();
+    if (show !== null) this.opener?.open(show.path, show.line, show.end);
   }
 }

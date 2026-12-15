@@ -34,14 +34,14 @@ test('a new chat starts its own claude with a new session id, and its launcher h
   assert.ok(!('secret' in chat))
 })
 
-test('with schematic set up, its read-only tools are allowed at launch, and only then', async () => {
+test("the workbench's tools are allowed at launch, and schematic's with schematic set up", async () => {
   const plain = await r.chats.create({ projectPath: project() })
-  assert.doesNotMatch(await readFile(r.terminal.started[0]!.script, 'utf8'), /allowedTools/)
+  assert.match(await readFile(r.terminal.started[0]!.script, 'utf8'), /'--allowedTools' 'mcp__hub-link__files_show,mcp__hub-link__files_view'/)
   await r.done()
   r = await rig({ schematicBin: '/opt/schematic' })
   await r.chats.create({ projectPath: project() })
   const script = await readFile(r.terminal.started[0]!.script, 'utf8')
-  assert.match(script, /'--allowedTools' 'mcp__hub-link__schematic_routes,mcp__hub-link__schematic_trace,[a-z_,-]+'/)
+  assert.match(script, /'--allowedTools' 'mcp__hub-link__schematic_routes,mcp__hub-link__schematic_trace,[a-z_,-]+,mcp__hub-link__map_show,mcp__hub-link__map_view,mcp__hub-link__files_show,mcp__hub-link__files_view'/)
   assert.match(script, /export CI_SCHEMATIC='\/opt\/schematic'/)
   assert.ok(plain.id)
 })

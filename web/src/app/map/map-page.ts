@@ -24,6 +24,7 @@ import { Live } from '../live';
 import { ContextMenu, type MenuEntry } from '../context-menu';
 import { DockedChat, type DockIntro } from '../workbench/docked-chat';
 import { DockTabBody, Workbench, type DockTab } from '../workbench/frame';
+import { Sight } from '../workbench/sight';
 import { Workspace } from '../workspace';
 import {
   LEVELS,
@@ -466,6 +467,7 @@ export class MapPage implements OnDestroy {
   readonly projectId = input.required<string>();
 
   private readonly api = inject(Api);
+  private readonly sight = inject(Sight);
   private readonly live = inject(Live);
   protected readonly workspace = inject(Workspace);
   private readonly shows = inject(Shows);
@@ -725,8 +727,7 @@ export class MapPage implements OnDestroy {
   /** A show that came before the map was drawn, to show once it is. */
   private pendingShow: { show: MapShow; reveal: boolean } | null = null;
   /** The last show the stream told of: the one before the page opened is not shown again. */
-  private lastTold: MapShow | null = inject(Live).shown()?.show ?? null;
-  private sightTimer: ReturnType<typeof setTimeout> | undefined;
+  private lastTold: object | null = inject(Live).shown()?.show ?? null;
 
   constructor() {
     // The app's sidebar lists this map's sheets under its project, and opens the one chosen there.
@@ -765,7 +766,7 @@ export class MapPage implements OnDestroy {
     effect(() => {
       const told = this.live.shown();
       const path = this.project()?.path;
-      if (told === null || path === undefined || told.projectPath !== path) return;
+      if (told === null || told.surface !== 'map' || path === undefined || told.projectPath !== path) return;
       if (told.show === this.lastTold) return;
       this.lastTold = told.show;
       untracked(() => this.go(this.showOnMap(told.show, false)));
@@ -839,8 +840,7 @@ export class MapPage implements OnDestroy {
 
   ngOnDestroy(): void {
     this.nav.detach(this.openChosen);
-    clearTimeout(this.sightTimer);
-    this.api.setSight(this.projectId(), null).catch(() => undefined);
+    this.sight.publish(this.projectId(), 'map', null);
     clearInterval(this.ticking);
     this.contextMenu.close();
     this.run++;
@@ -1031,13 +1031,8 @@ export class MapPage implements OnDestroy {
     this.view?.point(null);
   }
 
-  /** Tells the hub what the person has in sight here, a moment after it changes, for Claude to ask about. */
+  /** Tells the hub what the person has in sight here, for Claude to ask about: a moment after it changes. */
   private reportSight(): void {
-    clearTimeout(this.sightTimer);
-    this.sightTimer = setTimeout(() => void this.sendSight(), 300);
-  }
-
-  private async sendSight(): Promise<void> {
     const sheet = this.sheet();
     if (sheet === null || this.current === null) return;
     const root = this.project()?.path ?? '';
@@ -1066,11 +1061,7 @@ export class MapPage implements OnDestroy {
       parts: sheet.parts.map(element),
       flow: this.flow()?.test ?? null,
     };
-    try {
-      await this.api.setSight(this.projectId(), sight);
-    } catch {
-      // The hub is away: Claude hears of the map again with the next change.
-    }
+    this.sight.publish(this.projectId(), 'map', sight);
   }
 
   /** What is selected on the open sheet, by its title: a part, or a wire from one part to another. */

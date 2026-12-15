@@ -27,7 +27,7 @@ The body is one event or a list of events, in order. The plugin posts:
 | `delta` | streamed text, at most every 120 ms | `turnId`, `step`, `index`, `text`. Not stored |
 | `text`, `thinking` | a block ends | `turnId`, `step`, `index`, `text`, `agentId`? |
 | `tool` | before a tool runs | `id`, `tool`, `input`, `agentId`? |
-| `tool.result` | after it runs | `id`, `tool`, `ok`, `text`, `filePath`?, `kind`? (`create`, `edit` or `overwrite`), `patch`? (structured hunks, up to 800 lines), `content`? (a new file), `truncated`?, `images`? (below), `answers`? (AskUserQuestion: what was answered, one per question, `null` for none), `show`? (what `map_show` showed, as the stream's `show` has it) |
+| `tool.result` | after it runs | `id`, `tool`, `ok`, `text`, `filePath`?, `kind`? (`create`, `edit` or `overwrite`), `patch`? (structured hunks, up to 800 lines), `content`? (a new file), `truncated`?, `images`? (below), `answers`? (AskUserQuestion: what was answered, one per question, `null` for none), `show`? (what a `_show` tool showed, `map_show` or `files_show`, as the stream's `show` has it) |
 | `turn.end` | `turn.complete` | `turnId`, `reason` (`answer`, `aborted`, …), `durationMs`, `answer`, `usage` |
 | `usage` | after each turn, and on request | `usage: {startedAt, context, rateLimits, cost}` |
 | `commands` | on request | `commands: [{name, description, source}]` |
@@ -92,15 +92,23 @@ only open the dialog again) and never offers `always`. The plugin gives the tool
 `{behavior: 'allow', updatedInput: {...input, answers: {<question>: <answer>}}}`, keyed by each question's full text.
 `{allow: false}` declines: the tool is denied, and Claude hears that the person declined to answer.
 
-### `POST /link/:chat/show` and `GET /link/:chat/sight`
+### `POST /link/:chat/:surface/show` and `GET /link/:chat/:surface/sight`
 
-Claude's `map_show` and `map_view` tools, on the map of the chat's project.
+Claude's tools for the workbench beside the chat: `<surface>_show` shows the person something on a surface of the
+chat's project, and `<surface>_view` asks what they have in sight there. `show` sends the stream's `show` to the app
+and answers `{text, show}`, `text` telling Claude what was shown, what was not, and whether the person has the surface
+open to see it. `sight` answers `{text, sight}`: what the app last said the person has in sight there, or that the
+surface is not open. A bad request answers 400 `{error}`; so does a surface there is not.
 
-- `show` takes `{parts?, wires?: [{from, to}], sheet?, level?, note?}`. Names are element ids, file or folder paths,
-  or class or function names. The hub asks the engine where they stand (`states/<current>/point?name=…`), sends the
-  stream's `show` to the app, and answers `{text, show}`: `text` tells Claude what was shown and what was not found.
-  A bad request, or a map that cannot be drawn, answers 400 `{error}`.
-- `sight` answers `{text, sight}`: what the app last said the person has in sight on the map, or that no map is open.
+- `map`: `show` takes `{parts?, wires?: [{from, to}], sheet?, level?, note?}`. Names are element ids, file or folder
+  paths, or class or function names. The hub asks the engine where they stand (`states/<current>/point?name=…`). A map
+  that cannot be drawn answers 400.
+- `files`: `show` takes `{path, line?, end?, note?}`. The path is relative to the project or absolute inside it; the
+  file must be there and inside the project. `end`, with `line`, marks the lines from one to the other, cut at the
+  file's end; a line past it is refused.
+
+`POST /link/:chat/show` and `GET /link/:chat/sight` are the map's: the plugin a chat started with before the other
+surfaces asks there.
 
 ## Hub → claude
 
@@ -161,7 +169,7 @@ A project's files are read only. Every `path` is relative to the project, and th
 | `PATCH /api/projects/:id/map` | `{packages}`: what scans pass as `--package`; `[]` lets schematic find them |
 | `POST /api/projects/:id/map/scan`, `POST /api/projects/:id/map/scan/stop` | start or stop the project's scan |
 | `GET /api/projects/:id/map/states…`, `GET /api/projects/:id/map/compare…` | the sheets, as `schematic.api` answers them, from the engine |
-| `PUT /api/projects/:id/map/sight`, `DELETE /api/projects/:id/map/sight` | what the person has in sight on the map: `{state, base, sheet, sheetTitle, level, selected, parts, flow}`; none once they leave it |
+| `PUT /api/projects/:id/:surface/sight`, `DELETE /api/projects/:id/:surface/sight` | what the person has in sight on a surface; none once they leave it. The map: `{state, base, sheet, sheetTitle, level, selected, parts, flow}`. The files: `{path, line, end, visible: [first, last]}` (`path` null with no file open) |
 
 `scan` is the running scan or the last one: `{startedAt, finishedAt, ok, output}` (`finishedAt` and `ok` are null while
 it runs). `changed` counts the code files written after the scan, and names the newest. A sheet request the engine
@@ -175,8 +183,9 @@ The stream sends:
 
 - `chat` (`{chat}`) and `limits` (`{rateLimits, at}`), for every chat;
 - `map` (`{projectPath, map}`) when a project's map changes: a scan starts, writes or ends, or its packages change;
-- `show` (`{projectPath, show: {chatId, state, sheet, level, parts, wires, note, elements, at}}`) when a chat's Claude
-  shows something on its project's map;
+- `show` (`{projectPath, surface, show}`) when a chat's Claude shows something on a surface of its project: on the
+  `map` `{chatId, state, sheet, level, parts, wires, note, elements, at}`, in the `files` `{chatId, path, line, end,
+  note, at}`;
 - with `chat=`, that chat's `event` messages (each with `id: seq`, so `Last-Event-ID` resumes) and its `delta`
   messages;
 - `ready` once it has caught up, and a ping every 20 s.
