@@ -323,7 +323,7 @@ export class Apps extends EventEmitter<{ app: [AppEvent] }> {
     const chat = this.chat(projectPath, chatId)
     const running = this.runs.get(chatId)
     if (running !== undefined && running.servers.some((server) => server.state !== 'exited')) return this.view(projectPath, chatId)
-    if (!(await exists(chat.workdir))) throw new UserError("the chat's worktree is put away: open the chat to bring it back")
+    if (!(await exists(chat.workdir))) throw new UserError("the workflow's worktree is put away: open it to bring it back")
     const specs = await readLaunch(chat.workdir)
     if (running !== undefined) this.end(running)
     const servers: Server[] = []
@@ -396,6 +396,11 @@ export class Apps extends EventEmitter<{ app: [AppEvent] }> {
   running(chatId: string): AppRunView | null {
     const run = this.runs.get(chatId)
     return run === undefined ? null : runView(run)
+  }
+
+  /** Every app that runs, as its event: what a stream that opens is told first. */
+  runningEvents(): AppEvent[] {
+    return [...this.runs.values()].filter((run) => !run.stopped).map((run) => this.event(run))
   }
 
   close(): void {
@@ -503,18 +508,22 @@ export class Apps extends EventEmitter<{ app: [AppEvent] }> {
   }
 
   /** Tells the app how a run is doing: at once, or with what else changes within a moment (output as it comes). */
+  private event(run: Run): AppEvent {
+    return {
+      kind: 'app',
+      projectPath: run.projectPath,
+      chatId: run.chatId,
+      app: { chatId: run.chatId, workdir: run.workdir, servers: run.servers.map((server) => server.spec.name), error: null, run: runView(run) },
+    }
+  }
+
   private announce(run: Run, now = false): void {
     if (now) clearTimeout(run.timer)
     else if (run.timer !== undefined) return
     const send = () => {
       run.timer = undefined
       if (this.runs.get(run.chatId) !== run) return
-      this.emit('app', {
-        kind: 'app',
-        projectPath: run.projectPath,
-        chatId: run.chatId,
-        app: { chatId: run.chatId, workdir: run.workdir, servers: run.servers.map((server) => server.spec.name), error: null, run: runView(run) },
-      })
+      this.emit('app', this.event(run))
     }
     if (now) send()
     else run.timer = setTimeout(send, OUTPUT_EVERY_MS)

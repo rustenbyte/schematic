@@ -10,7 +10,7 @@ import { ThemeSwitch } from '../theme';
 import { Workspace } from '../workspace';
 import { SidebarToggle } from '../sidebar-toggle';
 
-/** Home: what needs you, the latest chats anywhere, and every project. */
+/** Home: what needs you, the latest workflows anywhere, and every project. */
 @Component({
   selector: 'app-projects',
   imports: [RouterLink, Limits, Icon, ThemeSwitch, NotifySwitch, VoicePicker, SidebarToggle],
@@ -45,7 +45,7 @@ import { SidebarToggle } from '../sidebar-toggle';
         </div>
       }
       @if (recent().length) {
-        <h2 class="section-title">Recent chats</h2>
+        <h2 class="section-title">Recent workflows</h2>
         <div class="rows">
           @for (chat of recent(); track chat.id) {
             <a class="row" [routerLink]="['/c', chat.id]">
@@ -87,7 +87,7 @@ import { SidebarToggle } from '../sidebar-toggle';
                 <span class="badge accent">{{ project.running }} running</span>
               }
               @if (project.chats) {
-                <span class="chats">{{ project.chats }} {{ project.chats === 1 ? 'chat' : 'chats' }}</span>
+                <span class="chats">{{ project.chats }} {{ project.chats === 1 ? 'workflow' : 'workflows' }}</span>
               }
             </span>
           </a>
@@ -120,7 +120,7 @@ import { SidebarToggle } from '../sidebar-toggle';
             <h2 class="section-title">Voice</h2>
             <app-voice-picker />
           </div>
-          <p class="note">Reads Claude's answers in voice mode, which a chat's menu turns on.</p>
+          <p class="note">Reads Claude's answers in voice mode, which a workflow's menu turns on.</p>
           @if (notify.error()) {
             <p class="error"><app-icon name="x-circle" [size]="15" /> {{ notify.error() }}</p>
           }

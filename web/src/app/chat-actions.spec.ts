@@ -6,8 +6,6 @@ import { Api, type Chat } from './api';
 import { ChatActions, type ChatHere } from './chat-actions';
 import type { MenuEntry, MenuItem } from './context-menu';
 import { Live } from './live';
-import { Shows } from './map/shows';
-import { ChatAtHand } from './workbench/at-hand';
 
 @Component({ template: '' })
 class Blank {}
@@ -82,7 +80,6 @@ describe('a chat’s menu', () => {
     const { actions, here } = mount();
     expect(labels(actions.menu(chat({ status: 'stopped' }), here()))).toEqual([
       'Open in new tab',
-      'Open beside the map',
       '—',
       'Start session',
       'Rename',
@@ -100,6 +97,7 @@ describe('a chat’s menu', () => {
     const { actions, here } = mount();
     const entries = actions.menu(chat({ status: 'busy', verbose: true }), here({ page: true }));
     expect(labels(entries)).not.toContain('Open in new tab');
+    expect(labels(entries)[0]).toBe('Stop session');
     expect(labels(entries)).toContain('Stop session');
     expect(item(entries, 'Verbose mode')).toMatchObject({ checked: true, keys: 'Ctrl+O' });
     expect(item(actions.menu(chat(), here()), 'Verbose mode').keys).toBeUndefined();
@@ -154,14 +152,6 @@ describe('a chat’s menu', () => {
     item(actions.menu(chat(), here()), 'Archive').run();
     await settle();
     expect(router.url).toBe('/c/c2');
-  });
-
-  it('opens the map with the chat at hand beside it', async () => {
-    const { actions, router, here } = mount();
-    item(actions.menu(chat(), here()), 'Open beside the map').run();
-    await vi.waitFor(() => expect(router.url).toBe('/p/p1/map'));
-    expect(TestBed.inject(ChatAtHand).chosen('p1')).toBe('c1');
-    expect(TestBed.inject(Shows).beside()).toEqual({ projectId: 'p1', chatId: 'c1' });
   });
 
   it('copies the commands that resume the session and attach to its terminal', async () => {

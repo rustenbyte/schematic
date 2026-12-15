@@ -3,6 +3,9 @@
 A self-hosted web UI for Claude Code (desktop first, also a phone PWA), with each project's architecture map beside its
 chats. See README.md for what it does and docs/protocol.md for the messages.
 
+What the person reads, and what Claude says to them, names a chat a **workflow** (it has its own worktree, branch and
+app) and the map the **schema**. The code keeps its names: `chatId`, `/c/:id`, `maps.ts`, `map/*`, `map_show`.
+
 The app is called schematic: it supersedes the old standalone schematic, whose engine is `schematic/` here. Call it
 schematic wherever people or Claude read its name. Its data is in `~/.schematic`, its chats in `tmux -L schematic`, and
 launchd runs the hub as `com.schematic.hub`. A few internal abbreviations come from its first name, claude-interface:
@@ -87,10 +90,14 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
   - `context-menu.ts`: the app's one menu (right-click, the menu key, a ⋯ button); `chat-actions.ts` is a chat's.
   - `pages/help.ts`: the in-app help, for the person using the app. Change it with any feature or key it describes:
     its `SHORTCUTS` must list every key the app answers.
-  - `workbench/*`: the frame every page in the middle is built on: a surface (the chat, the map, GitHub, the files) with the
-    dock beside it (`frame.ts`), the chat at hand in each project (`at-hand.ts`), that chat docked (`docked-chat.ts`)
-    and what the person has in sight on each surface, for Claude (`sight.ts`). A new view of a project is another
-    surface on the frame, not a page with a side panel of its own; Claude's shows on it offer, and never switch.
+  - `workbench/*`: the frame every page in the middle is built on (`frame.ts`): a view in the middle with the dock
+    beside it, in one of two scopes. A workflow (`/c/:chatId`, `workflow-page.ts`; a chat is a workflow to the person)
+    has its Chat, App, Schema, Files (its worktree) and GitHub; a project (`/p/:projectId`) its Workflows and its own
+    Schema, Files and GitHub. The top bar holds the scope's title and its views (`views.ts`: ⌥1 and on, the view each
+    workflow had open last, a dot where Claude showed something unseen); a view's own controls are in its toolbar row
+    (`[surfaceBar]`). The workflow's chat is docked beside its other views (`docked-chat.ts`; on a project's, A starts
+    a workflow), and `sight.ts` keeps what the person has in sight, for Claude. A new view is another view on the
+    frame, not a page with a side panel of its own; Claude's shows on it offer, and never switch.
   - `app-surface/*`: the app surface (`app-page.ts`: the app framed from its slot, the Element and Log tabs, Claude's
     options), its pure logic in `model.ts`. What comes from the app's page is checked and cut to size there.
   - `../overlay/overlay.ts`: the script the slots add to the app's pages, plain TypeScript with no imports (the hub

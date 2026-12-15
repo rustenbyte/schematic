@@ -8,7 +8,6 @@ import { FileOpener } from '../files/opener';
 import { Icon, type IconName } from '../icon';
 import { marksLine, marksOf } from '../map/proposal';
 import { Shows } from '../map/shows';
-import { ChatAtHand } from '../workbench/at-hand';
 
 type ToolItem = Extract<Item, { kind: 'tool' }>;
 
@@ -26,11 +25,11 @@ export function linesOf(show: Pick<FilesShow, 'line' | 'end'>): string {
 /**
  * What Claude showed on a surface of the workbench, in the conversation, and what it said of it: on the map the
  * sheet and the parts and calls it lit, in the files a file and its lines. A click on the card shows it there again:
- * the map, with this chat beside it; the file, in the Files beside the chat or in the middle.
+ * the workflow's schema, GitHub or app, with its chat beside it; the file, in its Files.
  */
 /** Each surface's mark on a card, and what the card says while Claude is showing it there. */
 const SURFACES: Record<SurfaceName, { icon: IconName; showing: string }> = {
-  map: { icon: 'sheet', showing: 'Showing you on the map…' },
+  map: { icon: 'sheet', showing: 'Showing you on the schema…' },
   files: { icon: 'code', showing: 'Showing you in the files…' },
   github: { icon: 'board', showing: 'Showing you on GitHub…' },
   app: { icon: 'monitor', showing: 'Showing you on the app…' },
@@ -50,9 +49,9 @@ const SURFACES: Record<SurfaceName, { icon: IconName; showing: string }> = {
         <span class="what">
           @if (mapShow(); as show) {
             @if (marks()) {
-              Proposed on the map: <b>{{ sheet() }}</b> — {{ marks() }}
+              Proposed on the schema: <b>{{ sheet() }}</b> — {{ marks() }}
             } @else {
-              On the map: <b>{{ sheet() }}</b>
+              On the schema: <b>{{ sheet() }}</b>
               @if (lit()) {
                 — {{ lit() }}
               }
@@ -79,7 +78,7 @@ const SURFACES: Record<SurfaceName, { icon: IconName; showing: string }> = {
     </ng-template>
     @if (mapShow()) {
       <!-- The whole card shows it again: a wide target, and no line of its own for the button. -->
-      <button type="button" class="card" [class.agent]="item().agent" (click)="showOnMap()" title="Show this on the map, with this chat beside it">
+      <button type="button" class="card" [class.agent]="item().agent" (click)="showOnMap()" title="Show this on the schema, with this chat beside it">
         <ng-container [ngTemplateOutlet]="body" />
         <span class="go">Show <app-icon name="chevron-right" [size]="12" [stroke]="2.2" /></span>
       </button>
@@ -89,7 +88,7 @@ const SURFACES: Record<SurfaceName, { icon: IconName; showing: string }> = {
         <span class="go">Open <app-icon name="chevron-right" [size]="12" [stroke]="2.2" /></span>
       </button>
     } @else if (githubShow()) {
-      <button type="button" class="card" [class.agent]="item().agent" (click)="showOnGitHub()" title="Show this on the project's GitHub, with this chat beside it">
+      <button type="button" class="card" [class.agent]="item().agent" (click)="showOnGitHub()" title="Show this on GitHub, with this chat beside it">
         <ng-container [ngTemplateOutlet]="body" />
         <span class="go">Show <app-icon name="chevron-right" [size]="12" [stroke]="2.2" /></span>
       </button>
@@ -197,7 +196,6 @@ export class ShowCard {
   readonly surface = input.required<SurfaceName>();
   private readonly shows = inject(Shows);
   private readonly router = inject(Router);
-  private readonly atHand = inject(ChatAtHand);
   /** Opens a file beside the chat, or in the middle: none outside a chat. */
   protected readonly opener = inject(FileOpener, { optional: true });
 
@@ -244,32 +242,28 @@ export class ShowCard {
 
   protected showOnMap(): void {
     const show = this.mapShow();
-    const projectId = this.projectId();
-    if (show === null || projectId === '') return;
-    this.atHand.set(projectId, show.chatId);
-    this.shows.ask(projectId, show);
-    const map = `/p/${projectId}/map`;
-    if (this.router.url.split('#')[0] !== map) void this.router.navigate(['/p', projectId, 'map']);
+    if (show === null) return;
+    this.shows.ask(show);
+    this.open(show.chatId, 'schema');
   }
 
   protected showOnGitHub(): void {
     const show = this.githubShow();
-    const projectId = this.projectId();
-    if (show === null || projectId === '') return;
-    this.atHand.set(projectId, show.chatId);
-    this.shows.askGitHub(projectId, show);
-    const github = `/p/${projectId}/github`;
-    if (this.router.url.split('?')[0] !== github) void this.router.navigate(['/p', projectId, 'github']);
+    if (show === null) return;
+    this.shows.askGitHub(show);
+    this.open(show.chatId, 'github');
   }
 
   protected showOnApp(): void {
     const show = this.appShow();
-    const projectId = this.projectId();
-    if (show === null || projectId === '') return;
-    this.atHand.set(projectId, show.chatId);
-    this.shows.askApp(projectId, show);
-    const app = `/p/${projectId}/app`;
-    if (this.router.url.split('?')[0] !== app) void this.router.navigate(['/p', projectId, 'app']);
+    if (show === null) return;
+    this.shows.askApp(show);
+    this.open(show.chatId, 'app');
+  }
+
+  /** Opens the view of the workflow whose Claude showed it, unless it is open: it then takes the show at once. */
+  private open(chatId: string, view: string): void {
+    if (this.router.url.split(/[?#]/)[0] !== `/c/${chatId}/${view}`) void this.router.navigate(['/c', chatId, view]);
   }
 
   protected openFile(): void {

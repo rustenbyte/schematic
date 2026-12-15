@@ -1,49 +1,34 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, OnDestroy, output, untracked, viewChild } from '@angular/core';
-import { RouterLink } from '@angular/router';
+import { ChangeDetectionStrategy, Component, computed, inject, input, output, viewChild } from '@angular/core';
+import { Router } from '@angular/router';
 import { addToDraft } from '../drafts';
 import { Icon, type IconName } from '../icon';
 import { ChatPage } from '../pages/chat';
 import { Workspace } from '../workspace';
-import { atHand, ChatAtHand } from './at-hand';
+import { type ViewId, views } from './views';
 
-/** What the dock says of a chat beside its surface while there is nothing in it yet. */
+/** What the dock says of a chat beside its view while there is nothing in it yet. */
 export type DockIntro = { icon: IconName; title: string; text: string; hint?: string };
 
 /**
- * The chat at hand, docked beside a surface: which chat it is (any of the project's, or a new one), what is selected
- * on the surface with Ask about it, and the conversation filling the rest.
+ * The workflow's chat, docked beside one of its views: what is selected on the view with Ask about it, and the
+ * conversation filling the rest. Beside a project's own view there is no chat: asking starts a new workflow, which
+ * opens at that view with the question in its box.
  */
 @Component({
   selector: 'app-docked-chat',
-  imports: [RouterLink, Icon, ChatPage],
+  imports: [Icon, ChatPage],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="head">
-      @if (chat(); as c) {
-        <span [class]="'dot ' + c.status" aria-hidden="true"></span>
-        <select class="inline-select pick" aria-label="The chat at hand" (change)="choose($any($event.target).value)">
-          @for (one of chats(); track one.id) {
-            <option [value]="one.id" [selected]="one.id === c.id">{{ one.title || 'New chat' }}</option>
-          }
-        </select>
-        <a class="icon-btn" [routerLink]="['/c', c.id]" title="Open the chat on its own" aria-label="Open the chat on its own"><app-icon name="open" [size]="15" /></a>
-      } @else {
-        <span class="title">Chat</span>
-      }
-      <button type="button" class="icon-btn" (click)="start()" [disabled]="workspace.starting() !== null" title="A new chat" aria-label="A new chat">
-        <app-icon name="plus" [size]="16" />
-      </button>
-    </div>
     @if (selection(); as picked) {
       <div class="context">
         <span class="ellipsis">
-          @if (seen()) {
+          @if (seen() && chat() !== null) {
             Claude sees <b>{{ picked }}</b> selected
           } @else {
             <b>{{ picked }}</b>
           }
         </span>
-        <button type="button" class="btn small ghost" (click)="ask.emit()">Ask about it <kbd>A</kbd></button>
+        <button type="button" class="btn small ghost" (click)="ask.emit()">{{ chat() === null ? 'Start a workflow about it' : 'Ask about it' }} <kbd>A</kbd></button>
       </div>
     }
     @if (chat(); as c) {
@@ -54,19 +39,13 @@ export type DockIntro = { icon: IconName; title: string; text: string; hint?: st
         <h2>{{ intro().title }}</h2>
         <p>{{ intro().text }}</p>
         <button type="button" class="btn primary" (click)="start()" [disabled]="workspace.starting() !== null">
-          <app-icon name="plus" [size]="15" /> Start a chat
+          <app-icon name="plus" [size]="15" /> New workflow
         </button>
       </div>
     }
   `,
   styles: `
     :host { display: flex; flex-direction: column; min-height: 0; font-size: var(--fs-md); line-height: 1.5; }
-    .head { flex: none; display: flex; align-items: center; gap: 6px; height: 44px; padding: 0 var(--s2) 0 var(--s3); border-bottom: 1px solid var(--border); }
-    .head .dot { flex: none; }
-    .pick { flex: 1; min-width: 0; max-width: none; height: 28px; padding: 0 2px; border: 0; border-radius: var(--r-sm); background: none; color: var(--text); font-size: var(--fs-ui); font-weight: 600; cursor: pointer; }
-    .pick:hover { background: var(--surface-2); }
-    .title { flex: 1; font-weight: 600; font-size: var(--fs-ui); }
-    .head .icon-btn { flex: none; width: 30px; height: 30px; }
     .context { flex: none; display: flex; align-items: center; gap: var(--s2); padding: 6px var(--s2) 6px var(--s3); border-bottom: 1px solid var(--border); color: var(--muted); font-size: var(--fs-sm); }
     .context .ellipsis { flex: 1; min-width: 0; }
     .context b { color: var(--text); font-weight: 620; }
@@ -76,56 +55,43 @@ export type DockIntro = { icon: IconName; title: string; text: string; hint?: st
     .empty .btn { margin-top: var(--s3); }
   `,
 })
-export class DockedChat implements OnDestroy {
+export class DockedChat {
   readonly projectId = input.required<string>();
-  /** What is selected on the surface, by name; null for nothing. */
+  /** The workflow's chat; null beside a project's own view. */
+  readonly chatId = input<string | null>(null);
+  /** The view it is docked beside: a workflow started here opens at it. */
+  readonly view = input.required<ViewId>();
+  /** What is selected on the view, by name; null for nothing. */
   readonly selection = input<string | null>(null);
-  /** Whether Claude sees the selection (the surface tells the hub of it), or it is only for Ask about it. */
+  /** Whether Claude sees the selection (the view tells the hub of it), or it is only for Ask about it. */
   readonly seen = input(true);
   readonly intro = input.required<DockIntro>();
-  /** Ask about it: the surface puts what is selected into the box. */
+  /** Ask about it: the view puts what is selected into the box. */
   readonly ask = output<void>();
-  /** A new chat did not start, and why. */
+  /** A new workflow did not start, and why. */
   readonly failed = output<string>();
 
   protected readonly workspace = inject(Workspace);
-  private readonly atHand = inject(ChatAtHand);
+  private readonly router = inject(Router);
   private readonly page = viewChild(ChatPage);
 
-  /** The project's chats, the latest first. */
-  protected readonly chats = computed(() => this.workspace.chats().filter((chat) => chat.projectId === this.projectId()));
-  readonly chat = computed(() => atHand(this.chats(), this.atHand.chosen(this.projectId())));
+  readonly chat = computed(() => {
+    const id = this.chatId();
+    return id === null ? null : (this.workspace.chat(id) ?? null);
+  });
 
-  constructor() {
-    // The chat in the dock counts as in use, as on its own page.
-    effect(() => {
-      const id = this.chat()?.id ?? null;
-      untracked(() => this.atHand.docked.set(id));
-    });
-  }
-
-  ngOnDestroy(): void {
-    if (this.atHand.docked() === this.chat()?.id) this.atHand.docked.set(null);
-  }
-
-  protected choose(id: string): void {
-    this.atHand.set(this.projectId(), id);
-  }
-
-  /** Starts a chat at hand, with `draft` in its box. */
+  /** Starts a workflow with `draft` in its box, and opens it at this view. */
   async start(draft = ''): Promise<void> {
     const chat = await this.workspace.newChat(this.projectId(), draft, false);
     if (chat === null) {
-      this.failed.emit(this.workspace.startError() || 'The chat could not start.');
+      this.failed.emit(this.workspace.startError() || 'The workflow could not start.');
       return;
     }
-    this.atHand.set(this.projectId(), chat.id);
-    // The stream may bring the new chat, its box empty, before its draft is kept: the box shows the draft then.
-    const page = this.page();
-    if (draft && page?.chatId() === chat.id) page.reloadDraft();
+    const at = views(this.projectId(), chat.id, true).find((view) => view.id === this.view());
+    void this.router.navigate(at?.link ?? ['/c', chat.id]);
   }
 
-  /** Puts `text` into the box of the chat at hand, starting one with it when there is none. */
+  /** Puts `text` into the box of the workflow's chat; beside a project's own view, starts a workflow with it. */
   draft(text: string): void {
     const chat = this.chat();
     if (chat === null) {

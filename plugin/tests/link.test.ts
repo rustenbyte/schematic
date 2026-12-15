@@ -63,7 +63,7 @@ function world(
       asked.push(JSON.parse(body))
       const parts = (JSON.parse(body) as { parts?: string[] }).parts ?? []
       if (parts.length === 0) return { value: { status: 400, ok: false, headers: {}, text: JSON.stringify({ error: 'name a sheet, parts or wires to show' }) } }
-      text = JSON.stringify({ text: 'Shown on the map: the sheet `hub`.', show: { sheet: 'hub', parts } })
+      text = JSON.stringify({ text: 'Shown on the schema: the sheet `hub`.', show: { sheet: 'hub', parts } })
     }
     if (e.url.endsWith('/files/show')) {
       asked.push(JSON.parse(body))
@@ -355,7 +355,7 @@ test('Claude shows the person parts of the map and asks what they have in sight,
   const shown = await $.tool.run({ tool: 'mcp__hub-link__map_show', tool_use_id: 'u1', parts: ['hub.chats'], note: 'Here', consent: 'x' } as never)
   expect(w.asked).toEqual([{ parts: ['hub.chats'], note: 'Here' }])
   // A tool's result is text, as the engine checks it.
-  expect(shown).toMatchObject({ result: 'Shown on the map: the sheet `hub`.', content: [{ type: 'text', text: 'Shown on the map: the sheet `hub`.' }] })
+  expect(shown).toMatchObject({ result: 'Shown on the schema: the sheet `hub`.', content: [{ type: 'text', text: 'Shown on the schema: the sheet `hub`.' }] })
   expect(await $.tool.run({ tool: 'map_show', tool_use_id: 'u2' } as never)).toEqual({ deny: 'name a sheet, parts or wires to show' })
   const seen = await $.tool.run({ tool: 'mcp__hub-link__map_view', tool_use_id: 'u3' } as never)
   expect((seen as { content?: { text: string }[] }).content?.[0]?.text).toBe('The person is looking at the sheet `hub`.')
@@ -399,7 +399,7 @@ test('Claude proposes a plan on the map: what it adds, changes and removes reach
   expect(w.asked).toEqual([plan])
 })
 
-test('plan mode reminds Claude to walk the plan on the map, where the map is there', async ($, on) => {
+test('plan mode reminds Claude to walk the plan on the schema, where the schema is there', async ($, on) => {
   on('prompt.attachment', (_$, e) => ({ text: e.text }))
   const reminder = (reminder: 'full' | 'sparse') =>
     $.prompt.attachment({ type: 'plan_mode', text: 'Plan mode is on.', origin: { kind: 'engine' }, detail: { reminder, planFilePath: '/tmp/plan.md', hasPlan: true } } as never)
@@ -407,8 +407,8 @@ test('plan mode reminds Claude to walk the plan on the map, where the map is the
   world(on, { schematic: '/opt/schematic' })
   expect((await reminder('full')).text).toBe('Plan mode is on.')
   await $.session.start(start)
-  expect((await reminder('full')).text).toMatch(/^Plan mode is on\.\n\nIn schematic, the person approves your plan beside the project's map\. Once the plan is written, and before you call ExitPlanMode, walk it on the map with map_show/)
-  expect((await reminder('sparse')).text).toBe('Plan mode is on.\n\nBefore ExitPlanMode, walk the plan on the map with map_show: what each step adds, changes and removes.')
+  expect((await reminder('full')).text).toMatch(/^Plan mode is on\.\n\nIn schematic, the person approves your plan beside the project's schema\. Once the plan is written, and before you call ExitPlanMode, walk it on the schema with map_show/)
+  expect((await reminder('sparse')).text).toBe('Plan mode is on.\n\nBefore ExitPlanMode, walk the plan on the schema with map_show: what each step adds, changes and removes.')
 })
 
 test("Claude opens a page of the chat's app, offers options there, and asks what the person selected, through the hub", async ($, on) => {
@@ -435,7 +435,7 @@ test('what map_show showed goes with its result, for the chat to show again', as
     id: 'u4',
     tool: 'mcp__hub-link__map_show',
     ok: true,
-    text: 'Shown on the map: the sheet `hub`.',
+    text: 'Shown on the schema: the sheet `hub`.',
     show: { sheet: 'hub', parts: ['hub.chats'] },
   })
 })

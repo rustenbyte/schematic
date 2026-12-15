@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { request } from 'node:http'
 import type { Server } from 'node:http'
 import { join } from 'node:path'
@@ -196,6 +196,10 @@ test("a chat in its own worktree has its files read from there, by the worktree'
   assert.equal((file.body as { text: string }).text, 'on the branch\n')
   assert.equal((await call({ path: `/api/projects/${alpha!.id}/file?path=notes.md` })).status, 400)
   assert.equal((await call({ path: '/api/projects/nothing/tree?path=' })).status, 400)
+  // What the person has open in those files is in sight in the project, for the chat's Claude.
+  const put = await call({ method: 'PUT', path: `/api/projects/${seen.workdirId}/files/sight`, headers: app, body: { path: 'notes.md', line: 1, end: null, visible: [1, 1] } })
+  assert.equal(put.status, 200)
+  assert.match(r.surfaces.sight(((await call({ path: `/api/projects/${alpha!.id}` })).body as { path: string }).path, 'files', chat.id).text, /`notes\.md` open/)
 })
 
 test('an image is sent sandboxed, so an SVG opened on its own runs nothing', async () => {
@@ -255,7 +259,7 @@ test('Claude shows the person parts of the map, and asks what they have in sight
   const chat = (await call({ method: 'POST', path: `/api/projects/${alpha!.id}/chats`, headers: app, body: {} })).body as { id: string; projectPath: string }
   const link = { socketPath: r.chats.socketPath, headers: { 'x-ci-secret': r.store.chat(chat.id)!.secret } }
   const none = await call({ ...link, path: `/link/${chat.id}/sight` })
-  assert.match((none.body as { text: string }).text, /does not have the map open/)
+  assert.match((none.body as { text: string }).text, /does not have the schema open/)
 
   const shown: ShowEvent[] = []
   r.surfaces.on('show', (event) => shown.push(event))
@@ -268,8 +272,8 @@ test('Claude shows the person parts of the map, and asks what they have in sight
   assert.equal(show.status, 200)
   const said = (show.body as { text: string }).text
   assert.match(said, /the sheet `shop` at the container level, with orders \(`shop.orders`\), the wire orders → store lit/)
-  assert.match(said, /Not on the map: `nope` \(did you mean `shop.hope`\?\)/)
-  assert.match(said, /The map is not open now/)
+  assert.match(said, /Not on the schema: `nope` \(did you mean `shop.hope`\?\)/)
+  assert.match(said, /The schema is not open now/)
   assert.equal(shown.length, 1)
   assert.equal(shown[0]!.projectPath, chat.projectPath)
   assert.equal(shown[0]!.surface, 'map')
@@ -280,7 +284,7 @@ test('Claude shows the person parts of the map, and asks what they have in sight
   )
 
   const nothing = await call({ ...link, method: 'POST', path: `/link/${chat.id}/show`, body: { parts: ['nothing'] } })
-  assert.match((nothing.body as { text: string }).text, /^Nothing was shown\.\nNot on the map: `nothing`\.$/)
+  assert.match((nothing.body as { text: string }).text, /^Nothing was shown\.\nNot on the schema: `nothing`\.$/)
   assert.equal(shown.length, 1)
   const wrong = await call({ ...link, method: 'POST', path: `/link/${chat.id}/show`, body: { parts: 'orders' } })
   assert.deepEqual([wrong.status, wrong.body], [400, { error: 'parts is a list of names' }])
@@ -311,7 +315,7 @@ test('Claude shows the person parts of the map, and asks what they have in sight
   const again = await call({ ...link, method: 'POST', path: `/link/${chat.id}/show`, body: { parts: ['store'] } })
   assert.doesNotMatch((again.body as { text: string }).text, /not open/)
   assert.equal((await call({ method: 'DELETE', path: `/api/projects/${alpha!.id}/map/sight`, headers: app })).status, 200)
-  assert.match(((await call({ ...link, path: `/link/${chat.id}/sight` })).body as { text: string }).text, /does not have the map open/)
+  assert.match(((await call({ ...link, path: `/link/${chat.id}/sight` })).body as { text: string }).text, /does not have the schema open/)
 })
 
 test('Claude proposes what a plan would add, change and remove, drawn on the map scanned since the code changed', async () => {
@@ -340,10 +344,10 @@ test('Claude proposes what a plan would add, change and remove, drawn on the map
   assert.equal(
     (proposed.body as { text: string }).text,
     [
-      'Proposed on the map: the sheet `shop` at the container level, with store (`shop.store`) lit, as the plan would change it: added notes (`shop.notes`); changed orders (`shop.orders`); calls 1 added.',
-      'Not on the map: `nothing`.',
-      'The code changed since the last scan: the map was scanned again first.',
-      'The map is not open now: the person sees this when they open it from your message.',
+      'Proposed on the schema: the sheet `shop` at the container level, with store (`shop.store`) lit, as the plan would change it: added notes (`shop.notes`); changed orders (`shop.orders`); calls 1 added.',
+      'Not on the schema: `nothing`.',
+      'The code changed since the last scan: the schema was scanned again first.',
+      'The schema is not open now: the person sees this when they open it from your message.',
     ].join('\n'),
   )
   const show = shown.at(-1)!.show as MapShow
@@ -371,8 +375,8 @@ test('each surface has its own show and sight: the map by name, and the files', 
 
   // The map, named.
   const map = await call({ ...link, method: 'POST', path: `/link/${chat.id}/map/show`, body: { parts: ['orders'] } })
-  assert.match((map.body as { text: string }).text, /^Shown on the map: the sheet `shop`/)
-  assert.match(((await call({ ...link, path: `/link/${chat.id}/map/sight` })).body as { text: string }).text, /does not have the map open/)
+  assert.match((map.body as { text: string }).text, /^Shown on the schema: the sheet `shop`/)
+  assert.match(((await call({ ...link, path: `/link/${chat.id}/map/sight` })).body as { text: string }).text, /does not have the schema open/)
 
   // The files: nothing open, then a file open with lines in sight and one marked.
   assert.equal(
@@ -395,9 +399,15 @@ test('each surface has its own show and sight: the map by name, and the files', 
   assert.equal(shown.at(-1)!.surface, 'files')
   const told = shown.at(-1)!.show as FilesShow
   assert.deepEqual({ chatId: told.chatId, path: told.path, line: told.line, end: told.end, note: told.note }, { chatId: chat.id, path: 'src/orders.ts', line: 7, end: 20, note: 'The total' })
-  // A chat in a worktree of its own names the file there: the same path in the project.
+  // A chat in a worktree of its own names the file there: the same path in the project, read where the chat has it.
   const own = await call({ ...link, method: 'POST', path: `/link/${chat.id}/files/show`, body: { path: join(alpha!.path, '.claude', 'worktrees', chat.id, 'src/orders.ts'), line: 2 } })
   assert.equal((own.body as { text: string }).text, 'Shown in the files: `src/orders.ts`, line 2 marked.')
+  const worktree = join(alpha!.path, '.claude', 'worktrees', chat.id)
+  await mkdir(join(worktree, 'src'), { recursive: true })
+  await writeFile(join(worktree, 'src/orders.ts'), 'a\nb\nc\nd\nwith more lines on the branch\n'.repeat(5))
+  const branch = await call({ ...link, method: 'POST', path: `/link/${chat.id}/files/show`, body: { path: join(worktree, 'src/orders.ts'), line: 24 } })
+  assert.equal((branch.body as { text: string }).text, 'Shown in the files: `src/orders.ts`, line 24 marked.')
+  await rm(worktree, { recursive: true })
   const bad = async (body: unknown) => (await call({ ...link, method: 'POST', path: `/link/${chat.id}/files/show`, body })).body
   assert.deepEqual(await bad({ path: 'src/orders.ts', line: 21 }), { error: 'src/orders.ts has 20 lines' })
   assert.deepEqual(await bad({ path: 'src/nope.ts' }), { error: 'src/nope.ts is not there' })
