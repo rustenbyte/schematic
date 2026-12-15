@@ -9,6 +9,7 @@ export const SECTIONS: readonly { id: string; title: string }[] = [
   { id: 'start', title: 'Getting started' },
   { id: 'chats', title: 'Chats' },
   { id: 'answers', title: 'Answering Claude' },
+  { id: 'workbench', title: 'The workbench' },
   { id: 'panels', title: 'Changes, Console and Files' },
   { id: 'map', title: 'The map' },
   { id: 'menus', title: 'Menus' },
@@ -28,6 +29,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
     rows: [
       { keys: ['⌘K'], what: 'Find a project or chat, in the sidebar' },
       { keys: ['?'], what: 'This help, at its keys' },
+      { keys: [']'], what: 'Show or hide the dock beside the chat, the map or the files' },
       { keys: ['Right-click', 'Shift+F10', 'Menu key'], what: 'The menu of a chat, a project, or a part of the map' },
       { keys: ['Shift+right-click'], what: 'The browser’s own menu instead' },
     ],
@@ -67,14 +69,14 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
       { keys: ['→'], what: 'Open a folder' },
       { keys: ['←'], what: 'Close a folder, or go to the folder it is in' },
       { keys: ['Enter', 'Space'], what: 'Open a file' },
+      { keys: ['A'], what: 'Ask the chat at hand about the open file, at the line marked' },
     ],
   },
   {
     title: 'On the map',
     rows: [
       { keys: ['Click', 'Enter'], what: 'Select a part or a wire; Details shows it' },
-      { keys: ['A'], what: 'Ask Claude about what is selected' },
-      { keys: [']'], what: 'Show or hide the side panel' },
+      { keys: ['A'], what: 'Ask the chat at hand about what is selected' },
       { keys: ['Backspace'], what: 'The sheet of the folder above' },
       { keys: ['Esc'], what: 'Clear the selection' },
       { keys: ['Scroll', 'Pinch'], what: 'Zoom; drag to move the sheet' },
@@ -196,9 +198,30 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
           </ul>
         </section>
 
+        <section id="workbench" aria-labelledby="workbench-title">
+          <h2 id="workbench-title">The workbench</h2>
+          <p>
+            The middle of the window holds one thing of a project to work on: a chat, its map or its files. Beside it on the right is the
+            <strong>dock</strong>, with what you work with.
+          </p>
+          <ul>
+            <li>Beside a chat, the dock holds its Changes, Console and Files.</li>
+            <li>
+              Beside the map or the files, the dock holds the <strong>chat at hand</strong>: the project's chat you opened last. It goes along as you
+              move between the chat, the map and the files. Pick another in the dock's list, start one with <app-icon class="inline" name="plus" [size]="13" />,
+              or open it on its own with <app-icon class="inline" name="open" [size]="13" />.
+            </li>
+            <li><kbd>]</kbd> shows or hides the dock; drag its edge to size it. The chat, the map and the files each keep their own.</li>
+            <li>
+              <kbd>A</kbd> puts what is selected (a part of the map, the open file at its line) into the box of the chat at hand; your question
+              follows.
+            </li>
+          </ul>
+        </section>
+
         <section id="panels" aria-labelledby="panels-title">
           <h2 id="panels-title">Changes, Console and Files</h2>
-          <p>On a wide screen these open in the panel beside the chat, from the header's buttons. On the phone they are tabs at the top of the chat.</p>
+          <p>On a wide screen these open in the dock beside the chat, from the header's buttons. On the phone they are tabs at the top of the chat.</p>
           <ul>
             <li><strong>Changes</strong>: every file Claude changed in this chat, each with its diff.</li>
             <li>
@@ -208,7 +231,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
             <li>
               <strong>Files</strong>: the project's code, read only. Browse the tree or search it. <kbd>⌘P</kbd> goes to a file by name
               (<code>:12</code> for a line) and <kbd>⇧⌘F</kbd> searches the files. A file Claude read or changed opens here from the chat. The project's
-              files also have a page of their own: the <app-icon class="inline" name="code" [size]="13" /> beside a project in the sidebar.
+              files also open in the middle, with the chat at hand beside them: Files under the project in the sidebar.
             </li>
           </ul>
         </section>
@@ -237,11 +260,11 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
           <h3>Talking about it with Claude</h3>
           <ul>
             <li>
-              The side panel holds a <strong>chat beside the map</strong>. Claude sees what you have in sight and what you selected, and shows you
+              The dock holds the <strong>chat at hand</strong>, beside the map. Claude sees what you have in sight and what you selected, and shows you
               what it talks about: the map opens that sheet and lights the parts and the calls between them. Each show stays in the chat as a card
               that shows it again.
             </li>
-            <li><kbd>A</kbd>, or Ask about this, puts what is selected into that chat's box; your question follows.</li>
+            <li><kbd>A</kbd>, or Ask about this, puts what is selected into that chat's box, starting one if there is none; your question follows.</li>
             <li>In any chat, Claude can look up the map's routes, call paths and flows itself.</li>
           </ul>
           <h3>Scans and flows</h3>
@@ -284,7 +307,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
             <li>The phone reaches the Mac over your tailnet. Add the app to the Home Screen.</li>
             <li>
               Pages stack: the Overview, then a project, then a chat. A chat has tabs for Changes, Console and Files; the map has tabs for its
-              drawing, the chat beside it, its sheets, Details and Flows.
+              drawing, the chat at hand, its sheets, Details and Flows; the files have tabs for themselves and the chat at hand.
             </li>
             <li>Return adds a line: send with the button. A chat's <app-icon class="inline" name="more" [size]="13" /> button has its menu.</li>
           </ul>

@@ -1,10 +1,6 @@
-import { Injectable, signal } from '@angular/core';
+import { inject, Injectable, signal } from '@angular/core';
 import type { MapShow } from '../api';
-
-/** Where the chat beside a project's map is kept. */
-export function besideChatKey(projectId: string): string {
-  return `ci.map.chat.${projectId}`;
-}
+import { ChatAtHand } from '../workbench/at-hand';
 
 /**
  * A show to put on a project's map, asked for from a chat (its "Show on the map"): the map takes it as it opens, or
@@ -13,12 +9,13 @@ export function besideChatKey(projectId: string): string {
 @Injectable({ providedIn: 'root' })
 export class Shows {
   readonly asked = signal<{ projectId: string; show: MapShow } | null>(null);
-  /** A chat asked to be beside its project's map (its menu, its Map button): the map shows it in its panel. */
+  private readonly atHand = inject(ChatAtHand);
+  /** A chat asked to be beside its project's map (its menu, its Map button): the map shows it in its dock. */
   readonly beside = signal<{ projectId: string; chatId: string } | null>(null);
 
-  /** Puts the chat beside its project's map, from now on: at once when the map is open, else as it opens. */
+  /** Makes the chat the one at hand in its project, and shows it in the map's dock: at once when open, else as it opens. */
   putBeside(projectId: string, chatId: string): void {
-    localStorage.setItem(besideChatKey(projectId), chatId);
+    this.atHand.set(projectId, chatId);
     this.beside.set({ projectId, chatId });
   }
 

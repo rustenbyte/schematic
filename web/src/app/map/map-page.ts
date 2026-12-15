@@ -7,6 +7,7 @@ import {
   effect,
   ElementRef,
   inject,
+  Injector,
   input,
   OnDestroy,
   signal,
@@ -15,15 +16,14 @@ import {
   ViewEncapsulation,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { Router, RouterLink } from '@angular/router';
 import { Api, type MapElement, type MapShow, type MapSight, type MapView } from '../api';
-import { addToDraft } from '../drafts';
 import { ago } from '../format';
-import { Icon, type IconName } from '../icon';
+import { Icon } from '../icon';
 import { Layout } from '../layout';
 import { Live } from '../live';
-import { ChatPage } from '../pages/chat';
 import { ContextMenu, type MenuEntry } from '../context-menu';
+import { DockedChat, type DockIntro } from '../workbench/docked-chat';
+import { DockTabBody, Workbench, type DockTab } from '../workbench/frame';
 import { Workspace } from '../workspace';
 import {
   LEVELS,
@@ -47,7 +47,7 @@ import { aboutFlow, aboutPart, aboutSheet, aboutWire } from './ask';
 import { Inspector, type PanelContext, type WireData } from './inspector';
 import { LayoutEngine, type PlacedPart } from './layout';
 import { MapNav, type SheetLink } from './map-nav';
-import { besideChatKey, Shows } from './shows';
+import { Shows } from './shows';
 import {
   at,
   drawing,
@@ -94,21 +94,6 @@ const LEVEL_LABELS: Readonly<Record<Level, string>> = {
 /** The open sheet's pane, or the pane beside it. */
 type PaneName = 'main' | 'side';
 
-/**
- * What the side panel shows on a wide screen: the chat beside the map, the details of what is selected, or the flows.
- * On a phone each is a view of its own, as the drawing is.
- */
-type Panel = 'chat' | 'details' | 'flows';
-type View = 'map' | 'sheets' | Panel;
-const PANEL_KEY = 'ci.map.panel';
-const PANEL_WIDTH_KEY = 'ci.map.panel.width';
-const VIEWS: readonly { id: View; label: string; icon: IconName }[] = [
-  { id: 'map', label: 'Map', icon: 'sheet' },
-  { id: 'chat', label: 'Chat', icon: 'chat' },
-  { id: 'sheets', label: 'Sheets', icon: 'folder' },
-  { id: 'details', label: 'Details', icon: 'info' },
-  { id: 'flows', label: 'Flows', icon: 'branch' },
-];
 
 /** Where the map stands: loading, drawn, not scanned yet, schematic off, or failing. */
 type Phase = 'loading' | 'ready' | 'missing' | 'off' | 'failed';
@@ -149,7 +134,7 @@ function part(value: string): string {
  */
 @Component({
   selector: 'app-map',
-  imports: [NgTemplateOutlet, RouterLink, FormsModule, Icon, ChatPage],
+  imports: [NgTemplateOutlet, FormsModule, Icon, Workbench, DockTabBody, DockedChat],
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,
   styleUrl: './map.css',
@@ -159,12 +144,16 @@ function part(value: string): string {
     '(window:focus)': 'refreshMap()',
   },
   template: `
-    <header class="topbar">
-      @if (!layout.wide()) {
-        <a class="icon-btn" [routerLink]="['/p', projectId()]" aria-label="Back"
-          ><app-icon name="chevron-left" [size]="20"
-        /></a>
-      }
+    <app-workbench
+      surface="map"
+      surfaceLabel="Map"
+      surfaceIcon="sheet"
+      initial="chat"
+      [defaultWidth]="400"
+      [tabs]="tabs()"
+      [back]="['/p', projectId()]"
+    >
+      <ng-container ngProjectAs="[workbenchHead]">
       <div class="title" [class.pad]="layout.wide()">
         <nav class="where" aria-label="Sheet path">
           @for (step of crumbs(); track step.id; let first = $first; let last = $last) {
@@ -248,68 +237,12 @@ function part(value: string): string {
       >
         Scan
       </button>
-      @if (layout.wide()) {
-        <div class="seg" role="group" aria-label="Side panel">
-          <button
-            type="button"
-            [class.on]="panel() === 'chat'"
-            [attr.aria-pressed]="panel() === 'chat'"
-            (click)="togglePanel('chat')"
-            title="A chat beside the map: Claude shows you here what it talks about"
-          >
-            <app-icon name="chat" [size]="14" /> Chat
-          </button>
-          <button
-            type="button"
-            [class.on]="panel() === 'details'"
-            [attr.aria-pressed]="panel() === 'details'"
-            (click)="togglePanel('details')"
-            title="Details  ]"
-          >
-            <app-icon name="info" [size]="14" /> Details
-          </button>
-          <button
-            type="button"
-            [class.on]="panel() === 'flows'"
-            [attr.aria-pressed]="panel() === 'flows'"
-            (click)="togglePanel('flows')"
-          >
-            <app-icon name="branch" [size]="14" /> Flows
-            @if (flowCount()) {
-              <span class="count">{{ flowCount() }}</span>
-            }
-          </button>
-        </div>
-      }
-    </header>
+      </ng-container>
 
-    @if (!layout.wide()) {
-      <nav class="tabs" aria-label="View">
-        <div class="seg">
-          @for (one of views; track one.id) {
-            <button
-              type="button"
-              [class.on]="phoneView() === one.id"
-              [attr.aria-pressed]="phoneView() === one.id"
-              (click)="phoneView.set(one.id)"
-            >
-              <app-icon [name]="one.icon" [size]="14" /> {{ one.label }}
-            </button>
-          }
-        </div>
-      </nav>
-    }
-
-    <div
-      class="work"
-      [class.split]="layout.wide() && panel() !== null"
-      [style.--panel-width.px]="panelWidth()"
-    >
       <main
         class="stage"
         #stage
         [class.busy]="busy()"
-        [hidden]="!layout.wide() && phoneView() !== 'map'"
       >
         <div class="progress" aria-hidden="true"></div>
         <svg class="drawing" #svg aria-label="Sheet"></svg>
@@ -412,161 +345,85 @@ function part(value: string): string {
         }
       </main>
 
-      <aside
-        class="panel"
-        id="map-panel"
-        [hidden]="layout.wide() ? panel() === null : phoneView() === 'map'"
-        [class.chatting]="shownPanel() === 'chat'"
-        [attr.aria-label]="panelLabel()"
-      >
-        @if (layout.wide()) {
-          <div
-            class="resize"
-            (pointerdown)="startResize($event)"
-            title="Drag to resize"
-            aria-hidden="true"
-          ></div>
-        }
-        <div class="panel-body">
-          @if (shownPanel() === 'chat') {
-            <section class="beside" aria-label="Chat beside the map">
-              <div class="beside-head">
-                @if (besideChat(); as c) {
-                  <span [class]="'dot ' + c.status" aria-hidden="true"></span>
-                  <select
-                    class="inline-select beside-pick"
-                    aria-label="The chat beside the map"
-                    (change)="chooseChat($any($event.target).value)"
-                  >
-                    @for (one of projectChats(); track one.id) {
-                      <option [value]="one.id" [selected]="one.id === c.id">
-                        {{ one.title || 'New chat' }}
-                      </option>
-                    }
-                  </select>
-                  <a
-                    class="icon-btn"
-                    [routerLink]="['/c', c.id]"
-                    title="Open the chat on its own"
-                    aria-label="Open the chat on its own"
-                    ><app-icon name="open" [size]="15"
-                  /></a>
-                } @else {
-                  <span class="beside-title">Chat</span>
-                }
-                <button
-                  type="button"
-                  class="icon-btn"
-                  (click)="go(newBesideChat())"
-                  [disabled]="workspace.starting() !== null"
-                  title="A new chat beside the map"
-                  aria-label="A new chat beside the map"
-                >
-                  <app-icon name="plus" [size]="16" />
-                </button>
-              </div>
-              @if (selection(); as picked) {
-                <div class="beside-context">
-                  <span class="ellipsis"
-                    >Claude sees <b>{{ picked }}</b> selected</span
-                  >
-                  <button type="button" class="btn small ghost" (click)="askAbout(subject())">
-                    Ask about it <kbd>A</kbd>
-                  </button>
-                </div>
-              }
-              @if (besideChat(); as c) {
-                <app-chat [chatId]="c.id" [embedded]="true" />
-              } @else {
-                <div class="beside-empty empty-state">
-                  <span class="glyph"><app-icon name="sheet" [size]="20" /></span>
-                  <h2>Talk about the map</h2>
-                  <p>
-                    A chat beside the map: Claude sees what you select here, and shows you on the
-                    map the parts it talks about.
-                  </p>
-                  <button
-                    type="button"
-                    class="btn primary"
-                    (click)="go(newBesideChat())"
-                    [disabled]="workspace.starting() !== null"
-                  >
-                    <app-icon name="plus" [size]="15" /> Start a chat
-                  </button>
-                </div>
-              }
-            </section>
+      <ng-template dockTab="chat" fill>
+        <app-docked-chat
+          [projectId]="projectId()"
+          [selection]="selection()"
+          [intro]="intro"
+          (ask)="askAbout(subject())"
+          (failed)="notice.set($event)"
+        />
+      </ng-template>
+      <ng-template dockTab="sheets">
+        <nav class="phone-sheets" aria-label="Sheets">
+          @for (sheet of sheetLinks(); track sheet.id) {
+            <button
+              type="button"
+              [class.current]="sheet.current"
+              [style.--depth]="sheet.depth"
+              (click)="bench().showSurface(); go(navigate(sheet.id))"
+            >
+              <span class="ellipsis">{{ sheet.title }}</span>
+              <span class="n">{{ sheet.count }}</span>
+            </button>
           }
-          <div class="inspector" #inspector [hidden]="shownPanel() !== 'details'"></div>
-          @if (shownPanel() === 'flows') {
-            <section class="flows">
-              <div class="flows-head">
-                <input
-                  type="search"
-                  class="input"
-                  aria-label="Filter flows"
-                  placeholder="Filter flows"
-                  [ngModel]="filter()"
-                  (ngModelChange)="filter.set($event)"
-                />
-                @if (flow()) {
-                  <button type="button" class="btn small ghost" (click)="chooseFlow(null)">
-                    Clear
-                  </button>
-                }
-              </div>
-              <div class="flow-groups">
-                @for (group of flowGroups(); track group.file) {
-                  <details [open]="group.open">
-                    <summary>
-                      <span class="file" [title]="group.file"
-                        ><span class="folder">{{ group.folder }}</span
-                        ><span class="stem">{{ group.stem }}</span></span
+        </nav>
+      </ng-template>
+      <ng-template dockTab="details" keep>
+        <div class="inspector" #inspector></div>
+      </ng-template>
+      <ng-template dockTab="flows">
+        <section class="flows">
+          <div class="flows-head">
+            <input
+              type="search"
+              class="input"
+              aria-label="Filter flows"
+              placeholder="Filter flows"
+              [ngModel]="filter()"
+              (ngModelChange)="filter.set($event)"
+            />
+            @if (flow()) {
+              <button type="button" class="btn small ghost" (click)="chooseFlow(null)">
+                Clear
+              </button>
+            }
+          </div>
+          <div class="flow-groups">
+            @for (group of flowGroups(); track group.file) {
+              <details [open]="group.open">
+                <summary>
+                  <span class="file" [title]="group.file"
+                    ><span class="folder">{{ group.folder }}</span
+                    ><span class="stem">{{ group.stem }}</span></span
+                  >
+                  <span class="tally">{{ group.flows.length }}</span>
+                </summary>
+                <ul>
+                  @for (entry of group.flows; track entry.flow.test) {
+                    <li>
+                      <button
+                        type="button"
+                        [class]="entry.flow.outcome"
+                        [attr.aria-pressed]="entry.flow === flow()"
+                        (click)="chooseFlow(entry.flow === flow() ? null : entry.flow)"
                       >
-                      <span class="tally">{{ group.flows.length }}</span>
-                    </summary>
-                    <ul>
-                      @for (entry of group.flows; track entry.flow.test) {
-                        <li>
-                          <button
-                            type="button"
-                            [class]="entry.flow.outcome"
-                            [attr.aria-pressed]="entry.flow === flow()"
-                            (click)="chooseFlow(entry.flow === flow() ? null : entry.flow)"
-                          >
-                            {{ entry.name }}
-                            @if (entry.param) {
-                              <span class="param"> {{ entry.param }}</span>
-                            }
-                          </button>
-                        </li>
-                      }
-                    </ul>
-                  </details>
-                } @empty {
-                  <p class="empty">{{ noFlows() }}</p>
-                }
-              </div>
-            </section>
-          }
-          @if (shownPanel() === 'sheets') {
-            <nav class="phone-sheets" aria-label="Sheets">
-              @for (sheet of sheetLinks(); track sheet.id) {
-                <button
-                  type="button"
-                  [class.current]="sheet.current"
-                  [style.--depth]="sheet.depth"
-                  (click)="phoneView.set('map'); go(navigate(sheet.id))"
-                >
-                  <span class="ellipsis">{{ sheet.title }}</span>
-                  <span class="n">{{ sheet.count }}</span>
-                </button>
-              }
-            </nav>
-          }
-        </div>
-      </aside>
-    </div>
+                        {{ entry.name }}
+                        @if (entry.param) {
+                          <span class="param"> {{ entry.param }}</span>
+                        }
+                      </button>
+                    </li>
+                  }
+                </ul>
+              </details>
+            } @empty {
+              <p class="empty">{{ noFlows() }}</p>
+            }
+          </div>
+        </section>
+      </ng-template>
+    </app-workbench>
 
     <ng-template #scanForm>
       <form class="scan-form" (submit)="$event.preventDefault(); startScan()">
@@ -611,7 +468,6 @@ export class MapPage implements OnDestroy {
   private readonly api = inject(Api);
   private readonly live = inject(Live);
   protected readonly workspace = inject(Workspace);
-  private readonly router = inject(Router);
   private readonly shows = inject(Shows);
   private readonly host: ElementRef<HTMLElement> = inject(ElementRef);
   protected readonly layout = inject(Layout);
@@ -625,19 +481,10 @@ export class MapPage implements OnDestroy {
   private readonly titleBlock = viewChild.required<ElementRef<HTMLDivElement>>('titleBlock');
   private readonly inspectorBox = viewChild.required<ElementRef<HTMLDivElement>>('inspector');
   private readonly outputBox = viewChild<ElementRef<HTMLPreElement>>('log');
-  private readonly besideChatPage = viewChild(ChatPage);
+  protected readonly bench = viewChild.required(Workbench);
+  private readonly docked = viewChild(DockedChat);
+  private readonly injector = inject(Injector);
 
-  protected readonly views = VIEWS;
-  protected readonly phoneView = signal<View>('map');
-  protected readonly panel = signal<Panel | null>(this.storedPanel());
-  protected readonly panelWidth = signal(Number(localStorage.getItem(PANEL_WIDTH_KEY)) || 400);
-  /** What the side panel, or the phone's view, shows. */
-  protected readonly shownPanel = computed<View | null>(() =>
-    this.layout.wide() ? this.panel() : this.phoneView(),
-  );
-  protected readonly panelLabel = computed(
-    () => VIEWS.find((one) => one.id === this.shownPanel())?.label ?? 'Details',
-  );
   protected readonly levels = LEVELS;
   protected readonly levelLabel = LEVEL_LABELS;
   protected readonly groupings = GROUPINGS;
@@ -658,17 +505,6 @@ export class MapPage implements OnDestroy {
   });
   protected readonly output = computed(() => this.map()?.scan?.output ?? []);
   protected readonly scanOpen = signal(false);
-  /** The project's chats, the latest first: one of them is beside the map. */
-  protected readonly projectChats = computed(() =>
-    this.workspace.chats().filter((chat) => chat.projectId === this.projectId()),
-  );
-  /** The chat chosen to be beside the map, as kept for the project. */
-  private readonly chosenChat = signal<string | null>(null);
-  /** The chat beside the map: the one chosen, else the project's latest. */
-  protected readonly besideChat = computed(() => {
-    const chats = this.projectChats();
-    return chats.find((chat) => chat.id === this.chosenChat()) ?? chats[0] ?? null;
-  });
   /** What is selected on the open sheet, by its title, as Claude sees it there. */
   protected readonly selection = signal<string | null>(null);
   /** What a chat's Claude last showed on this map; it is lit while its sheet is open. */
@@ -811,6 +647,19 @@ export class MapPage implements OnDestroy {
   });
 
   protected readonly flowCount = computed(() => this.flows().flows.length);
+  /** The dock beside the drawing: the chat at hand, the sheets (on a phone), the details of what is selected, the flows. */
+  protected readonly tabs = computed<DockTab[]>(() => [
+    { id: 'chat', label: 'Chat', icon: 'chat', title: 'The chat at hand: Claude sees what you select here, and shows you the parts it talks about' },
+    { id: 'sheets', label: 'Sheets', icon: 'folder', phoneOnly: true },
+    { id: 'details', label: 'Details', icon: 'info', title: 'What is selected' },
+    { id: 'flows', label: 'Flows', icon: 'branch', count: this.flowCount() },
+  ]);
+  protected readonly intro: DockIntro = {
+    icon: 'sheet',
+    title: 'Talk about the map',
+    text: 'Claude sees what you select on it, and shows you the parts it talks about.',
+    hint: 'Press A on the map to ask about what is selected.',
+  };
 
   protected readonly flowGroups = computed<FlowGroup[]>(() => {
     const query = this.filter().trim().toLowerCase();
@@ -903,19 +752,13 @@ export class MapPage implements OnDestroy {
       const id = this.projectId();
       if (untracked(() => this.mounted)) untracked(() => this.go(this.start(id)));
     });
-    // The chat beside the map, as chosen for the project.
-    effect(() => {
-      const id = this.projectId();
-      untracked(() => this.chosenChat.set(localStorage.getItem(besideChatKey(id))));
-    });
-    // A chat asked to be beside this map (from its menu or its Map button) shows in the panel.
+    // A chat asked to be beside this map (from its menu or its Map button) is the chat at hand: the dock shows it.
     effect(() => {
       const asked = this.shows.beside();
       if (asked === null || asked.projectId !== this.projectId()) return;
       untracked(() => {
         this.shows.beside.set(null);
-        this.chosenChat.set(asked.chatId);
-        this.showPanel('chat');
+        this.bench().show('chat');
       });
     });
     // What a chat's Claude shows on this project's map, as it shows it.
@@ -1111,38 +954,6 @@ export class MapPage implements OnDestroy {
     return ago(at);
   }
 
-  private storedPanel(): Panel | null {
-    const stored = localStorage.getItem(PANEL_KEY);
-    return stored === 'none' ? null : stored === 'flows' || stored === 'details' ? stored : 'chat';
-  }
-
-  /** Shows a panel beside the drawing, or on a phone as the view. */
-  private showPanel(panel: Panel): void {
-    if (!this.layout.wide()) {
-      this.phoneView.set(panel);
-      return;
-    }
-    this.panel.set(panel);
-    localStorage.setItem(PANEL_KEY, panel);
-  }
-
-  /** Puts this chat beside the map, for the project. */
-  protected chooseChat(id: string): void {
-    this.chosenChat.set(id);
-    localStorage.setItem(besideChatKey(this.projectId()), id);
-  }
-
-  /** Starts a chat beside the map, with `draft` in its box. */
-  protected async newBesideChat(draft = ''): Promise<void> {
-    const chat = await this.workspace.newChat(this.projectId(), draft, false);
-    if (chat === null) {
-      this.notice.set(this.workspace.startError() || 'The chat could not start.');
-      return;
-    }
-    this.chooseChat(chat.id);
-    this.showPanel('chat');
-  }
-
   /**
    * Shows what a chat's Claude showed: opens its sheet at its level and lights its parts and calls. `reveal` brings
    * the drawing into sight on a phone, as when it was asked for from the chat.
@@ -1153,7 +964,7 @@ export class MapPage implements OnDestroy {
       this.pendingShow = { show, reveal };
       return;
     }
-    if (reveal) this.phoneView.set('map');
+    if (reveal) this.bench().showSurface();
     this.pick = null;
     if (show.state !== this.head() && this.states().states.some((s) => s.id === show.state)) {
       this.head.set(show.state);
@@ -1271,33 +1082,6 @@ export class MapPage implements OnDestroy {
     return 'part' in pick ? title(pick.part) : `${title(pick.wire[0])} → ${title(pick.wire[1])}`;
   }
 
-  /** Shows a panel beside the drawing, or closes it when it is the one shown. */
-  protected togglePanel(panel: Panel): void {
-    const next = this.panel() === panel ? null : panel;
-    this.panel.set(next);
-    localStorage.setItem(PANEL_KEY, next ?? 'none');
-  }
-
-  protected startResize(start: PointerEvent): void {
-    start.preventDefault();
-    const from = this.panelWidth();
-    const move = (event: PointerEvent) => {
-      this.panelWidth.set(
-        Math.min(
-          Math.max(from + start.clientX - event.clientX, 300),
-          Math.max(300, window.innerWidth - 640),
-        ),
-      );
-    };
-    const end = () => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', end);
-      localStorage.setItem(PANEL_WIDTH_KEY, String(this.panelWidth()));
-    };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', end);
-  }
-
   /** What the details panel shows, as a chat is told of it: the part or wire selected, else the flow, else the sheet. */
   private subject(): string | null {
     const index = this.index();
@@ -1317,19 +1101,15 @@ export class MapPage implements OnDestroy {
     return aboutSheet(drawn.sheet.id, drawn.sheet.level);
   }
 
-  /** Puts what is asked about into the box of the chat beside the map, starting one when there is none. */
+  /** Puts what is asked about into the box of the chat at hand, in the dock, starting one when there is none. */
   protected askAbout(about: string | null): void {
     if (about === null) return;
     this.scanOpen.set(false);
-    this.showPanel('chat');
-    const chat = this.besideChat();
-    if (chat === null) {
-      this.go(this.newBesideChat(about));
-      return;
-    }
-    const page = this.besideChatPage();
-    if (page !== undefined && page.chatId() === chat.id) page.draft(about);
-    else addToDraft(chat.id, about);
+    this.bench().show('chat');
+    const docked = this.docked();
+    if (docked !== undefined) docked.draft(about);
+    // The dock opens with the chat in it once drawn.
+    else afterNextRender(() => this.docked()?.draft(about), { injector: this.injector });
   }
 
   protected key(event: KeyboardEvent): void {
@@ -1342,7 +1122,7 @@ export class MapPage implements OnDestroy {
     if (typing || event.metaKey || event.ctrlKey || event.altKey || this.phase() !== 'ready')
       return;
     // The chat beside asks to be answered: y, a and n are its.
-    if (this.besideChatPage()?.wantsKey(event)) return;
+    if (this.docked()?.wantsKey(event)) return;
     // The open menu takes its own keys.
     if (this.contextMenu.shown() !== null) return;
     if (event.key === 'Escape') {
@@ -1351,8 +1131,6 @@ export class MapPage implements OnDestroy {
     } else if (event.key === 'a' || event.key === 'A') {
       event.preventDefault();
       this.askAbout(this.subject());
-    } else if (event.key === ']') {
-      this.togglePanel(this.panel() ?? 'chat');
     } else if (event.key === 'Backspace') {
       const open = this.sheet();
       const up = open === null ? null : parentOf(this.nodes(), open.id);

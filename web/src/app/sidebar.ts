@@ -62,9 +62,6 @@ const OPEN_KEY = 'ci.sidebar.open';
             } @else if (project.running) {
               <span class="dot busy" [title]="project.running + ' running'"></span>
             }
-            <a class="new" [routerLink]="['/p', project.id, 'files']" title="Files" [attr.aria-label]="'Files of ' + project.name">
-              <app-icon name="code" [size]="14" />
-            </a>
             <button type="button" class="new" [class.busy]="workspace.starting() === project.id" (click)="workspace.newChat(project.id)" title="New chat" [attr.aria-label]="'New chat in ' + project.name">
               <app-icon name="plus" [size]="14" />
             </button>
@@ -72,7 +69,7 @@ const OPEN_KEY = 'ci.sidebar.open';
           @if (isOpen(project.id)) {
             <div class="chats">
               <a
-                class="chat-row map-row"
+                class="chat-row surface-row map-row"
                 [routerLink]="['/p', project.id, 'map']"
                 routerLinkActive="active"
                 [class.current]="nav.projectId() === project.id && nav.top() !== null && !hasOpenSheet()"
@@ -102,6 +99,10 @@ const OPEN_KEY = 'ci.sidebar.open';
                   }
                 </div>
               }
+              <a class="chat-row surface-row" [routerLink]="['/p', project.id, 'files']" routerLinkActive="active" title="The project's code, with the chat at hand beside it">
+                <app-icon name="code" [size]="13" />
+                <span class="chat-title ellipsis">Files</span>
+              </a>
               @for (chat of project.recent.slice(0, 12); track chat.id) {
                 @if (renaming() === chat.id) {
                   <div class="chat-row renaming">
@@ -198,9 +199,10 @@ const OPEN_KEY = 'ci.sidebar.open';
     .chat-title { flex: 1; min-width: 0; }
     .when { flex: none; color: var(--faint); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
     .chat-row.quiet { color: var(--faint); gap: 6px; }
-    .map-row { gap: 7px; padding-left: 12px; }
-    .map-row app-icon { color: var(--faint); }
-    .map-row.active app-icon { color: var(--accent); }
+    /* The project's surfaces (its map, its files) come before its chats. */
+    .surface-row { gap: 7px; padding-left: 12px; }
+    .surface-row app-icon { color: var(--faint); }
+    .surface-row.active app-icon { color: var(--accent); }
     .map-row.active:not(.current) { background: none; color: var(--text-strong); }
     .map-row.active:not(.current)::before { display: none; }
     .sheets { display: flex; flex-direction: column; gap: 1px; margin: 1px 0 var(--s1); }
