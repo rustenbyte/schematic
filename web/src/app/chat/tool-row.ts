@@ -5,6 +5,7 @@ import { FileOpener } from '../files/opener';
 import { inProject } from '../files/paths';
 import { Icon, toolIcon } from '../icon';
 import { Images } from './images';
+import { PathLabel } from './path';
 
 type ToolItem = Extract<Item, { kind: 'tool' }>;
 
@@ -14,7 +15,7 @@ const FILE_TOOLS = new Set(['Read', ...EDITS]);
 /** One tool call: a line that opens to its output; an edit opens to its diff by itself, a screenshot to its picture. */
 @Component({
   selector: 'app-tool',
-  imports: [Diff, Icon, Images],
+  imports: [Diff, Icon, Images, PathLabel],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="tool" [class.agent]="item().agent" [class.failed]="item().result?.ok === false" [class.open]="isOpen()">
@@ -24,7 +25,11 @@ const FILE_TOOLS = new Set(['Read', ...EDITS]);
             <app-icon [name]="icon()" [size]="14" />
           </span>
           <span class="name">{{ item().tool }}</span>
-          <span class="summary" [class.mono]="mono()">{{ summary() }}</span>
+          @if (filePath(); as path) {
+            <app-path class="summary mono" [path]="path" [root]="root()" />
+          } @else {
+            <span class="summary" [class.mono]="mono()">{{ summary() }}</span>
+          }
           @if (stats(); as s) {
             <span class="stats"><span class="add">+{{ s.added }}</span><span class="del">−{{ s.removed }}</span></span>
           }
@@ -87,6 +92,7 @@ const FILE_TOOLS = new Set(['Read', ...EDITS]);
     .name { flex: none; font-weight: 600; color: var(--text-strong); }
     .summary { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
     .summary.mono { font-family: var(--mono); font-size: var(--fs-sm); }
+    app-path.summary { color: var(--text); }
     .stats { flex: none; display: inline-flex; gap: 6px; font: 500 var(--fs-xs) var(--mono); font-variant-numeric: tabular-nums; }
     .stats .add { color: var(--idle); } .stats .del { color: var(--danger); }
     .state { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 16px; color: var(--idle); }
@@ -111,6 +117,12 @@ export class ToolRow {
   protected readonly open = signal<boolean | null>(null);
   /** In a chat, a file the tool read or wrote opens in the Files panel. */
   protected readonly opener = inject(FileOpener, { optional: true });
+
+  /** The file a file tool works on, shown by its name with its folder before it. */
+  protected readonly filePath = computed(() => {
+    const item = this.item();
+    return FILE_TOOLS.has(item.tool) ? String(item.input['file_path'] ?? item.input['notebook_path'] ?? '') : '';
+  });
 
   protected readonly target = computed(() => {
     const item = this.item();

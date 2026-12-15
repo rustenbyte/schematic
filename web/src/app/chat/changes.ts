@@ -1,9 +1,10 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
-import { shortPath, type Hunk, type Item } from '../chat-model';
+import type { Hunk, Item } from '../chat-model';
 import { Diff, diffLines, diffStats, firstChange } from '../diff';
 import { FileOpener } from '../files/opener';
 import { inProject } from '../files/paths';
 import { Icon } from '../icon';
+import { PathLabel } from './path';
 
 export type FileChange = {
   path: string;
@@ -35,7 +36,7 @@ export function fileChanges(items: readonly Item[]): FileChange[] {
 /** The side panel's Changes: what this chat wrote, file by file. */
 @Component({
   selector: 'app-changes',
-  imports: [Diff, Icon],
+  imports: [Diff, Icon, PathLabel],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (files().length) {
@@ -51,12 +52,7 @@ export function fileChanges(items: readonly Item[]): FileChange[] {
               <button class="head" (click)="toggle(file.path)" [attr.aria-expanded]="isOpen(file.path)" [title]="file.path">
                 <app-icon class="caret" name="chevron-right" [size]="12" [stroke]="2.2" />
                 <app-icon class="ficon" name="file" [size]="14" />
-                <span class="path">
-                  @if (dir(file.path)) {
-                    <span class="dir">{{ dir(file.path) }}</span><span class="slash">/</span>
-                  }
-                  <span class="base">{{ base(file.path) }}</span>
-                </span>
+                <app-path class="path" [path]="file.path" [root]="root()" />
                 @if (file.created) {
                   <span class="badge accent">new</span>
                 }
@@ -100,10 +96,7 @@ export function fileChanges(items: readonly Item[]): FileChange[] {
     .caret { color: var(--faint); transition: transform var(--t) var(--ease); }
     .file.open .caret { transform: rotate(90deg); }
     .ficon { color: var(--muted); }
-    .path { flex: 1; min-width: 0; display: flex; font-family: var(--mono); font-size: var(--fs-sm); white-space: nowrap; overflow: hidden; }
-    .dir { color: var(--faint); overflow: hidden; text-overflow: ellipsis; direction: rtl; flex-shrink: 1; min-width: 0; }
-    .slash { color: var(--faint); flex: none; }
-    .base { color: var(--text-strong); font-weight: 500; flex: none; }
+    .path { flex: 1; font-family: var(--mono); font-size: var(--fs-sm); color: var(--text-strong); font-weight: 500; }
     .stats { flex: none; display: inline-flex; gap: 6px; font: 500 var(--fs-xs) var(--mono); font-variant-numeric: tabular-nums; }
     .add { color: var(--idle); } .del { color: var(--danger); }
     app-diff + app-diff { display: block; border-top: 1px dashed var(--border-strong); }
@@ -127,11 +120,6 @@ export class Changes {
     this.opener?.open(file.path, firstChange(last?.patch) ?? (last?.created ? 1 : null));
   }
   protected readonly allOpen = computed(() => this.closed().size === 0);
-
-  protected dir(path: string): string {
-    const short = shortPath(path, this.root());
-    return short.includes('/') ? short.slice(0, short.lastIndexOf('/')) : '';
-  }
 
   protected base(path: string): string {
     return path.slice(path.lastIndexOf('/') + 1);

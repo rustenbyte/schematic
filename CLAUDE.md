@@ -12,8 +12,11 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
 
 - The repository is `rustenbyte/schematic` on GitHub, private. `main` changes only through pull requests: work on a
   branch, push it and open a PR. Never commit or push to `main`, and leave merging to the person.
-- The live hub runs from this checkout. After a change, rebuild the web app and restart the hub:
-  `launchctl kickstart -k gui/$(id -u)/com.schematic.hub`.
+- Each chat the app starts works in its own worktree (`.claude/worktrees/<chat id>`) on its own branch, made from
+  `origin/main`: commit there and open the PR from there. A new worktree has no `node_modules` or `.venv`: install
+  what the checks need (`npm ci` in `hub/` and `web/`, `uv sync` in `schematic/`).
+- The live hub runs from the main checkout, which stays on `main`. After a merge, pull there, rebuild the web app and
+  restart the hub: `launchctl kickstart -k gui/$(id -u)/com.schematic.hub`.
 
 ## Ground rules
 
@@ -43,6 +46,8 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
   - `auth.ts`: Tailscale identity checks and CSRF.
   - `files.ts`: a project's files, read only and never outside it: folders, text, Go to file, search; and the files as a
     surface (the lines Claude shows, the file the person has open).
+  - `worktrees.ts`: each chat's own git worktree and branch: made from the remote's default branch, named after the
+    chat, put away when it is archived (if nothing would be lost) and made again when it is opened.
   - `images.ts`: the images tool results held (screenshots), known by their bytes: PNG, JPEG, GIF, WebP only.
   - `push.ts`: notifications when a turn ends (Web Push: VAPID and aes128gcm with `node:crypto`), and who is using
     which chat.

@@ -1,3 +1,4 @@
+import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 import { Router } from '@angular/router';
 import type { FilesShow, MapShow, SurfaceName } from '../api';
@@ -22,17 +23,17 @@ export function linesOf(show: Pick<FilesShow, 'line' | 'end'>): string {
 
 /**
  * What Claude showed on a surface of the workbench, in the conversation, and what it said of it: on the map the
- * sheet and the parts and calls it lit, in the files a file and its lines. Its button shows it there again: the map,
- * with this chat beside it; the file, in the Files beside the chat or in the middle.
+ * sheet and the parts and calls it lit, in the files a file and its lines. A click on the card shows it there again:
+ * the map, with this chat beside it; the file, in the Files beside the chat or in the middle.
  */
 @Component({
   selector: 'app-show-card',
-  imports: [Icon],
+  imports: [Icon, NgTemplateOutlet],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="card" [class.failed]="failed()" [class.agent]="item().agent">
-      <span class="mark" [class.run]="!item().result"><app-icon [name]="surface() === 'map' ? 'sheet' : 'code'" [size]="15" /></span>
-      <div class="text">
+    <ng-template #body>
+      <span class="mark" [class.run]="!item().result"><app-icon [name]="surface() === 'map' ? 'sheet' : 'code'" [size]="14" /></span>
+      <span class="text">
         @if (note()) {
           <span class="note">{{ note() }}</span>
         }
@@ -53,33 +54,53 @@ export function linesOf(show: Pick<FilesShow, 'line' | 'end'>): string {
             {{ item().result?.text }}
           }
         </span>
-        @if (mapShow()) {
-          <button type="button" class="btn small ghost show" (click)="showOnMap()" title="Opens the map with this chat beside it">
-            Show on the map <app-icon name="chevron-right" [size]="12" [stroke]="2.2" />
-          </button>
-        } @else if (filesShow() && opener) {
-          <button type="button" class="btn small ghost show" (click)="openFile()" title="Opens the file at these lines">
-            Open the file <app-icon name="chevron-right" [size]="12" [stroke]="2.2" />
-          </button>
-        }
+      </span>
+    </ng-template>
+    @if (mapShow()) {
+      <!-- The whole card shows it again: a wide target, and no line of its own for the button. -->
+      <button type="button" class="card" [class.agent]="item().agent" (click)="showOnMap()" title="Show this on the map, with this chat beside it">
+        <ng-container [ngTemplateOutlet]="body" />
+        <span class="go">Show <app-icon name="chevron-right" [size]="12" [stroke]="2.2" /></span>
+      </button>
+    } @else if (filesShow() && opener) {
+      <button type="button" class="card" [class.agent]="item().agent" (click)="openFile()" title="Open the file at these lines">
+        <ng-container [ngTemplateOutlet]="body" />
+        <span class="go">Open <app-icon name="chevron-right" [size]="12" [stroke]="2.2" /></span>
+      </button>
+    } @else {
+      <div class="card" [class.failed]="failed()" [class.agent]="item().agent">
+        <ng-container [ngTemplateOutlet]="body" />
       </div>
-    </div>
+    }
   `,
   styles: `
     .card {
       display: flex;
       align-items: flex-start;
-      gap: var(--s3);
-      padding: var(--s2) var(--s2) var(--s2) var(--s3);
+      gap: 10px;
+      width: 100%;
+      padding: 6px var(--s3) 6px var(--s2);
       border: 1px solid var(--border);
       border-left: 2px solid var(--current);
       border-radius: var(--r);
       background: var(--surface);
       font-size: var(--fs-ui);
       line-height: 1.45;
+      text-align: left;
+    }
+    button.card {
+      transition:
+        background-color var(--t-fast) var(--ease),
+        border-color var(--t-fast) var(--ease);
+    }
+    button.card:hover {
+      background: var(--surface-2);
+      border-color: var(--border-strong);
+      border-left-color: var(--current);
     }
     .card.agent {
       margin-left: var(--s5);
+      width: calc(100% - var(--s5));
     }
     .card.failed {
       border-left-color: var(--fault);
@@ -89,8 +110,8 @@ export function linesOf(show: Pick<FilesShow, 'line' | 'end'>): string {
       flex: none;
       display: grid;
       place-items: center;
-      width: 28px;
-      height: 28px;
+      width: 24px;
+      height: 24px;
       border-radius: var(--r-sm);
       background: var(--current-soft);
       color: var(--current);
@@ -107,7 +128,8 @@ export function linesOf(show: Pick<FilesShow, 'line' | 'end'>): string {
       min-width: 0;
       display: flex;
       flex-direction: column;
-      gap: 2px;
+      gap: 1px;
+      padding-top: 1px;
     }
     .note {
       color: var(--text);
@@ -118,19 +140,19 @@ export function linesOf(show: Pick<FilesShow, 'line' | 'end'>): string {
       font-size: var(--fs-sm);
       overflow-wrap: anywhere;
     }
-    .note + .what,
-    .what:first-child {
-      padding-top: 1px;
-    }
     .what b {
       color: var(--text);
       font-weight: 620;
     }
-    .show {
-      align-self: flex-start;
-      margin: 2px 0 0 -8px;
+    .go {
+      flex: none;
+      align-self: center;
+      display: inline-flex;
+      align-items: center;
       gap: 2px;
       color: var(--accent);
+      font-size: var(--fs-sm);
+      font-weight: 550;
     }
     @keyframes pulse {
       50% {

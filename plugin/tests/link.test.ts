@@ -20,7 +20,7 @@ const EDIT_RESULT = {
  */
 function world(
   on: On,
-  options: { linked?: boolean; permission?: Record<string, unknown>; schematic?: string; toolResult?: unknown; during?: () => Promise<unknown> } = {},
+  options: { linked?: boolean; permission?: Record<string, unknown>; schematic?: string; project?: string; toolResult?: unknown; during?: () => Promise<unknown> } = {},
 ) {
   const posted: Posted[] = []
   const uploaded: { type: string | undefined; base64: string }[] = []
@@ -31,6 +31,7 @@ function world(
   const fetched: string[] = []
   const env: Record<string, string> = options.linked === false ? {} : { CI_SOCKET: '/tmp/ci-test.sock', CI_CHAT: 'chat1', CI_SECRET: 'secret1' }
   if (options.schematic !== undefined) env['CI_SCHEMATIC'] = options.schematic
+  if (options.project !== undefined) env['CI_PROJECT'] = options.project
   mock.env(on, env)
   const clock = mock.clock(on, { now: 1000 })
   on('session.id', () => ({ value: 'session-1' }))
@@ -183,6 +184,16 @@ test('a linked session tells Claude that reading an image file shows it', async 
   const answer = await $.classic.SessionStart({ source: 'startup' } as never)
   expect(answer.additionalContext?.length).toBe(1)
   expect(answer.additionalContext?.[0]).toContain('Read its file')
+})
+
+test('a chat in a worktree of its own hears to work there, apart from the project folder, and to open a pull request', async ($, on) => {
+  world(on, { project: '/tmp/project' })
+  await $.session.start(start)
+  const answer = await $.classic.SessionStart({ source: 'startup' } as never)
+  expect(answer.additionalContext?.length).toBe(2)
+  expect(answer.additionalContext?.[1]).toContain('own git worktree')
+  expect(answer.additionalContext?.[1]).toContain('never in /tmp/project')
+  expect(answer.additionalContext?.[1]).toContain('pull request')
 })
 
 test('an unlinked session adds nothing at its start', async ($, on) => {
