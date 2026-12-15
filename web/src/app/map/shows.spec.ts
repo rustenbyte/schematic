@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { describe, expect, it } from 'vitest';
 import type { MapShow } from '../api';
-import { besideChatKey, Shows } from './shows';
+import { Shows } from './shows';
 
 const show: MapShow = {
   chatId: 'c1',
@@ -22,9 +22,5 @@ describe('Shows', () => {
     expect(shows.take('p2')).toBeNull();
     expect(shows.take('p1')).toBe(show);
     expect(shows.take('p1')).toBeNull();
-  });
-
-  it('keeps the chat beside each project’s map apart', () => {
-    expect(besideChatKey('p1')).not.toBe(besideChatKey('p2'));
   });
 });

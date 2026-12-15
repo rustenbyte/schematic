@@ -1,43 +1,60 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, viewChild } from '@angular/core';
+import { afterNextRender, ChangeDetectionStrategy, Component, computed, effect, inject, Injector, input, viewChild } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { type FileTarget, FileBrowser, isGoToFile, isSearchFiles } from '../files/browser';
 import { baseName } from '../files/paths';
 import { Icon } from '../icon';
 import { Layout } from '../layout';
+import { DockedChat, type DockIntro } from '../workbench/docked-chat';
+import { DockTabBody, Workbench, type DockTab } from '../workbench/frame';
 import { Workspace } from '../workspace';
 
-/** A project's code on a page of its own; the open file and line are in the URL. */
+/** How a chat is told which file, and line, a question is about. */
+export function aboutFile(path: string, line: number | null): string {
+  return line === null ? `About \`${path}\`:` : `About \`${path}\` at line ${line}:`;
+}
+
+function typing(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
+}
+
+/**
+ * A project's code as a surface of the workbench, with the chat at hand docked beside it; the open file and line are
+ * in the URL. A file Claude read or changed opens here from the chat, and A asks about the open file at its line.
+ */
 @Component({
   selector: 'app-files-page',
-  imports: [RouterLink, Icon, FileBrowser],
+  imports: [RouterLink, Icon, FileBrowser, Workbench, DockTabBody, DockedChat],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'onKey($event)' },
   template: `
-    <header class="topbar">
-      @if (layout.wide()) {
-        <nav class="crumbs title pad" aria-label="Breadcrumb">
-          <a routerLink="/">Overview</a>
-          <app-icon name="chevron-right" [size]="12" />
-          <a [routerLink]="['/p', projectId()]">{{ project()?.name ?? '…' }}</a>
-          <app-icon name="chevron-right" [size]="12" />
-          <span aria-current="page">Files</span>
-        </nav>
-      } @else {
-        <a class="icon-btn" [routerLink]="['/p', projectId()]" aria-label="Back to the project"><app-icon name="chevron-left" [size]="20" /></a>
-        <span class="title">{{ project()?.name ?? 'Files' }}<span class="sub">Files</span></span>
-      }
-      <button class="btn small" (click)="browser().openQuickOpen()">
-        <app-icon name="goto" [size]="14" /> Go to file
-        @if (layout.desktop()) {
-          <kbd>⌘P</kbd>
+    <app-workbench surface="files" surfaceLabel="Files" surfaceIcon="code" initial="chat" [tabs]="tabs" [back]="['/p', projectId()]">
+      <ng-container ngProjectAs="[workbenchHead]">
+        @if (layout.wide()) {
+          <nav class="crumbs title pad" aria-label="Breadcrumb">
+            <a routerLink="/">Overview</a>
+            <app-icon name="chevron-right" [size]="12" />
+            <a [routerLink]="['/p', projectId()]">{{ project()?.name ?? '…' }}</a>
+            <app-icon name="chevron-right" [size]="12" />
+            <span aria-current="page">Files</span>
+          </nav>
+        } @else {
+          <span class="title">{{ project()?.name ?? 'Files' }}<span class="sub">Files</span></span>
         }
-      </button>
-    </header>
-    <app-files [projectId]="projectId()" [path]="path() || null" [line]="lineNumber()" [stamp]="stamp()" (go)="go($event)" />
+        <button class="btn small" (click)="browser().openQuickOpen()">
+          <app-icon name="goto" [size]="14" /> Go to file
+          @if (layout.desktop()) {
+            <kbd>⌘P</kbd>
+          }
+        </button>
+      </ng-container>
+      <app-files [projectId]="projectId()" [path]="path() || null" [line]="lineNumber()" [stamp]="stamp()" (go)="go($event)" />
+      <ng-template dockTab="chat" fill>
+        <app-docked-chat [projectId]="projectId()" [selection]="opened()" [seen]="false" [intro]="intro" (ask)="askAbout()" />
+      </ng-template>
+    </app-workbench>
   `,
   styles: `
     :host { display: flex; flex-direction: column; height: 100dvh; }
-    app-files { flex: 1; min-height: 0; }
     .title.pad { padding-left: var(--s2); }
     .crumbs { display: flex; align-items: center; gap: 6px; font-weight: 500; }
     .crumbs a { color: var(--muted); text-decoration: none; border-radius: var(--r-sm); }
@@ -56,11 +73,28 @@ export class FilesPage {
   private readonly workspace = inject(Workspace);
   protected readonly layout = inject(Layout);
   protected readonly browser = viewChild.required(FileBrowser);
+  private readonly bench = viewChild.required(Workbench);
+  private readonly docked = viewChild(DockedChat);
+  private readonly injector = inject(Injector);
+  protected readonly tabs: readonly DockTab[] = [{ id: 'chat', label: 'Chat', icon: 'chat', title: 'The chat at hand: A asks it about the open file' }];
+  protected readonly intro: DockIntro = {
+    icon: 'code',
+    title: 'Talk about the code',
+    text: 'The chat at hand, beside the files. Files Claude reads or changes open here.',
+    hint: 'Press A to ask about the open file, at the line marked.',
+  };
 
   protected readonly project = computed(() => this.workspace.project(this.projectId()));
   protected readonly lineNumber = computed(() => {
     const line = Number(this.line());
     return Number.isInteger(line) && line > 0 ? line : null;
+  });
+  /** The open file, and its line, by name: what A asks about. */
+  protected readonly opened = computed(() => {
+    const path = this.path();
+    if (!path) return null;
+    const line = this.lineNumber();
+    return line === null ? path : `${path}:${line}`;
   });
   /** Moves whenever a chat of this project does: Claude may have written files. */
   protected readonly stamp = computed(() =>
@@ -84,8 +118,23 @@ export class FilesPage {
     });
   }
 
+  /** Puts the open file, at its line, into the box of the chat at hand, in the dock. */
+  protected askAbout(): void {
+    const path = this.path();
+    if (!path) return;
+    const about = aboutFile(path, this.lineNumber());
+    this.bench().show('chat');
+    const docked = this.docked();
+    if (docked !== undefined) docked.draft(about);
+    else afterNextRender(() => this.docked()?.draft(about), { injector: this.injector });
+  }
+
   protected onKey(event: KeyboardEvent): void {
-    if (isGoToFile(event)) {
+    if (this.docked()?.wantsKey(event)) return;
+    if ((event.key === 'a' || event.key === 'A') && !event.metaKey && !event.ctrlKey && !event.altKey && !typing(event.target)) {
+      event.preventDefault();
+      this.askAbout();
+    } else if (isGoToFile(event)) {
       event.preventDefault();
       this.browser().openQuickOpen();
     } else if (isSearchFiles(event)) {

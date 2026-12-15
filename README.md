@@ -44,8 +44,14 @@ hub ─ Unix socket ~/.schematic/run/schematic.sock (0600)
   image file Claude read) stays in sight under its step, even in a quiet chat, sized to fit; a click shows it full size
   (arrow keys go through several, Escape closes). Each chat's Claude knows this: asked for a screenshot, it reads the
   file so that you see it. The hub keeps the pictures in its database.
-- **Files**: browse a project's code (read only) on its own page or in a chat's side panel. ⌘P goes to a file by name
-  (`:12` for a line), ⇧⌘F searches the files, and each file Claude read or changed opens there from the chat.
+- **The workbench**: the middle of the window holds one surface of a project, what you work on: a chat, the map or the
+  files. Beside it is the dock, with what you work with. Beside a chat that is its changes, its console and the files;
+  beside the map or the files it is the **chat at hand**: the project's chat you last opened, which goes along from one
+  surface to the next (pick another in the dock, or start one there). `]` shows or hides the dock, and `A` puts what is
+  selected on the surface into the chat's box. On the phone, the surface and each part of the dock are tabs.
+- **Files**: browse a project's code (read only), with the chat at hand beside it, or in a chat's dock. ⌘P goes to a
+  file by name (`:12` for a line), ⇧⌘F searches the files, and each file Claude read or changed opens there from the
+  chat. `A` asks the chat about the open file, at the line marked.
 - **Notifications**: turn them on per device (Settings on the phone's home page, the sidebar's foot on the Mac). When
   Claude finishes a turn, each device gets the chat's title and the start of the answer, and a tap opens the chat. None
   comes for a chat you are using right then: a window in front, showing it, with a key, click, touch or scroll in the
@@ -62,6 +68,10 @@ hub ─ Unix socket ~/.schematic/run/schematic.sock (0600)
   branch too when all of it is merged; opening the chat again brings the worktree back.
 - **Stopped chats** resume with `claude --resume`. Chats left idle for an hour are stopped to save memory, and your next
   message starts them again.
+- **Menus**: right-click a chat or a project in the sidebar, or a part of the map (Shift+F10 or the menu key from the
+  keyboard). A chat's ⋯ button has the same menu.
+- **Help**: the app explains itself on its Help page (the sidebar, or Help on the phone's home page), keys included.
+  `?` opens it at the keys from anywhere.
 
 ## Maps
 
@@ -69,14 +79,14 @@ Each project has a map: its architecture as drawn by the map engine (`schematic/
 the code with the project's own tools (mypy, the TypeScript and Angular compilers, rust-analyzer) and draws every folder
 as a sheet at the four C4 levels, with the HTTP routes, the call paths and the flows its tests take.
 
-- **The map is a page of the project**, as its chats are: its sheets stand in the sidebar under the project's Map,
-  and a chat, a part's details and the flows open in the side panel beside the drawing. The whole app is drawn in
+- **The map is a surface of the project**, as its chats and files are: its sheets stand in the sidebar under the
+  project's Map, and the chat at hand, a part's details and the flows are in the dock beside the drawing. The whole app is drawn in
   Paper and Blueprint (the theme switch), set in Mona Sans.
 - **You talk about the map with Claude.** In the chat beside the map, Claude shows you what it talks about with
   `map_show`: the map opens the sheet that holds it, lights those parts and the calls between them, zooms to them on a
   large sheet, and shows what Claude says of them. With `map_view` Claude sees what you have in sight there and what
-  you selected. Each show stays in the conversation as a card that shows it again; a chat's Map button opens the map
-  with the chat beside it.
+  you selected. Each show stays in the conversation as a card that shows it again, with its chat beside the map; a
+  chat's Map button opens the map with the chat beside it.
 - **Scans** run from the app, one per project at a time, and their output streams in. A scan writes only to
   `~/.cache/schematic/`, never into the project. With no packages set, schematic finds them itself; otherwise the
   project's packages are passed as `--package` (`web`, `api=server/src`, …).

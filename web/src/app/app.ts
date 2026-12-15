@@ -1,6 +1,8 @@
 import { ChangeDetectionStrategy, Component, inject, OnInit } from '@angular/core';
-import { RouterOutlet } from '@angular/router';
+import { Router, RouterOutlet } from '@angular/router';
 import { Api } from './api';
+import { ContextMenuHost } from './context-menu';
+import { isHelpKey } from './keys';
 import { Layout } from './layout';
 import { Live } from './live';
 import { Notify } from './notify';
@@ -11,8 +13,9 @@ import { Theme } from './theme';
 /** On a wide screen the workspace: the sidebar beside the page. On a phone, the page alone. */
 @Component({
   selector: 'app-root',
-  imports: [RouterOutlet, Sidebar],
+  imports: [RouterOutlet, Sidebar, ContextMenuHost],
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { '(document:keydown)': 'onKey($event)' },
   template: `
     <div class="shell" [class.wide]="layout.wide()">
       @if (layout.wide()) {
@@ -20,6 +23,7 @@ import { Theme } from './theme';
       }
       <main class="main"><router-outlet /></main>
     </div>
+    <app-context-menu />
   `,
   styles: `
     .shell { height: 100dvh; }
@@ -35,6 +39,7 @@ export class App implements OnInit {
   private readonly theme = inject(Theme);
   private readonly notify = inject(Notify);
   private readonly presence = inject(Presence);
+  private readonly router = inject(Router);
 
   ngOnInit(): void {
     this.live.open(null);
@@ -46,5 +51,12 @@ export class App implements OnInit {
       },
       () => undefined,
     );
+  }
+
+  /** `?` opens the help at its keys, from anywhere but a text field. */
+  protected onKey(event: KeyboardEvent): void {
+    if (!isHelpKey(event)) return;
+    event.preventDefault();
+    void this.router.navigate(['/help'], { fragment: 'keys' });
   }
 }

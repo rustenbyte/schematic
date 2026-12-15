@@ -1,0 +1,448 @@
+import { afterNextRender, afterRenderEffect, ChangeDetectionStrategy, Component, DestroyRef, ElementRef, inject, signal } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { ActivatedRoute, RouterLink } from '@angular/router';
+import { Icon } from '../icon';
+import { Layout } from '../layout';
+
+/** A section of the help, as its contents list it. */
+export const SECTIONS: readonly { id: string; title: string }[] = [
+  { id: 'start', title: 'Getting started' },
+  { id: 'chats', title: 'Chats' },
+  { id: 'answers', title: 'Answering Claude' },
+  { id: 'workbench', title: 'The workbench' },
+  { id: 'panels', title: 'Changes, Console and Files' },
+  { id: 'map', title: 'The map' },
+  { id: 'menus', title: 'Menus' },
+  { id: 'notifications', title: 'Notifications' },
+  { id: 'phone', title: 'On the phone' },
+  { id: 'keys', title: 'Keyboard shortcuts' },
+  { id: 'settings', title: 'Settings and privacy' },
+];
+
+/** One shortcut: the keys that do it (any one of them), and what it does. */
+export type Shortcut = { readonly keys: readonly string[]; readonly what: string };
+
+/** Every key the app answers, by where it works. ⌘ is Ctrl away from the Mac. */
+export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] = [
+  {
+    title: 'Anywhere',
+    rows: [
+      { keys: ['⌘K'], what: 'Find a project or chat, in the sidebar' },
+      { keys: ['?'], what: 'This help, at its keys' },
+      { keys: [']'], what: 'Show or hide the dock beside the chat, the map or the files' },
+      { keys: ['Right-click', 'Shift+F10', 'Menu key'], what: 'The menu of a chat, a project, or a part of the map' },
+      { keys: ['Shift+right-click'], what: 'The browser’s own menu instead' },
+    ],
+  },
+  {
+    title: 'In a menu',
+    rows: [
+      { keys: ['↑', '↓'], what: 'Move through it' },
+      { keys: ['Home', 'End'], what: 'The first or the last item' },
+      { keys: ['Enter'], what: 'Do it' },
+      { keys: ['Esc', 'Tab'], what: 'Close it' },
+    ],
+  },
+  {
+    title: 'In a chat',
+    rows: [
+      { keys: ['Enter'], what: 'Send, or queue it while Claude works' },
+      { keys: ['Shift+Enter'], what: 'A new line' },
+      { keys: ['Esc'], what: 'Stop Claude' },
+      { keys: ['Shift+Tab'], what: 'The next permission mode, in the message box' },
+      { keys: ['/'], what: 'Claude Code’s commands, at the start of a message: ↑ ↓ choose, Tab completes, Esc hides them' },
+      { keys: ['Ctrl+O'], what: 'Verbose mode on or off' },
+      { keys: ['Y', 'A', 'N'], what: 'Allow, always allow, or deny the newest permission request, outside the message box' },
+      { keys: ['1–9'], what: 'Pick an option of Claude’s question; the number after the last option types your own. Enter sends' },
+      { keys: ['⌘P'], what: 'Go to a file, in the Files panel' },
+      { keys: ['⇧⌘F'], what: 'Search the project’s files' },
+      { keys: ['←', '→'], what: 'The screenshots shown full size, one by one. Esc closes them' },
+    ],
+  },
+  {
+    title: 'Files',
+    rows: [
+      { keys: ['⌘P'], what: 'Go to file: part of its name, and :12 for line 12' },
+      { keys: ['↑', '↓', 'Ctrl+N', 'Ctrl+P'], what: 'Choose in Go to file; Enter opens, Esc closes' },
+      { keys: ['⇧⌘F'], what: 'Search in the files' },
+      { keys: ['↑', '↓'], what: 'Move through the tree' },
+      { keys: ['→'], what: 'Open a folder' },
+      { keys: ['←'], what: 'Close a folder, or go to the folder it is in' },
+      { keys: ['Enter', 'Space'], what: 'Open a file' },
+      { keys: ['A'], what: 'Ask the chat at hand about the open file, at the line marked' },
+    ],
+  },
+  {
+    title: 'On the map',
+    rows: [
+      { keys: ['Click', 'Enter'], what: 'Select a part or a wire; Details shows it' },
+      { keys: ['A'], what: 'Ask the chat at hand about what is selected' },
+      { keys: ['Backspace'], what: 'The sheet of the folder above' },
+      { keys: ['Esc'], what: 'Clear the selection' },
+      { keys: ['Scroll', 'Pinch'], what: 'Zoom; drag to move the sheet' },
+    ],
+  },
+];
+
+/** The app's help: how it works and every key, for the desktop and the phone. `?` opens it at the keys. */
+@Component({
+  selector: 'app-help',
+  imports: [RouterLink, Icon],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <header class="topbar">
+      @if (!layout.wide()) {
+        <a class="icon-btn" routerLink="/" aria-label="Back"><app-icon name="chevron-left" [size]="20" /></a>
+      }
+      <span class="title" [class.pad]="layout.wide()">Help</span>
+    </header>
+    <main class="page help">
+      <nav class="contents" aria-label="On this page">
+        <span class="contents-title">On this page</span>
+        @for (section of sections; track section.id) {
+          <a
+            [routerLink]="[]"
+            [fragment]="section.id"
+            [class.current]="current() === section.id"
+            [attr.aria-current]="current() === section.id ? 'location' : null"
+            (click)="scrollTo(section.id)"
+            >{{ section.title }}</a
+          >
+        }
+      </nav>
+
+      <article class="doc">
+        <div class="page-head">
+          <div>
+            <h1>Help</h1>
+            <p>How schematic works, and its keys. Press <kbd>?</kbd> anywhere to come back to the keys.</p>
+          </div>
+        </div>
+
+        <section id="start" aria-labelledby="start-title">
+          <h2 id="start-title">Getting started</h2>
+          <p>
+            schematic runs Claude Code on your Mac, and you use it from the Mac or your phone. Each <strong>project</strong> is a git repository in one
+            of the folders the hub looks in (<code>roots</code> in its settings, <code>~/dev/projects</code> unless you change it). Each project has
+            its <strong>chats</strong> and a <strong>map</strong> of its architecture.
+          </p>
+          <ul>
+            <li>
+              <strong>A new chat</strong>: the <app-icon class="inline" name="plus" [size]="13" /> beside a project in the sidebar, or New chat on the
+              project's page. It opens at once; your first message names it.
+            </li>
+            <li>
+              Every chat is an ordinary <code>claude</code> in its own terminal on the Mac, in the project's folder, on your own subscription. What
+              you send reaches it as if you had typed it there.
+            </li>
+            <li><strong>Overview</strong> shows what needs you, the latest chats and every project. <strong>Usage</strong> shows your subscription limits and tokens per day.</li>
+          </ul>
+        </section>
+
+        <section id="chats" aria-labelledby="chats-title">
+          <h2 id="chats-title">Chats</h2>
+          <ul>
+            <li>
+              <strong>Sending</strong>: <kbd>Enter</kbd> sends and <kbd>Shift+Enter</kbd> starts a new line. While Claude works, what you send waits in
+              a queue above the box; × takes a message out again. Stop, or <kbd>Esc</kbd>, stops Claude.
+            </li>
+            <li>
+              <strong>Commands</strong>: type <kbd>/</kbd> at the start of a message for Claude Code's commands, your own and your plugins' included.
+              <code>/login</code> and <code>/logout</code> are refused: use a terminal on the Mac for those.
+            </li>
+            <li>
+              <strong>Model and effort</strong>: the chip in the chat's header shows what it runs on. <code>/model opus</code> or
+              <code>/effort high</code> changes it for this chat alone, and <code>default</code> goes back to your defaults. Claude restarts on the
+              new setting and the conversation goes on. <code>/model</code> on its own says what the chat runs on.
+            </li>
+            <li>
+              <strong>Permission mode</strong>: the line under the box shows it, as the terminal's footer does. <kbd>Shift+Tab</kbd> in the box, or a
+              click on the line, goes to the next one: manual, accept edits, plan, auto. A chat keeps its mode when it stops and starts again.
+            </li>
+            <li>
+              <strong>Quiet or verbose</strong>: each turn shows your message, one line saying what Claude did (“3 commands · 2 files edited”) and its
+              answer. Click the line to see those steps. <strong>Verbose mode</strong> (the list button, the chat's menu, or <kbd>Ctrl+O</kbd>) shows
+              every step. Each chat keeps its own setting, the same on every device.
+            </li>
+            <li>
+              <strong>Screenshots</strong> and other images a tool brings back stay in sight under their step. Click one to see it full size.
+            </li>
+            <li>
+              <strong>Context and cost</strong>: the meter in the header is how much of the context window the chat has used. The amount beside it is
+              what the session would cost on the API; your subscription covers it.
+            </li>
+            <li>
+              <strong>Stopped chats</strong>: a chat left alone for an hour stops, to save memory. Your next message resumes it, or Start session in
+              its menu does.
+            </li>
+            <li>
+              <strong>Rename</strong> a chat by clicking its title, or from its menu. <strong>Archive</strong> stops its Claude and keeps its history
+              under Archived on the project's page; sending it a message brings it back.
+            </li>
+          </ul>
+        </section>
+
+        <section id="answers" aria-labelledby="answers-title">
+          <h2 id="answers-title">Answering Claude</h2>
+          <ul>
+            <li>
+              <strong>Permission requests</strong> show as a card in the chat: Allow <kbd>Y</kbd>, Always allow <kbd>A</kbd> (for this in this
+              project), or Deny <kbd>N</kbd>. The keys work while the message box doesn't have the focus. The terminal asks at the same time, and the
+              first answer wins. With no answer from the app within nine minutes, the terminal's question stays open: answer it in the Console.
+            </li>
+            <li>
+              <strong>Claude's questions</strong> are a form: pick an option for each question, several where it asks for several, or type your own
+              answer. Decline answers none. On the Mac, <kbd>1</kbd>–<kbd>9</kbd> pick an option and <kbd>Enter</kbd> sends.
+            </li>
+            <li>The chats waiting for an answer are counted in the sidebar, and listed under Needs you on the Overview.</li>
+          </ul>
+        </section>
+
+        <section id="workbench" aria-labelledby="workbench-title">
+          <h2 id="workbench-title">The workbench</h2>
+          <p>
+            The middle of the window holds one thing of a project to work on: a chat, its map or its files. Beside it on the right is the
+            <strong>dock</strong>, with what you work with.
+          </p>
+          <ul>
+            <li>Beside a chat, the dock holds its Changes, Console and Files.</li>
+            <li>
+              Beside the map or the files, the dock holds the <strong>chat at hand</strong>: the project's chat you opened last. It goes along as you
+              move between the chat, the map and the files. Pick another in the dock's list, start one with <app-icon class="inline" name="plus" [size]="13" />,
+              or open it on its own with <app-icon class="inline" name="open" [size]="13" />.
+            </li>
+            <li><kbd>]</kbd> shows or hides the dock; drag its edge to size it. The chat, the map and the files each keep their own.</li>
+            <li>
+              <kbd>A</kbd> puts what is selected (a part of the map, the open file at its line) into the box of the chat at hand; your question
+              follows.
+            </li>
+          </ul>
+        </section>
+
+        <section id="panels" aria-labelledby="panels-title">
+          <h2 id="panels-title">Changes, Console and Files</h2>
+          <p>On a wide screen these open in the dock beside the chat, from the header's buttons. On the phone they are tabs at the top of the chat.</p>
+          <ul>
+            <li><strong>Changes</strong>: every file Claude changed in this chat, each with its diff.</li>
+            <li>
+              <strong>Console</strong>: the chat's live terminal, with the keys its dialogs need, such as the question whether to trust a folder.
+              Copy terminal attach command, in the chat's menu, gives the command that opens the same terminal on the Mac.
+            </li>
+            <li>
+              <strong>Files</strong>: the project's code, read only. Browse the tree or search it. <kbd>⌘P</kbd> goes to a file by name
+              (<code>:12</code> for a line) and <kbd>⇧⌘F</kbd> searches the files. A file Claude read or changed opens here from the chat. The project's
+              files also open in the middle, with the chat at hand beside them: Files under the project in the sidebar.
+            </li>
+          </ul>
+        </section>
+
+        <section id="map" aria-labelledby="map-title">
+          <h2 id="map-title">The map</h2>
+          <p>
+            Each project has a map: its architecture as schematic draws it from the code. Every folder is a <strong>sheet</strong>, drawn at four
+            levels (Context, Container, Component and Code), with the calls between its parts, its HTTP routes, and the flows its tests take. Open it
+            from Map under the project in the sidebar, where its sheets then list, or from a chat's Map button.
+          </p>
+          <h3>Getting around</h3>
+          <ul>
+            <li>A click selects a part or a wire, and the Details panel tells about it. A click never opens anything.</li>
+            <li>
+              Right-click a part for <strong>Go there</strong> (its own sheet), <strong>Open beside</strong> (its sheet in a second pane on the right),
+              Show methods, and Ask about this.
+            </li>
+            <li>
+              <kbd>Backspace</kbd> opens the folder above. The browser's Back and Forward walk the sheets you saw, and the address keeps the view, so a
+              link to it shows the same.
+            </li>
+            <li>Scroll or pinch to zoom, drag to move; Fit shows the whole sheet. The toolbar picks the level and how parts are grouped.</li>
+            <li>With more than one state scanned, the header compares two of them: a changed part gets a cloud and a Δ.</li>
+          </ul>
+          <h3>Talking about it with Claude</h3>
+          <ul>
+            <li>
+              The dock holds the <strong>chat at hand</strong>, beside the map. Claude sees what you have in sight and what you selected, and shows you
+              what it talks about: the map opens that sheet and lights the parts and the calls between them. Each show stays in the chat as a card
+              that shows it again.
+            </li>
+            <li><kbd>A</kbd>, or Ask about this, puts what is selected into that chat's box, starting one if there is none; your question follows.</li>
+            <li>In any chat, Claude can look up the map's routes, call paths and flows itself.</li>
+          </ul>
+          <h3>Scans and flows</h3>
+          <ul>
+            <li>
+              <strong>Scan</strong> reads the code again; its output streams in. The header says when files changed since the last scan. A scan writes
+              only to <code>~/.cache/schematic</code>, never into the project.
+            </li>
+            <li><strong>Flows</strong> lists the paths the tests take; pick one to light it on the map.</li>
+          </ul>
+        </section>
+
+        <section id="menus" aria-labelledby="menus-title">
+          <h2 id="menus-title">Menus</h2>
+          <p>
+            Right-click a chat or a project in the sidebar, or a part of the map, for what you can do with it. A chat's
+            <app-icon class="inline" name="more" [size]="13" /> button has the same menu as its row. From the keyboard, <kbd>Shift+F10</kbd> or the
+            menu key opens the menu of what has the focus. <kbd>Shift</kbd> with a right-click gives the browser's own menu, to copy a link.
+          </p>
+        </section>
+
+        <section id="notifications" aria-labelledby="notifications-title">
+          <h2 id="notifications-title">Notifications</h2>
+          <ul>
+            <li>
+              Turn them on for each device: at the foot of the sidebar on the Mac, or on the phone's Overview. When Claude finishes a turn, the device
+              gets the chat's title and the start of the answer; a tap opens the chat.
+            </li>
+            <li>
+              None comes for the chat you are using: the window in front, showing it, used in the last two minutes. A turn you stopped, or one with
+              more messages queued, sends nothing.
+            </li>
+            <li>On the iPhone they need iOS 16.4 or later, and the app added to the Home Screen.</li>
+          </ul>
+        </section>
+
+        <section id="phone" aria-labelledby="phone-title">
+          <h2 id="phone-title">On the phone</h2>
+          <ul>
+            <li>The phone reaches the Mac over your tailnet. Add the app to the Home Screen.</li>
+            <li>
+              Pages stack: the Overview, then a project, then a chat. A chat has tabs for Changes, Console and Files; the map has tabs for its
+              drawing, the chat at hand, its sheets, Details and Flows; the files have tabs for themselves and the chat at hand.
+            </li>
+            <li>Return adds a line: send with the button. A chat's <app-icon class="inline" name="more" [size]="13" /> button has its menu.</li>
+          </ul>
+        </section>
+
+        <section id="keys" aria-labelledby="keys-title">
+          <h2 id="keys-title">Keyboard shortcuts</h2>
+          <p>On the Mac. Away from it, <kbd>Ctrl</kbd> stands in for <kbd>⌘</kbd>.</p>
+          @for (group of shortcuts; track group.title) {
+            <h3>{{ group.title }}</h3>
+            <table class="keys">
+              <tbody>
+                @for (row of group.rows; track $index) {
+                  <tr>
+                    <th scope="row">
+                      @for (key of row.keys; track key; let last = $last) {
+                        <kbd>{{ key }}</kbd>
+                        @if (!last) {
+                          <span class="or" aria-label="or">/</span>
+                        }
+                      }
+                    </th>
+                    <td>{{ row.what }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          }
+        </section>
+
+        <section id="settings" aria-labelledby="settings-title">
+          <h2 id="settings-title">Settings and privacy</h2>
+          <ul>
+            <li>
+              <strong>Theme</strong>: Paper (light), Blueprint (dark), or the system's choice; at the foot of the sidebar, or on the phone's Overview.
+            </li>
+            <li>
+              The hub's settings are in <code>~/.schematic/config.json</code>: <code>roots</code> and <code>pinned</code> for the projects,
+              <code>allowedLogins</code> for your phone, <code>idleStopMinutes</code>, and <code>permissionTimeoutSeconds</code>. Restart the hub after
+              changing them.
+            </li>
+            <li>
+              Everything stays on the Mac, in <code>~/.schematic</code>. Nothing loads from elsewhere and nothing is tracked. Claude's answers can't
+              load remote images or run HTML. Notifications are the one thing that leaves: encrypted for your device, through its browser's push
+              service.
+            </li>
+          </ul>
+        </section>
+      </article>
+    </main>
+  `,
+  styles: `
+    .title.pad { padding-left: var(--s2); }
+    .help { max-width: 1080px; }
+    .doc { min-width: 0; max-width: var(--measure); font-size: var(--fs-body); line-height: 1.65; color: var(--text); }
+    .doc .page-head { margin-bottom: var(--s5); }
+    .doc section { scroll-margin-top: calc(var(--topbar-h) + var(--top) + var(--s4)); }
+    .doc section + section { margin-top: var(--s8); padding-top: var(--s6); border-top: 1px solid var(--border); }
+    .doc h2 { margin: 0 0 var(--s3); font-size: var(--fs-lg); font-weight: 650; letter-spacing: -0.01em; color: var(--text-strong); }
+    .doc h3 { margin: var(--s5) 0 var(--s2); font-size: var(--fs-md); font-weight: 650; color: var(--text-strong); }
+    .doc p, .doc ul { margin: 0 0 0.85em; }
+    .doc ul { padding-left: 1.4em; }
+    .doc li { padding-left: 0.2em; }
+    .doc li + li { margin-top: 0.45em; }
+    .doc li::marker { color: var(--faint); }
+    .doc strong { font-weight: 600; color: var(--text-strong); }
+    .doc code { background: var(--code-bg); border: 1px solid var(--border); padding: 0.08em 0.3em; border-radius: 5px; font-size: 0.86em; color: var(--text-strong); }
+    .doc .inline { display: inline-flex; vertical-align: -2px; color: var(--muted); }
+    /* One width for the keys in every group, so the tables line up one under the other. */
+    .keys { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; font-size: var(--fs-ui); border: 1px solid var(--border); border-radius: var(--r); overflow: hidden; }
+    .keys th, .keys td { padding: 7px var(--s3); text-align: left; vertical-align: top; border-bottom: 1px solid var(--border); }
+    .keys tr:last-child th, .keys tr:last-child td { border-bottom: 0; }
+    .keys th { width: 34%; font-weight: 400; line-height: 2; background: var(--surface-2); border-right: 1px solid var(--border); }
+    .keys td { color: var(--text); }
+    .keys kbd { white-space: nowrap; }
+    .keys .or { margin: 0 4px; color: var(--faint); }
+    @media (max-width: 640px) { .keys th { width: 42%; } }
+    .contents { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s2); margin-bottom: var(--s6); font-size: var(--fs-ui); }
+    .contents-title { width: 100%; font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--faint); }
+    .contents a { color: var(--muted); text-decoration: none; border-radius: var(--r-sm); }
+    .contents a:hover { color: var(--text); }
+    .contents a.current { color: var(--accent); }
+    /* Wide enough, the contents stand beside the text and stay in sight. */
+    @media (min-width: 1240px) {
+      .help { display: grid; grid-template-columns: minmax(0, 1fr) 200px; gap: var(--s8); align-items: start; }
+      .contents { grid-column: 2; grid-row: 1; position: sticky; top: calc(var(--topbar-h) + var(--top) + var(--s6)); flex-direction: column; flex-wrap: nowrap; gap: 2px; margin: 0; }
+      .contents-title { margin-bottom: var(--s2); }
+      .contents a { position: relative; padding: 3px 0 3px var(--s3); }
+      .contents a.current::before { content: ''; position: absolute; left: 0; top: 5px; bottom: 5px; width: 2px; border-radius: 2px; background: var(--accent); }
+      .doc { grid-column: 1; grid-row: 1; }
+    }
+  `,
+})
+export class HelpPage {
+  protected readonly layout = inject(Layout);
+  protected readonly sections = SECTIONS;
+  protected readonly shortcuts = SHORTCUTS;
+  /** The section being read, which the contents mark. */
+  protected readonly current = signal(SECTIONS[0]?.id ?? '');
+  private readonly host: ElementRef<HTMLElement> = inject(ElementRef);
+  private readonly fragment = toSignal(inject(ActivatedRoute).fragment, { initialValue: null });
+
+  constructor() {
+    // The address names a section (#keys, as ? opens it): it comes into sight. With none, the help opens at its top,
+    // wherever the page before it was scrolled to.
+    afterRenderEffect(() => {
+      const id = this.fragment();
+      if (id) this.scrollTo(id);
+      else this.host.nativeElement.scrollIntoView?.({ block: 'start' });
+    });
+    // The section at the top of the window is the one being read.
+    const destroyRef = inject(DestroyRef);
+    afterNextRender(() => {
+      if (typeof IntersectionObserver === 'undefined') return;
+      const shown = new Set<string>();
+      const observer = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (entry.isIntersecting) shown.add(entry.target.id);
+            else shown.delete(entry.target.id);
+          }
+          const first = SECTIONS.find((section) => shown.has(section.id));
+          if (first !== undefined) this.current.set(first.id);
+        },
+        { rootMargin: '-80px 0px -60% 0px' },
+      );
+      this.host.nativeElement.querySelectorAll('section[id]').forEach((section) => observer.observe(section));
+      destroyRef.onDestroy(() => observer.disconnect());
+    });
+  }
+
+  protected scrollTo(id: string): void {
+    const section = this.host.nativeElement.querySelector<HTMLElement>(`section#${CSS.escape(id)}`);
+    if (section === null) return;
+    section.scrollIntoView?.({ block: 'start' });
+    this.current.set(id);
+  }
+}

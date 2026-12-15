@@ -1,7 +1,11 @@
-import { ChangeDetectionStrategy, Component, computed, effect, ElementRef, inject, signal, viewChild } from '@angular/core';
+import { afterNextRender, afterRenderEffect, ChangeDetectionStrategy, Component, computed, effect, ElementRef, inject, Injector, signal, viewChild } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive } from '@angular/router';
 import { filter, map } from 'rxjs';
+import { Api, type Chat } from './api';
+import { ChatActions } from './chat-actions';
+import { copyText } from './clipboard';
+import { MenuTrigger, type MenuEntry } from './context-menu';
 import { ago } from './format';
 import { Icon } from './icon';
 import { Limits } from './limits';
@@ -9,14 +13,14 @@ import { Live } from './live';
 import { MapNav } from './map/map-nav';
 import { Notify, NotifySwitch } from './notify';
 import { ThemeSwitch } from './theme';
-import { Workspace } from './workspace';
+import { Workspace, type ProjectSummary } from './workspace';
 
 const OPEN_KEY = 'ci.sidebar.open';
 
 /** The desktop's left column: every project, the open ones with their chats. */
 @Component({
   selector: 'app-sidebar',
-  imports: [RouterLink, RouterLinkActive, Limits, Icon, ThemeSwitch, NotifySwitch],
+  imports: [RouterLink, RouterLinkActive, Limits, Icon, ThemeSwitch, NotifySwitch, MenuTrigger],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'onKey($event)' },
   template: `
@@ -42,12 +46,13 @@ const OPEN_KEY = 'ci.sidebar.open';
         }
       </a>
       <a class="link" routerLink="/usage" routerLinkActive="active"><app-icon name="gauge" /> Usage</a>
+      <a class="link" routerLink="/help" routerLinkActive="active" title="How schematic works, and its keys (?)"><app-icon name="question" /> Help <kbd>?</kbd></a>
     </nav>
     <div class="label">Projects</div>
     <nav class="tree" aria-label="Projects">
       @for (project of shown(); track project.id) {
         <div class="project">
-          <div class="project-row" [class.current]="project.id === currentProject()">
+          <div class="project-row" [class.current]="project.id === currentProject()" [appMenu]="projectMenu(project)">
             <button class="caret" [class.open]="isOpen(project.id)" (click)="toggle(project.id)" [attr.aria-expanded]="isOpen(project.id)" [attr.aria-label]="'Show chats of ' + project.name">
               <app-icon name="chevron-right" [size]="12" [stroke]="2.2" />
             </button>
@@ -57,9 +62,6 @@ const OPEN_KEY = 'ci.sidebar.open';
             } @else if (project.running) {
               <span class="dot busy" [title]="project.running + ' running'"></span>
             }
-            <a class="new" [routerLink]="['/p', project.id, 'files']" title="Files" [attr.aria-label]="'Files of ' + project.name">
-              <app-icon name="code" [size]="14" />
-            </a>
             <button type="button" class="new" [class.busy]="workspace.starting() === project.id" (click)="workspace.newChat(project.id)" title="New chat" [attr.aria-label]="'New chat in ' + project.name">
               <app-icon name="plus" [size]="14" />
             </button>
@@ -67,7 +69,7 @@ const OPEN_KEY = 'ci.sidebar.open';
           @if (isOpen(project.id)) {
             <div class="chats">
               <a
-                class="chat-row map-row"
+                class="chat-row surface-row map-row"
                 [routerLink]="['/p', project.id, 'map']"
                 routerLinkActive="active"
                 [class.current]="nav.projectId() === project.id && nav.top() !== null && !hasOpenSheet()"
@@ -97,12 +99,31 @@ const OPEN_KEY = 'ci.sidebar.open';
                   }
                 </div>
               }
+              <a class="chat-row surface-row" [routerLink]="['/p', project.id, 'files']" routerLinkActive="active" title="The project's code, with the chat at hand beside it">
+                <app-icon name="code" [size]="13" />
+                <span class="chat-title ellipsis">Files</span>
+              </a>
               @for (chat of project.recent.slice(0, 12); track chat.id) {
-                <a class="chat-row" [routerLink]="['/c', chat.id]" routerLinkActive="active">
-                  <span class="dot" [class]="chat.status" [class.waiting]="chat.asks.length > 0"></span>
-                  <span class="chat-title ellipsis">{{ chat.title }}</span>
-                  <span class="when">{{ ago(chat.updatedAt) }}</span>
-                </a>
+                @if (renaming() === chat.id) {
+                  <div class="chat-row renaming">
+                    <span class="dot" [class]="chat.status" [class.waiting]="chat.asks.length > 0"></span>
+                    <input
+                      #rename
+                      class="row-rename"
+                      [value]="chat.title"
+                      aria-label="Title"
+                      (keydown.enter)="saveTitle(chat, rename.value)"
+                      (keydown.escape)="endRename(chat.id, true); $event.stopPropagation()"
+                      (blur)="endRename(chat.id, false)"
+                    />
+                  </div>
+                } @else {
+                  <a class="chat-row" [routerLink]="['/c', chat.id]" routerLinkActive="active" [attr.data-chat]="chat.id" [appMenu]="chatMenu(chat)">
+                    <span class="dot" [class]="chat.status" [class.waiting]="chat.asks.length > 0"></span>
+                    <span class="chat-title ellipsis">{{ chat.title }}</span>
+                    <span class="when">{{ ago(chat.updatedAt) }}</span>
+                  </a>
+                }
               } @empty {
                 <button type="button" class="chat-row quiet" (click)="workspace.newChat(project.id)"><app-icon name="plus" [size]="12" /> Start a chat</button>
               }
@@ -125,6 +146,12 @@ const OPEN_KEY = 'ci.sidebar.open';
       @if (notify.error()) {
         <p class="setting-error">{{ notify.error() }}</p>
       }
+      @if (error()) {
+        <p class="setting-error action-error" role="alert">
+          <span>{{ error() }}</span>
+          <button type="button" class="dismiss" (click)="error.set('')" aria-label="Dismiss"><app-icon name="x" [size]="12" /></button>
+        </p>
+      }
     </div>
   `,
   styles: `
@@ -141,7 +168,9 @@ const OPEN_KEY = 'ci.sidebar.open';
     .link { display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 10px; border-radius: var(--r); color: var(--muted); text-decoration: none; font-size: var(--fs-ui); font-weight: 500; transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
     .link:hover { background: var(--surface-2); color: var(--text); }
     .link.active { background: var(--surface-3); color: var(--text-strong); }
-    .link .badge { margin-left: auto; }
+    .link .badge, .link kbd { margin-left: auto; }
+    .link kbd { opacity: 0; transition: opacity var(--t-fast) var(--ease); }
+    .link:hover kbd, .link:focus-visible kbd { opacity: 1; }
     .label { padding: var(--s5) var(--s5) var(--s2); font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--faint); }
     .tree { flex: 1; overflow-y: auto; padding: 0 var(--s2) var(--s3); }
     .project + .project { margin-top: 1px; }
@@ -170,9 +199,10 @@ const OPEN_KEY = 'ci.sidebar.open';
     .chat-title { flex: 1; min-width: 0; }
     .when { flex: none; color: var(--faint); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
     .chat-row.quiet { color: var(--faint); gap: 6px; }
-    .map-row { gap: 7px; padding-left: 12px; }
-    .map-row app-icon { color: var(--faint); }
-    .map-row.active app-icon { color: var(--accent); }
+    /* The project's surfaces (its map, its files) come before its chats. */
+    .surface-row { gap: 7px; padding-left: 12px; }
+    .surface-row app-icon { color: var(--faint); }
+    .surface-row.active app-icon { color: var(--accent); }
     .map-row.active:not(.current) { background: none; color: var(--text-strong); }
     .map-row.active:not(.current)::before { display: none; }
     .sheets { display: flex; flex-direction: column; gap: 1px; margin: 1px 0 var(--s1); }
@@ -193,6 +223,12 @@ const OPEN_KEY = 'ci.sidebar.open';
     .foot { flex: none; border-top: 1px solid var(--border); padding: var(--s2) var(--s2) calc(var(--s2) + var(--bottom)); }
     .setting { display: flex; align-items: center; justify-content: space-between; padding: var(--s1) var(--s1) 0 10px; font-size: var(--fs-xs); font-weight: 600; color: var(--faint); }
     .setting-error { margin: var(--s1) var(--s1) 0 10px; font-size: var(--fs-xs); color: var(--danger); }
+    .action-error { display: flex; align-items: flex-start; gap: var(--s1); }
+    .action-error span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+    .dismiss { display: inline-flex; flex: none; padding: 2px; border: 0; border-radius: var(--r-sm); background: none; color: inherit; }
+    .dismiss:hover { background: var(--danger-soft); }
+    .chat-row.renaming { padding-right: 2px; }
+    .row-rename { flex: 1; min-width: 0; height: 24px; padding: 0 6px; margin-left: -7px; font-size: var(--fs-ui); color: var(--text-strong); border: 1px solid var(--accent); border-radius: var(--r-sm); background: var(--surface); box-shadow: 0 0 0 3px var(--accent-soft); outline: none; }
   `,
 })
 export class Sidebar {
@@ -201,6 +237,15 @@ export class Sidebar {
   protected readonly notify = inject(Notify);
   protected readonly nav = inject(MapNav);
   private readonly router = inject(Router);
+  private readonly api = inject(Api);
+  private readonly actions = inject(ChatActions);
+  private readonly host: ElementRef<HTMLElement> = inject(ElementRef);
+  private readonly injector = inject(Injector);
+  private readonly renameInput = viewChild<ElementRef<HTMLInputElement>>('rename');
+  /** The chat whose row is being renamed in place. */
+  protected readonly renaming = signal<string | null>(null);
+  /** What went wrong with the last thing done from a menu here. */
+  protected readonly error = signal('');
   private readonly search = viewChild.required<ElementRef<HTMLInputElement>>('search');
   protected readonly query = signal('');
   protected readonly ago = ago;
@@ -240,6 +285,51 @@ export class Sidebar {
       const current = this.currentProject();
       if (current !== null && !this.opened().has(current)) this.setOpen(current, true);
     });
+    // A row being renamed takes the keys, its title selected to type over.
+    afterRenderEffect(() => {
+      const input = this.renameInput()?.nativeElement;
+      if (input === undefined) return;
+      input.focus();
+      input.select();
+    });
+  }
+
+  /** A chat's menu on its row: the same as under its ⋯ button, and Rename in place. */
+  protected chatMenu(chat: Chat): MenuEntry[] {
+    return this.actions.menu(chat, { act: (action) => this.act(action), rename: () => this.renaming.set(chat.id) });
+  }
+
+  protected projectMenu(project: ProjectSummary): MenuEntry[] {
+    return [
+      { label: 'New chat', icon: 'plus', run: () => void this.workspace.newChat(project.id) },
+      { label: 'Map', icon: 'sheet', run: () => void this.router.navigate(['/p', project.id, 'map']) },
+      { label: 'Files', icon: 'code', run: () => void this.router.navigate(['/p', project.id, 'files']) },
+      'separator',
+      { label: this.isOpen(project.id) ? 'Hide chats' : 'Show chats', icon: 'chat', run: () => this.toggle(project.id) },
+      { label: 'Copy path', icon: 'copy', run: () => void copyText(project.path) },
+    ];
+  }
+
+  protected saveTitle(chat: Chat, title: string): void {
+    this.endRename(chat.id, true);
+    const next = title.trim();
+    if (next && next !== chat.title) this.act(async () => this.live.remember(await this.api.rename(chat.id, next)));
+  }
+
+  /** Ends renaming the row; from the keyboard (Enter, Escape) the focus goes back to it. */
+  protected endRename(chatId: string, refocus: boolean): void {
+    if (this.renaming() !== chatId) return;
+    this.renaming.set(null);
+    if (refocus) {
+      afterNextRender(() => this.host.nativeElement.querySelector<HTMLElement>(`a[data-chat="${CSS.escape(chatId)}"]`)?.focus(), { injector: this.injector });
+    }
+  }
+
+  private act(action: () => Promise<unknown>): void {
+    action().then(
+      () => this.error.set(''),
+      (error: unknown) => this.error.set(error instanceof Error ? error.message : String(error)),
+    );
   }
 
   /** Whether the open map shows a sheet below its top one. */

@@ -59,6 +59,12 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
   - `chat/*`: the chat's parts.
   - `files/*` and `pages/files.ts`: the code browser (tree, viewer, ⌘P, search), also the chat's Files panel.
   - `sidebar.ts` and `workspace.ts`: the desktop shell.
+  - `context-menu.ts`: the app's one menu (right-click, the menu key, a ⋯ button); `chat-actions.ts` is a chat's.
+  - `pages/help.ts`: the in-app help, for the person using the app. Change it with any feature or key it describes:
+    its `SHORTCUTS` must list every key the app answers.
+  - `workbench/*`: the frame every page in the middle is built on: a surface (the chat, the map, the files) with the
+    dock beside it (`frame.ts`), the chat at hand in each project (`at-hand.ts`) and that chat docked (`docked-chat.ts`).
+    A new view of a project is another surface on the frame, not a page with a side panel of its own.
   - `notify.ts` (this device's push subscription, the Off/On switch) and `presence.ts` (tells the hub which chat
     someone is using). Angular's own service worker shows the notifications; there is no worker code of ours.
 

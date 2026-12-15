@@ -116,6 +116,11 @@ import { Workspace } from '../workspace';
           @if (notify.error()) {
             <p class="error"><app-icon name="x-circle" [size]="15" /> {{ notify.error() }}</p>
           }
+          <a class="card row help" routerLink="/help">
+            <app-icon name="question" [size]="16" />
+            <span class="grow"><span class="name">Help</span><span class="meta">How schematic works</span></span>
+            <app-icon name="chevron-right" [size]="14" />
+          </a>
         </div>
       }
     </main>
@@ -158,6 +163,8 @@ import { Workspace } from '../workspace';
     .setting .section-title { margin: 0; }
     .note { margin: calc(-1 * var(--s1)) 0 0; color: var(--faint); font-size: var(--fs-sm); }
     .settings .error { padding: 0; font-size: var(--fs-sm); }
+    .help { padding: var(--s3); color: var(--muted); }
+    .help .name { font-size: var(--fs-ui); }
   `,
 })
 export class ProjectsPage {
