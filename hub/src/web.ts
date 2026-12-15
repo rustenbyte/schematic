@@ -267,7 +267,7 @@ export class Web {
     this.route('GET', '/api/chats/:id/screen', async (context) => ({ text: await chats.screen(param(context, 0)) }))
     this.route('POST', '/api/chats/:id/send', async (context) => {
       const body = await this.body(context)
-      await chats.send(param(context, 0), text(body.text, 'text'))
+      await chats.send(param(context, 0), text(body.text, 'text'), body.spoken === true)
       return chats.get(param(context, 0))
     })
     this.route('POST', '/api/chats/:id/unqueue', async (context) => {

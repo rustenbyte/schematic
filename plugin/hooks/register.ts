@@ -120,6 +120,13 @@ function inWorktree(project: string): string {
   )
 }
 
+/** What Claude learns with a message the person spoke in voice mode: how it was heard, and that the answer is heard. */
+const SPOKEN =
+  "The person said this message aloud in schematic's voice mode, and Whisper turned it into text: it may hold slips " +
+  '(a word heard wrong, a code word spelled out, missing punctuation), so read it for what they meant. Your answer is ' +
+  'read aloud to them: begin with the gist in a few plain spoken sentences, in the language they spoke, and keep code, ' +
+  'tables, lists and paths for after that, where they read them in the app.'
+
 const SCHEMATIC_LIMIT = 60_000
 
 /** schematic's queries, as tools: each runs `schematic --project <cwd> <verb> [argument]`. */
@@ -459,6 +466,23 @@ async function ownTool($: EngineInterface, name: string, input: Record<string, u
   return answered.deny === undefined ? { result: answered.result } : { deny: answered.deny }
 }
 
+/** Whether the hub typed this prompt for the person speaking it, in voice mode. */
+async function spokenPrompt($: EngineInterface, prompt: string): Promise<boolean> {
+  try {
+    const response = await $.http.fetch(`http://hub/link/${chat}/spoken`, {
+      method: 'POST',
+      socketPath: socket,
+      headers: { 'content-type': 'application/json', 'x-ci-secret': secret as string },
+      body: JSON.stringify({ prompt: trim(prompt, 20_000) }),
+      timeoutMs: 5_000,
+    })
+    return response.ok && (JSON.parse(response.text || '{}') as { spoken?: unknown }).spoken === true
+  } catch {
+    // The hub is away: the prompt goes on as typed.
+    return false
+  }
+}
+
 /** Shows the person something on a surface of the workbench, or tells what they have in sight there: the hub answers. */
 async function surfaceTool($: EngineInterface, name: string, input: Record<string, unknown>) {
   const spec = SURFACE_TOOLS.find((tool) => name === tool.name || name.endsWith(`__${tool.name}`))
@@ -789,6 +813,13 @@ export const register: Register = (on) => {
     const project = await $.env.get('CI_PROJECT')
     const told = project ? [SHOWING_IMAGES, inWorktree(project)] : [SHOWING_IMAGES]
     return { ...result, additionalContext: [...(result.additionalContext ?? []), ...told] }
+  }).catch(($, e, next) => next(e))
+
+  // A message the person spoke: Claude learns it was heard, not typed, and that its answer will be read aloud.
+  on('classic.UserPromptSubmit', async ($, e, next) => {
+    const result = await next(e)
+    if (!linked() || !(await spokenPrompt($, e.prompt))) return result
+    return { ...result, additionalContext: [...(result.additionalContext ?? []), SPOKEN] }
   }).catch(($, e, next) => next(e))
 
   // The terminal's dialog stays open meanwhile: whichever is answered first wins. Claude's questions come here too

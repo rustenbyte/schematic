@@ -5,6 +5,7 @@ import { Api } from '../api';
 import { draftKey } from '../drafts';
 import { Layout } from '../layout';
 import { Speech, type SpeechState } from '../speech';
+import { Voice } from '../voice';
 import { Composer } from './composer';
 
 /** The microphone and Whisper, as the composer sees them: what it was asked, and what it "heard". */
@@ -41,24 +42,29 @@ class FakeSpeech {
   }
 }
 
-async function mount(options: { offered?: boolean; supported?: boolean; draft?: string } = {}) {
+async function mount(options: { offered?: boolean; supported?: boolean; draft?: string; voiceMode?: boolean } = {}) {
   localStorage.clear();
   if (options.draft !== undefined) localStorage.setItem(draftKey('c'), options.draft);
   const speech = new FakeSpeech();
   speech.offered.set(options.offered ?? true);
   speech.supported = options.supported ?? true;
+  const voice = { speaking: signal(false), stops: 0, primes: 0, stop() { this.stops++; this.speaking.set(false); }, prime() { this.primes++; } };
   TestBed.configureTestingModule({
     imports: [Composer],
     providers: [
       { provide: Api, useValue: { commands: async () => [] } },
       { provide: Layout, useValue: { desktop: signal(true), wide: signal(true) } },
       { provide: Speech, useValue: speech },
+      { provide: Voice, useValue: voice },
     ],
   });
   const fixture = TestBed.createComponent(Composer);
   fixture.componentRef.setInput('chatId', 'c');
   fixture.componentRef.setInput('projectId', 'shop');
+  fixture.componentRef.setInput('voiceMode', options.voiceMode ?? false);
   const sent: string[] = [];
+  const said: string[] = [];
+  fixture.componentInstance.said.subscribe((text) => said.push(text));
   const failed: string[] = [];
   let interrupts = 0;
   fixture.componentInstance.send.subscribe((text) => sent.push(text));
@@ -71,7 +77,7 @@ async function mount(options: { offered?: boolean; supported?: boolean; draft?: 
     for (let i = 0; i < 5; i++) await Promise.resolve();
     await fixture.whenStable();
   };
-  return { fixture, element, area, speech, sent, failed, interrupts: () => interrupts, settle };
+  return { fixture, element, area, speech, voice, sent, said, failed, interrupts: () => interrupts, settle };
 }
 
 const ctrlM = (type: 'keydown' | 'keyup', repeat = false) => new KeyboardEvent(type, { key: 'm', ctrlKey: type === 'keydown', repeat, cancelable: true });
@@ -175,5 +181,32 @@ describe('Composer dictation', () => {
     fixture.componentInstance.dictateKeyDown(ctrlM('keydown'));
     await settle();
     expect(failed).toEqual([speech.refuse]);
+  });
+});
+
+describe('Composer in voice mode', () => {
+  it('sends what was said as spoken, leaves the box alone, and stops the answer being read when the mic opens', async () => {
+    const { element, fixture, area, voice, sent, said, settle } = await mount({ voiceMode: true, draft: 'half getypt' });
+    voice.speaking.set(true);
+    await settle();
+    expect(element.querySelector('.rec')?.textContent).toContain('Reading the answer aloud');
+    expect(element.querySelector('.voice-on')?.textContent).toContain('voice mode on');
+    fixture.componentInstance.dictateKeyDown(ctrlM('keydown'));
+    await settle();
+    expect(voice.stops).toBe(1);
+    expect(voice.primes).toBe(1);
+    fixture.componentInstance.dictateKeyDown(ctrlM('keydown'));
+    await settle();
+    expect(said).toEqual(['de composer']);
+    expect(sent).toEqual([]);
+    expect(area.value).toBe('half getypt');
+  });
+
+  it('the voice mode line turns it off', async () => {
+    const { element, fixture } = await mount({ voiceMode: true });
+    let off = 0;
+    fixture.componentInstance.voiceOff.subscribe(() => off++);
+    (element.querySelector('.voice-on') as HTMLButtonElement).click();
+    expect(off).toBe(1);
   });
 });

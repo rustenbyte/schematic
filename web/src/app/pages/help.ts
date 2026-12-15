@@ -50,11 +50,11 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
     rows: [
       { keys: ['Enter'], what: 'Send, or queue it while Claude works' },
       { keys: ['Shift+Enter'], what: 'A new line' },
-      { keys: ['Esc'], what: 'Stop Claude' },
+      { keys: ['Esc'], what: 'Stop Claude; while dictating, drop the recording; while an answer is read aloud, stop reading' },
       { keys: ['Shift+Tab'], what: 'The next permission mode, in the message box' },
       { keys: ['/'], what: 'Claude Code’s commands, at the start of a message: ↑ ↓ choose, Tab completes, Esc hides them' },
       { keys: ['Ctrl+O'], what: 'Verbose mode on or off' },
-      { keys: ['Ctrl+M'], what: 'Dictate into the message box: hold it while you talk, or tap it to start and again (or Enter) to stop. Esc cancels' },
+      { keys: ['Ctrl+M'], what: 'Dictate into the message box (in voice mode: speak to Claude): hold it while you talk, or tap it to start and again (or Enter) to stop. Esc cancels' },
       { keys: ['Y', 'A', 'N'], what: 'Allow, always allow, or deny the newest permission request, while the message box is empty' },
       { keys: ['1–9'], what: 'Pick an option of Claude’s question, while the message box is empty; the number after the last option types your own. Enter sends' },
       { keys: ['Y', 'N'], what: 'Approve Claude’s plan, or keep planning: N opens a note for Claude, Enter sends it back, Esc cancels' },
@@ -237,6 +237,13 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
             </li>
             <li>
               The first time, the browser asks for the microphone. An app on the iPhone's Home Screen may ask again after it has been closed.
+            </li>
+            <li>
+              <strong>Voice mode</strong> (a chat's menu) is for talking with Claude: what you say is sent as soon as you stop, or queued while
+              Claude works, and Claude's answers are read aloud in a Dutch voice of the device, without the code and tables (they stay in the
+              chat). Claude is told your message was spoken, so it starts its answer with the gist. Asked for permission or a question, it
+              says so. The mic, or <kbd>Esc</kbd>, stops the reading. It is this device's: the phone in your hand talks, the Mac does not.
+              Pick the voice under Voice in Settings. Keep the phone's screen on: iOS stops the sound of an app in the background.
             </li>
             <li>
               The button shows when the Mac has whisper.cpp and its models (see Speech in the README). <code>speechLanguage</code> in the hub's

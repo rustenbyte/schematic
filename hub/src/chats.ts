@@ -110,6 +110,10 @@ type Runtime = {
   hint?: string
   connected: boolean
   queue: string[]
+  /** Which queued messages were spoken (voice mode), beside `queue`. */
+  spokenQueue: boolean[]
+  /** The spoken message typed last, until its turn ends: the plugin asks, so that Claude knows it was spoken. */
+  spoken?: string
   inbox: Record<string, unknown>[]
   poll?: (messages: Record<string, unknown>[]) => void
   asks: Map<string, Ask>
@@ -243,7 +247,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
   private runtime(id: string): Runtime {
     let runtime = this.runtimes.get(id)
     if (runtime === undefined) {
-      runtime = { status: 'stopped', connected: false, queue: [], inbox: [], asks: new Map(), commands: [], lastActivity: Date.now(), startedAt: 0 }
+      runtime = { status: 'stopped', connected: false, queue: [], spokenQueue: [], inbox: [], asks: new Map(), commands: [], lastActivity: Date.now(), startedAt: 0 }
       this.runtimes.set(id, runtime)
     }
     return runtime
@@ -454,7 +458,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
    * Queues a message (or a slash command) for the chat, starting its claude if it is stopped. `/model` and `/effort`
    * are the hub's: they apply at once unless claude is busy or messages wait, and then in their turn.
    */
-  async send(id: string, text: string): Promise<void> {
+  async send(id: string, text: string, spoken = false): Promise<void> {
     const chat = this.record(id)
     const message = text.trim()
     if (!message) throw new UserError('the message is empty')
@@ -474,6 +478,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
       return
     }
     runtime.queue.push(message)
+    runtime.spokenQueue.push(spoken)
     this.changed(id)
     if (runtime.status === 'stopped') await this.start(id)
     await this.pump(id)
@@ -532,6 +537,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
   unqueue(id: string, index: number): void {
     const runtime = this.runtime(id)
     runtime.queue.splice(index, 1)
+    runtime.spokenQueue.splice(index, 1)
     this.changed(id)
   }
 
@@ -541,6 +547,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     if (!runtime.connected || runtime.status !== 'idle' || runtime.queue.length === 0) return
     if (runtime.typedAt !== undefined && Date.now() - runtime.typedAt < TYPED_TIMEOUT_MS) return
     const text = runtime.queue.shift() as string
+    const spoken = runtime.spokenQueue.shift() ?? false
     const asked = setting(text)
     if (asked?.value !== undefined) {
       // A model or effort queued behind other messages: its turn has come. The restarted claude's hello goes on.
@@ -556,15 +563,25 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
         void this.pump(id)
       }
     }, TYPED_TIMEOUT_MS + 50)
+    runtime.spoken = spoken ? text : undefined
     this.changed(id)
     try {
       await this.terminal.type(this.terminalName(id), text)
     } catch (error) {
       runtime.typedAt = undefined
+      runtime.spoken = undefined
       runtime.queue.unshift(text)
+      runtime.spokenQueue.unshift(spoken)
       this.notice(id, `Could not type the message into the session: ${(error as Error).message}`, 'error')
       this.changed(id)
     }
+  }
+
+  /** Whether `prompt` is the spoken message typed last into the chat: the person said it, in voice mode. */
+  wasSpoken(id: string, prompt: string): boolean {
+    const spoken = this.runtime(id).spoken
+    const plain = (text: string) => text.replace(/\s+/g, ' ').trim()
+    return spoken !== undefined && plain(spoken) === plain(prompt)
   }
 
   /** Interrupts the running turn, as Escape at the terminal does. */
@@ -735,7 +752,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
       case 'prompt': {
         runtime.typedAt = undefined
         const text = str(event.text)
-        this.add(id, 'prompt', { text, origin: event.origin ?? null })
+        this.add(id, 'prompt', { text, origin: event.origin ?? null, ...(this.wasSpoken(id, text) ? { spoken: true } : {}) })
         if (!text.startsWith('/')) this.store.updateChat(id, { lastText: clip(text), updatedAt: Date.now() })
         // Typed at the terminal: what the web app sends was named by then.
         this.name(id, this.record(id), text)
@@ -765,6 +782,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
       case 'turn.end': {
         // No request outlives the turn that made it (one interrupted while a dialog was open, say).
         if (event.agentId === undefined) this.closeAsks(id, () => true, 'ended')
+        if (event.agentId === undefined) runtime.spoken = undefined
         const worktree = this.record(id).worktree
         if (worktree !== null && event.agentId === undefined) void this.branchMoved(id, currentBranch(worktree))
         this.add(id, type, this.data(event))

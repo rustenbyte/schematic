@@ -41,6 +41,7 @@ import type { DockIntro } from '../workbench/docked-chat';
 import { DockTabBody, Workbench, type DockTab } from '../workbench/frame';
 import { modelName, seconds, STATUS_LABEL, tokens } from '../format';
 import { isDictateKey, isWriting } from '../keys';
+import { readFor, Voice } from '../voice';
 import { Layout } from '../layout';
 import { Live } from '../live';
 import { Markdown } from '../markdown';
@@ -161,6 +162,9 @@ const FIRST_EVENTS = 800;
                   } @else {
                     <div class="bubble">{{ item.text }}</div>
                   }
+                  @if (item.spoken) {
+                    <span class="origin spoken"><app-icon name="mic" [size]="11" [stroke]="2" /> spoken</span>
+                  }
                   @if (item.origin !== 'composer') {
                     <span class="origin">from {{ item.origin }}</span>
                   }
@@ -270,6 +274,9 @@ const FIRST_EVENTS = 800;
             [queue]="chat()?.queue ?? []"
             [placeholder]="chat()?.status === 'busy' ? 'Queue a message' : 'Message Claude'"
             (send)="send($event)"
+            (said)="send($event, true)"
+            [voiceMode]="voiceOn()"
+            (voiceOff)="voice.set(chatId(), false)"
             [mode]="chat()?.permissionMode ?? null"
             [engine]="engine()"
             [branch]="chat()?.branch ?? null"
@@ -313,6 +320,7 @@ const FIRST_EVENTS = 800;
     .bubble { max-width: min(85%, 620px); padding: 10px var(--s4); border-radius: var(--r-xl) var(--r-xl) var(--r-sm) var(--r-xl); background: var(--surface-2); border: 1px solid var(--border); color: var(--text-strong); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; animation: rise var(--t) var(--ease-out); }
     .prompt.command .bubble { display: inline-flex; align-items: center; gap: var(--s2); padding: 6px var(--s3); font-family: var(--mono); font-size: var(--fs-ui); color: var(--muted); background: transparent; border-style: dashed; border-radius: var(--r); }
     .origin { margin-top: var(--s1); font-size: var(--fs-xs); color: var(--faint); }
+    .origin.spoken { display: inline-flex; align-items: center; gap: 4px; }
     .answer { color: var(--text); }
     .answer.agent, .thinking.agent { margin-left: var(--s5); padding-left: var(--s3); border-left: 2px solid var(--border-strong); font-size: var(--fs-md); }
     .answer.streaming ::ng-deep .md > :last-child::after { content: ''; display: inline-block; width: 7px; height: 1em; margin-left: 3px; border-radius: 1px; background: var(--accent); vertical-align: -0.15em; animation: pulse 1s infinite; }
@@ -370,6 +378,9 @@ export class ChatPage implements OnDestroy {
   private readonly router = inject(Router);
   private readonly workspace = inject(Workspace);
   private readonly actions = inject(ChatActions);
+  protected readonly voice = inject(Voice);
+  /** Voice mode, for this chat on this device. */
+  protected readonly voiceOn = computed(() => this.voice.on(this.chatId()));
   private readonly shows = inject(Shows);
   protected readonly contextMenu = inject(ContextMenu);
   private readonly atHand = inject(ChatAtHand);
@@ -571,6 +582,7 @@ export class ChatPage implements OnDestroy {
   ngOnDestroy(): void {
     clearTimeout(this.flushTimer);
     this.live.leave(this.listener);
+    this.voice.stop();
   }
 
   private async open(id: string, all = false): Promise<void> {
@@ -614,6 +626,7 @@ export class ChatPage implements OnDestroy {
   private onEvent(event: ChatEvent): void {
     if (event.chatId !== this.chatId()) return;
     this.streamed.push(event);
+    this.voiced(event);
     this.pending.push(event);
     // Events come in bursts (a catch-up, a turn's end): one update for a burst.
     if (this.flushTimer === undefined) {
@@ -656,10 +669,15 @@ export class ChatPage implements OnDestroy {
       this.composer()?.dictateKeyDown(event);
       return;
     }
-    // Esc while dictating drops the recording; it does not stop Claude.
+    // Esc while dictating drops the recording, and while an answer is read it stops the reading: neither stops Claude.
     if (event.key === 'Escape' && this.composer()?.dictating()) {
       event.preventDefault();
       this.composer()?.cancelDictation();
+      return;
+    }
+    if (event.key === 'Escape' && this.voice.speaking()) {
+      event.preventDefault();
+      this.voice.stop();
       return;
     }
     if (event.key === 'Escape') {
@@ -726,9 +744,16 @@ export class ChatPage implements OnDestroy {
     this.composer()?.insert(localStorage.getItem(draftKey(this.chatId())) ?? '');
   }
 
-  protected async send(text: string): Promise<void> {
+  protected async send(text: string, spoken = false): Promise<void> {
     this.stick = true;
-    await this.act(() => this.api.send(this.chatId(), text));
+    await this.act(() => this.api.send(this.chatId(), text, spoken));
+  }
+
+  /** In voice mode, reads aloud what the stream brings for the person to hear: an answer, or that Claude waits. */
+  private voiced(event: ChatEvent): void {
+    if (!this.voiceOn()) return;
+    const pieces = readFor(event);
+    if (pieces.length > 0) this.voice.say(pieces);
   }
 
   protected interrupt(): void {

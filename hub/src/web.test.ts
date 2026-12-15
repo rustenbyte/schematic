@@ -445,3 +445,16 @@ test('a recording from the app comes back as what was said, told the project; an
   const long = await bytes({ ...recording, body: wav(330) })
   assert.deepEqual(JSON.parse(long.body.toString()), { error: 'the recording is too long: five minutes at most' })
 })
+
+test('the app sends a spoken message as spoken, and the plugin asks whether the prompt it submits was', async () => {
+  const [alpha] = (await call({ path: '/api/projects' })).body as { id: string }[]
+  const chat = (await call({ method: 'POST', path: `/api/projects/${alpha!.id}/chats`, headers: app, body: {} })).body as { id: string; sessionId: string }
+  const link = { socketPath: r.chats.socketPath, headers: { 'x-ci-secret': r.store.chat(chat.id)!.secret } }
+  assert.equal((await call({ method: 'POST', path: `/api/chats/${chat.id}/send`, headers: app, body: { text: 'Wat doet de hub?', spoken: true } })).status, 200)
+  r.chats.receive(chat.id, [{ type: 'hello', sessionId: chat.sessionId, state: { status: 'idle' } }])
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.deepEqual(await call({ ...link, method: 'POST', path: `/link/${chat.id}/spoken`, body: { prompt: 'Wat doet de hub?' } }), { status: 200, body: { spoken: true } })
+  assert.deepEqual(await call({ ...link, method: 'POST', path: `/link/${chat.id}/spoken`, body: { prompt: 'iets anders' } }), { status: 200, body: { spoken: false } })
+  assert.equal((await call({ ...link, path: `/link/${chat.id}/spoken` })).status, 405)
+  assert.equal((await call({ socketPath: r.chats.socketPath, method: 'POST', path: `/link/${chat.id}/spoken`, body: {} })).status, 403)
+})

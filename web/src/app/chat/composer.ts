@@ -4,6 +4,7 @@ import { Icon } from '../icon';
 import { Layout } from '../layout';
 import { draftKey } from '../drafts';
 import { placeText, Speech } from '../speech';
+import { Voice } from '../voice';
 
 /** A Ctrl+M held at least this long (ms) is push-to-talk: letting go ends the dictation. A shorter one is a tap. */
 const HOLD_MS = 350;
@@ -96,12 +97,18 @@ export type Engine = { model: string; effort: string | null; own: boolean; title
             <span class="dot" aria-hidden="true"></span>
             <span class="time">{{ clock(speech.elapsed()) }}</span>
             <span class="meter" aria-hidden="true"><span [style.transform]="'scaleX(' + speech.level() + ')'"></span></span>
-            <span class="grow ellipsis said">Listening…{{ layout.desktop() ? ' Ctrl+M or Enter puts it in the box, Esc cancels' : '' }}</span>
+            <span class="grow ellipsis said">Listening…{{ layout.desktop() ? (voiceMode() ? ' Ctrl+M or Enter sends it, Esc cancels' : ' Ctrl+M or Enter puts it in the box, Esc cancels') : '' }}</span>
             <button class="icon-btn small-x" (click)="cancelDictation()" aria-label="Cancel dictation"><app-icon name="x" [size]="14" /></button>
           } @else {
             <span class="spinner" aria-hidden="true"></span>
             <span class="grow said">Transcribing…</span>
           }
+        </div>
+      } @else if (voice.speaking()) {
+        <div class="rec" role="status">
+          <app-icon class="reading" name="sparkle" [size]="14" />
+          <span class="grow ellipsis said">Reading the answer aloud…{{ layout.desktop() ? ' Esc stops' : '' }}</span>
+          <button class="btn small" (click)="voice.stop()">Stop</button>
         </div>
       } @else if (unheard()) {
         <div class="rec" role="status"><span class="grow said">Nothing heard. Try again, a little closer to the microphone.</span></div>
@@ -128,8 +135,8 @@ export type Engine = { model: string; effort: string | null; own: boolean; title
               [class.on]="speech.state() === 'recording'"
               [disabled]="speech.state() === 'transcribing'"
               (click)="toggleDictation()"
-              [attr.aria-label]="speech.state() === 'recording' ? 'Stop and put it in the box' : 'Dictate'"
-              [title]="speech.state() === 'recording' ? 'Stop and put it in the box (Ctrl+M)' : 'Dictate (hold or tap Ctrl+M)'"
+              [attr.aria-label]="speech.state() === 'recording' ? (voiceMode() ? 'Stop and send it' : 'Stop and put it in the box') : voiceMode() ? 'Speak' : 'Dictate'"
+              [title]="speech.state() === 'recording' ? (voiceMode() ? 'Stop and send it (Ctrl+M)' : 'Stop and put it in the box (Ctrl+M)') : voiceMode() ? 'Speak to Claude (hold or tap Ctrl+M)' : 'Dictate (hold or tap Ctrl+M)'"
             >
               <app-icon [name]="speech.state() === 'recording' ? 'stop' : 'mic'" [size]="speech.state() === 'recording' ? 12 : 17" [stroke]="2" />
             </button>
@@ -139,10 +146,15 @@ export type Engine = { model: string; effort: string | null; own: boolean; title
           </button>
         </div>
       </div>
-      @if (shownMode() || engine() || branch() || layout.desktop()) {
+      @if (shownMode() || engine() || branch() || layout.desktop() || voiceMode()) {
         <div class="foot">
-          @if (shownMode() || engine()) {
+          @if (shownMode() || engine() || voiceMode()) {
             <div class="line">
+              @if (voiceMode()) {
+                <button type="button" class="voice-on" (click)="voiceOff.emit()" title="Voice mode: what you say is sent, and the answers are read aloud. Click to turn it off">
+                  <app-icon name="mic" [size]="12" [stroke]="2" /> voice mode on
+                </button>
+              }
               @if (shownMode(); as m) {
                 <!-- The terminal's footer line: manual mode in grey alone, any other in its colour with the hint after. -->
                 <button type="button" class="mode" [attr.data-mode]="m.id" (click)="cycleMode.emit()" title="Next permission mode">
@@ -215,6 +227,10 @@ export type Engine = { model: string; effort: string | null; own: boolean; title
     .rec .meter { flex: none; width: 48px; height: 4px; border-radius: 2px; background: var(--surface-3); overflow: hidden; }
     .rec .meter span { display: block; height: 100%; background: var(--danger); transform-origin: left; transition: transform 80ms linear; }
     .rec .said { color: var(--muted); min-height: 26px; display: inline-flex; align-items: center; }
+    .rec .reading { flex: none; color: var(--accent); }
+    .voice-on { flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 2px 0; border: 0; background: none; font-family: var(--mono); font-size: var(--fs-sm); line-height: 1.5; color: var(--accent); white-space: nowrap; cursor: pointer; }
+    .voice-on:hover { text-decoration: underline; text-underline-offset: 3px; }
+    @media (pointer: coarse) { .voice-on { padding: 6px 0; } }
     .rec .spinner { flex: none; width: 12px; height: 12px; border: 2px solid var(--border-strong); border-top-color: var(--text-strong); border-radius: 50%; animation: spin 0.8s linear infinite; }
     @keyframes pulse { 50% { opacity: 0.35; } }
     @keyframes spin { to { transform: rotate(360deg); } }
@@ -271,7 +287,13 @@ export class Composer {
   readonly branch = input<string | null>(null);
   /** The chat's project: its name is among the words Whisper is told to expect. */
   readonly projectId = input<string | null>(null);
+  /** Voice mode on this device: what is said is sent as heard, and the answers are read aloud. */
+  readonly voiceMode = input(false);
   readonly send = output<string>();
+  /** A message said in voice mode, sent as it was heard. */
+  readonly said = output<string>();
+  /** The voice mode line clicked: voice mode off. */
+  readonly voiceOff = output<void>();
   /** What went wrong with dictation, for the chat to show: the microphone refused, speech off on the Mac. */
   readonly failed = output<string>();
   readonly interrupt = output<void>();
@@ -288,6 +310,7 @@ export class Composer {
   protected readonly picked = signal(0);
   private readonly dismissed = signal(false);
   protected readonly speech = inject(Speech);
+  protected readonly voice = inject(Voice);
   /** Whether the mic is offered: the Mac has speech, and this browser can record. */
   protected readonly canDictate = computed(() => this.speech.offered() && this.speech.supported);
   /** A recording that held no speech, said for a moment. */
@@ -455,6 +478,9 @@ export class Composer {
     const area = this.area().nativeElement;
     this.dictateAt = document.activeElement === area ? { start: area.selectionStart, end: area.selectionEnd } : null;
     this.unheard.set(false);
+    // The answer being read stops, so that the microphone does not hear it; and the press lets the page speak later.
+    this.voice.stop();
+    if (this.voiceMode()) this.voice.prime();
     try {
       await this.speech.start(() => void this.finishDictation());
     } catch (error) {
@@ -478,6 +504,10 @@ export class Composer {
       this.unheard.set(true);
       clearTimeout(this.unheardTimer);
       this.unheardTimer = setTimeout(() => this.unheard.set(false), 3000);
+      return;
+    }
+    if (this.voiceMode() && this.chatId() === chat) {
+      this.said.emit(said);
       return;
     }
     if (this.chatId() !== chat) {

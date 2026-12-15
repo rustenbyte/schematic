@@ -5,6 +5,7 @@ import { copyText } from './clipboard';
 import type { MenuEntry } from './context-menu';
 import { Live } from './live';
 import { Shows } from './map/shows';
+import { Voice } from './voice';
 
 /** Where a chat's menu opens, and how it does what only that place can. */
 export type ChatHere = {
@@ -25,6 +26,7 @@ export class ChatActions {
   private readonly live = inject(Live);
   private readonly router = inject(Router);
   private readonly shows = inject(Shows);
+  private readonly voice = inject(Voice);
 
   menu(chat: Chat, here: ChatHere): MenuEntry[] {
     const entries: MenuEntry[] = [];
@@ -43,6 +45,9 @@ export class ChatActions {
         ...(here.page ? { keys: 'Ctrl+O' } : {}),
         run: here.verbose ?? (() => here.act(() => this.setVerbose(chat.id, !chat.verbose))),
       },
+      ...(this.voice.supported
+        ? [{ label: 'Voice mode', icon: 'mic' as const, checked: this.voice.on(chat.id), run: () => this.voice.set(chat.id, !this.voice.on(chat.id)) }]
+        : []),
       'separator',
       { label: 'Copy resume command', icon: 'copy', run: () => void copyText(`claude --resume ${chat.sessionId}`) },
       { label: 'Copy terminal attach command', icon: 'terminal', run: () => void copyText(`tmux -L schematic attach -t ci-${chat.id}`) },
