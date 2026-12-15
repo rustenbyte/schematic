@@ -230,7 +230,7 @@ export class Maps extends EventEmitter<{ map: [MapEvent] }> {
   /**
    * Shows the person what a chat's Claude names, on the project's map: the engine places the names on the sheet that
    * holds them all, the app opens that sheet and lights them. What is said back tells Claude what it showed, and
-   * what it named that the map does not have, and whether the person has the map open to see it.
+   * what it named that the schema does not have, and whether the person has it open to see it.
    */
   async show(projectPath: string, chatId: string, asked: ShowRequest, open: boolean): Promise<{ text: string; show: MapShow | null }> {
     const reason = await this.unavailable()
@@ -293,7 +293,7 @@ export class Maps extends EventEmitter<{ map: [MapEvent] }> {
     const unknown = [...(planning?.unknown ?? []), ...pointing.unknown].map(({ name, candidates }) =>
       candidates.length === 0 ? `\`${name}\`` : `\`${name}\` (did you mean ${candidates.map((one) => `\`${one}\``).join(', ')}?)`,
     )
-    const missing = unknown.length === 0 ? '' : `\nNot on the map: ${unknown.join('; ')}.`
+    const missing = unknown.length === 0 ? '' : `\nNot on the schema: ${unknown.join('; ')}.`
     const proposal = planning?.proposal ?? null
     const proposed = proposal !== null && touches(proposal)
     if (!proposed && shownParts.length === 0 && shownWires.length === 0 && asked.sheet === undefined) {
@@ -320,9 +320,9 @@ export class Maps extends EventEmitter<{ map: [MapEvent] }> {
       ...shownParts.map((id) => `${title.get(id)} (\`${id}\`)`),
       ...shownWires.map(([from, to]) => `the wire ${title.get(from)} → ${title.get(to)}`),
     ]
-    const closed = open ? '' : '\nThe map is not open now: the person sees this when they open it from your message.'
+    const closed = open ? '' : '\nThe schema is not open now: the person sees this when they open it from your message.'
     const head = `the sheet \`${pointing.sheet}\` at the ${pointing.level} level${litText.length > 0 ? `, with ${litText.join(', ')} lit` : ''}`
-    const said = show.proposal !== null ? `Proposed on the map: ${head}, as the plan would change it: ${told(show.proposal, title)}.` : `Shown on the map: ${head}.`
+    const said = show.proposal !== null ? `Proposed on the schema: ${head}, as the plan would change it: ${told(show.proposal, title)}.` : `Shown on the schema: ${head}.`
     return { text: `${said}${missing}${fresh}${closed}`, show }
   }
 
@@ -340,13 +340,13 @@ export class Maps extends EventEmitter<{ map: [MapEvent] }> {
         job = this.scans.get(projectPath)
       }
     } catch (error) {
-      return `\nThe code changed since the map was scanned, and it could not be scanned again (${(error as Error).message}): drawn on the last scan.`
+      return `\nThe code changed since the schema was scanned, and it could not be scanned again (${(error as Error).message}): drawn on the last scan.`
     }
     if (job === undefined) return ''
     const run = await Promise.race([job.done, new Promise<null>((resolve) => setTimeout(() => resolve(null), SCAN_WAIT_MS).unref())])
-    if (run === null) return '\nThe map is being scanned again, as the code changed, and that takes a while: drawn on the last scan. Show it again once the scan is done.'
-    if (run.ok !== true) return '\nThe code changed since the map was scanned, and scanning it again failed: drawn on the last scan.'
-    return '\nThe code changed since the last scan: the map was scanned again first.'
+    if (run === null) return '\nThe schema is being scanned again, as the code changed, and that takes a while: drawn on the last scan. Show it again once the scan is done.'
+    if (run.ok !== true) return '\nThe code changed since the schema was scanned, and scanning it again failed: drawn on the last scan.'
+    return '\nThe code changed since the last scan: the schema was scanned again first.'
   }
 
   /** The state the engine draws by default: the working tree, or the last commit scanned. */
@@ -465,7 +465,7 @@ export class Maps extends EventEmitter<{ map: [MapEvent] }> {
 export function mapSurface(maps: Maps): Surface<MapSight, MapShow> {
   return {
     name: 'map',
-    title: 'the map',
+    title: 'the schema',
     readSight,
     tell: tellSight,
     show: (projectPath, chatId, asked, open) => maps.show(projectPath, chatId, asked as ShowRequest, open),

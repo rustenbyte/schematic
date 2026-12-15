@@ -8,7 +8,7 @@ import { UserError } from './chats.ts'
 export type Surface<Sight extends object = object, Show extends object = object> = {
   /** Its name: in the hub's paths, Claude's tools and the stream's `show`. */
   readonly name: string
-  /** What Claude and the person call it: "the map". */
+  /** What Claude and the person call it: "the schema". */
   readonly title: string
   /** A sight as the app sends it, checked: a UserError says what is wrong with it. */
   readSight(given: Record<string, unknown>): Sight

@@ -25,11 +25,11 @@ export function linesOf(show: Pick<FilesShow, 'line' | 'end'>): string {
 /**
  * What Claude showed on a surface of the workbench, in the conversation, and what it said of it: on the map the
  * sheet and the parts and calls it lit, in the files a file and its lines. A click on the card shows it there again:
- * the map, with this chat beside it; the file, in the Files beside the chat or in the middle.
+ * the workflow's schema, GitHub or app, with its chat beside it; the file, in its Files.
  */
 /** Each surface's mark on a card, and what the card says while Claude is showing it there. */
 const SURFACES: Record<SurfaceName, { icon: IconName; showing: string }> = {
-  map: { icon: 'sheet', showing: 'Showing you on the map…' },
+  map: { icon: 'sheet', showing: 'Showing you on the schema…' },
   files: { icon: 'code', showing: 'Showing you in the files…' },
   github: { icon: 'board', showing: 'Showing you on GitHub…' },
   app: { icon: 'monitor', showing: 'Showing you on the app…' },
@@ -49,9 +49,9 @@ const SURFACES: Record<SurfaceName, { icon: IconName; showing: string }> = {
         <span class="what">
           @if (mapShow(); as show) {
             @if (marks()) {
-              Proposed on the map: <b>{{ sheet() }}</b> — {{ marks() }}
+              Proposed on the schema: <b>{{ sheet() }}</b> — {{ marks() }}
             } @else {
-              On the map: <b>{{ sheet() }}</b>
+              On the schema: <b>{{ sheet() }}</b>
               @if (lit()) {
                 — {{ lit() }}
               }
@@ -78,7 +78,7 @@ const SURFACES: Record<SurfaceName, { icon: IconName; showing: string }> = {
     </ng-template>
     @if (mapShow()) {
       <!-- The whole card shows it again: a wide target, and no line of its own for the button. -->
-      <button type="button" class="card" [class.agent]="item().agent" (click)="showOnMap()" title="Show this on the map, with this chat beside it">
+      <button type="button" class="card" [class.agent]="item().agent" (click)="showOnMap()" title="Show this on the schema, with this chat beside it">
         <ng-container [ngTemplateOutlet]="body" />
         <span class="go">Show <app-icon name="chevron-right" [size]="12" [stroke]="2.2" /></span>
       </button>
@@ -88,7 +88,7 @@ const SURFACES: Record<SurfaceName, { icon: IconName; showing: string }> = {
         <span class="go">Open <app-icon name="chevron-right" [size]="12" [stroke]="2.2" /></span>
       </button>
     } @else if (githubShow()) {
-      <button type="button" class="card" [class.agent]="item().agent" (click)="showOnGitHub()" title="Show this on the project's GitHub, with this chat beside it">
+      <button type="button" class="card" [class.agent]="item().agent" (click)="showOnGitHub()" title="Show this on GitHub, with this chat beside it">
         <ng-container [ngTemplateOutlet]="body" />
         <span class="go">Show <app-icon name="chevron-right" [size]="12" [stroke]="2.2" /></span>
       </button>

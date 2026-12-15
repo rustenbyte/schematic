@@ -323,7 +323,7 @@ export class Apps extends EventEmitter<{ app: [AppEvent] }> {
     const chat = this.chat(projectPath, chatId)
     const running = this.runs.get(chatId)
     if (running !== undefined && running.servers.some((server) => server.state !== 'exited')) return this.view(projectPath, chatId)
-    if (!(await exists(chat.workdir))) throw new UserError("the chat's worktree is put away: open the chat to bring it back")
+    if (!(await exists(chat.workdir))) throw new UserError("the workflow's worktree is put away: open it to bring it back")
     const specs = await readLaunch(chat.workdir)
     if (running !== undefined) this.end(running)
     const servers: Server[] = []

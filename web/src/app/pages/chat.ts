@@ -178,7 +178,7 @@ const FIRST_EVENTS = 800;
               @if (loaded() && embedded()) {
                 <div class="empty-state intro beside">
                   <span class="glyph"><app-icon [name]="intro()?.icon ?? 'chat'" [size]="20" /></span>
-                  <h2>{{ intro()?.title ?? 'New chat' }}</h2>
+                  <h2>{{ intro()?.title ?? 'New workflow' }}</h2>
                   <p>{{ intro()?.text }}</p>
                   @if (intro()?.hint; as hint) {
                     <p class="hint">{{ hint }}</p>
@@ -187,9 +187,9 @@ const FIRST_EVENTS = 800;
               } @else if (loaded()) {
                 <div class="empty-state intro">
                   <span class="glyph"><app-icon name="chat" [size]="20" /></span>
-                  <h2>New chat in {{ projectName() }}</h2>
+                  <h2>New workflow in {{ projectName() }}</h2>
                   <p>Its own claude session, in <code>{{ root() }}</code>.</p>
-                  <p class="hint">Your first message names the chat. <code>/model</code> and <code>/effort</code> set its model and effort; <kbd>/</kbd> lists every command.</p>
+                  <p class="hint">Your first message names the workflow. Its worktree, branch and app are its own. <code>/model</code> and <code>/effort</code> set its model and effort; <kbd>/</kbd> lists every command.</p>
                 </div>
               } @else {
                 <div class="skeleton" aria-hidden="true">

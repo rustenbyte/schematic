@@ -75,14 +75,14 @@ describe('a plan’s words', () => {
 });
 
 describe('PlanCard', () => {
-  it('shows the plan, and what Claude showed on the map while planning', async () => {
+  it('shows the plan, and what Claude showed on the schema while planning', async () => {
     const { element } = await mount(planned());
     expect(element.querySelector('.title')?.textContent).toBe('Plans on the map');
     expect(element.querySelector('.plan h2')?.textContent).toBe('Context');
     expect(element.querySelectorAll('app-show-card')).toHaveLength(1);
     expect(element.querySelector('app-show-card')?.textContent).toContain('Step 1, the plugin.');
     const bare = await mount(planned({ steps: [] }));
-    expect(bare.element.querySelector('.none')?.textContent).toContain('Not walked on the map');
+    expect(bare.element.querySelector('.none')?.textContent).toContain('Not walked on the schema');
   });
 
   it('approves with a click, or sends it back with the person’s note', async () => {

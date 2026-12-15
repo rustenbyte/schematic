@@ -18,7 +18,7 @@ export type ChatHere = {
   readonly page?: boolean;
 };
 
-/** What can be done to a chat from its menu: one list, on its row in the sidebar and under its ⋯ button. */
+/** What can be done to a workflow from its menu: one list, on its row in the sidebar and under its chat's ⋯ button. */
 @Injectable({ providedIn: 'root' })
 export class ChatActions {
   private readonly api = inject(Api);
@@ -71,7 +71,7 @@ export class ChatActions {
 
   /** Archives the chat once confirmed; when it is the chat open, its project's page opens in its place. */
   async archive(chat: Chat): Promise<void> {
-    if (!confirm(`Archive "${chat.title}"? Its claude session stops; the history stays.`)) return;
+    if (!confirm(`Archive "${chat.title}"? Its claude session and its app stop; the history stays.`)) return;
     this.live.remember(await this.api.archive(chat.id));
     if (this.router.url.split(/[?#]/)[0] === `/c/${chat.id}`) await this.router.navigate(['/p', chat.projectId]);
   }

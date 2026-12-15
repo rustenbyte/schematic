@@ -19,7 +19,7 @@ import { Workspace, type ProjectSummary } from './workspace';
 
 const OPEN_KEY = 'ci.sidebar.open';
 
-/** The desktop's left column: every project, the open ones with their chats. */
+/** The desktop's left column: every project, the open ones with their workflows. */
 @Component({
   selector: 'app-sidebar',
   imports: [RouterLink, RouterLinkActive, Limits, Icon, ThemeSwitch, NotifySwitch, MenuTrigger, VoicePicker],
@@ -40,7 +40,7 @@ const OPEN_KEY = 'ci.sidebar.open';
     </div>
     <div class="search-box find">
       <app-icon name="search" [size]="14" />
-      <input #search type="search" placeholder="Find a project or chat" aria-label="Find a project or chat" [value]="query()" (input)="query.set($any($event.target).value)" (keydown.escape)="query.set(''); search.blur()" />
+      <input #search type="search" placeholder="Find a project or workflow" aria-label="Find a project or workflow" [value]="query()" (input)="query.set($any($event.target).value)" (keydown.escape)="query.set(''); search.blur()" />
       @if (!query()) {
         <kbd>⌘K</kbd>
       }
@@ -60,7 +60,7 @@ const OPEN_KEY = 'ci.sidebar.open';
       @for (project of shown(); track project.id) {
         <div class="project">
           <div class="project-row" [class.current]="project.id === currentProject()" [appMenu]="projectMenu(project)">
-            <button class="caret" [class.open]="isOpen(project.id)" (click)="toggle(project.id)" [attr.aria-expanded]="isOpen(project.id)" [attr.aria-label]="'Show chats of ' + project.name">
+            <button class="caret" [class.open]="isOpen(project.id)" (click)="toggle(project.id)" [attr.aria-expanded]="isOpen(project.id)" [attr.aria-label]="'Show the workflows of ' + project.name">
               <app-icon name="chevron-right" [size]="12" [stroke]="2.2" />
             </button>
             <a class="project-name ellipsis" [routerLink]="['/p', project.id]">{{ project.name }}</a>
@@ -69,7 +69,7 @@ const OPEN_KEY = 'ci.sidebar.open';
             } @else if (project.running) {
               <span class="dot busy" [title]="project.running + ' running'"></span>
             }
-            <button type="button" class="new" [class.busy]="workspace.starting() === project.id" (click)="workspace.newChat(project.id)" title="New chat" [attr.aria-label]="'New chat in ' + project.name">
+            <button type="button" class="new" [class.busy]="workspace.starting() === project.id" (click)="workspace.newChat(project.id)" title="New workflow" [attr.aria-label]="'New workflow in ' + project.name">
               <app-icon name="plus" [size]="14" />
             </button>
           </div>
@@ -107,10 +107,10 @@ const OPEN_KEY = 'ci.sidebar.open';
                   </a>
                 }
               } @empty {
-                <button type="button" class="chat-row quiet" (click)="workspace.newChat(project.id)"><app-icon name="plus" [size]="12" /> Start a chat</button>
+                <button type="button" class="chat-row quiet" (click)="workspace.newChat(project.id)"><app-icon name="plus" [size]="12" /> New workflow</button>
               }
               @if (project.recent.length > 12) {
-                <a class="chat-row quiet" [routerLink]="['/p', project.id]">All {{ project.recent.length }} chats</a>
+                <a class="chat-row quiet" [routerLink]="['/p', project.id]">All {{ project.recent.length }} workflows</a>
               }
             </div>
           }
@@ -125,7 +125,7 @@ const OPEN_KEY = 'ci.sidebar.open';
       <app-limits [stacked]="true" />
       <div class="setting"><span>Theme</span><app-theme-switch /></div>
       <div class="setting"><span>Notifications</span><app-notify-switch /></div>
-      <div class="setting" title="The voice that reads Claude's answers in voice mode (a chat's menu)"><span>Voice</span><app-voice-picker /></div>
+      <div class="setting" title="The voice that reads Claude's answers in voice mode (a workflow's menu)"><span>Voice</span><app-voice-picker /></div>
       @if (notify.error()) {
         <p class="setting-error">{{ notify.error() }}</p>
       }
@@ -181,7 +181,6 @@ const OPEN_KEY = 'ci.sidebar.open';
     .chat-title { flex: 1; min-width: 0; }
     .when { flex: none; color: var(--faint); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
     .chat-row.quiet { color: var(--faint); gap: 6px; }
-    /* The project's surfaces (its map, its files) come before its chats. */
     .app-mark { flex: none; color: var(--faint); }
     button.chat-row { width: 100%; border: 0; background: none; text-align: left; }
     .chat-row.quiet:hover { color: var(--text); }
@@ -274,13 +273,13 @@ export class Sidebar {
 
   protected projectMenu(project: ProjectSummary): MenuEntry[] {
     return [
-      { label: 'New chat', icon: 'plus', run: () => void this.workspace.newChat(project.id) },
+      { label: 'New workflow', icon: 'plus', run: () => void this.workspace.newChat(project.id) },
       'separator',
       ...views(project.id, null, project.github !== null).map(
         (view): MenuEntry => ({ label: view.label, icon: view.icon, run: () => void this.router.navigate(view.link) }),
       ),
       'separator',
-      { label: this.isOpen(project.id) ? 'Hide chats' : 'Show chats', icon: 'chat', run: () => this.toggle(project.id) },
+      { label: this.isOpen(project.id) ? 'Hide workflows' : 'Show workflows', icon: 'chat', run: () => this.toggle(project.id) },
       { label: 'Copy path', icon: 'copy', run: () => void copyText(project.path) },
     ];
   }

@@ -259,7 +259,7 @@ test('Claude shows the person parts of the map, and asks what they have in sight
   const chat = (await call({ method: 'POST', path: `/api/projects/${alpha!.id}/chats`, headers: app, body: {} })).body as { id: string; projectPath: string }
   const link = { socketPath: r.chats.socketPath, headers: { 'x-ci-secret': r.store.chat(chat.id)!.secret } }
   const none = await call({ ...link, path: `/link/${chat.id}/sight` })
-  assert.match((none.body as { text: string }).text, /does not have the map open/)
+  assert.match((none.body as { text: string }).text, /does not have the schema open/)
 
   const shown: ShowEvent[] = []
   r.surfaces.on('show', (event) => shown.push(event))
@@ -272,8 +272,8 @@ test('Claude shows the person parts of the map, and asks what they have in sight
   assert.equal(show.status, 200)
   const said = (show.body as { text: string }).text
   assert.match(said, /the sheet `shop` at the container level, with orders \(`shop.orders`\), the wire orders → store lit/)
-  assert.match(said, /Not on the map: `nope` \(did you mean `shop.hope`\?\)/)
-  assert.match(said, /The map is not open now/)
+  assert.match(said, /Not on the schema: `nope` \(did you mean `shop.hope`\?\)/)
+  assert.match(said, /The schema is not open now/)
   assert.equal(shown.length, 1)
   assert.equal(shown[0]!.projectPath, chat.projectPath)
   assert.equal(shown[0]!.surface, 'map')
@@ -284,7 +284,7 @@ test('Claude shows the person parts of the map, and asks what they have in sight
   )
 
   const nothing = await call({ ...link, method: 'POST', path: `/link/${chat.id}/show`, body: { parts: ['nothing'] } })
-  assert.match((nothing.body as { text: string }).text, /^Nothing was shown\.\nNot on the map: `nothing`\.$/)
+  assert.match((nothing.body as { text: string }).text, /^Nothing was shown\.\nNot on the schema: `nothing`\.$/)
   assert.equal(shown.length, 1)
   const wrong = await call({ ...link, method: 'POST', path: `/link/${chat.id}/show`, body: { parts: 'orders' } })
   assert.deepEqual([wrong.status, wrong.body], [400, { error: 'parts is a list of names' }])
@@ -315,7 +315,7 @@ test('Claude shows the person parts of the map, and asks what they have in sight
   const again = await call({ ...link, method: 'POST', path: `/link/${chat.id}/show`, body: { parts: ['store'] } })
   assert.doesNotMatch((again.body as { text: string }).text, /not open/)
   assert.equal((await call({ method: 'DELETE', path: `/api/projects/${alpha!.id}/map/sight`, headers: app })).status, 200)
-  assert.match(((await call({ ...link, path: `/link/${chat.id}/sight` })).body as { text: string }).text, /does not have the map open/)
+  assert.match(((await call({ ...link, path: `/link/${chat.id}/sight` })).body as { text: string }).text, /does not have the schema open/)
 })
 
 test('Claude proposes what a plan would add, change and remove, drawn on the map scanned since the code changed', async () => {
@@ -344,10 +344,10 @@ test('Claude proposes what a plan would add, change and remove, drawn on the map
   assert.equal(
     (proposed.body as { text: string }).text,
     [
-      'Proposed on the map: the sheet `shop` at the container level, with store (`shop.store`) lit, as the plan would change it: added notes (`shop.notes`); changed orders (`shop.orders`); calls 1 added.',
-      'Not on the map: `nothing`.',
-      'The code changed since the last scan: the map was scanned again first.',
-      'The map is not open now: the person sees this when they open it from your message.',
+      'Proposed on the schema: the sheet `shop` at the container level, with store (`shop.store`) lit, as the plan would change it: added notes (`shop.notes`); changed orders (`shop.orders`); calls 1 added.',
+      'Not on the schema: `nothing`.',
+      'The code changed since the last scan: the schema was scanned again first.',
+      'The schema is not open now: the person sees this when they open it from your message.',
     ].join('\n'),
   )
   const show = shown.at(-1)!.show as MapShow
@@ -375,8 +375,8 @@ test('each surface has its own show and sight: the map by name, and the files', 
 
   // The map, named.
   const map = await call({ ...link, method: 'POST', path: `/link/${chat.id}/map/show`, body: { parts: ['orders'] } })
-  assert.match((map.body as { text: string }).text, /^Shown on the map: the sheet `shop`/)
-  assert.match(((await call({ ...link, path: `/link/${chat.id}/map/sight` })).body as { text: string }).text, /does not have the map open/)
+  assert.match((map.body as { text: string }).text, /^Shown on the schema: the sheet `shop`/)
+  assert.match(((await call({ ...link, path: `/link/${chat.id}/map/sight` })).body as { text: string }).text, /does not have the schema open/)
 
   // The files: nothing open, then a file open with lines in sight and one marked.
   assert.equal(

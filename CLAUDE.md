@@ -3,6 +3,9 @@
 A self-hosted web UI for Claude Code (desktop first, also a phone PWA), with each project's architecture map beside its
 chats. See README.md for what it does and docs/protocol.md for the messages.
 
+What the person reads, and what Claude says to them, names a chat a **workflow** (it has its own worktree, branch and
+app) and the map the **schema**. The code keeps its names: `chatId`, `/c/:id`, `maps.ts`, `map/*`, `map_show`.
+
 The app is called schematic: it supersedes the old standalone schematic, whose engine is `schematic/` here. Call it
 schematic wherever people or Claude read its name. Its data is in `~/.schematic`, its chats in `tmux -L schematic`, and
 launchd runs the hub as `com.schematic.hub`. A few internal abbreviations come from its first name, claude-interface:

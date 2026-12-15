@@ -25,8 +25,8 @@ import { elementName, fileOf } from './model';
               <span class="component">{{ component.name }}</span>
               @if (fileOf(component); as file) {
                 <button type="button" class="link" (click)="openFile.emit(component)" [title]="'Open ' + file + ' in the files'">{{ file }}</button>
-                <button type="button" class="btn small ghost" (click)="onMap.emit(component)" title="Show this file on the map">
-                  <app-icon name="sheet" [size]="13" /> Map
+                <button type="button" class="btn small ghost" (click)="onMap.emit(component)" title="Show this file on the schema">
+                  <app-icon name="sheet" [size]="13" /> Schema
                 </button>
               } @else {
                 <span class="faint">&lt;{{ component.host }}&gt;</span>
@@ -66,7 +66,7 @@ import { elementName, fileOf } from './model';
       <div class="empty-state">
         <span class="glyph"><app-icon name="monitor" [size]="20" /></span>
         <h2>Nothing selected</h2>
-        <p>{{ hint() }} Claude sees what you select, and <kbd>A</kbd> asks the chat at hand about it.</p>
+        <p>{{ hint() }} Claude sees what you select, and <kbd>A</kbd> asks the workflow's chat about it.</p>
       </div>
     }
   `,

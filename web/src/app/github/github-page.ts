@@ -64,7 +64,7 @@ function byOpenThenRecent(a: GitHubItem, b: GitHubItem): number {
 }
 
 /**
- * A project's GitHub as a surface of the workbench, with the chat at hand docked beside it: its milestones and how far
+ * A project's GitHub as a view of the workbench, with the workflow's chat docked beside it: its milestones and how far
  * each is, the board of a GitHub Project, and the issues and pull requests. What is open and selected is in the URL;
  * the hub reads GitHub with gh, again when the surface opens, when a chat of the project ends a turn, and every two
  * minutes while it is in sight. Claude lights items here (`github_show`) and asks what is in sight (`github_view`).

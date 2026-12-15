@@ -626,7 +626,7 @@ export class AppPage implements OnDestroy {
     void this.router.navigate(['/c', this.chatId(), 'files'], { queryParams: { path: component.file, line: component.line } });
   }
 
-  /** A component's file on the map: the sheet that holds it, with its part lit. */
+  /** A component's file on the schema: the sheet that holds it, with its part lit. */
   protected async showOnMap(component: OverlayComponent): Promise<void> {
     const chatId = this.chatId();
     if (component.file === null) return;
@@ -637,13 +637,13 @@ export class AppPage implements OnDestroy {
       const answer = await fetch(`${base}states/${encodeURIComponent(state)}/point?name=${encodeURIComponent(component.file)}`);
       const show = answer.ok ? mapShowOf((await answer.json()) as Pointing, state, chatId) : null;
       if (show === null) {
-        this.notice.set(`${component.file} is not on the map: scan the project, or look for its folder there.`);
+        this.notice.set(`${component.file} is not on the schema: scan the project, or look for its folder there.`);
         return;
       }
       this.shows.ask(show);
       void this.router.navigate(['/c', chatId, 'schema']);
     } catch {
-      this.notice.set('The map could not be reached.');
+      this.notice.set('The schema could not be reached.');
     }
   }
 

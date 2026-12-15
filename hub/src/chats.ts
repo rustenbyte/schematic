@@ -136,8 +136,10 @@ const REFUSED: Record<string, string> = {
   logout: 'Log out from a terminal on the Mac mini.',
 }
 
-/** The new chat's title until its first message names it. */
-export const UNTITLED = 'New chat'
+/** The new chat's title until its first message names it: a workflow, to the person. */
+export const UNTITLED = 'New workflow'
+/** What an untitled chat was called before: such a chat is still named by its next message. */
+const UNTITLED_BEFORE = 'New chat'
 
 /** `--effort`'s levels. */
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
@@ -433,7 +435,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     if (chat.worktree === null || chat.branch === null) return
     try {
       const done = await removeWorktree(chat.projectPath, chat.worktree, chat.branch)
-      if (done === 'removed') this.notice(id, `Its worktree is put away. Opening the chat again brings it back.`)
+      if (done === 'removed') this.notice(id, `Its worktree is put away. Opening the workflow again brings it back.`)
       if (done === 'changed') this.notice(id, 'Its worktree stays: it has changes that are not committed.')
     } catch (error) {
       this.notice(id, `Its worktree stays: ${(error as Error).message.trim().split('\n').pop()}`, 'error')
@@ -486,7 +488,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
 
   /** Names an untitled chat after its first message (a slash command does not count). */
   private name(id: string, chat: ChatRecord, message: string): void {
-    if (chat.title !== UNTITLED || message.startsWith('/')) return
+    if ((chat.title !== UNTITLED && chat.title !== UNTITLED_BEFORE) || message.startsWith('/')) return
     const title = titleFrom(message)
     if (!title) return
     this.store.updateChat(id, { title })

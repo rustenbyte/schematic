@@ -148,7 +148,7 @@ function part(value: string): string {
   template: `
     <app-workbench
       surface="map"
-      surfaceLabel="Map"
+      surfaceLabel="Schema"
       surfaceIcon="sheet"
       initial="chat"
       [defaultWidth]="400"
@@ -170,11 +170,11 @@ function part(value: string): string {
               <button type="button" (click)="go(navigate(step.id))">{{ step.title }}</button>
             }
           } @empty {
-            <span class="here">Map</span>
+            <span class="here">Schema</span>
           }
         </nav>
         <span class="sub">
-          <span class="ellipsis">Map of {{ projectName() }}</span>
+          <span class="ellipsis">Schema of {{ projectName() }}</span>
           @if (states().states.length > 1) {
             <span class="sep" aria-hidden="true">/</span>
             <select
@@ -293,7 +293,7 @@ function part(value: string): string {
             <div class="card">
               @switch (phase()) {
                 @case ('missing') {
-                  <h1>No map of {{ project()?.name ?? 'this project' }} yet</h1>
+                  <h1>No schema of {{ project()?.name ?? 'this project' }} yet</h1>
                   <p>
                     A scan reads the code with the project's own tools (mypy, the TypeScript and
                     Angular compilers, rust-analyzer) and draws every folder as a sheet. It writes
@@ -301,11 +301,11 @@ function part(value: string): string {
                   </p>
                 }
                 @case ('off') {
-                  <h1>Maps are off</h1>
+                  <h1>The schema is off</h1>
                   <p>{{ map()?.reason ?? failure() }}</p>
                 }
                 @default {
-                  <h1>The map could not be drawn</h1>
+                  <h1>The schema could not be drawn</h1>
                   <p>{{ failure() }}</p>
                 }
               }
@@ -674,12 +674,12 @@ export class MapPage implements OnDestroy {
   ]);
   protected readonly intro = computed<DockIntro>(() =>
     this.chatId() === null
-      ? { icon: 'sheet', title: 'Ask about the map', text: 'Select a part and press A to start a workflow about it.' }
+      ? { icon: 'sheet', title: 'Ask about the schema', text: 'Select a part and press A to start a workflow about it.' }
       : {
           icon: 'sheet',
-          title: 'Talk about the map',
+          title: 'Talk about the schema',
           text: 'Claude sees what you select on it, and shows you the parts it talks about.',
-          hint: 'Press A on the map to ask about what is selected.',
+          hint: 'Press A on the schema to ask about what is selected.',
         },
   );
 

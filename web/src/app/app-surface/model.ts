@@ -115,7 +115,7 @@ export function fileOf(component: OverlayComponent): string | null {
   return component.file === null ? null : component.line === null ? component.file : `${component.file}:${component.line}`;
 }
 
-/** How the chat at hand is told which element of the app a question is about. */
+/** How the workflow's chat is told which element of the app a question is about. */
 export function aboutElement(selection: OverlaySelection, path: string): string {
   const component = selection.components[0];
   const file = component === undefined ? null : fileOf(component);
@@ -167,7 +167,7 @@ export function buildOption(show: AppShow, index: number): string {
 /** What the engine answers for names on the map: the sheet that holds them, and the parts it found. */
 export type Pointing = { sheet: string; level: string; found: (MapElement & { name: string })[]; unknown: { name: string; candidates: string[] }[] };
 
-/** A show of the map, made from the engine's pointing at a file: for the person's own "On the map". */
+/** A show of the schema, made from the engine's pointing at a file: for the person's own "On the schema". */
 export function mapShowOf(pointing: Pointing, state: string, chatId: string, at = Date.now()): MapShow | null {
   if (pointing.found.length === 0) return null;
   const elements = [...new Map(pointing.found.map(({ name: _name, ...element }) => [element.id, element])).values()];

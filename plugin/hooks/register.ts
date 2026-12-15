@@ -13,7 +13,7 @@ import type { EngineInterface, Register } from 'claude-code'
  * - with `CI_PROJECT` set, tells Claude it works in a worktree of its own, apart from that project folder;
  * - gives Claude the workbench beside the chat in the app: `files_show` opens a file at the lines it means,
  *   `files_view` tells what the person has open there; with `CI_SCHEMATIC` set, schematic's read-only queries, and
- *   the project's map: `map_show` shows the person parts of it, `map_view` tells what they have in sight there; with
+ *   the project's schema (its map): `map_show` shows the person parts of it, `map_view` tells what they have in sight; with
  *   `CI_GITHUB` (the project's repository on GitHub), its issues: `github_show` and `github_view`; and the project's
  *   running app (its `.claude/launch.json`, run in the chat's worktree): `app_show` and `app_view`.
  *
@@ -98,17 +98,17 @@ const SHOWING_IMAGES =
   'or any other image, Read its file; a path alone shows them nothing.'
 
 /**
- * What the plan-mode reminder gains where the map is there: walk the plan on it before asking to leave plan mode. The
+ * What the plan-mode reminder gains where the schema is there: walk the plan on it before asking to leave plan mode. The
  * whole of it where the engine gives its whole workflow (`full`), a line where it reminds (`sparse`).
  */
 const WALK_THE_PLAN =
-  "In schematic, the person approves your plan beside the project's map. Once the plan is written, and before you " +
-  'call ExitPlanMode, walk it on the map with map_show, one call for each step: name what the step adds (`added`, ' +
+  "In schematic, the person approves your plan beside the project's schema. Once the plan is written, and before you " +
+  'call ExitPlanMode, walk it on the schema with map_show, one call for each step: name what the step adds (`added`, ' +
   'each { name, in }), changes (`changed`) and removes (`removed`), and the calls it adds or removes (`wires` with a ' +
   '`status`), with a `note` on what the step does. Each is drawn on the code as it is now: added in green, changed in amber, removed in red. Say what ' +
   'map_show could not place and why.'
 const WALK_THE_PLAN_SHORT =
-  'Before ExitPlanMode, walk the plan on the map with map_show: what each step adds, changes and removes.'
+  'Before ExitPlanMode, walk the plan on the schema with map_show: what each step adds, changes and removes.'
 
 /** What Claude learns at each session start in a chat that has a worktree of its own (`CI_PROJECT`). */
 function inWorktree(project: string): string {
@@ -166,7 +166,7 @@ const SCHEMATIC_TOOLS = [
 ] as const
 
 /**
- * The workbench beside the chat, as tools: the surfaces in the middle of the app (the map, the files). `_show` shows the
+ * The workbench beside the chat, as tools: the surfaces in the middle of the app (the schema, the files). `_show` shows the
  * person what Claude names there, and `_view` tells what they have in sight; the hub answers both.
  */
 const SURFACE_TOOLS = [
@@ -174,8 +174,8 @@ const SURFACE_TOOLS = [
     surface: 'map',
     name: 'map_show',
     description:
-      "Shows the person what you are talking about on this project's architecture map, on the workbench of the schematic app beside this chat: its sheets, each folder drawn as a C4 diagram of its parts and the calls between them. It opens the sheet of the nearest folder that holds everything you name and lights those parts and calls. Use it whenever you explain how the code is built, where a change goes or went, or how a call travels: point at the parts instead of only naming them, one sheet for each point you make. Name a part by its element id (as map_view and schematic's tools give them, such as `hub.chats`), its file or folder path, or a class or function name. To propose a plan, name what it adds, changes and removes (`added`, `changed`, `removed`, and a wire's `status`): the sheet is drawn with the plan in it, on the code as it is now: added in green, changed in amber, removed in red. It answers with what it showed and what it could not find.",
-    searchHint: 'architecture map sheet show highlight point',
+      "Shows the person what you are talking about on this project's schema (its architecture, drawn), on the workbench of the schematic app beside this chat: its sheets, each folder drawn as a C4 diagram of its parts and the calls between them. It opens the sheet of the nearest folder that holds everything you name and lights those parts and calls. Use it whenever you explain how the code is built, where a change goes or went, or how a call travels: point at the parts instead of only naming them, one sheet for each point you make. Name a part by its element id (as map_view and schematic's tools give them, such as `hub.chats`), its file or folder path, or a class or function name. To propose a plan, name what it adds, changes and removes (`added`, `changed`, `removed`, and a wire's `status`): the sheet is drawn with the plan in it, on the code as it is now: added in green, changed in amber, removed in red. It answers with what it showed and what it could not find.",
+    searchHint: 'architecture schema map sheet show highlight point',
     inputSchema: {
       type: 'object',
       properties: {
@@ -236,8 +236,8 @@ const SURFACE_TOOLS = [
     surface: 'map',
     name: 'map_view',
     description:
-      "What the person has in sight on this project's architecture map, on the workbench beside the chat: the sheet and its level, the part or call they selected, and every part on the sheet with its element id. Call it before you answer when they refer to the map: \"this\", \"here\", \"the selected part\", \"what I'm looking at\".",
-    searchHint: 'architecture map sheet selected sight',
+      "What the person has in sight on this project's schema (its architecture, drawn), on the workbench beside the chat: the sheet and its level, the part or call they selected, and every part on the sheet with its element id. Call it before you answer when they refer to the schema: \"this\", \"here\", \"the selected part\", \"what I'm looking at\".",
+    searchHint: 'architecture schema map sheet selected sight',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
@@ -466,7 +466,7 @@ function poll($: EngineInterface): void {
 /** What a tool's result says, and for a file edit its diff, small enough to send. */
 async function registerSchematic($: EngineInterface, bin: string): Promise<void> {
   // The schematic CLI is not on the PATH: it lives in the app's own folder (schematic/).
-  const rescan = `If it says the project has no scan, or the code changed since, the user scans it from the project's Map, or scan it with Bash: \`'${bin}' --project . scan\` (with \`--package <folder>\` for each package it cannot find).`
+  const rescan = `If it says the project has no scan, or the code changed since, the user scans it from the project's Schema, or scan it with Bash: \`'${bin}' --project . scan\` (with \`--package <folder>\` for each package it cannot find).`
   for (const spec of SCHEMATIC_TOOLS) {
     const argument = 'argument' in spec ? spec.argument : undefined
     await $.tool.register({
@@ -843,7 +843,7 @@ export const register: Register = (on) => {
     return result
   }).catch(($, e, next) => next(e))
 
-  // Plan mode's reminder: walk the plan on the map before asking to leave it, where the map's tools are there.
+  // Plan mode's reminder: walk the plan on the schema before asking to leave it, where its tools are there.
   on('prompt.attachment', { type: 'plan_mode' }, async ($, e, next) => {
     const result = await next(e)
     if (result.text === null || !surfaced.has('map')) return result

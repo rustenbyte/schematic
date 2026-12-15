@@ -71,11 +71,11 @@ export function outcomeOf(item: Pick<PlanItem, 'ask' | 'done' | 'failed' | 'note
       }
 
       <div class="walk">
-        <div class="walk-head">Shown on the map while planning</div>
+        <div class="walk-head">Shown on the schema while planning</div>
         @for (step of item().steps; track step.key) {
           <app-show-card [item]="step" [surface]="surfaceOf(step)" [projectId]="projectId()" />
         } @empty {
-          <p class="none"><app-icon name="info" [size]="13" /> Not walked on the map.</p>
+          <p class="none"><app-icon name="info" [size]="13" /> Not walked on the schema.</p>
         }
       </div>
 

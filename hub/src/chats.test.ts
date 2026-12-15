@@ -157,9 +157,9 @@ test('/model alone says what the chat runs on; a wrong value is refused', async 
 
 test('a new chat is named after its first message, unless it was named already', async () => {
   const chat = await r.chats.create({ projectPath: project() })
-  assert.equal(chat.title, 'New chat')
+  assert.equal(chat.title, 'New workflow')
   await r.chats.send(chat.id, '/clear')
-  assert.equal(r.chats.get(chat.id).title, 'New chat')
+  assert.equal(r.chats.get(chat.id).title, 'New workflow')
   await r.chats.send(chat.id, '\n## when starting a new chat, I don’t want the dialog and make a title and set model etc.\nMore.')
   assert.equal(r.chats.get(chat.id).title, 'When starting a new chat, I don’t want the dialog and make…')
   await r.chats.send(chat.id, 'something else')
@@ -172,6 +172,11 @@ test('a new chat is named after its first message, unless it was named already',
   const typed = await r.chats.create({ projectPath: project() })
   r.chats.receive(typed.id, [{ type: 'hello', sessionId: typed.sessionId, state: { status: 'idle' } }, { type: 'prompt', text: 'typed at the terminal' }])
   assert.equal(r.chats.get(typed.id).title, 'Typed at the terminal')
+
+  // One left untitled under the name it had before is named all the same.
+  const older = await r.chats.create({ projectPath: project(), title: 'New chat' })
+  await r.chats.send(older.id, 'rename the views')
+  assert.equal(r.chats.get(older.id).title, 'Rename the views')
 })
 
 test('what a stopped chat posts on its way out does not bring it back', async () => {
