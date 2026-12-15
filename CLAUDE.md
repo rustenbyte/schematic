@@ -45,7 +45,9 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
   - `surfaces.ts`: the workbench's surfaces as Claude meets them: what it shows the person on each (`<name>_show`) and
     what they have in sight there (`<name>_view`), by project. A surface registers its own; the hub keeps the sights.
   - `maps.ts`: each project's map: the schematic engine it asks for sheets, the scans it runs, and the map as a
-    surface (what Claude shows on it, what the person has in sight there).
+    surface (what Claude shows and proposes on it, what the person has in sight there). A proposal is a plan drawn on
+    the map as it is now (`schematic/src/schematic/proposals.py`): what it adds, changes and removes, marked as a
+    comparison is. In plan mode the plugin's reminder asks Claude to walk its plan on the map before ExitPlanMode.
   - `auth.ts`: Tailscale identity checks and CSRF.
   - `files.ts`: a project's files, read only and never outside it: folders, text, Go to file, search; and the files as a
     surface (the lines Claude shows, the file the person has open).

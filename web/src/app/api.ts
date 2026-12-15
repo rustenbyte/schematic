@@ -130,7 +130,21 @@ export type MapShow = {
   wires: [string, string][];
   note: string;
   elements: MapElement[];
+  /** What Claude's plan would add, change and remove, drawn on the sheet as a comparison; null (or absent) for none. */
+  proposal?: Proposal | null;
   at: number;
+};
+
+/**
+ * A plan placed on a project's sheets: the parts it adds, with the ids a scan would give them, the scanned parts it
+ * changes and removes, the functions it touches, and the calls.
+ */
+export type Proposal = {
+  added: { name: string; id: string; title: string; kind: string; holder: string; path: string }[];
+  changed: string[];
+  removed: string[];
+  members: { part: string; name: string; status: 'added' | 'changed' | 'removed' }[];
+  calls: { source: string; source_method: string; target: string; target_method: string; status: 'added' | 'changed' | 'removed' }[];
 };
 
 /** What the person has in sight on a project's map, for Claude to ask about. */

@@ -376,6 +376,32 @@ test('Claude opens a file at the lines it means and asks what the person has ope
   expect(w.fetched.filter((call) => call.includes('/files/'))).toEqual(['POST http://hub/link/chat1/files/show', 'GET http://hub/link/chat1/files/sight'])
 })
 
+test('Claude proposes a plan on the map: what it adds, changes and removes reaches the hub as named', async ($, on) => {
+  const w = world(on, { schematic: '/opt/schematic' })
+  await $.session.start(start)
+  const plan = {
+    added: [{ name: 'proposals.py', in: 'schematic/src/schematic', kind: 'file' }],
+    changed: ['schematic.api'],
+    removed: ['old.py'],
+    wires: [{ from: 'schematic.api', to: 'proposals.py', status: 'added' }],
+    note: 'Step 1',
+  }
+  await $.tool.call({ tool: 'mcp__hub-link__map_show', tool_use_id: 'u9', ...plan } as never)
+  expect(w.asked).toEqual([plan])
+})
+
+test('plan mode reminds Claude to walk the plan on the map, where the map is there', async ($, on) => {
+  on('prompt.attachment', (_$, e) => ({ text: e.text }))
+  const reminder = (reminder: 'full' | 'sparse') =>
+    $.prompt.attachment({ type: 'plan_mode', text: 'Plan mode is on.', origin: { kind: 'engine' }, detail: { reminder, planFilePath: '/tmp/plan.md', hasPlan: true } } as never)
+  // No map in this chat yet: the reminder is the engine's.
+  world(on, { schematic: '/opt/schematic' })
+  expect((await reminder('full')).text).toBe('Plan mode is on.')
+  await $.session.start(start)
+  expect((await reminder('full')).text).toMatch(/^Plan mode is on\.\n\nIn schematic, the person approves your plan beside the project's map\. Once the plan is written, and before you call ExitPlanMode, walk it on the map with map_show/)
+  expect((await reminder('sparse')).text).toBe('Plan mode is on.\n\nBefore ExitPlanMode, walk the plan on the map with map_show: what each step adds, changes and removes.')
+})
+
 test('what map_show showed goes with its result, for the chat to show again', async ($, on) => {
   const w = world(on, { schematic: '/opt/schematic' })
   await $.session.start(start)

@@ -57,10 +57,27 @@ export type MapShow = {
   wires: [string, string][]
   /** What Claude says about it, shown with it. */
   note: string
-  /** Each element shown, by its id, to name it where the show is told. */
+  /** Each element shown, by its id, to name it where the show is told; a planned one too. */
   elements: Element[]
+  /** What Claude's plan would add, change and remove, placed on the sheets; null for a plain show. */
+  proposal: Proposal | null
   at: number
 }
+
+/**
+ * A plan placed on the sheets by the engine (`schematic.proposals.Proposal`): the parts it adds, with the ids a scan
+ * would give them, the scanned parts it changes and removes, the functions it touches and the calls.
+ */
+export type Proposal = {
+  added: { name: string; id: string; title: string; kind: string; holder: string; path: string }[]
+  changed: string[]
+  removed: string[]
+  members: { part: string; name: string; status: string }[]
+  calls: { source: string; source_method: string; target: string; target_method: string; status: string }[]
+}
+
+/** Something a plan adds, as Claude names it: its name, and the folder, file or class it goes in. */
+export type Addition = { name: string; in: string; kind?: string }
 
 /** What the person has in sight on a project's map, as the app last told the hub. */
 export type MapSight = {
@@ -77,13 +94,35 @@ export type MapSight = {
   at: number
 }
 
-/** What Claude asks to show: names as the engine reads them (ids, files, classes, functions). */
-export type ShowRequest = { sheet?: string; level?: string; parts?: string[]; wires?: { from: string; to: string }[]; note?: string }
+/**
+ * What Claude asks to show: names as the engine reads them (ids, files, classes, functions). `added`, `changed`,
+ * `removed` and a wire's `status` propose what a plan would do: the sheet is drawn with it, as a comparison.
+ */
+export type ShowRequest = {
+  sheet?: string
+  level?: string
+  parts?: string[]
+  wires?: { from: string; to: string; status?: string }[]
+  note?: string
+  added?: Addition[]
+  changed?: string[]
+  removed?: string[]
+}
 
-type Pointing = { sheet: string; level: string; found: (Element & { name: string })[]; unknown: { name: string; candidates: string[] }[] }
+type Unknown = { name: string; candidates: string[] }
+type Pointing = { sheet: string; level: string; found: (Element & { name: string })[]; unknown: Unknown[] }
+type Planning = Pointing & { proposal: Proposal }
+
+const KINDS = ['folder', 'file', 'class', 'function']
+const STATUSES = ['added', 'changed', 'removed']
+/** How long a show waits for the scan it starts when the code changed since the last one. */
+const SCAN_WAIT_MS = 150_000
 
 const SHOWN_NAMES = 40
 const SIGHT_PARTS = 120
+
+/** A scan running: its process, its run as the app sees it, and its end. */
+type ScanJob = { child: ChildProcess; run: ScanRun; timer?: ReturnType<typeof setTimeout>; done: Promise<ScanRun>; finished: (run: ScanRun) => void }
 
 /** What the engine answered: its status and its JSON, as it sent them. */
 export type EngineReply = { status: number; body: Buffer }
@@ -100,7 +139,7 @@ export class Maps extends EventEmitter<{ map: [MapEvent] }> {
   private readonly config: Config
   readonly socketPath: string
   private engine: { child: ChildProcess; ready: Promise<void> } | undefined
-  private readonly scans = new Map<string, { child: ChildProcess; run: ScanRun; timer?: ReturnType<typeof setTimeout> }>()
+  private readonly scans = new Map<string, ScanJob>()
 
   constructor(store: Store, config: Config) {
     super()
@@ -152,9 +191,12 @@ export class Maps extends EventEmitter<{ map: [MapEvent] }> {
     const args = ['--project', projectPath, 'scan', ...record.packages.flatMap((name) => ['--package', name])]
     // In a group of its own, so that stopping it also stops what it started (mypy, node, rust-analyzer).
     const child = spawn(this.config.schematicBin, args, { cwd: projectPath, env: scanEnvironment(), stdio: ['ignore', 'pipe', 'pipe'], detached: true })
-    const job: { child: ChildProcess; run: ScanRun; timer?: ReturnType<typeof setTimeout> } = {
+    const ended = Promise.withResolvers<ScanRun>()
+    const job: ScanJob = {
       child,
       run: { startedAt: Date.now(), finishedAt: null, ok: null, output: [] },
+      done: ended.promise,
+      finished: ended.resolve,
     }
     this.scans.set(projectPath, job)
     this.store.saveMap({ ...record, lastScan: job.run })
@@ -177,6 +219,7 @@ export class Maps extends EventEmitter<{ map: [MapEvent] }> {
       job.run = { ...job.run, output, finishedAt: Date.now(), ok }
       this.scans.delete(projectPath)
       this.store.saveMap({ ...this.store.map(projectPath), lastScan: job.run })
+      job.finished(job.run)
       void this.announce(projectPath)
     }
     child.on('error', (error) => finish(false, `schematic did not start: ${error.message}`))
@@ -195,33 +238,71 @@ export class Maps extends EventEmitter<{ map: [MapEvent] }> {
     const parts = names(asked.parts, 'parts')
     const wires = (Array.isArray(asked.wires) ? asked.wires : []).slice(0, SHOWN_NAMES).map((wire) => {
       if (typeof wire?.from !== 'string' || typeof wire.to !== 'string') throw new UserError('each wire is { from, to }')
+      if (wire.status !== undefined && !STATUSES.includes(wire.status)) throw new UserError(`a wire's status is one of ${STATUSES.join(', ')}`)
       return wire
     })
     if (asked.level !== undefined && !LEVELS.includes(asked.level as (typeof LEVELS)[number])) {
       throw new UserError(`level is one of ${LEVELS.join(', ')}`)
     }
-    if (parts.length === 0 && wires.length === 0 && asked.sheet === undefined) throw new UserError('name a sheet, parts or wires to show')
+    const lit = wires.filter((wire) => wire.status === undefined)
+    const plan = {
+      added: additions(asked.added),
+      changed: names(asked.changed, 'changed'),
+      removed: names(asked.removed, 'removed'),
+      wires: wires.filter((wire) => wire.status !== undefined),
+    }
+    const proposing = plan.added.length + plan.changed.length + plan.removed.length + plan.wires.length > 0
+    if (!proposing && parts.length === 0 && lit.length === 0 && asked.sheet === undefined) {
+      throw new UserError('name a sheet, parts or wires to show, or what a plan adds, changes or removes')
+    }
+    // A proposal is drawn on the code as it is now: on a map scanned since it last changed.
+    const fresh = proposing ? await this.fresh(projectPath) : ''
     const state = await this.current(projectPath)
-    const query = new URLSearchParams()
-    for (const name of [...parts, ...wires.flatMap((wire) => [wire.from, wire.to])]) query.append('name', name)
-    if (typeof asked.sheet === 'string' && asked.sheet !== '') query.set('sheet', asked.sheet)
-    if (asked.level !== undefined) query.set('level', asked.level)
-    const pointing = await this.engineJson<Pointing>(projectPath, `states/${encodeURIComponent(state)}/point`, query)
-    const named = new Map(pointing.found.map((found) => [found.name, found]))
-    const shownParts = [...new Set(parts.flatMap((name) => named.get(name)?.id ?? []))]
-    const shownWires = wires.flatMap((wire): [string, string][] => {
-      const from = named.get(wire.from)?.id
-      const to = named.get(wire.to)?.id
+    const where = new URLSearchParams()
+    if (typeof asked.sheet === 'string' && asked.sheet !== '') where.set('sheet', asked.sheet)
+    if (asked.level !== undefined) where.set('level', asked.level)
+    let planning: Planning | null = null
+    if (proposing) {
+      const query = new URLSearchParams(where)
+      query.set(
+        'proposal',
+        JSON.stringify({
+          added: plan.added.map((addition) => ({ name: addition.name, into: addition.in, ...(addition.kind === undefined ? {} : { kind: addition.kind }) })),
+          changed: plan.changed,
+          removed: plan.removed,
+          wires: plan.wires.map((wire) => ({ source: wire.from, target: wire.to, status: wire.status })),
+        }),
+      )
+      planning = await this.engineJson<Planning>(projectPath, `states/${encodeURIComponent(state)}/plan`, query)
+      // What is lit is found on the sheet the plan is drawn on.
+      where.set('sheet', planning.sheet)
+      where.set('level', planning.level)
+    }
+    const named = [...parts, ...lit.flatMap((wire) => [wire.from, wire.to])]
+    const pointing =
+      planning !== null && named.length === 0
+        ? { sheet: planning.sheet, level: planning.level, found: [], unknown: [] }
+        : await this.engineJson<Pointing>(projectPath, `states/${encodeURIComponent(state)}/point`, withNames(where, named))
+    const found = new Map(pointing.found.map((element) => [element.name, element]))
+    const shownParts = [...new Set(parts.flatMap((name) => found.get(name)?.id ?? []))]
+    const shownWires = lit.flatMap((wire): [string, string][] => {
+      const from = found.get(wire.from)?.id
+      const to = found.get(wire.to)?.id
       return from === undefined || to === undefined ? [] : [[from, to]]
     })
-    const unknown = pointing.unknown.map(({ name, candidates }) =>
-      candidates.length === 0 ? `\`${name}\`` : `\`${name}\` (did you mean ${candidates.map((found) => `\`${found}\``).join(', ')}?)`,
+    const unknown = [...(planning?.unknown ?? []), ...pointing.unknown].map(({ name, candidates }) =>
+      candidates.length === 0 ? `\`${name}\`` : `\`${name}\` (did you mean ${candidates.map((one) => `\`${one}\``).join(', ')}?)`,
     )
     const missing = unknown.length === 0 ? '' : `\nNot on the map: ${unknown.join('; ')}.`
-    if (shownParts.length === 0 && shownWires.length === 0 && asked.sheet === undefined) {
-      return { text: `Nothing was shown.${missing}`, show: null }
+    const proposal = planning?.proposal ?? null
+    const proposed = proposal !== null && touches(proposal)
+    if (!proposed && shownParts.length === 0 && shownWires.length === 0 && asked.sheet === undefined) {
+      return { text: `Nothing was ${proposing ? 'proposed' : 'shown'}.${missing}${fresh}`, show: null }
     }
-    const elements = [...new Map(pointing.found.map(({ name: _name, ...element }) => [element.id, element])).values()]
+    const planned = (proposal?.added ?? []).map(({ id, title, kind, path }) => ({ id, title, kind, path }))
+    const elements = [
+      ...new Map([...pointing.found, ...(planning?.found ?? []), ...planned].map(({ id, title, kind, path }) => [id, { id, title, kind, path }])).values(),
+    ]
     const show: MapShow = {
       chatId,
       state,
@@ -231,18 +312,41 @@ export class Maps extends EventEmitter<{ map: [MapEvent] }> {
       wires: shownWires,
       note: typeof asked.note === 'string' ? asked.note.slice(0, 500) : '',
       elements,
+      proposal: proposed ? proposal : null,
       at: Date.now(),
     }
     const title = new Map(elements.map((element) => [element.id, element.title]))
-    const lit = [
+    const litText = [
       ...shownParts.map((id) => `${title.get(id)} (\`${id}\`)`),
       ...shownWires.map(([from, to]) => `the wire ${title.get(from)} → ${title.get(to)}`),
     ]
     const closed = open ? '' : '\nThe map is not open now: the person sees this when they open it from your message.'
-    return {
-      text: `Shown on the map: the sheet \`${pointing.sheet}\` at the ${pointing.level} level${lit.length > 0 ? `, with ${lit.join(', ')} lit` : ''}.${missing}${closed}`,
-      show,
+    const head = `the sheet \`${pointing.sheet}\` at the ${pointing.level} level${litText.length > 0 ? `, with ${litText.join(', ')} lit` : ''}`
+    const said = show.proposal !== null ? `Proposed on the map: ${head}, as the plan would change it: ${told(show.proposal, title)}.` : `Shown on the map: ${head}.`
+    return { text: `${said}${missing}${fresh}${closed}`, show }
+  }
+
+  /**
+   * Scans the project again if its code changed since the map was scanned (or it never was), and waits for it a
+   * while. What is said back tells Claude what the proposal is drawn on when that did not work.
+   */
+  private async fresh(projectPath: string): Promise<string> {
+    const view = await this.view(projectPath)
+    let job = this.scans.get(projectPath)
+    if (job === undefined && view.scannedAt !== null && view.changed.count === 0) return ''
+    try {
+      if (job === undefined) {
+        await this.scan(projectPath)
+        job = this.scans.get(projectPath)
+      }
+    } catch (error) {
+      return `\nThe code changed since the map was scanned, and it could not be scanned again (${(error as Error).message}): drawn on the last scan.`
     }
+    if (job === undefined) return ''
+    const run = await Promise.race([job.done, new Promise<null>((resolve) => setTimeout(() => resolve(null), SCAN_WAIT_MS).unref())])
+    if (run === null) return '\nThe map is being scanned again, as the code changed, and that takes a while: drawn on the last scan. Show it again once the scan is done.'
+    if (run.ok !== true) return '\nThe code changed since the map was scanned, and scanning it again failed: drawn on the last scan.'
+    return '\nThe code changed since the last scan: the map was scanned again first.'
   }
 
   /** The state the engine draws by default: the working tree, or the last commit scanned. */
@@ -412,6 +516,47 @@ export function readSight(given: Record<string, unknown>): MapSight {
     flow: typeof given.flow === 'string' ? given.flow.slice(0, 400) : null,
     at: Date.now(),
   }
+}
+
+/** What a plan adds, as Claude asked for it: each with a name and what it goes in. */
+function additions(value: unknown): Addition[] {
+  if (value === undefined) return []
+  if (!Array.isArray(value)) throw new UserError('added is a list of { name, in, kind? }')
+  return value.slice(0, SHOWN_NAMES).map((found: Partial<Addition> | null) => {
+    if (typeof found?.name !== 'string' || found.name.trim() === '' || typeof found.in !== 'string' || found.in.trim() === '') {
+      throw new UserError('each added is { name, in }: what it is called, and the folder, file or class it goes in')
+    }
+    if (found.kind !== undefined && !KINDS.includes(found.kind)) throw new UserError(`an added kind is one of ${KINDS.join(', ')}`)
+    return { name: found.name.trim(), in: found.in.trim(), ...(found.kind === undefined ? {} : { kind: found.kind }) }
+  })
+}
+
+/** Whether a placed plan touches anything at all. */
+function touches(proposal: Proposal): boolean {
+  return proposal.added.length + proposal.changed.length + proposal.removed.length + proposal.members.length + proposal.calls.length > 0
+}
+
+/** What a placed plan does, for Claude: each part added, changed and removed by name, and the calls counted. */
+function told(proposal: Proposal, title: Map<string, string>): string {
+  const name = (id: string) => `${title.get(id) ?? id} (\`${id}\`)`
+  const members = (status: string) => proposal.members.filter((member) => member.status === status).map((member) => `${title.get(member.part) ?? member.part}.${member.name}()`)
+  const groups: [string, string[]][] = [
+    ['added', [...proposal.added.map((planned) => name(planned.id)), ...members('added')]],
+    ['changed', [...proposal.changed.map(name), ...members('changed')]],
+    ['removed', [...proposal.removed.map(name), ...members('removed')]],
+  ]
+  const calls = STATUSES.map((status) => [status, proposal.calls.filter((call) => call.status === status).length] as const).filter(([, count]) => count > 0)
+  return [
+    ...groups.filter(([, found]) => found.length > 0).map(([what, found]) => `${what} ${found.join(', ')}`),
+    ...(calls.length > 0 ? [`calls ${calls.map(([status, count]) => `${count} ${status}`).join(', ')}`] : []),
+  ].join('; ')
+}
+
+/** The query with the names to point at added. */
+function withNames(query: URLSearchParams, named: string[]): URLSearchParams {
+  const found = new URLSearchParams(query)
+  for (const name of named) found.append('name', name)
+  return found
 }
 
 function names(value: unknown, what: string): string[] {
