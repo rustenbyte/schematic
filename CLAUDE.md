@@ -70,7 +70,8 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
   - `chat/*`: the chat's parts.
   - `files/*` and `pages/files.ts`: the code browser (tree, viewer, ⌘P, search), also the chat's Files panel.
   - `github/*`: the GitHub surface (`github-page.ts`: milestones, the board, issues and PRs; the Item tab in `item.ts`),
-    its pure logic in `model.ts`. No avatars or other pictures from GitHub; labels' colours are checked to be colours.
+    its pure logic in `model.ts`; `links.ts` opens a Markdown link to the project's own GitHub there, not on github.com.
+    No avatars or other pictures from GitHub; labels' colours are checked to be colours.
   - `sidebar.ts` and `workspace.ts`: the desktop shell.
   - `context-menu.ts`: the app's one menu (right-click, the menu key, a ⋯ button); `chat-actions.ts` is a chat's.
   - `pages/help.ts`: the in-app help, for the person using the app. Change it with any feature or key it describes:

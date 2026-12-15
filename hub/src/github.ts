@@ -60,6 +60,8 @@ export type GitHubView = {
 }
 /** One issue or pull request in full, for its tab: what it says, its comments, and the items it links. */
 export type GitHubDetail = {
+  /** The item as the list has it: for one that is not among the open and recently closed read (a link to it). */
+  item: GitHubItem
   number: number
   kind: 'issue' | 'pr'
   title: string
@@ -155,19 +157,23 @@ const DETAIL_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     issueOrPullRequest(number: $number) {
       __typename
+      ...Issue
+      ...Pull
       ... on Issue {
-        number title body createdAt stateReason author { login }
+        body createdAt stateReason
         comments(last: 30) { totalCount nodes { author { login } body createdAt url } }
         closedByPullRequestsReferences(first: 10) { nodes { number title state url } }
       }
       ... on PullRequest {
-        number title body createdAt author { login } headRefName baseRefName additions deletions changedFiles reviewDecision
+        body createdAt headRefName baseRefName additions deletions changedFiles reviewDecision
         comments(last: 30) { totalCount nodes { author { login } body createdAt url } }
         closingIssuesReferences(first: 10) { nodes { number title state url } }
       }
     }
   }
-}`
+}
+${ISSUE}
+${PULL}`
 
 type Connection<T> = { nodes: T[]; pageInfo?: { hasNextPage: boolean; endCursor: string | null } }
 type RawPlaced = { id: string; project: RawProject; status: { name?: string } | null }
@@ -412,6 +418,7 @@ export class GitHub extends EventEmitter<{ github: [GitHubEvent] }> {
     const pull = found.__typename === 'PullRequest'
     const linked = ((pull ? found.closingIssuesReferences : found.closedByPullRequestsReferences) as Connection<{ number: number; title: string; state: string; url: string }> | undefined)?.nodes ?? []
     return {
+      item: item(found as unknown as RawItem, pull ? 'pr' : 'issue'),
       number: found.number as number,
       kind: pull ? 'pr' : 'issue',
       title: found.title as string,

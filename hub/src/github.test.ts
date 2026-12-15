@@ -154,6 +154,13 @@ test('an issue or pull request in full: what it says, its comments, what it link
   )
   const issue = (await call({ path: `/api/projects/${alpha.id}/github/items/1` })).body as GitHubDetail
   assert.deepEqual([issue.kind, issue.linked.map((found) => found.number)], ['issue', [5]])
+  // What the list would know of it too: for one that is not among those read, as a link to it opens it.
+  assert.deepEqual([pull.item.kind, pull.item.state, pull.item.draft, pull.item.url], ['pr', 'open', true, 'https://github.com/acme/shop/issues/5'])
+  const old = (await call({ path: `/api/projects/${alpha.id}/github/items/40` })).body as GitHubDetail
+  assert.deepEqual(
+    { title: old.item.title, state: old.item.state, milestone: old.item.milestone, labels: old.item.labels.map((label) => label.name), assignees: old.item.assignees },
+    { title: 'Old receipts', state: 'closed', milestone: 3, labels: ['bug'], assignees: ['bob'] },
+  )
   assert.deepEqual(await call({ path: `/api/projects/${alpha.id}/github/items/999` }), { status: 400, body: { error: '#999 is not in acme/shop' } })
   assert.deepEqual(await call({ path: `/api/projects/${alpha.id}/github/items/x` }), { status: 400, body: { error: 'an issue or pull request is a number' } })
 })
