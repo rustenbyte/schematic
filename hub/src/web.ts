@@ -284,6 +284,7 @@ export class Web {
         allow: body.allow === true,
         always: body.always === true,
         ...(body.answers === undefined ? {} : { answers: body.answers as string[] }),
+        ...(typeof body.message === 'string' ? { message: body.message } : {}),
       })
       return null
     })

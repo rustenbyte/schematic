@@ -85,6 +85,7 @@ export type Engine = { model: string; effort: string | null; own: boolean; title
       <div class="box" [class.busy]="busy()">
         <textarea
           #area
+          data-composer
           rows="1"
           [value]="text()"
           [placeholder]="placeholder()"

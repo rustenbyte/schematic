@@ -8,8 +8,8 @@ import type { EngineInterface, Register } from 'claude-code'
  * - posts what the session does (its state, prompts, the turn's text as it streams, tool calls with their diffs, the
  *   turn's end and usage) to the hub over the Unix socket;
  * - long-polls the hub for requests (usage, commands, a sync after the hub restarts);
- * - puts permission requests and Claude's questions (AskUserQuestion) to the chat, while the terminal dialog stays
- *   open: whichever answers first wins;
+ * - puts permission requests, Claude's questions (AskUserQuestion) and its plan (ExitPlanMode, whole) to the chat,
+ *   while the terminal dialog stays open: whichever answers first wins; its own tools never ask;
  * - with `CI_PROJECT` set, tells Claude it works in a worktree of its own, apart from that project folder;
  * - gives Claude the workbench beside the chat in the app: `files_show` opens a file at the lines it means,
  *   `files_view` tells what the person has open there; with `CI_SCHEMATIC` set, schematic's read-only queries, and
@@ -35,6 +35,16 @@ const DELTA_MS = 120
 const QUESTION_TOOL = 'AskUserQuestion'
 /** What Claude hears when the person declines its questions in the chat, as Escape at the dialog. */
 const DECLINED = 'The person declined to answer these questions in schematic.'
+/** Claude's plan, put to the person for approval as it leaves plan mode: a plan card in the chat. */
+const PLAN_TOOL = 'ExitPlanMode'
+/** The most of a plan the chat is sent: enough for any plan, short of what would weigh on the hub. */
+const PLAN_LIMIT = 100_000
+/**
+ * This plugin's own tools: schematic's queries and the workbench's `_show` and `_view`. They only read, or point the
+ * person at something, so they never ask, in any permission mode. The plugin answers them at `tool.call`, before the
+ * permission check: plan mode holds a registered tool as a write, whatever `--allowedTools` or a hook's allow says.
+ */
+const OWN_TOOL = /^(mcp__hub-link__)?(schematic_(routes|trace|chip|flows|flow)|(map|files|github)_(show|view))$/
 
 /** The tool calls running now, by id, each with its tool and its input as `canonical` writes it. */
 const running = new Map<string, { tool: string; input: string }>()
@@ -403,6 +413,15 @@ async function registerSurface($: EngineInterface, surface: string): Promise<voi
   }
 }
 
+/**
+ * Runs one of the plugin's own tools itself, asking nobody: schematic's queries, or a surface's. It answers at
+ * `tool.call`, where a hook's answer is the result alone (`content` is `tool.run`'s); the model reads it as text.
+ */
+async function ownTool($: EngineInterface, name: string, input: Record<string, unknown>): Promise<{ deny: string } | { result: string }> {
+  const answered = /(^|__)schematic_/.test(name) ? await schematic($, name, input) : await surfaceTool($, name, input)
+  return answered.deny === undefined ? { result: answered.result } : { deny: answered.deny }
+}
+
 /** Shows the person something on a surface of the workbench, or tells what they have in sight there: the hub answers. */
 async function surfaceTool($: EngineInterface, name: string, input: Record<string, unknown>) {
   const spec = SURFACE_TOOLS.find((tool) => name === tool.name || name.endsWith(`__${tool.name}`))
@@ -446,11 +465,10 @@ async function schematic($: EngineInterface, name: string, input: Record<string,
 }
 
 function outcome(tool: string, result: unknown): Record<string, unknown> {
-  const answered = (result ?? {}) as { text?: unknown; isError?: unknown; result?: unknown }
-  const out: Record<string, unknown> = {
-    ok: answered.isError !== true,
-    text: typeof answered.text === 'string' ? trim(answered.text, TEXT_LIMIT) : '',
-  }
+  const answered = (result ?? {}) as { text?: unknown; isError?: unknown; result?: unknown; deny?: unknown }
+  // A hook's own answer has no `text`: a refusal's is its reason, a result that is text is read as it is.
+  const text = typeof answered.deny === 'string' ? answered.deny : typeof answered.text === 'string' ? answered.text : typeof answered.result === 'string' ? answered.result : ''
+  const out: Record<string, unknown> = { ok: answered.isError !== true && typeof answered.deny !== 'string', text: trim(text, TEXT_LIMIT) }
   const detail = answered.result as Record<string, unknown> | undefined
   if (tool === QUESTION_TOOL && detail !== undefined && detail !== null && Array.isArray(detail.questions)) {
     // What the person chose, wherever they answered, in the questions' order (null for one left unanswered).
@@ -521,7 +539,21 @@ function pictures(result: unknown): Picture[] {
   return found.slice(0, IMAGES_PER_RESULT)
 }
 
-type ChatAnswer = { allow?: boolean; always?: boolean; answers?: unknown }
+type ChatAnswer = { allow?: boolean; always?: boolean; answers?: unknown; message?: unknown }
+
+/** ExitPlanMode's input for the chat: the plan whole (up to `PLAN_LIMIT`), which `trim` would cut to a summary. */
+function planInput(input: unknown): unknown {
+  const plan = (input as { plan?: unknown } | null)?.plan
+  if (typeof plan !== 'string') return trim(input)
+  return { ...(trim(input) as Record<string, unknown>), plan: plan.length > PLAN_LIMIT ? `${plan.slice(0, PLAN_LIMIT)}…` : plan }
+}
+
+/** What Claude hears when the person refuses in the chat: a plan sent back to planning, with their note if any. */
+function denial(plan: boolean, message: unknown): string {
+  const note = typeof message === 'string' ? message.trim() : ''
+  if (plan) return note ? `The person wants to keep planning, and says: ${note}` : 'The person wants to keep planning.'
+  return note ? `Denied from schematic: ${note}` : 'Denied from schematic.'
+}
 
 /**
  * Puts a permission request to the chat and waits for its answer: `{}` when it gave none in time, undefined when the
@@ -687,7 +719,7 @@ export const register: Register = (on) => {
     if (id) running.set(id, { tool, input: canonical(asked) })
     let result: Awaited<ReturnType<typeof next>>
     try {
-      result = await next(e)
+      result = OWN_TOOL.test(tool) ? await ownTool($, tool, { ...input, tool_use_id: id }) : await next(e)
     } finally {
       if (id) running.delete(id)
     }
@@ -716,13 +748,22 @@ export const register: Register = (on) => {
 
   // The terminal's dialog stays open meanwhile: whichever is answered first wins. Claude's questions come here too
   // (AskUserQuestion asks as a permission), and are answered by giving the tool its answers, as the dialog does.
+  // Claude's plan comes here as it leaves plan mode (ExitPlanMode), whole, for the plan card.
   on('classic.PermissionRequest', async ($, e, next) => {
+    // Only where the plugin's own `tool.call` failed and the call went on to the engine.
+    if (OWN_TOOL.test(e.tool_name)) return { decision: { behavior: 'allow' } }
     if (!linked()) return next(e)
     const suggestions = e.permission_suggestions ?? []
     const toolUseId = callOf(e.tool_name, e.tool_input)
+    const plan = e.tool_name === PLAN_TOOL
     const answered = await askChat(
       $,
-      { tool: e.tool_name, input: trim(e.tool_input), canAlways: suggestions.length > 0, ...(toolUseId === undefined ? {} : { toolUseId }) },
+      {
+        tool: e.tool_name,
+        input: plan ? planInput(e.tool_input) : trim(e.tool_input),
+        canAlways: !plan && suggestions.length > 0,
+        ...(toolUseId === undefined ? {} : { toolUseId }),
+      },
       next.signal,
     )
     if (answered === undefined) return next(e)
@@ -734,9 +775,12 @@ export const register: Register = (on) => {
       return { decision: { behavior: 'allow', updatedInput: { ...(e.tool_input as Record<string, unknown>), answers } } }
     }
     if (answered.allow === true) {
-      return { decision: { behavior: 'allow', ...(answered.always && suggestions.length > 0 ? { updatedPermissions: suggestions } : {}) } }
+      // The plan's dialog is the call itself: like a question's, it settles only when given its input.
+      if (plan) return { decision: { behavior: 'allow', updatedInput: e.tool_input as Record<string, unknown> } }
+      const always = answered.always === true && suggestions.length > 0
+      return { decision: { behavior: 'allow', ...(always ? { updatedPermissions: suggestions } : {}) } }
     }
-    if (answered.allow === false) return { decision: { behavior: 'deny', message: 'Denied from schematic.' } }
+    if (answered.allow === false) return { decision: { behavior: 'deny', message: denial(plan, answered.message) } }
     return next(e) // no answer from the phone: the terminal dialog decides
   }).catch(($, e, next) => next(e))
 

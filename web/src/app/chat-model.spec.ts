@@ -40,6 +40,17 @@ describe('ChatModel', () => {
     expect(items[0]).toMatchObject({ state: 'closed' });
   });
 
+  it('tells a request nobody answered from one the terminal answered: Claude stopped, or the app restarted', () => {
+    const model = new ChatModel();
+    const items = model.apply([
+      event('permission.ask', { askId: 'a', tool: 'Bash', input: {} }),
+      event('permission.ask', { askId: 'b', tool: 'Bash', input: {} }),
+      event('permission.closed', { askId: 'a', reason: 'ended' }),
+      event('permission.closed', { askId: 'b', reason: 'restart' }),
+    ]);
+    expect(items.map((item) => (item.kind === 'ask' ? item.state : item.kind))).toEqual(['ended', 'left']);
+  });
+
   it('shows Claude’s questions once: the call, the chat’s request it names, and what was answered', () => {
     const model = new ChatModel();
     const input = {
@@ -83,6 +94,53 @@ describe('ChatModel', () => {
       event('permission.answer', { askId: 'k', allow: false, always: false }),
     ]);
     expect(items).toEqual([expect.objectContaining({ kind: 'question', key: 'ask:k', askId: 'k', ask: 'denied' })]);
+  });
+
+  it('makes Claude’s plan a plan card, whole from its request, with what it showed on the map while planning', () => {
+    const model = new ChatModel();
+    const plan = '# Plans on the map\n\nThe whole plan.';
+    let items = model.apply([
+      event('tool', { id: 's1', tool: 'mcp__hub-link__map_show', input: { parts: ['hub'] } }),
+      event('tool.result', { id: 's1', tool: 'mcp__hub-link__map_show', ok: true, text: 'Shown', show: { sheet: 'hub' } }),
+      event('tool', { id: 'b1', tool: 'Bash', input: { command: 'ls' } }),
+      event('tool', { id: 'p1', tool: 'ExitPlanMode', input: { plan: '# Plans on the map… (cut)' } }),
+      event('permission.ask', { askId: 'k', tool: 'ExitPlanMode', input: { plan }, canAlways: false, toolUseId: 'p1' }),
+    ]);
+    const card = items.at(-1);
+    expect(card).toMatchObject({ kind: 'plan', key: 'tool:p1', id: 'p1', askId: 'k', ask: 'open', plan, done: false });
+    expect(card?.kind === 'plan' && card.steps.map((step) => step.id)).toEqual(['s1']);
+    items = model.apply([
+      event('permission.answer', { askId: 'k', allow: false, always: false, message: 'Walk it on the map.' }),
+      event('tool.result', { id: 'p1', tool: 'ExitPlanMode', ok: false, text: 'The person wants to keep planning' }),
+    ]);
+    expect(items.at(-1)).toMatchObject({ kind: 'plan', ask: 'denied', note: 'Walk it on the map.', done: true, failed: true });
+  });
+
+  it('starts each plan’s walk after the plan before it, and keeps a plan the terminal approved', () => {
+    const model = new ChatModel();
+    const items = model.apply([
+      event('tool', { id: 's1', tool: 'mcp__hub-link__map_show', input: {} }),
+      event('tool.result', { id: 's1', tool: 'mcp__hub-link__map_show', ok: true, text: 'Shown' }),
+      event('tool', { id: 'p1', tool: 'ExitPlanMode', input: { plan: 'First' } }),
+      event('tool.result', { id: 'p1', tool: 'ExitPlanMode', ok: true, text: 'User has approved your plan.' }),
+      event('tool', { id: 's2', tool: 'mcp__hub-link__map_show', input: {} }),
+      event('tool.result', { id: 's2', tool: 'mcp__hub-link__map_show', ok: true, text: 'Shown' }),
+      event('tool', { id: 's3', tool: 'mcp__hub-link__map_show', input: {} }),
+      event('tool.result', { id: 's3', tool: 'mcp__hub-link__map_show', ok: false, text: 'Not on the map' }),
+      event('tool', { id: 'p2', tool: 'ExitPlanMode', input: { plan: 'Second' } }),
+    ]);
+    const plans = items.filter((item) => item.kind === 'plan');
+    expect(plans.map((plan) => plan.steps.map((step) => step.id))).toEqual([['s1'], ['s2']]);
+    expect(plans[0]).toMatchObject({ askId: null, ask: null, done: true, failed: false });
+  });
+
+  it('shows a plan request with no call in sight on its own card, and closes it when the terminal answers', () => {
+    const model = new ChatModel();
+    const items = model.apply([
+      event('permission.ask', { askId: 'k', tool: 'ExitPlanMode', input: { plan: '# Plan' }, canAlways: false, toolUseId: 'gone' }),
+      event('permission.closed', { askId: 'k' }),
+    ]);
+    expect(items).toEqual([expect.objectContaining({ kind: 'plan', key: 'ask:k', askId: 'k', ask: 'closed', plan: '# Plan' })]);
   });
 
   it('ends a turn, ending text that was still streaming', () => {
@@ -203,7 +261,7 @@ describe('quiet', () => {
       event('text', { turnId: 's', step: 0, index: 0, text: 'sub', agentId: 'a1' }),
       event('tool', { id: 'p', tool: 'ExitPlanMode', input: { plan: 'x' } }),
     ]);
-    expect(outline(quiet(items))).toEqual(['p', 'steps(1)', 'question', 'steps(1)', 'tool']);
+    expect(outline(quiet(items))).toEqual(['p', 'steps(1)', 'question', 'steps(1)', 'plan']);
   });
 
   it('shows what a turn said last when it ended on a step', () => {

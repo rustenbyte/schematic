@@ -11,6 +11,8 @@ const STATE_LABEL = {
   denied: 'You denied',
   closed: 'Answered in the terminal',
   expired: 'No answer in time, left to the terminal',
+  left: 'The app restarted: answer it in the terminal',
+  ended: 'Ended without an answer',
 } as const;
 
 function lines(text: unknown, mark: string): string[] {
@@ -67,6 +69,9 @@ function lines(text: unknown, mark: string): string[] {
             }
           </button>
         </div>
+        @if (error()) {
+          <p class="error" role="alert"><app-icon name="alert" [size]="13" /> Couldn't answer: {{ error() }}</p>
+        }
       </div>
     }
   `,
@@ -88,6 +93,7 @@ function lines(text: unknown, mark: string): string[] {
     .tool-name { font-weight: 600; color: var(--muted); }
     .flex-none { flex: none; }
     .what-line { min-width: 0; font-family: var(--mono); font-size: var(--fs-xs); }
+    .error { display: flex; align-items: center; gap: 6px; margin: var(--s2) 0 0; font-size: var(--fs-sm); color: var(--danger); }
   `,
 })
 export class AskCard {
@@ -95,6 +101,8 @@ export class AskCard {
   readonly root = input('');
   /** Whether Y, A and N answer it (the newest open request, on a keyboard). */
   readonly keys = input(false);
+  /** Why the last answer did not go through, from the page. */
+  readonly error = input('');
   readonly answer = output<{ allow: boolean; always: boolean }>();
 
   protected readonly summary = computed(() => toolSummary(this.item().tool, this.item().input, this.root()));

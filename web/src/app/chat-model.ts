@@ -19,10 +19,17 @@ export type ToolResult = {
   show?: MapShow | FilesShow | GitHubShow;
 };
 
-export type AskState = 'open' | 'allowed' | 'denied' | 'closed' | 'expired';
+/**
+ * Where a request stands: open here, answered here, answered in the terminal (`closed`), left to the terminal when
+ * nobody answered here in time (`expired`) or when the app restarted (`left`), or ended with no answer anywhere
+ * (`ended`: Claude stopped, or its turn ended).
+ */
+export type AskState = 'open' | 'allowed' | 'denied' | 'closed' | 'expired' | 'left' | 'ended';
 
 /** Claude's question tool: a dialog in the terminal, a form in the chat. */
 export const QUESTION_TOOL = 'AskUserQuestion';
+/** Claude's plan, put to the person as it leaves plan mode: a dialog in the terminal, a plan card in the chat. */
+export const PLAN_TOOL = 'ExitPlanMode';
 
 export type QuestionOption = { label: string; description: string; preview: string };
 
@@ -42,12 +49,15 @@ export type Question = {
   unit: string;
 };
 
+/** A tool call, with its result once it comes. */
+export type ToolItem = { kind: 'tool'; key: string; id: string; tool: string; input: Record<string, unknown>; result?: ToolResult; agent: boolean };
+
 /** One thing the chat view shows. */
 export type Item =
   | { kind: 'prompt'; key: string; text: string; command: boolean; origin: string; at: number }
   | { kind: 'text'; key: string; text: string; streaming: boolean; agent: boolean }
   | { kind: 'thinking'; key: string; text: string; agent: boolean }
-  | { kind: 'tool'; key: string; id: string; tool: string; input: Record<string, unknown>; result?: ToolResult; agent: boolean }
+  | ToolItem
   | { kind: 'ask'; key: string; askId: string; tool: string; input: Record<string, unknown>; canAlways: boolean; state: AskState; always: boolean }
   | {
       /** Claude's questions: the AskUserQuestion call, the chat's request to answer them, and what was answered. */
@@ -66,6 +76,26 @@ export type Item =
       failed: boolean;
       /** What the call told Claude. */
       text: string;
+      agent: boolean;
+    }
+  | {
+      /** Claude's plan to approve (ExitPlanMode): the call, the chat's request to approve it, and how it went. */
+      kind: 'plan';
+      key: string;
+      /** The tool call's id; '' where only the request came. */
+      id: string;
+      /** The chat's request, while there is one to answer here; null where the terminal alone asks. */
+      askId: string | null;
+      ask: AskState | null;
+      /** The plan, in Markdown: whole from the request, cut short from the call alone. */
+      plan: string;
+      /** What Claude showed the person while planning (the shows since the plan before): its walk on the map. */
+      steps: readonly ToolItem[];
+      /** What the person sent the plan back with, from the chat. */
+      note: string | null;
+      /** The call has its result: approved, or sent back (`failed`). */
+      done: boolean;
+      failed: boolean;
       agent: boolean;
     }
   | { kind: 'end'; key: string; reason: string; durationMs: number; outputTokens: number }
@@ -118,8 +148,8 @@ function answerList(value: unknown): (string | null)[] | null {
 export class ChatModel {
   private list: Item[] = [];
   private lastSeq = 0;
-  /** Which item each request for Claude's questions is shown in, by its id. */
-  private readonly questionAsks = new Map<string, string>();
+  /** Which item each request for Claude's questions, or to approve its plan, is shown in, by its id. */
+  private readonly joinedAsks = new Map<string, string>();
 
   get items(): readonly Item[] {
     return this.list;
@@ -179,14 +209,37 @@ export class ChatModel {
     if (at === -1) {
       const input = (data['input'] ?? {}) as Record<string, unknown>;
       list.push({ kind: 'question', key: `ask:${askId}`, id: '', askId, ask: 'open', questions: questionsOf(input), answers: null, done: false, failed: false, text: '', agent: false });
-      this.questionAsks.set(askId, `ask:${askId}`);
+      this.joinedAsks.set(askId, `ask:${askId}`);
       return true;
     }
     const item = list[at];
     if (item.kind !== 'question') return false;
     list[at] = { ...item, askId, ask: 'open' };
-    this.questionAsks.set(askId, item.key);
+    this.joinedAsks.set(askId, item.key);
     return true;
+  }
+
+  /**
+   * The chat's request to approve Claude's plan joins the call that brings it: the one it names, else the newest still
+   * waiting. It carries the plan whole, where the call's input was cut short. One with no call in sight stands alone.
+   */
+  private askPlan(list: Item[], data: Record<string, unknown>): void {
+    const askId = str(data['askId']);
+    const named = str(data['toolUseId']);
+    const plan = str(((data['input'] ?? {}) as Record<string, unknown>)['plan']);
+    let at = named ? list.findIndex((item) => item.kind === 'plan' && item.id === named) : -1;
+    for (let index = list.length - 1; index >= 0 && at === -1; index--) {
+      const item = list[index];
+      if (item.kind === 'plan' && item.askId === null && !item.done) at = index;
+    }
+    const item = list[at];
+    if (item?.kind !== 'plan') {
+      list.push({ kind: 'plan', key: `ask:${askId}`, id: '', askId, ask: 'open', plan, steps: walked(list, list.length), note: null, done: false, failed: false, agent: false });
+      this.joinedAsks.set(askId, `ask:${askId}`);
+      return;
+    }
+    list[at] = { ...item, askId, ask: 'open', plan: plan || item.plan };
+    this.joinedAsks.set(askId, item.key);
   }
 
   private applyOne(list: Item[], event: ChatEvent): void {
@@ -218,6 +271,10 @@ export class ChatModel {
           list.push({ kind: 'question', key: `tool:${id}`, id, askId: null, ask: null, questions: questionsOf(input), answers: null, done: false, failed: false, text: '', agent });
           return;
         }
+        if (tool === PLAN_TOOL) {
+          list.push({ kind: 'plan', key: `tool:${id}`, id, askId: null, ask: null, plan: str(input['plan']), steps: walked(list, list.length), note: null, done: false, failed: false, agent });
+          return;
+        }
         list.push({ kind: 'tool', key: `tool:${id}`, id, tool, input, agent });
         return;
       }
@@ -228,12 +285,14 @@ export class ChatModel {
             const answers = answerList(data['answers']) ?? item.answers;
             return { ...item, done: true, failed: data['ok'] === false, answers, text: str(data['text']) };
           }
+          if (item.kind === 'plan') return { ...item, done: true, failed: data['ok'] === false };
           return item.kind === 'tool' ? { ...item, result: result as unknown as ToolResult } : item;
         });
         return;
       }
       case 'permission.ask':
         if (str(data['tool']) === QUESTION_TOOL && this.askQuestion(list, data)) return;
+        if (str(data['tool']) === PLAN_TOOL) return this.askPlan(list, data);
         list.push({
           kind: 'ask',
           key: `ask:${str(data['askId'])}`,
@@ -247,9 +306,10 @@ export class ChatModel {
         return;
       case 'permission.answer': {
         const askId = str(data['askId']);
-        this.update(list, this.questionAsks.get(askId) ?? `ask:${askId}`, (item) => {
+        this.update(list, this.joinedAsks.get(askId) ?? `ask:${askId}`, (item) => {
           const state = data['allow'] === true ? 'allowed' : 'denied';
           if (item.kind === 'question') return { ...item, ask: state, answers: answerList(data['answers']) ?? item.answers };
+          if (item.kind === 'plan') return { ...item, ask: state, note: str(data['message']) || null };
           return item.kind === 'ask' ? { ...item, state, always: data['always'] === true } : item;
         });
         return;
@@ -257,9 +317,10 @@ export class ChatModel {
       case 'permission.closed':
       case 'permission.expired': {
         const askId = str(data['askId']);
-        const state = event.type === 'permission.closed' ? 'closed' : 'expired';
-        this.update(list, this.questionAsks.get(askId) ?? `ask:${askId}`, (item) => {
-          if (item.kind === 'question') return item.ask === 'open' ? { ...item, ask: state } : item;
+        const reason = data['reason'];
+        const state: AskState = event.type === 'permission.expired' ? 'expired' : reason === 'ended' ? 'ended' : reason === 'restart' ? 'left' : 'closed';
+        this.update(list, this.joinedAsks.get(askId) ?? `ask:${askId}`, (item) => {
+          if (item.kind === 'question' || item.kind === 'plan') return item.ask === 'open' ? { ...item, ask: state } : item;
           return item.kind === 'ask' && item.state === 'open' ? { ...item, state } : item;
         });
         return;
@@ -312,7 +373,21 @@ export type Steps = {
 export type Entry = Item | Steps;
 
 /** Tools that are Claude talking to you, not working: a question, a plan. They stay in sight. */
-const SAYING = new Set(['AskUserQuestion', 'ExitPlanMode']);
+const SAYING = new Set([QUESTION_TOOL, PLAN_TOOL]);
+
+/**
+ * What Claude showed the person on the workbench before `at` and since its plan before that: the walk a plan's card
+ * lists, each step a show that came back.
+ */
+function walked(list: readonly Item[], at: number): ToolItem[] {
+  const steps: ToolItem[] = [];
+  for (let index = at - 1; index >= 0; index--) {
+    const item = list[index];
+    if (item.kind === 'plan') break;
+    if (item.kind === 'tool' && !item.agent && isShow(item.tool) !== null && item.result?.ok === true) steps.unshift(item);
+  }
+  return steps;
+}
 
 /** The images a tool call's result holds: screenshots, image files read. */
 export function imagesOf(item: Item): readonly ImageRef[] {

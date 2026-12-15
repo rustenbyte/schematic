@@ -51,8 +51,14 @@ export type HubEvent =
 /** A mistake in what was asked: the web app shows it as said. */
 export class UserError extends Error {}
 
-/** An answer to a permission request; to Claude's questions (AskUserQuestion), `answers` in their order. */
-export type PermissionAnswer = { allow?: boolean; always?: boolean; answers?: string[] }
+/**
+ * An answer to a permission request; to Claude's questions (AskUserQuestion), `answers` in their order. A refusal may
+ * carry the person's `message` for Claude: what to do instead, or, for a plan sent back, what to plan further.
+ */
+export type PermissionAnswer = { allow?: boolean; always?: boolean; answers?: string[]; message?: string }
+
+/** Why a request closed with no answer anywhere; none where the terminal answered it. */
+type CloseReason = 'ended' | 'restart'
 
 type Ask = {
   id: string
@@ -63,12 +69,17 @@ type Ask = {
   /** The tool call it is for, where the plugin could tell: its result closes the ask. */
   toolUseId?: string
   resolve: (answer: PermissionAnswer) => void
-  /** Ends it without an answer from here, recording `type` (`permission.closed`, `permission.expired`). */
-  settle: (type: string) => void
+  /**
+   * Ends it without an answer from here, recording `type` (`permission.closed`, `permission.expired`). A closed one
+   * says why when nobody answered it in the terminal: `ended` (Claude stopped, or the turn ended) or `restart`.
+   */
+  settle: (type: string, reason?: CloseReason) => void
   timer: NodeJS.Timeout
 }
 
 const QUESTION_TOOL = 'AskUserQuestion'
+/** Claude's plan, put to the person as it leaves plan mode: approved or sent back, never allowed for good. */
+const PLAN_TOOL = 'ExitPlanMode'
 const ANSWER_LIMIT = 10_000
 
 /** The first open request, as the app says what a chat waits for. */
@@ -214,6 +225,8 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
 
   /** Finds the chats still running from before a restart, and starts the timers. */
   async open(): Promise<void> {
+    // Requests left open by the hub before it: no plugin waits on them here, so the terminal's dialog has them.
+    for (const { chatId, askId } of this.store.unsettledAsks()) this.add(chatId, 'permission.closed', { askId, reason: 'restart' })
     await this.reconcile()
     this.timers.push(setInterval(() => void this.reconcile().catch(() => undefined), 3000))
     this.timers.push(setInterval(() => void this.stopIdle().catch(() => undefined), 60_000))
@@ -400,11 +413,8 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
   private stopped(id: string, reason: string): void {
     const runtime = this.runtime(id)
     if (runtime.status === 'stopped') return
-    for (const ask of runtime.asks.values()) {
-      clearTimeout(ask.timer)
-      ask.resolve({})
-    }
-    runtime.asks.clear()
+    // Its requests go with it: the plugin's wait ends, and the cards say nobody answered.
+    for (const ask of [...runtime.asks.values()]) ask.settle('permission.closed', 'ended')
     runtime.poll?.([])
     Object.assign(runtime, { status: 'stopped', connected: false, waitingFor: undefined, hint: undefined, poll: undefined, inbox: [], typedAt: undefined, model: undefined, effort: undefined, ended: true })
     this.notice(id, reason)
@@ -596,17 +606,19 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     const allow = answer.allow === true
     // A question allowed without its answers would leave the terminal's dialog to ask again.
     const answers = allow && ask.questions > 0 ? answersOf(answer.answers, ask.questions) : undefined
-    const always = answer.always === true && ask.questions === 0
+    const always = answer.always === true && ask.questions === 0 && ask.tool !== PLAN_TOOL
+    const message = !allow && typeof answer.message === 'string' && answer.message.trim() !== '' ? answer.message.trim().slice(0, ANSWER_LIMIT) : undefined
+    const given = { allow, always, ...(answers === undefined ? {} : { answers }), ...(message === undefined ? {} : { message }) }
     runtime.asks.delete(askId)
     clearTimeout(ask.timer)
-    this.add(id, 'permission.answer', { askId, allow, always, ...(answers === undefined ? {} : { answers }) })
-    ask.resolve({ allow, always, ...(answers === undefined ? {} : { answers }) })
+    this.add(id, 'permission.answer', { askId, ...given })
+    ask.resolve(given)
     this.changed(id)
   }
 
-  /** Ends the open requests `which` picks as answered elsewhere: in the terminal, or by the turn ending. */
-  private closeAsks(id: string, which: (ask: Ask) => boolean): void {
-    for (const ask of [...this.runtime(id).asks.values()]) if (which(ask)) ask.settle('permission.closed')
+  /** Ends the open requests `which` picks as answered elsewhere: in the terminal, or (with `reason`) by nobody. */
+  private closeAsks(id: string, which: (ask: Ask) => boolean, reason?: CloseReason): void {
+    for (const ask of [...this.runtime(id).asks.values()]) if (which(ask)) ask.settle('permission.closed', reason)
   }
 
   // The plugin's side.
@@ -656,15 +668,15 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
       askId,
       tool,
       input: request.input,
-      canAlways: request.canAlways === true && questions === 0,
+      canAlways: request.canAlways === true && questions === 0 && tool !== PLAN_TOOL,
       ...(toolUseId === undefined ? {} : { toolUseId }),
     })
     return new Promise((resolve) => {
-      const settle = (type: string) => {
+      const settle = (type: string, reason?: CloseReason) => {
         if (!runtime.asks.has(askId)) return
         runtime.asks.delete(askId)
         clearTimeout(timer)
-        this.add(id, type, { askId })
+        this.add(id, type, { askId, ...(reason === undefined ? {} : { reason }) })
         resolve({})
         this.changed(id)
       }
@@ -752,7 +764,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
         return
       case 'turn.end': {
         // No request outlives the turn that made it (one interrupted while a dialog was open, say).
-        if (event.agentId === undefined) this.closeAsks(id, () => true)
+        if (event.agentId === undefined) this.closeAsks(id, () => true, 'ended')
         const worktree = this.record(id).worktree
         if (worktree !== null && event.agentId === undefined) void this.branchMoved(id, currentBranch(worktree))
         this.add(id, type, this.data(event))

@@ -253,6 +253,21 @@ export class Store {
     return { seq: row.seq, chatId, at, type, data }
   }
 
+  /** The permission requests asked and never answered, closed or expired, oldest first. */
+  unsettledAsks(): { chatId: string; askId: string }[] {
+    const rows = this.db
+      .prepare(
+        `select chat_id, json_extract(data, '$.askId') as ask_id from events where type = 'permission.ask'
+           and json_extract(data, '$.askId') not in (
+             select json_extract(data, '$.askId') from events
+             where type in ('permission.answer', 'permission.closed', 'permission.expired')
+               and json_extract(data, '$.askId') is not null)
+         order by seq`,
+      )
+      .all() as { chat_id: string; ask_id: string | null }[]
+    return rows.filter((row) => row.ask_id !== null).map((row) => ({ chatId: String(row.chat_id), askId: String(row.ask_id) }))
+  }
+
   /** A chat's events after `after`, oldest first; with `last`, only the newest `last` of them. */
   events(chatId: string, after = 0, last?: number): ChatEvent[] {
     const rows = (
