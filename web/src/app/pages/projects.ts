@@ -143,8 +143,6 @@ import { Workspace } from '../workspace';
     .state.waiting { color: var(--waiting); }
     .state.idle { color: var(--idle); }
     .when { color: var(--faint); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
-    .attention { border-color: var(--waiting-line); background: linear-gradient(90deg, var(--waiting-soft), transparent 60%), var(--surface); }
-    a.card.attention:hover { border-color: var(--waiting); }
     .go { display: inline-flex; align-items: center; gap: 2px; flex: none; font-size: var(--fs-ui); font-weight: 500; color: var(--waiting); }
     .projects-head { display: flex; align-items: center; gap: var(--s3); margin: var(--s8) 0 var(--s3); }
     .projects-head:first-child { margin-top: 0; }

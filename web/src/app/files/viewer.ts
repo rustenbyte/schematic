@@ -128,7 +128,7 @@ export function markedLabel(line: number, end: number | null): string {
     .gutter { position: sticky; left: 0; z-index: 1; flex: none; min-width: 48px; padding-left: var(--s3); padding-right: var(--s3); text-align: right; color: var(--faint); background: var(--surface); border-right: 1px solid var(--border); user-select: none; cursor: pointer; opacity: 0.85; }
     .text { flex: 1; padding-left: var(--s4); padding-right: var(--s6); color: var(--text); white-space: pre; }
     .text code { font: inherit; background: none; border: 0; padding: 0; }
-    .mark { position: absolute; left: 0; right: 0; height: 20px; z-index: 2; pointer-events: none; background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
+    .mark { position: absolute; left: 0; right: 0; height: 20px; z-index: 2; pointer-events: none; background: var(--accent-soft); }
     .more { margin: 0; padding: var(--s2) var(--s4) var(--s4); color: var(--faint); font-size: var(--fs-sm); }
     .preview { max-width: var(--measure); padding: var(--s5) var(--s6) var(--s8); font-size: var(--fs-body); line-height: 1.65; }
     .image { display: flex; align-items: center; justify-content: center; min-height: 100%; padding: var(--s6); background: repeating-conic-gradient(var(--surface-2) 0 25%, transparent 0 50%) 0 0 / 16px 16px; }

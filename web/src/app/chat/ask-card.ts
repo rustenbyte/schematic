@@ -71,9 +71,9 @@ function lines(text: unknown, mark: string): string[] {
     }
   `,
   styles: `
-    .ask { border: 1px solid var(--waiting-line); border-radius: var(--r-lg); padding: var(--s4); background: linear-gradient(180deg, var(--waiting-soft), transparent 140%), var(--surface); font-size: var(--fs-md); line-height: 1.5; box-shadow: 0 0 0 4px var(--waiting-soft); animation: rise var(--t) var(--ease-out); }
+    .ask { border: 1px solid var(--border-strong); border-radius: var(--r-lg); padding: var(--s4); background: var(--surface); font-size: var(--fs-md); line-height: 1.5; box-shadow: var(--shadow-sm); animation: rise var(--t) var(--ease-out); }
     .head { display: flex; align-items: flex-start; gap: var(--s3); }
-    .shield { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 30px; height: 30px; border-radius: var(--r); background: var(--waiting-soft); border: 1px solid var(--waiting-line); color: var(--waiting); }
+    .shield { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 30px; height: 30px; border-radius: var(--r); background: var(--surface-2); border: 1px solid var(--border); color: var(--waiting); }
     .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; min-height: 30px; }
     .title { color: var(--text); }
     .title b { font-weight: 600; color: var(--text-strong); }

@@ -595,7 +595,6 @@ a.card.row:hover {
 
 .dot.waiting {
   background: var(--waiting);
-  box-shadow: 0 0 0 3px var(--waiting-soft);
 }
 
 .dot.idle {
@@ -767,7 +766,7 @@ a.card.row:hover {
 .field select:focus {
   outline: none;
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  box-shadow: 0 0 0 1px var(--accent);
 }
 
 .input::placeholder,
@@ -806,7 +805,7 @@ textarea::placeholder {
 .search-box input:focus {
   outline: none;
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  box-shadow: 0 0 0 1px var(--accent);
 }
 
 .search-box input::placeholder {

@@ -189,8 +189,8 @@ const OPEN_KEY = 'ci.sidebar.open';
     /* schematic's mark: the chip, and its name set wide and heavy. */
     .brand { display: flex; align-items: center; gap: 8px; font-size: var(--fs-md); font-weight: 760; font-stretch: expanded; color: var(--text-strong); text-decoration: none; letter-spacing: -0.015em; border-radius: var(--r); }
     .mark { display: inline-flex; flex: none; }
-    .conn { width: 8px; height: 8px; border-radius: 50%; background: var(--waiting); box-shadow: 0 0 0 3px var(--waiting-soft); }
-    .conn.on { background: var(--idle); box-shadow: 0 0 0 3px color-mix(in srgb, var(--idle) 16%, transparent); }
+    .conn { width: 8px; height: 8px; border-radius: 50%; background: var(--waiting); }
+    .conn.on { background: var(--idle); }
     .find { margin: var(--s1) var(--s3) var(--s3); }
     .find input { background: var(--bg); }
     .links { display: flex; flex-direction: column; gap: 1px; padding: 0 var(--s2); }
@@ -221,10 +221,8 @@ const OPEN_KEY = 'ci.sidebar.open';
     .chats::before { content: ''; position: absolute; left: 13px; top: 2px; bottom: 2px; width: 1px; background: var(--border); }
     .chat-row { position: relative; display: flex; align-items: center; gap: var(--s2); height: 30px; padding: 0 var(--s2) 0 14px; border-radius: var(--r); color: var(--muted); text-decoration: none; font-size: var(--fs-ui); transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
     .chat-row:hover { background: var(--surface-2); color: var(--text); }
-    .chat-row.active { background: var(--accent-soft); color: var(--text-strong); }
-    .chat-row.active::before { content: ''; position: absolute; left: -1px; top: 7px; bottom: 7px; width: 2px; border-radius: 2px; background: var(--accent); }
+    .chat-row.active { background: var(--surface-3); color: var(--text-strong); }
     .chat-row .dot { width: 6px; height: 6px; }
-    .chat-row .dot.waiting { box-shadow: 0 0 0 2px var(--waiting-soft); }
     .chat-title { flex: 1; min-width: 0; }
     .when { flex: none; color: var(--faint); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
     .chat-row.quiet { color: var(--faint); gap: 6px; }
@@ -233,7 +231,6 @@ const OPEN_KEY = 'ci.sidebar.open';
     .surface-row app-icon { color: var(--faint); }
     .surface-row.active app-icon { color: var(--accent); }
     .map-row.active:not(.current) { background: none; color: var(--text-strong); }
-    .map-row.active:not(.current)::before { display: none; }
     .sheets { display: flex; flex-direction: column; gap: 1px; margin: 1px 0 var(--s1); }
     .sheet-row { position: relative; display: flex; align-items: center; gap: var(--s2); width: 100%; height: 26px; padding: 0 var(--s2) 0 calc(32px + var(--depth, 0) * 12px); border: 0; border-radius: var(--r); background: none; color: var(--muted); font-size: var(--fs-sm); text-align: left; transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
     .sheet-row:hover { background: var(--surface-2); color: var(--text); }
@@ -258,7 +255,7 @@ const OPEN_KEY = 'ci.sidebar.open';
     .dismiss { display: inline-flex; flex: none; padding: 2px; border: 0; border-radius: var(--r-sm); background: none; color: inherit; }
     .dismiss:hover { background: var(--danger-soft); }
     .chat-row.renaming { padding-right: 2px; }
-    .row-rename { flex: 1; min-width: 0; height: 24px; padding: 0 6px; margin-left: -7px; font-size: var(--fs-ui); color: var(--text-strong); border: 1px solid var(--accent); border-radius: var(--r-sm); background: var(--surface); box-shadow: 0 0 0 3px var(--accent-soft); outline: none; }
+    .row-rename { flex: 1; min-width: 0; height: 24px; padding: 0 6px; margin-left: -7px; font-size: var(--fs-ui); color: var(--text-strong); border: 1px solid var(--accent); border-radius: var(--r-sm); background: var(--surface); box-shadow: 0 0 0 1px var(--accent); outline: none; }
   `,
 })
 export class Sidebar {

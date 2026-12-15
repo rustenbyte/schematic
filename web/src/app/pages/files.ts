@@ -89,8 +89,8 @@ function typing(target: EventTarget | null): boolean {
     .crumbs app-icon { color: var(--faint); }
     .code-surface { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
     app-files { flex: 1; min-height: 0; }
-    .pointer { display: flex; align-items: flex-start; gap: 10px; flex: none; padding: var(--s2) var(--s2) var(--s2) var(--s3); border-bottom: 1px solid var(--border); border-left: 2px solid var(--current); background: var(--current-soft); font-size: var(--fs-ui); line-height: 1.45; }
-    .pointer-mark { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: var(--r-sm); background: var(--surface); color: var(--current); }
+    .pointer { display: flex; align-items: flex-start; gap: 10px; flex: none; padding: var(--s2) var(--s2) var(--s2) var(--s3); border-bottom: 1px solid var(--border); background: var(--surface); font-size: var(--fs-ui); line-height: 1.45; }
+    .pointer-mark { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: var(--r-sm); background: var(--surface-2); border: 1px solid var(--border); color: var(--current); }
     .pointer-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
     .pointer-from { color: var(--muted); font-size: var(--fs-xs); }
     .pointer-note { color: var(--text); font-weight: 560; overflow-wrap: anywhere; }
