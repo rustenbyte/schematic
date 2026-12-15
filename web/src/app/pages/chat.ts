@@ -89,6 +89,11 @@ function isTyping(target: EventTarget | null): boolean {
             <span class="sep" aria-hidden="true">/</span>
             <span class="ellipsis">{{ projectName() }}</span>
           }
+          @if (chat()?.branch; as branch) {
+            <span class="branch" [title]="'Works in its own worktree, on branch ' + branch">
+              <app-icon name="branch" [size]="12" [stroke]="2" /><span class="ellipsis">{{ branch }}</span>
+            </span>
+          }
           @if (engine(); as e) {
             <button
               type="button"
@@ -154,7 +159,7 @@ function isTyping(target: EventTarget | null): boolean {
       <ng-template dockTab="console"><app-console [chatId]="chatId()" [running]="running()" /></ng-template>
       <ng-template dockTab="files" fill>
         @if (chat(); as c) {
-          <app-files [projectId]="c.projectId" [path]="openFile()?.path ?? null" [line]="openFile()?.line ?? null" [end]="openFile()?.end ?? null" [stamp]="toolStamp()" (go)="showFile(c.projectId, $event)" />
+          <app-files [projectId]="c.workdirId" [path]="openFile()?.path ?? null" [line]="openFile()?.line ?? null" [end]="openFile()?.end ?? null" [stamp]="toolStamp()" (go)="showFile(c.workdirId, $event)" />
         }
       </ng-template>
     </app-workbench>
@@ -275,7 +280,7 @@ function isTyping(target: EventTarget | null): boolean {
             [chatId]="chatId()"
             [busy]="chat()?.status === 'busy'"
             [queue]="chat()?.queue ?? []"
-            [placeholder]="chat()?.status === 'busy' ? 'Queue a message for when Claude is done' : 'Message Claude'"
+            [placeholder]="chat()?.status === 'busy' ? 'Queue a message' : 'Message Claude'"
             (send)="send($event)"
             [mode]="chat()?.permissionMode ?? null"
             (interrupt)="interrupt()"
@@ -300,6 +305,7 @@ function isTyping(target: EventTarget | null): boolean {
     .sub .status { gap: 6px; }
     .sub .status.attention { color: var(--waiting); font-weight: 500; }
     .sub .dot { width: 6px; height: 6px; }
+    .sub .branch { display: inline-flex; align-items: center; gap: 4px; min-width: 0; font-family: var(--mono); color: var(--text); }
     .sep { color: var(--border-strong); }
     .engine { display: inline-block; height: 18px; line-height: 16px; padding: 0 7px; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease); }
     @media (max-width: 640px) { .engine .effort { display: none; } }
@@ -336,8 +342,10 @@ function isTyping(target: EventTarget | null): boolean {
     .end.stopped app-icon { color: var(--faint); }
     .divider { display: flex; align-items: center; gap: var(--s3); color: var(--faint); font-size: var(--fs-xs); font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; margin: var(--s3) 0; }
     .divider::before, .divider::after { content: ''; flex: 1; border-top: 1px dashed var(--border-strong); }
-    .notice { align-self: center; display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); color: var(--muted); font-size: var(--fs-sm); line-height: 1.5; }
-    .notice.warn { background: var(--waiting-soft); border-color: var(--waiting-line); color: var(--waiting); }
+    /* What happened to the chat, said quietly between the turns; a warning gets a box of its own. */
+    .notice { align-self: center; max-width: min(100%, 60ch); padding: 2px var(--s2); color: var(--muted); font-size: var(--fs-sm); line-height: 1.5; text-align: center; text-wrap: balance; }
+    .notice app-icon { display: inline-flex; vertical-align: -2px; margin-right: 6px; }
+    .notice.warn { padding: 6px var(--s3); border: 1px solid var(--waiting-line); border-radius: var(--r); background: var(--waiting-soft); color: var(--waiting); text-align: left; }
     .working { display: flex; align-items: center; gap: 10px; font-size: var(--fs-ui); color: var(--muted); }
     .dots { display: inline-flex; gap: 3px; }
     .dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); animation: blink 1.2s infinite ease-in-out both; }
@@ -415,7 +423,8 @@ export class ChatPage implements OnDestroy {
   };
 
   protected readonly chat = computed(() => this.live.chats().get(this.chatId()) ?? this.fetched());
-  protected readonly root = computed(() => this.chat()?.projectPath ?? '');
+  /** Where its paths are read from: the chat's own worktree, or the project's folder. */
+  protected readonly root = computed(() => this.chat()?.workdir ?? '');
   protected readonly projectName = computed(() => {
     const chat = this.chat();
     return chat === null ? '' : (this.workspace.project(chat.projectId)?.name ?? chat.projectPath.split('/').pop() ?? '');
@@ -455,7 +464,7 @@ export class ChatPage implements OnDestroy {
   ]);
   protected readonly openFile = computed(() => {
     const file = this.file();
-    return file !== null && file.projectId === this.chat()?.projectId ? file : null;
+    return file !== null && file.projectId === this.chat()?.workdirId ? file : null;
   });
   /** Moves with each tool Claude finishes: files may have changed, so the Files panel reads them again. */
   protected readonly toolStamp = computed(() => this.items().reduce((count, item) => count + (item.kind === 'tool' && item.result !== undefined ? 1 : 0), 0));
@@ -505,7 +514,7 @@ export class ChatPage implements OnDestroy {
   /** A claude that waits in its terminal before connecting (the folder trust question, or it exited). */
   protected readonly waiting = computed(() => {
     const chat = this.chat();
-    return chat?.status === 'starting' && chat.hint ? { id: chat.id, folder: chat.projectPath, hint: chat.hint } : null;
+    return chat?.status === 'starting' && chat.hint ? { id: chat.id, folder: chat.workdir, hint: chat.hint } : null;
   });
 
   protected readonly banner = computed<{ text: string; warn?: boolean; console?: boolean; start?: boolean } | null>(() => {
@@ -525,14 +534,14 @@ export class ChatPage implements OnDestroy {
   constructor() {
     inject(FileOpener).handle((path, line, end) => {
       const chat = this.chat();
-      const relative = chat === null ? null : inProject(path, chat.projectPath);
+      const relative = chat === null ? null : inProject(path, chat.workdir);
       if (chat === null || relative === null) return;
       // Docked beside a surface there is no Files tab: the file opens in the middle, in the project's files.
       if (this.embedded()) {
         void this.router.navigate(['/p', chat.projectId, 'files'], { queryParams: { path: relative, line, end } });
         return;
       }
-      this.showFile(chat.projectId, { path: relative, line, end });
+      this.showFile(chat.workdirId, { path: relative, line, end });
       this.showSide('files');
     });
     // What a chat's Claude shows in the project's files, in the Files tab while it is open: it never opens the tab.
@@ -542,7 +551,7 @@ export class ChatPage implements OnDestroy {
       if (told === null || told.surface !== 'files' || told.show === this.lastTold || chat === null || told.projectPath !== chat.projectPath) return;
       this.lastTold = told.show;
       if (this.embedded() || this.side() !== 'files') return;
-      untracked(() => this.showFile(chat.projectId, { path: told.show.path, line: told.show.line, end: told.show.end }));
+      untracked(() => this.showFile(chat.workdirId, { path: told.show.path, line: told.show.line, end: told.show.end }));
     });
     effect(() => {
       const id = this.chatId();

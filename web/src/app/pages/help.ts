@@ -249,7 +249,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
             <li>
               <strong>Files</strong>: the project's code, read only. Browse the tree or search it. <kbd>⌘P</kbd> goes to a file by name
               (<code>:12</code> for a line) and <kbd>⇧⌘F</kbd> searches the files. A file Claude read or changed opens here from the chat, and so do the
-              lines Claude marks for you (Open the file, on its card). The project's files also open in the middle, with the chat at hand beside
+              lines Claude marks for you (a click on its card). The project's files also open in the middle, with the chat at hand beside
               them: Files under the project in the sidebar.
             </li>
           </ul>
