@@ -1,29 +1,35 @@
-import { ChangeDetectionStrategy, Component, inject, OnInit } from '@angular/core';
-import { Router, RouterOutlet } from '@angular/router';
+import { ChangeDetectionStrategy, Component, computed, inject, OnInit } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { NavigationEnd, Router, RouterOutlet } from '@angular/router';
+import { filter, map } from 'rxjs';
 import { Api } from './api';
 import { ContextMenuHost } from './context-menu';
 import { isHelpKey, isTyping } from './keys';
 import { Layout } from './layout';
 import { Live } from './live';
 import { Notify } from './notify';
+import { isSection, PhoneTabs } from './phone-tabs';
 import { Presence } from './presence';
 import { Sidebar } from './sidebar';
 import { Speech } from './speech';
 import { Theme } from './theme';
 import { AppUpdates } from './updates';
 
-/** On a wide screen the workspace: the sidebar beside the page. On a phone, the page alone. */
+/** On a wide screen the workspace: the sidebar beside the page. On a phone, the page alone, and on its sections the tab bar. */
 @Component({
   selector: 'app-root',
-  imports: [RouterOutlet, Sidebar, ContextMenuHost],
+  imports: [RouterOutlet, Sidebar, ContextMenuHost, PhoneTabs],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'onKey($event)' },
   template: `
-    <div class="shell" [class.wide]="layout.wide()" [class.folded]="layout.folded()">
+    <div class="shell" [class.wide]="layout.wide()" [class.folded]="layout.folded()" [class.tabbed]="tabbed()">
       @if (layout.wide()) {
         <app-sidebar />
       }
       <main class="main"><router-outlet /></main>
+      @if (tabbed()) {
+        <app-phone-tabs />
+      }
     </div>
     <app-context-menu />
     @if (updates.ready()) {
@@ -39,6 +45,9 @@ import { AppUpdates } from './updates';
     .shell.wide.folded { grid-template-columns: minmax(0, 1fr); }
     .shell.folded app-sidebar { display: none; }
     .main { height: 100dvh; overflow-y: auto; min-width: 0; }
+    /* A phone's section: the page over the tab bar. */
+    .shell.tabbed { display: flex; flex-direction: column; }
+    .shell.tabbed .main { flex: 1; height: auto; min-height: 0; }
     /* A new version, offered: at the top on a phone, clear of the composer; over the sidebar's foot on a wide screen. */
     .update { position: fixed; z-index: 40; top: calc(env(safe-area-inset-top) + 8px); left: 50%; translate: -50% 0; display: flex; align-items: center; gap: var(--s3); max-width: calc(100vw - 24px); padding: 6px 6px 6px var(--s3); border: 1px solid var(--border-strong); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--shadow-sm); color: var(--text); font-size: var(--fs-ui); white-space: nowrap; }
     .update.wide { top: auto; bottom: var(--s3); left: var(--s3); translate: none; width: calc(272px - 2 * var(--s3)); justify-content: space-between; }
@@ -55,6 +64,15 @@ export class App implements OnInit {
   private readonly router = inject(Router);
   private readonly speech = inject(Speech);
   protected readonly updates = inject(AppUpdates);
+  private readonly url = toSignal(
+    this.router.events.pipe(
+      filter((event) => event instanceof NavigationEnd),
+      map((event) => event.urlAfterRedirects),
+    ),
+    { initialValue: this.router.url },
+  );
+  /** On a phone, the sections (Workflows, Projects, Usage, Settings) have the tab bar; what stacks on them has a Back. */
+  protected readonly tabbed = computed(() => !this.layout.wide() && isSection(this.url()));
 
   ngOnInit(): void {
     this.live.open(null);

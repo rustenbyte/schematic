@@ -54,6 +54,9 @@ hub ─ 127.0.0.1:4410…4419  a port of its own for each chat's running app (it
   views, its chat. A project's page has **Workflows · Schema · Files · GitHub**, its own, where asking about something
   starts a workflow. `]` shows or hides the dock, `[` the sidebar, and `A` puts what is selected into the chat's box.
   On the phone, the views and the dock's tabs are a row under the top bar.
+- **On the phone**, a tab bar holds what the Mac's sidebar does: **Workflows** (what needs you, every workflow, and New
+  workflow), **Projects**, **Usage** and **Settings** (theme, notifications, voice, the hub's connection and the help).
+  A project and a workflow open over them, with a Back.
 - **Claude points, and sees what you point at**, on each view. It shows you parts of the schema (`map_show`), the
   lines of a file it means (`files_show`), issues on GitHub (`github_show`) and elements of the app (`app_show`): the
   workflow's view shows them at once if it is open, a dot marks it if not, and a card in the chat opens it. It asks
@@ -75,7 +78,7 @@ hub ─ 127.0.0.1:4410…4419  a port of its own for each chat's running app (it
   and their source files, which open in the files or on the schema, and `A` asks about it. Claude opens pages, outlines
   elements and offers CSS options to try on the page before it builds one. Console errors, failed requests and the
   servers' output are in the Log, and Claude reads them too. On the phone, Select makes the next tap select.
-- **Notifications**: turn them on per device (Settings on the phone's home page, the sidebar's foot on the Mac). When
+- **Notifications**: turn them on per device (the phone's Settings tab, the sidebar's foot on the Mac). When
   Claude finishes a turn, each device gets the workflow's title and the start of the answer, and a tap opens it. None
   comes for a workflow you are using right then, at any of its views: a window in front, showing it, with a key, click, touch or scroll in the
   last two minutes. A Mac left alone with the chat open lets the phone hear. A turn you interrupted, a subagent's, or
@@ -101,7 +104,7 @@ hub ─ 127.0.0.1:4410…4419  a port of its own for each chat's running app (it
   apps with them), and your next message starts them again.
 - **Menus**: right-click a workflow or a project in the sidebar, or a part of the schema (Shift+F10 or the menu key from
   the keyboard). The ⋯ button on a workflow's chat has the same menu; a project's menu opens its views.
-- **Help**: the app explains itself on its Help page (the sidebar, or Help on the phone's home page), keys included.
+- **Help**: the app explains itself on its Help page (the sidebar, or the phone's Settings tab), keys included.
   `?` opens it at the keys from anywhere.
 
 ## The schema
@@ -152,7 +155,7 @@ launchd agent (`com.schematic.hub`). The agent starts at login and restarts the 
 3. Add that login to `allowedLogins` in `~/.schematic/config.json`, then restart the hub:
    `launchctl kickstart -k gui/$(id -u)/com.schematic.hub`.
 4. Open the address on your phone and add it to the Home Screen.
-5. Open the app from the Home Screen and set Notifications to On. A first notification arrives at once.
+5. Open the app from the Home Screen and set Notifications to On under Settings. A first notification arrives at once.
 
 ### Speech
 

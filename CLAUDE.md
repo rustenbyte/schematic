@@ -86,7 +86,9 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
   - `github/*`: the GitHub surface (`github-page.ts`: milestones, the board, issues and PRs; the Item tab in `item.ts`),
     its pure logic in `model.ts`; `links.ts` opens a Markdown link to the project's own GitHub there, not on github.com.
     No avatars or other pictures from GitHub; labels' colours are checked to be colours.
-  - `sidebar.ts` and `workspace.ts`: the desktop shell.
+  - `sidebar.ts` and `workspace.ts`: the desktop shell. `phone-tabs.ts`: the phone's, a tab bar on its sections
+    (Workflows, Projects, Usage, Settings: the `pages/` of those names, the first `overview.ts`); a project and a
+    workflow open over them with a Back.
   - `context-menu.ts`: the app's one menu (right-click, the menu key, a ⋯ button); `chat-actions.ts` is a chat's.
   - `pages/help.ts`: the in-app help, for the person using the app. Change it with any feature or key it describes:
     its `SHORTCUTS` must list every key the app answers.

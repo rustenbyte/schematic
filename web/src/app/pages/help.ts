@@ -123,7 +123,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
     <header class="topbar">
       <app-sidebar-toggle />
       @if (!layout.wide()) {
-        <a class="icon-btn" routerLink="/" aria-label="Back"><app-icon name="chevron-left" [size]="20" /></a>
+        <a class="icon-btn" routerLink="/settings" aria-label="Back"><app-icon name="chevron-left" [size]="20" /></a>
       }
       <span class="title" [class.pad]="layout.wide()">Help</span>
     </header>
@@ -160,7 +160,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
           <ul>
             <li>
               <strong>A new workflow</strong>: the <app-icon class="inline" name="plus" [size]="13" /> beside a project in the sidebar, or New workflow
-              on the project's page. It opens at once; your first message names it.
+              on the project's page or the Overview (which asks for the project). It opens at once; your first message names it.
             </li>
             <li>
               Every workflow's chat is an ordinary <code>claude</code> in its own terminal on the Mac, on your own subscription. What you send reaches
@@ -259,7 +259,10 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               removes. Approve <kbd>Y</kbd> lets Claude start, in the mode it was in before planning. Keep planning <kbd>N</kbd> sends it back, with a note
               for Claude if you write one (<kbd>Enter</kbd> sends it). The card stays in the chat with how it was answered.
             </li>
-            <li>The workflows waiting for an answer are counted in the sidebar, and listed under Needs you on the Overview.</li>
+            <li>
+              The workflows waiting for an answer are counted in the sidebar (on the phone, on its Workflows tab), and listed under Needs you on the
+              Overview.
+            </li>
           </ul>
         </section>
 
@@ -470,7 +473,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
           <h2 id="notifications-title">Notifications</h2>
           <ul>
             <li>
-              Turn them on for each device: at the foot of the sidebar on the Mac, or on the phone's Overview. When Claude finishes a turn, the device
+              Turn them on for each device: at the foot of the sidebar on the Mac, or in the phone's Settings. When Claude finishes a turn, the device
               gets the workflow's title and the start of the answer; a tap opens it.
             </li>
             <li>
@@ -490,9 +493,14 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               were typing stays.
             </li>
             <li>
-              Pages stack: the Overview, then a project, then a workflow; Back goes to the project. Under the top bar a row holds the views, then
-              the view's dock tabs (the chat, and the view's own: Changes and Console; Sheets, Details and Flows; the Item; Element and Log),
-              scrolling sideways.
+              The tab bar at the foot holds what the Mac's sidebar does: <strong>Workflows</strong> (what needs you, every workflow, and New
+              workflow), <strong>Projects</strong>, <strong>Usage</strong>, and <strong>Settings</strong> (theme, notifications, voice, the hub's
+              connection and this help).
+            </li>
+            <li>
+              A project and a workflow open as pages of their own over the tabs: Back goes from a workflow to its project, and from a project to
+              Projects. Under the top bar a row holds the views, then the view's dock tabs (the chat, and the view's own: Changes and Console;
+              Sheets, Details and Flows; the Item; Element and Log), scrolling sideways.
             </li>
             <li>
               On the app there is no Alt: turn on <strong>Select</strong> above it, and the next tap selects an element instead of pressing it.
@@ -530,7 +538,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
           <h2 id="settings-title">Settings and privacy</h2>
           <ul>
             <li>
-              <strong>Theme</strong>: Paper (light), Blueprint (dark), or the system's choice; at the foot of the sidebar, or on the phone's Overview.
+              <strong>Theme</strong>: Paper (light), Blueprint (dark), or the system's choice; at the foot of the sidebar, or in the phone's Settings.
             </li>
             <li>
               The hub's settings are in <code>~/.schematic/config.json</code>: <code>roots</code> and <code>pinned</code> for the projects,
