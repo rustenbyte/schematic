@@ -33,6 +33,7 @@ The body is one event or a list of events, in order. The plugin posts:
 | `commands` | on request | `commands: [{name, description, source}]` |
 | `session.end` | `session.end` | `reason` (`clear` means `/clear`; the session goes on with a new id) |
 | `session` | after `/clear` | `sessionId`, the new id |
+| `title` | on `title` | `provisional` (as the hub sent it), `title` (a few words, or `null` when the model gave none) |
 
 The hub stores what the web app needs. Every chat event has a `seq` that increases across all chats. Besides the
 plugin's events, the hub stores:
@@ -74,6 +75,10 @@ A long poll. It answers within 25 s with `[]` or a list of messages:
 - `{type:'sync'}`: the hub doesn't know this session (for example after a hub restart). The plugin answers with `hello`
   and `usage`.
 - `{type:'usage'}` and `{type:'commands'}`: the plugin posts that information.
+- `{type:'title', text, provisional}`: an untitled chat's first message, named for now by its first line
+  (`provisional`). The plugin says the message in a few words with `$.model.complete` (Haiku, through the session's own
+  client) and posts `title`. The hub puts those words in place of the first line while that still stands, and names
+  the chat's branch after what stands then.
 
 ### `POST /link/:chat/permission`
 

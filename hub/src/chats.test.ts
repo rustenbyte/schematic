@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, mock, test } from 'node:test'
-import type { HubEvent } from './chats.ts'
+import { type HubEvent, shortTitle } from './chats.ts'
 import { type Rig, rig } from './testing.ts'
 
 let r: Rig
@@ -165,6 +165,14 @@ test('a new chat is named after its first message, unless it was named already',
   await r.chats.send(chat.id, 'something else')
   assert.equal(r.chats.get(chat.id).title, 'When starting a new chat, I don’t want the dialog and make…')
 
+  // The plugin says it in a few words, which take the first line's place.
+  const asked = (await r.chats.poll(chat.id, new AbortController().signal)).filter((message) => message.type === 'title')
+  assert.deepEqual(asked, [
+    { type: 'title', text: '## when starting a new chat, I don’t want the dialog and make a title and set model etc.\nMore.', provisional: 'When starting a new chat, I don’t want the dialog and make…' },
+  ])
+  r.chats.receive(chat.id, [{ type: 'title', provisional: asked[0]!.provisional, title: '"New chat without a dialog."' }])
+  assert.equal(r.chats.get(chat.id).title, 'New chat without a dialog')
+
   const named = await r.chats.create({ projectPath: project(), title: 'Toolbar' })
   await r.chats.send(named.id, 'fix it')
   assert.equal(r.chats.get(named.id).title, 'Toolbar')
@@ -173,10 +181,29 @@ test('a new chat is named after its first message, unless it was named already',
   r.chats.receive(typed.id, [{ type: 'hello', sessionId: typed.sessionId, state: { status: 'idle' } }, { type: 'prompt', text: 'typed at the terminal' }])
   assert.equal(r.chats.get(typed.id).title, 'Typed at the terminal')
 
+  // Words that come after the person renamed it, or none at all, leave the title as it is.
+  const renamed = await r.chats.create({ projectPath: project() })
+  await r.chats.send(renamed.id, 'make the sidebar narrower')
+  r.chats.rename(renamed.id, 'Sidebar')
+  r.chats.receive(renamed.id, [{ type: 'title', provisional: 'Make the sidebar narrower', title: 'Narrower sidebar' }])
+  assert.equal(r.chats.get(renamed.id).title, 'Sidebar')
+  r.chats.receive(typed.id, [{ type: 'title', provisional: 'Typed at the terminal', title: null }])
+  assert.equal(r.chats.get(typed.id).title, 'Typed at the terminal')
+
   // One left untitled under the name it had before is named all the same.
   const older = await r.chats.create({ projectPath: project(), title: 'New chat' })
   await r.chats.send(older.id, 'rename the views')
   assert.equal(r.chats.get(older.id).title, 'Rename the views')
+})
+
+test("the plugin's few words become a title without quotes, a label or a full stop, cut near 48 characters", () => {
+  assert.equal(shortTitle('Kortere workflow- en branchnamen'), 'Kortere workflow- en branchnamen')
+  assert.equal(shortTitle('\n  Titel: "kortere namen voor workflows."\nDit is waarom.'), 'Kortere namen voor workflows')
+  assert.equal(shortTitle('**Title:** `Right-click menu on the map`'), 'Right-click menu on the map')
+  assert.equal(shortTitle('iOS zoom on text fields'), 'iOS zoom on text fields')
+  assert.equal(shortTitle('A name that goes on much longer than any title in the sidebar should'), 'A name that goes on much longer than any title…')
+  assert.equal(shortTitle(' "" '), null)
+  assert.equal(shortTitle(null), null)
 })
 
 test('what a stopped chat posts on its way out does not bring it back', async () => {
