@@ -14,8 +14,8 @@ import type {
   State,
   Status,
 } from './api';
-import type { Drawing, Wire } from './model';
-import { at, combine, detourKey, reference } from './model';
+import type { Drawing, PartRow, Wire } from './model';
+import { at, combine, detourKey, partRows, reference } from './model';
 import { QUALIFIED, isNothing, lastName, readableTest, relativePath, shortName } from './names';
 import { besideOf } from './tree';
 import { duration } from './view';
@@ -32,6 +32,8 @@ export interface PanelContext {
   readonly comparison: SheetComparison | null;
   readonly base: State | null;
   readonly head: State;
+  /** On a phone: no sheet opens beside, and Go there is Open. */
+  readonly phone: boolean;
 }
 
 const STATUS_NAMES: Readonly<Record<Status, string>> = {
@@ -187,6 +189,7 @@ export class Inspector {
     if (comparison === null || c.base === null) {
       this.replace(
         this.head([{ text: level }, { text: c.head.label }], sheet.title, null),
+        this.partList(c),
         this.section('Inside', this.facts(inside)),
         outside.length ? this.section('Outside', this.facts(outside)) : null,
         layers.length ? this.section('Layers', this.facts(layers)) : null,
@@ -202,7 +205,8 @@ export class Inspector {
         sheet.title,
         null,
       ),
-      this.section('Parts', this.facts(kinds.map((kind) => count(parts, kind)))),
+      this.partList(c),
+      this.section('Part changes', this.facts(kinds.map((kind) => count(parts, kind)))),
       this.section('Calls', this.facts(kinds.map((kind) => count(comparison.calls, kind)))),
     );
   }
@@ -696,8 +700,8 @@ export class Inspector {
     const opens =
       besideOf(part, { sheet: c.sheet.id, level: c.sheet.level }, c.index.sheets) !== null;
     const buttons = [
-      opens ? this.button('Go there', () => this.events.go(index), 'btn small primary') : null,
-      opens ? this.button('Open beside', () => this.events.beside(index), 'btn small') : null,
+      opens ? this.button(c.phone ? 'Open' : 'Go there', () => this.events.go(index), 'btn small primary') : null,
+      opens && !c.phone ? this.button('Open beside', () => this.events.beside(index), 'btn small') : null,
       part.methods.length > 0 && part.kind !== 'library'
         ? this.button(
             c.expanded.has(index) ? 'Hide methods' : 'Show methods',
@@ -707,6 +711,58 @@ export class Inspector {
         : null,
     ].filter((found) => found !== null);
     return buttons.length ? node('div', buttons, 'actions') : null;
+  }
+
+  /**
+   * The sheet's parts as a list, inside its folder and outside it: a row selects its part and brings it into sight on
+   * the drawing, and the arrow at its end opens the part's own sheet.
+   */
+  private partList(c: PanelContext): HTMLElement | null {
+    const rows = partRows(c.sheet, c.comparison);
+    const where = { sheet: c.sheet.id, level: c.sheet.level };
+    const item = (row: PartRow): HTMLElement => {
+      const pick = node(
+        'button',
+        [
+          node('span', [row.ref], 'part-ref'),
+          node('span', [row.title], 'part-title'),
+          row.status === 'same' ? null : node('span', [STATUS_NAMES[row.status]], `mark-chip ${row.status}`),
+          row.calls ? node('span', [String(row.calls)], 'n') : null,
+        ],
+        'part-pick',
+      );
+      pick.type = 'button';
+      pick.title = `${ROLE_NAMES[row.role] ?? row.role}${row.calls ? `, ${row.calls} ${row.calls === 1 ? 'call' : 'calls'}` : ''}`;
+      pick.addEventListener('click', () => this.events.selectPart(row.index));
+      const opens = besideOf(at(c.sheet.parts, row.index), where, c.index.sheets) !== null;
+      return node('li', [pick, opens ? this.openArrow(row.title, () => this.events.go(row.index)) : null]);
+    };
+    const inside = rows.filter((row) => !row.outside);
+    const outside = rows.filter((row) => row.outside);
+    const lists = [
+      inside.length ? this.section('Parts', node('ul', inside.map(item), 'part-list')) : null,
+      outside.length ? this.section('Outside the folder', node('ul', outside.map(item), 'part-list')) : null,
+    ].filter((found) => found !== null);
+    return lists.length ? node('div', lists) : null;
+  }
+
+  /** A row's way into the sheet its part stands for: an arrow. */
+  private openArrow(title: string, action: () => void): HTMLButtonElement {
+    const button = node('button', [], 'part-open');
+    button.type = 'button';
+    button.title = `Open the sheet of ${title}`;
+    button.setAttribute('aria-label', `Open the sheet of ${title}`);
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('width', '16');
+    svg.setAttribute('height', '16');
+    svg.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', 'M6 3.5 10.5 8 6 12.5');
+    svg.append(path);
+    button.append(svg);
+    button.addEventListener('click', action);
+    return button;
   }
 
   private connections(c: PanelContext, index: number): HTMLElement | null {
@@ -823,14 +879,18 @@ export class Inspector {
     return found;
   }
 
-  /** Shows a panel. Each ends in what can be done with what it shows, and that always includes asking about it. */
+  /**
+   * Shows a panel: its head, then what can be done with what it shows (which always includes asking about it), so the
+   * actions are in sight before the rest, as in the half of a phone's sheet.
+   */
   private replace(...children: Content[]): void {
     const shown = children.filter((child): child is Node | string => child !== null);
     const ask = this.button('Ask about this', () => this.events.ask(), 'btn small');
     ask.title = 'Ask Claude about this in a chat of the project (A)';
-    const last = shown.at(-1);
-    if (last instanceof HTMLElement && last.classList.contains('actions')) last.append(ask);
-    else shown.push(node('div', [ask], 'actions'));
+    const found = shown.findIndex((child) => child instanceof HTMLElement && child.classList.contains('actions'));
+    const actions = found >= 0 ? (shown.splice(found, 1)[0] as HTMLElement) : node('div', [], 'actions');
+    actions.append(ask);
+    shown.splice(1, 0, actions);
     this.box.replaceChildren(...shown);
   }
 }

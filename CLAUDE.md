@@ -102,7 +102,8 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
   - `workbench/*`: the frame every page in the middle is built on (`frame.ts`): a view in the middle with the dock
     beside it, in one of two scopes. A workflow (`/c/:chatId`, `workflow-page.ts`; a chat is a workflow to the person)
     has its Chat, App, Schema, Files (its worktree) and GitHub; a project (`/p/:projectId`) its Workflows and its own
-    Schema, Files and GitHub. The top bar holds the scope's title and its views (`views.ts`: ⌥1 and on, the view each
+    Schema, Files and GitHub. On a phone the dock is a bottom sheet over the view: a bar of its tabs at rest, raised
+    halfway or all the way by a tab or a drag (`sheet.ts`), and its `cover` tells the view how much is hidden. The top bar holds the scope's title and its views (`views.ts`: ⌥1 and on, the view each
     workflow had open last, a dot where Claude showed something unseen); a view's own controls are in its toolbar row
     (`[surfaceBar]`). The workflow's chat is docked beside its other views (`docked-chat.ts`; on a project's, A starts
     a workflow), and `sight.ts` keeps what the person has in sight, for Claude. A new view is another view on the

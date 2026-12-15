@@ -61,7 +61,7 @@
   .flow-groups .empty { color: var(--ink-2); padding: 4px 8px; margin: 0; font-size: var(--t-sm); }
   /* stage: a sheet on the desk */
   .stage { position: relative; overflow: hidden; min-width: 0; min-height: 0; background: var(--desk); }
-  .stage svg { width: 100%; height: 100%; display: block; cursor: grab; user-select: none; -webkit-user-select: none; }
+  .stage svg { width: 100%; height: 100%; display: block; cursor: grab; user-select: none; -webkit-user-select: none; touch-action: none; overscroll-behavior: none; -webkit-touch-callout: none; }
   .stage svg.dragging { cursor: grabbing; }
   .progress { position: absolute; left: 0; right: 0; top: 0; height: 2px; overflow: hidden; z-index: 3; opacity: 0; transition: opacity 120ms ease; }
   .progress::after { content: ""; position: absolute; top: 0; bottom: 0; width: 30%; background: var(--current); animation: map-travel 900ms ease-in-out infinite; }
@@ -120,7 +120,7 @@
   .wire { fill: none; stroke: var(--ink); stroke-width: 1.1; stroke-linejoin: round; }
   /* a request over HTTP leaves its program: a chain line, as a drawing marks what runs outside the part */
   .wire.http { stroke-dasharray: 11 3 2 3; }
-  .hit { fill: none; stroke: transparent; stroke-width: 9; cursor: pointer; }
+  .hit { fill: none; stroke: transparent; stroke-width: var(--hit, 9); cursor: pointer; }
   .junction { fill: var(--ink); }
   .halo { fill: none; stroke: var(--current-halo); stroke-width: 6; stroke-linejoin: round; pointer-events: none; }
   .count { fill: var(--current); font-size: 10px; font-weight: 650; font-variant-numeric: tabular-nums; paint-order: stroke; stroke: var(--film); stroke-width: 3px; }
@@ -368,7 +368,47 @@
   .phone-sheets button.current { background: var(--accent-soft); font-weight: 620; }
   .phone-sheets .n { margin-left: auto; color: var(--faint); font-size: var(--fs-sm); }
   @media (max-width: 999px) {
-    .title-block, .sheet-tools .segmented, .divider { display: none; }
+    .title-block { display: none; }
+  }
+
+  /* The sheet's parts as a list, in Details with nothing selected: a row selects, its arrow opens. */
+  .inspector .part-list li { display: flex; align-items: center; gap: 2px; padding: 0; }
+  .inspector .part-list li + li { border-top: 1px dotted var(--rule); }
+  .inspector .part-pick { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; min-height: 30px; padding: 4px 6px; margin-left: -6px; border: 0; border-radius: var(--r-sm); background: none; color: var(--ink); text-align: left; }
+  .inspector .part-pick:hover { background: var(--current-soft); }
+  .inspector .part-ref { flex: none; min-width: 2.4em; color: var(--ink-3); font-size: var(--t-xs); font-stretch: condensed; font-variant-numeric: tabular-nums; }
+  .inspector .part-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 560; }
+  .inspector .part-pick .mark-chip { flex: none; }
+  .inspector .part-pick .n { margin-left: auto; padding-left: 8px; }
+  .inspector .part-open { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border: 0; border-radius: var(--r-sm); background: none; color: var(--ink-2); }
+  .inspector .part-open:hover { color: var(--current); background: var(--current-soft); }
+  .inspector .part-open path { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  @media (pointer: coarse) {
+    .inspector .part-pick { min-height: 40px; }
+    .inspector .part-open { width: 40px; height: 40px; }
+  }
+
+  /* The schema on a phone: one row over it (the folder above, the sheet, its level, more), Fit above the sheet. */
+  .up { margin-left: calc(-1 * var(--s2)); }
+  .where button.here { flex: 0 1 auto; min-width: 0; max-width: 100%; padding: 0; border: 0; background: none; color: var(--text-strong); font-size: var(--fs-md); text-align: left; }
+  .phone-sub { flex: 0 0 100%; order: 9; display: flex; align-items: center; gap: 6px; padding: 0 0 var(--s2); overflow-x: auto; scrollbar-width: none; font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; }
+  .phone-sub .inline-select { height: 28px; }
+  .level-chip { flex: none; height: 30px; max-width: 128px; padding: 0 8px; border: 1px solid var(--border); border-radius: var(--r); background: var(--surface-2); color: var(--text); font-size: var(--fs-ui); font-weight: 550; }
+  .stage.phone .fit { top: auto; right: 12px; bottom: calc(var(--cover, 0px) + 12px); height: 40px; padding: 0 14px; color: var(--ink); font-weight: 600; transition: bottom var(--t-slow) var(--ease-out); }
+  .stage.phone .pointer { bottom: calc(var(--cover, 0px) + 64px); left: 12px; width: calc(100% - 24px); transition: bottom var(--t-slow) var(--ease-out); }
+  .stage.phone .notice { bottom: calc(var(--cover, 0px) + 64px); left: 12px; right: 12px; }
+  .stage.phone:has(.pointer) .notice { bottom: calc(var(--cover, 0px) + 170px); }
+  .stage.phone .scan-sheet { top: 12px; right: 12px; width: calc(100% - 24px); }
+  @media (max-width: 999px) {
+    .sep.wide-only { display: none; }
+    .inspector .head { padding: 14px 16px 10px; }
+    .inspector .actions { padding: 12px 16px 0; }
+    .inspector section { margin: 14px 16px 0; }
+    .inspector .doc { padding: 12px 16px 2px; }
+    .inspector .tags { padding: 12px 16px 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .stage.phone .fit, .stage.phone .pointer { transition: none; }
   }
   /* The drawing, its details and its flows keep the drawing's own size of text; the chat in the dock keeps the app's. */
   .stage, .inspector, .flows, .phone-sheets { font-size: var(--t-md); line-height: 1.45; }

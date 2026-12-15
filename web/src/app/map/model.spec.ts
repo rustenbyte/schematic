@@ -12,6 +12,7 @@ import {
   drawing,
   elkGraph,
   highlight,
+  partRows,
   pickPart,
   pickWire,
   reference,
@@ -849,4 +850,38 @@ test('a sheet without libraries has no rail', () => {
     rail: null,
   };
   assert.strictEqual(railLayout(base, graph.rail), base);
+});
+
+test('the parts of a sheet as a list: inside first, by role and name, with the calls each makes and takes', () => {
+  const rows = partRows(SHEET, null);
+  assert.deepEqual(
+    rows.map((row) => [row.ref, row.title, row.outside, row.calls]),
+    [
+      ['U1', 'Orders', false, 4],
+      ['U2', 'Ledger', false, 5],
+      ['U3', 'rules', false, 1],
+      ['U4', 'shop.app', true, 1],
+      ['L5', 'pyoxigraph', true, 1],
+    ],
+  );
+  assert.isTrue(rows.every((row) => row.status === 'same'));
+});
+
+test('the list of parts says what a comparison added, changed or removed', () => {
+  const comparison: SheetComparison = {
+    base: 'a',
+    head: 'b',
+    sheet: SHEET,
+    parts: SHEET.parts.map((_, index) => ({
+      status: index === 1 ? 'added' : index === 2 ? 'removed' : 'same',
+      methods: {},
+      doc: false,
+      changes: 0,
+    })),
+    calls: SHEET.calls.map(() => 'same'),
+  };
+  const status = new Map(partRows(SHEET, comparison).map((row) => [row.title, row.status]));
+  assert.equal(status.get('Ledger'), 'added');
+  assert.equal(status.get('rules'), 'removed');
+  assert.equal(status.get('Orders'), 'same');
 });

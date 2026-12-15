@@ -45,7 +45,8 @@ export interface SheetEvents {
   /** A part was right-clicked, at a point of the window: offer what can be done with it. */
   readonly menu: (index: number, x: number, y: number) => void;
   readonly wire: (wire: Wire) => void;
-  readonly clear: () => void;
+  /** The sheet around the parts was clicked, at a point of the window: nothing is selected, or what is in reach of it. */
+  readonly clear: (clientX: number, clientY: number) => void;
   readonly dragging: () => boolean;
 }
 
@@ -100,9 +101,9 @@ export class SheetView {
       view,
     );
     for (const surface of [desk, sheet]) {
-      surface.addEventListener('click', () => {
+      surface.addEventListener('click', (event) => {
         if (!this.events.dragging()) {
-          this.events.clear();
+          this.events.clear(event.clientX, event.clientY);
         }
       });
     }

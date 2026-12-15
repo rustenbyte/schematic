@@ -438,6 +438,49 @@ export function reference(part: Part, index: number): string {
   return `${letter}${index + 1}`;
 }
 
+/** A part of a sheet as the list of its parts has it: what the drawing calls it, and how much it calls and is called. */
+export interface PartRow {
+  readonly index: number;
+  readonly ref: string;
+  readonly title: string;
+  readonly role: Part['role'];
+  readonly outside: boolean;
+  readonly status: Status;
+  /** The calls it makes and takes on the sheet, counted. */
+  readonly calls: number;
+}
+
+/** The order of the list: folders first, then what a user sees, the services, the classes inside, and modules. */
+const ROLE_ORDER: readonly Part['role'][] = ['package', 'view', 'service', 'internal', 'module', 'library'];
+
+/**
+ * The parts of a sheet as a list: those inside its folder first, then those outside it, each by its role and then by
+ * name. With a comparison, each says whether it was added, changed or removed.
+ */
+export function partRows(sheet: Sheet, comparison: SheetComparison | null): PartRow[] {
+  const calls = new Map<number, number>();
+  for (const call of sheet.calls) {
+    calls.set(call.source, (calls.get(call.source) ?? 0) + call.count);
+    if (call.target !== call.source) calls.set(call.target, (calls.get(call.target) ?? 0) + call.count);
+  }
+  return sheet.parts
+    .map((part, index) => ({
+      index,
+      ref: reference(part, index),
+      title: part.title,
+      role: part.role,
+      outside: part.outside,
+      status: comparison?.parts[index]?.status ?? 'same',
+      calls: calls.get(index) ?? 0,
+    }))
+    .sort(
+      (a, b) =>
+        Number(a.outside) - Number(b.outside) ||
+        ROLE_ORDER.indexOf(a.role) - ROLE_ORDER.indexOf(b.role) ||
+        a.title.localeCompare(b.title),
+    );
+}
+
 /** A library on the rail along the top of the sheet, by its index among the sheet's parts, and its size. */
 export interface RailPart {
   readonly index: number;
