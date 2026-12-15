@@ -396,7 +396,7 @@ export class SheetView {
         const lit = facts?.rows.get(index)?.has(row) ?? false;
         const other = row === OTHER;
         const method = change?.methods[row] ?? 'same';
-        const mark = method === 'added' ? '+ ' : method === 'removed' ? '− ' : '';
+        const mark = method === 'added' ? '+ ' : method === 'removed' ? '− ' : method === 'changed' ? 'Δ ' : '';
         text(
           g,
           8,

@@ -187,6 +187,7 @@
   .part.removed .title, .part.removed .row { fill: var(--removed); }
   .row.added { fill: var(--added); font-weight: 650; }
   .row.removed { fill: var(--removed); text-decoration: line-through; }
+  .row.changed { fill: var(--changed); font-weight: 650; }
   .wire.added { stroke: var(--added); stroke-width: 1.6; }
   .wire.removed { stroke: var(--removed); stroke-dasharray: 5 3; }
   .wire.rises { stroke-dasharray: 1.5 3; stroke-linecap: round; stroke-width: 1.4; }

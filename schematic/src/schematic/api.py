@@ -1,9 +1,10 @@
 """The answers about one project's sheets: what the engine serves for each project, by path."""
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from schematic.changes import Comparison
-from schematic.errors import UnknownNameError
+from schematic.errors import SchematicError, UnknownNameError
+from schematic.proposals import Asked, Proposal, plan, propose
 from schematic.sheets import Level, Sheets
 from schematic.states import States
 
@@ -15,6 +16,8 @@ def answer(states: States, parts: list[str], query: dict[str, list[str]]) -> Bas
             return states.index()
         case ["states", state, "data"]:
             return states.sheets(state).data(query.get("call", []))
+        case ["states", state, "plan"] | ["states", state, "sheets", _, "proposed"]:
+            return _planned(states.sheets(state), state, parts[2:], query)
         case ["states", state, *rest]:
             return _state(states.sheets(state), rest, query)
         case ["compare", base, head, *rest]:
@@ -39,6 +42,18 @@ def _state(sheets: Sheets, rest: list[str], query: dict[str, list[str]]) -> Base
     return None
 
 
+def _planned(sheets: Sheets, state: str, rest: list[str], query: dict[str, list[str]]) -> BaseModel | None:
+    """A plan placed on the state's sheets, and a sheet drawn with it: `?proposal=` gives it as JSON."""
+    match rest:
+        case ["plan"]:
+            sheet = query.get("sheet", [None])[-1]
+            level = level_of(query) if "level" in query else None
+            return plan(sheets, read(Asked, query), sheet=sheet, level=level)
+        case ["sheets", sheet_id, "proposed"]:
+            return propose(sheets, sheet_id, level_of(query), read(Proposal, query), state=state)
+    return None
+
+
 def _compare(comparison: Comparison, rest: list[str], query: dict[str, list[str]]) -> BaseModel | None:
     match rest:
         case []:
@@ -46,6 +61,14 @@ def _compare(comparison: Comparison, rest: list[str], query: dict[str, list[str]
         case ["sheets", sheet_id]:
             return comparison.sheet(sheet_id, level_of(query))
     return None
+
+
+def read[T: BaseModel](model: type[T], query: dict[str, list[str]]) -> T:
+    """The proposal given as JSON with `?proposal=`: what a plan touches, as named or as placed."""
+    try:
+        return model.model_validate_json(query.get("proposal", ["{}"])[-1])
+    except ValidationError as error:
+        raise SchematicError(f"not a proposal: {error.errors()[0]['msg']}") from None
 
 
 def level_of(query: dict[str, list[str]]) -> Level:

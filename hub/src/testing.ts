@@ -186,6 +186,25 @@ if (args[0] === 'engine') {
         unknown: names.filter((name) => name.startsWith('no')).map((name) => ({ name, candidates: name === 'nope' ? ['shop.hope'] : [] })),
       }))
     }
+    if (url.pathname === '/states/working/plan') {
+      // A plan placed in shop: what it adds is a file of shop, what it names starting with "no" is not on the map.
+      const asked = JSON.parse(url.searchParams.get('proposal'))
+      const stem = (name) => name.replace(/\.[a-z]+$/, '')
+      const known = asked.changed.filter((name) => !name.startsWith('no'))
+      return response.end(JSON.stringify({
+        sheet: url.searchParams.get('sheet') ?? 'shop',
+        level: url.searchParams.get('level') ?? 'container',
+        proposal: {
+          added: asked.added.map((added) => ({ name: added.name, id: 'shop.' + stem(added.name), title: stem(added.name), kind: 'module', holder: 'shop', path: project + '/shop/' + added.name })),
+          changed: known.map((name) => 'shop.' + name),
+          removed: asked.removed.map((name) => 'shop.' + name),
+          members: [],
+          calls: asked.wires.map((wire) => ({ source: 'shop.' + stem(wire.source), source_method: '', target: 'shop.' + stem(wire.target), target_method: '', status: wire.status })),
+        },
+        found: known.map((name) => ({ name, id: 'shop.' + name, title: name, kind: 'module', path: project + '/shop/' + name + '.py' })),
+        unknown: asked.changed.filter((name) => name.startsWith('no')).map((name) => ({ name, candidates: [] })),
+      }))
+    }
     if (url.pathname.startsWith('/states/missing')) {
       response.statusCode = 404
       return response.end(JSON.stringify({ detail: 'no scan yet: run \`schematic scan\`', kind: 'missing' }))
