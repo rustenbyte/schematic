@@ -133,6 +133,10 @@ const OPEN_KEY = 'ci.sidebar.open';
                 <app-icon name="code" [size]="13" />
                 <span class="chat-title ellipsis">Files</span>
               </a>
+              <a class="chat-row surface-row" [routerLink]="['/p', project.id, 'app']" routerLinkActive="active" title="The project's app, run from the chat at hand's worktree, with that chat beside it">
+                <app-icon name="monitor" [size]="13" />
+                <span class="chat-title ellipsis">App</span>
+              </a>
               @for (chat of project.recent.slice(0, 12); track chat.id) {
                 @if (renaming() === chat.id) {
                   <div class="chat-row renaming">
@@ -334,6 +338,7 @@ export class Sidebar {
       { label: 'Map', icon: 'sheet', run: () => void this.router.navigate(['/p', project.id, 'map']) },
       ...(project.github ? [{ label: 'GitHub', icon: 'board', run: () => void this.router.navigate(['/p', project.id, 'github']) } satisfies MenuEntry] : []),
       { label: 'Files', icon: 'code', run: () => void this.router.navigate(['/p', project.id, 'files']) },
+      { label: 'App', icon: 'monitor', run: () => void this.router.navigate(['/p', project.id, 'app']) },
       'separator',
       { label: this.isOpen(project.id) ? 'Hide chats' : 'Show chats', icon: 'chat', run: () => this.toggle(project.id) },
       { label: 'Copy path', icon: 'copy', run: () => void copyText(project.path) },

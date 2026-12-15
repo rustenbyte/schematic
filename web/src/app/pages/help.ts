@@ -14,6 +14,7 @@ export const SECTIONS: readonly { id: string; title: string }[] = [
   { id: 'panels', title: 'Changes, Console and Files' },
   { id: 'map', title: 'The map' },
   { id: 'github', title: 'GitHub' },
+  { id: 'app', title: 'The app' },
   { id: 'menus', title: 'Menus' },
   { id: 'notifications', title: 'Notifications' },
   { id: 'phone', title: 'On the phone' },
@@ -31,7 +32,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
     rows: [
       { keys: ['⌘K'], what: 'Find a project or chat, in the sidebar' },
       { keys: ['?'], what: 'This help, at its keys' },
-      { keys: [']'], what: 'Show or hide the dock beside the chat, the map, GitHub or the files' },
+      { keys: [']'], what: 'Show or hide the dock beside the chat, the map, GitHub, the files or the app' },
       { keys: ['Right-click', 'Shift+F10', 'Menu key'], what: 'The menu of a chat, a project, or a part of the map' },
       { keys: ['Shift+right-click'], what: 'The browser’s own menu instead' },
     ],
@@ -96,6 +97,15 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
       { keys: ['A'], what: 'Ask the chat at hand about the selected issue or pull request' },
       { keys: ['/'], what: 'Filter: words, a label, a person, or #12' },
       { keys: ['Esc'], what: 'Clear the selection; in the filter, clear it' },
+    ],
+  },
+  {
+    title: 'On the app',
+    rows: [
+      { keys: ['Alt+hover'], what: 'Outline an element of the app, with the component it is in' },
+      { keys: ['Alt+click'], what: 'Select it: Claude sees it, and Element shows its components and their files' },
+      { keys: ['A'], what: 'Ask the chat at hand about the selected element' },
+      { keys: ['Esc'], what: 'Clear the selection' },
     ],
   },
 ];
@@ -255,24 +265,25 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
         <section id="workbench" aria-labelledby="workbench-title">
           <h2 id="workbench-title">The workbench</h2>
           <p>
-            The middle of the window holds one thing of a project to work on: a chat, its map, its GitHub or its files. Beside it on the right is the
+            The middle of the window holds one thing of a project to work on: a chat, its map, its GitHub, its files or its app. Beside it on the right is the
             <strong>dock</strong>, with what you work with.
           </p>
           <ul>
             <li>Beside a chat, the dock holds its Changes, Console and Files.</li>
             <li>
-              Beside the map, GitHub or the files, the dock holds the <strong>chat at hand</strong>: the project's chat you opened last. It goes along
+              Beside the map, GitHub, the files or the app, the dock holds the <strong>chat at hand</strong>: the project's chat you opened last. It goes along
               as you move between them. Pick another in the dock's list, start one with <app-icon class="inline" name="plus" [size]="13" />,
               or open it on its own with <app-icon class="inline" name="open" [size]="13" />.
             </li>
-            <li><kbd>]</kbd> shows or hides the dock; drag its edge to size it. The chat, the map, GitHub and the files each keep their own.</li>
+            <li><kbd>]</kbd> shows or hides the dock; drag its edge to size it. The chat, the map, GitHub, the files and the app each keep their own.</li>
             <li>
-              <kbd>A</kbd> puts what is selected (a part of the map, an issue, the open file at its line) into the box of the chat at hand; your question
-              follows.
+              <kbd>A</kbd> puts what is selected (a part of the map, an issue, the open file at its line, an element of the app) into the box of the chat
+              at hand; your question follows.
             </li>
             <li>
-              Claude sees what you have in sight on the map, on GitHub and in the files, and <strong>points</strong> at what it talks about: it lights
-              parts of the map and issues on GitHub, and marks the lines of a file. What you have open shows it at once, with what Claude says of it; each show also
+              Claude sees what you have in sight on the map, on GitHub, in the files and in the app, and <strong>points</strong> at what it talks about: it
+              lights parts of the map and issues on GitHub, marks the lines of a file, and outlines an element of the app. What you have open shows it at
+              once, with what Claude says of it; each show also
               stays in the chat as a card that shows it again. Claude never changes what is in the middle: that is yours.
             </li>
           </ul>
@@ -379,6 +390,42 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
           </ul>
         </section>
 
+        <section id="app" aria-labelledby="app-title">
+          <h2 id="app-title">The app</h2>
+          <p>
+            <strong>App</strong> under a project in the sidebar runs the project's own app and shows it, with the chat at hand beside it. It is that
+            chat's app: its servers run in the chat's worktree, so what Claude changes shows as it changes it.
+          </p>
+          <ul>
+            <li>
+              The hub runs what the project's <code>.claude/launch.json</code> names, the file Claude Code's desktop app reads: each server on a free
+              port of its own, given as <code>PORT</code> (and each other server's as <code>PORT_&lt;NAME&gt;</code>). A worktree without its
+              dependencies gets them first (<code>npm ci</code>, <code>uv sync</code>). Without the file, Ask Claude to write it.
+            </li>
+            <li>
+              The app stops when its chat stops or is archived, and with the hub. Start, Restart and Stop are in the header; with several servers,
+              choose which to see there.
+            </li>
+            <li>
+              <kbd>Alt</kbd>+hover outlines an element with the component it is in; <kbd>Alt</kbd>+click selects it, and the app never hears that
+              click. Claude sees what you select. The <strong>Element</strong> tab shows its components, each file opening in the files or on the map,
+              and how it is laid out. <kbd>A</kbd> asks the chat at hand about it.
+            </li>
+            <li>
+              Claude opens pages and outlines elements here, and can offer ways to style something to <strong>try</strong> on the page: flip between
+              them, then Build this asks Claude to build the one on.
+            </li>
+            <li>
+              The <strong>Log</strong> tab has what went wrong lately (errors in the page's console, requests the server failed) and each server's
+              output. Claude reads the same.
+            </li>
+            <li>
+              The app is shown on a port of its own (4410 and up), never under the hub's address, so nothing in it can reach the hub or a chat. Open
+              it in a tab of its own with <app-icon class="inline" name="open" [size]="13" />.
+            </li>
+          </ul>
+        </section>
+
         <section id="menus" aria-labelledby="menus-title">
           <h2 id="menus-title">Menus</h2>
           <p>
@@ -414,7 +461,11 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
             <li>
               Pages stack: the Overview, then a project, then a chat. A chat has tabs for Changes, Console and Files; the map has tabs for its
               drawing, the chat at hand, its sheets, Details and Flows; GitHub has tabs for itself, the chat at hand and the Item selected (a tap
-              selects and opens it); the files have tabs for themselves and the chat at hand.
+              selects and opens it); the files have tabs for themselves and the chat at hand; the app has tabs for itself, the chat at hand, the
+              Element selected and its Log.
+            </li>
+            <li>
+              On the app there is no Alt: turn on <strong>Select</strong> in its header, and the next tap selects an element instead of pressing it.
             </li>
             <li>Return adds a line: send with the button. A chat's <app-icon class="inline" name="more" [size]="13" /> button has its menu.</li>
           </ul>

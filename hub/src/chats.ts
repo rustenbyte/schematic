@@ -184,8 +184,8 @@ const KEYS = new Set(['Enter', 'Escape', 'Up', 'Down', 'Left', 'Right', 'Tab', '
 
 /** The plugin's read-only schematic tools (plugin/hooks/register.ts). */
 const SCHEMATIC_TOOLS = ['schematic_routes', 'schematic_trace', 'schematic_chip', 'schematic_flows', 'schematic_flow', 'map_show', 'map_view']
-/** The workbench's tools that need nothing but the hub: they point at the files, and ask what is open there. */
-const WORKBENCH_TOOLS = ['files_show', 'files_view']
+/** The workbench's tools that need nothing but the hub: they point at the files and the app, and ask what is open there. */
+const WORKBENCH_TOOLS = ['files_show', 'files_view', 'app_show', 'app_view']
 /** The GitHub surface's, for a project on GitHub with gh set up: they read it, and point at its issues. */
 const GITHUB_TOOLS = ['github_show', 'github_view']
 

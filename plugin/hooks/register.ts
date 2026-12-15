@@ -14,7 +14,8 @@ import type { EngineInterface, Register } from 'claude-code'
  * - gives Claude the workbench beside the chat in the app: `files_show` opens a file at the lines it means,
  *   `files_view` tells what the person has open there; with `CI_SCHEMATIC` set, schematic's read-only queries, and
  *   the project's map: `map_show` shows the person parts of it, `map_view` tells what they have in sight there; with
- *   `CI_GITHUB` (the project's repository on GitHub), its issues: `github_show` and `github_view`.
+ *   `CI_GITHUB` (the project's repository on GitHub), its issues: `github_show` and `github_view`; and the project's
+ *   running app (its `.claude/launch.json`, run in the chat's worktree): `app_show` and `app_view`.
  *
  * Prompts and slash commands do not come through here: the hub types them into the terminal, so they are the
  * person's own input, as at the keyboard.
@@ -44,7 +45,7 @@ const PLAN_LIMIT = 100_000
  * person at something, so they never ask, in any permission mode. The plugin answers them at `tool.call`, before the
  * permission check: plan mode holds a registered tool as a write, whatever `--allowedTools` or a hook's allow says.
  */
-const OWN_TOOL = /^(mcp__hub-link__)?(schematic_(routes|trace|chip|flows|flow)|(map|files|github)_(show|view))$/
+const OWN_TOOL = /^(mcp__hub-link__)?(schematic_(routes|trace|chip|flows|flow)|(map|files|github|app)_(show|view))$/
 
 /** The tool calls running now, by id, each with its tool and its input as `canonical` writes it. */
 const running = new Map<string, { tool: string; input: string }>()
@@ -289,6 +290,50 @@ const SURFACE_TOOLS = [
     description:
       "What the person has in sight on this project's GitHub surface beside the chat: the view (the milestones, a Project's board, or the issues and pull requests), the milestone or project open, the filter, the item selected and the items in sight, by number and title. Call it before you answer when they refer to it: \"this issue\", \"these\", \"the selected one\", \"what I'm looking at\".",
     searchHint: 'github issue selected sight board milestone',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    surface: 'app',
+    name: 'app_show',
+    description:
+      "Shows the person this project's running app, on the workbench of the schematic app beside this chat: the app as its `.claude/launch.json` runs it (its dev servers), in this chat's own worktree, so your changes show as you make them. It opens a page of the app, outlines an element there with your note, and can put 2 to 4 CSS options on the page for the person to flip between before anything is built. Use it whenever you talk about the UI: point at the element instead of describing where it is; after a change, open the page where it shows; when there is more than one good way to style something, offer the ways as options instead of picking one. It starts the app when it is not running (installing its dependencies first in a new worktree), and answers with what it showed. Without a launch file it says how to write one.",
+    searchHint: 'app ui page element outline preview options css dev server',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'A page of the app to open, from its root: `/settings`.' },
+        selector: { type: 'string', description: 'A CSS selector of the element to outline, such as app_view gives for the selected one.' },
+        options: {
+          type: 'array',
+          minItems: 2,
+          maxItems: 4,
+          items: {
+            type: 'object',
+            properties: {
+              label: { type: 'string', description: 'A few words the person tells the option by: "Right-aligned".' },
+              css: { type: 'string', description: 'The CSS that makes the option, applied live on the page while the person looks at it.' },
+              component: {
+                type: 'string',
+                description: "The Angular component class the CSS is written for, as in its own stylesheet (`:host` is its host): it then reaches that component's elements only. Without it, the CSS applies to the whole page.",
+              },
+            },
+            required: ['label', 'css'],
+            additionalProperties: false,
+          },
+          description: 'Ways to style what you are talking about, to try on the page: the person flips between them, and picking one asks you to build it. CSS only: say what an option that also changes markup cannot show.',
+        },
+        restart: { type: 'boolean', description: "Restart the app's servers first: after changing its launch file, its dependencies, or code its dev server does not reload." },
+        note: { type: 'string', description: 'One sentence the person reads with it: what to look at.' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    surface: 'app',
+    name: 'app_view',
+    description:
+      "What the person has in sight in this project's running app, on the workbench beside the chat: the page, the element they selected with Alt+click (its selector, text, box, layout, HTML, and the Angular components it is in with their source files), how the app's servers are doing, and what went wrong lately (console errors, failed requests, the last lines of a server that stopped). Call it before you answer when they refer to the app: \"this\", \"this button\", \"here\", \"why does this fail\", \"what I'm looking at\". The source files it names go to files_show and map_show.",
+    searchHint: 'app ui selected element page console errors failed requests sight',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
 ] as const
@@ -675,6 +720,7 @@ export const register: Register = (on) => {
     }
     if (!linked()) return result
     await registerSurface($, 'files')
+    await registerSurface($, 'app')
     if (schematicBin !== undefined) await registerSurface($, 'map')
     if (await $.env.get('CI_GITHUB')) await registerSurface($, 'github')
     await hello($)
@@ -689,7 +735,7 @@ export const register: Register = (on) => {
   on('tool.run', { tool: /^(mcp__hub-link__)?schematic_(routes|trace|chip|flows|flow)$/ }, async ($, e) =>
     schematic($, e.tool, e as Record<string, unknown>),
   ).catch(($, e, next) => next(e))
-  on('tool.run', { tool: /^(mcp__hub-link__)?(map|files|github)_(show|view)$/ }, async ($, e) => surfaceTool($, e.tool, e as Record<string, unknown>)).catch(
+  on('tool.run', { tool: /^(mcp__hub-link__)?(map|files|github|app)_(show|view)$/ }, async ($, e) => surfaceTool($, e.tool, e as Record<string, unknown>)).catch(
     ($, e, next) => next(e),
   )
 

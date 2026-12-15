@@ -12,8 +12,8 @@ export type Surface<Sight extends object = object, Show extends object = object>
   readonly title: string
   /** A sight as the app sends it, checked: a UserError says what is wrong with it. */
   readSight(given: Record<string, unknown>): Sight
-  /** What the person has in sight, told for Claude. */
-  tell(sight: Sight): string
+  /** What the person has in sight, told for Claude; `asking` is the chat whose Claude asks, when one does. */
+  tell(sight: Sight, asking?: string | null): string
   /**
    * Places what Claude names, in the chat's project. `open` is whether the person has the surface open now: what is
    * said back tells Claude so. A null show is nothing shown, and the text says why.
@@ -54,14 +54,14 @@ export class Surfaces extends EventEmitter<{ show: [ShowEvent] }> {
     else this.sights.set(key(projectPath, name), surface.readSight(given))
   }
 
-  /** What the person has in sight on the project's surface, told for Claude. */
-  sight(projectPath: string, name: string): { text: string; sight: object | null } {
+  /** What the person has in sight on the project's surface, told for Claude (for the chat `asking`, when one asks). */
+  sight(projectPath: string, name: string, asking: string | null = null): { text: string; sight: object | null } {
     const surface = this.get(name)
     const sight = this.sights.get(key(projectPath, name))
     if (sight === undefined) {
       return { text: `The person does not have ${surface.title} open. Show them something there with ${surface.name}_show.`, sight: null }
     }
-    return { text: surface.tell(sight), sight }
+    return { text: surface.tell(sight, asking), sight }
   }
 
   /** Shows the person what a chat's Claude names on the surface: the stream takes it to the app. */

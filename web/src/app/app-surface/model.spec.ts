@@ -1,0 +1,144 @@
+import { describe, expect, it } from 'vitest';
+import type { OverlaySelection } from '../../overlay/overlay';
+import type { AppRun, AppShow } from '../api';
+import {
+  aboutElement,
+  buildOption,
+  elementName,
+  inProject,
+  isRunning,
+  mapShowOf,
+  readOverlayMessage,
+  readSelection,
+  serverState,
+  shownServer,
+  showWhat,
+  slotOrigin,
+  sourcePath,
+} from './model';
+
+const selection: OverlaySelection = {
+  tag: 'button',
+  id: 'pay',
+  classes: ['btn', 'primary'],
+  text: 'Pay now',
+  selector: '#pay',
+  box: { x: 10, y: 20, width: 120, height: 32 },
+  viewport: { width: 1280, height: 800 },
+  styles: { display: 'flex' },
+  parent: { 'justify-content': 'flex-start' },
+  html: '<button id="pay" class="btn primary">Pay now</button>',
+  components: [
+    { name: 'CartBar', file: 'src/app/cart/bar.ts', line: 12, host: 'app-cart-bar' },
+    { name: 'App', file: null, line: null, host: 'app-root' },
+  ],
+};
+
+const show: AppShow = {
+  chatId: 'c1',
+  path: '/cart',
+  selector: '#pay',
+  note: '',
+  options: [
+    { label: 'Right', css: '.bar { justify-content: flex-end }', component: 'CartBar' },
+    { label: 'Wide', css: '#pay { width: 100% }', component: null },
+  ],
+  at: 1,
+};
+
+describe('slotOrigin', () => {
+  it('is the address the workbench came by, on the slot’s port', () => {
+    expect(slotOrigin({ protocol: 'http:', hostname: '127.0.0.1' }, 4410)).toBe('http://127.0.0.1:4410');
+    expect(slotOrigin({ protocol: 'https:', hostname: 'mac.tail.ts.net' }, 4411)).toBe('https://mac.tail.ts.net:4411');
+    expect(slotOrigin({ protocol: 'http:', hostname: '::1' }, 4410)).toBe('http://[::1]:4410');
+  });
+});
+
+describe('readOverlayMessage', () => {
+  it('takes what the overlay says, checked and cut to size', () => {
+    expect(readOverlayMessage({ source: 'schematic', kind: 'route', path: '/cart', title: 'Cart' })).toEqual({ source: 'schematic', kind: 'route', path: '/cart', title: 'Cart' });
+    expect(readOverlayMessage({ source: 'schematic', kind: 'ready', path: '', title: 5 })).toEqual({ source: 'schematic', kind: 'ready', path: '/', title: '' });
+    expect(readOverlayMessage({ source: 'schematic', kind: 'outlined', found: 'yes' })).toEqual({ source: 'schematic', kind: 'outlined', found: false });
+    const picked = readOverlayMessage({ source: 'schematic', kind: 'select', selection: { ...selection, text: 'x'.repeat(500), extra: 1 } });
+    expect(picked?.kind === 'select' && picked.selection.text.length).toBe(200);
+    expect(picked?.kind === 'select' && 'extra' in picked.selection).toBe(false);
+  });
+
+  it('refuses what is not the overlay’s', () => {
+    for (const data of [null, 'hello', { kind: 'ready' }, { source: 'other', kind: 'ready' }, { source: 'schematic', kind: 'hello' }, { source: 'schematic', kind: 'select', selection: {} }]) {
+      expect(readOverlayMessage(data)).toBeNull();
+    }
+  });
+});
+
+describe('readSelection', () => {
+  it('keeps only what a selection holds, of the right kinds', () => {
+    const read = readSelection({
+      ...selection,
+      classes: ['a', 3, 'b'],
+      styles: { display: 'grid', 'Bad Key': 'x', color: 4 },
+      components: [{ name: 'Bar', file: '', line: -1, host: 'app-bar' }],
+    });
+    expect(read?.classes).toEqual(['a', 'b']);
+    expect(read?.styles).toEqual({ display: 'grid' });
+    expect(read?.components).toEqual([{ name: 'Bar', file: null, line: null, host: 'app-bar' }]);
+  });
+});
+
+describe('the files a selection names', () => {
+  it('are named from the project’s folder: Angular names them from the server’s', () => {
+    expect(sourcePath('src/app/bar.ts', 'frontend', '/w/chat1')).toBe('frontend/src/app/bar.ts');
+    expect(sourcePath('./src/app/bar.ts', '', '/w/chat1')).toBe('src/app/bar.ts');
+    expect(sourcePath('frontend/src/app/bar.ts', 'frontend', '/w/chat1')).toBe('frontend/src/app/bar.ts');
+    expect(sourcePath('/w/chat1/frontend/src/app/bar.ts', 'frontend', '/w/chat1')).toBe('frontend/src/app/bar.ts');
+    expect(inProject(selection, 'web', '/w').components.map((component) => component.file)).toEqual(['web/src/app/cart/bar.ts', null]);
+  });
+});
+
+describe('an element, in words', () => {
+  it('names it briefly, and says what the chat is asked about', () => {
+    expect(elementName(selection)).toBe('<button#pay.btn.primary> "Pay now"');
+    expect(elementName({ tag: 'div', id: null, classes: [], text: '  ' })).toBe('<div>');
+    expect(aboutElement(selection, '/cart')).toBe('About <button#pay.btn.primary> "Pay now" on /cart, in CartBar (`src/app/cart/bar.ts:12`):');
+    expect(aboutElement({ ...selection, components: [] }, '/')).toBe('About <button#pay.btn.primary> "Pay now" on /:');
+  });
+});
+
+describe('a run', () => {
+  const run: AppRun = {
+    servers: [
+      { name: 'web', cwd: 'frontend', port: 51000, state: 'running', code: null, output: [] },
+      { name: 'api', cwd: 'backend', port: 51001, state: 'exited', code: 1, output: ['boom'] },
+    ],
+    shown: 'web',
+    slot: 4410,
+    problems: [],
+    startedAt: 1,
+  };
+
+  it('shows its first server, and says how each is doing', () => {
+    expect(shownServer(run)?.name).toBe('web');
+    expect(shownServer(null)).toBeNull();
+    expect(run.servers.map(serverState)).toEqual(['Running on port 51000', 'Stopped (exit 1)']);
+    expect(isRunning(run)).toBe(true);
+    expect(isRunning({ ...run, servers: [run.servers[1]!] })).toBe(false);
+  });
+});
+
+describe('Claude’s show', () => {
+  it('says what it holds, and what to build of it', () => {
+    expect(showWhat(show)).toBe('/cart, #pay, 2 options to try');
+    expect(showWhat({ ...show, path: null, selector: null, options: [] })).toBe('');
+    expect(buildOption(show, 1)).toBe('Build option B (“Wide”) of what you showed on the app.');
+    expect(buildOption(show, 5)).toBe('');
+  });
+});
+
+describe('mapShowOf', () => {
+  it('lights the parts the map found for a file, on their sheet', () => {
+    const element = { id: 'web.cart', title: 'Cart', kind: 'component' } as never;
+    const pointing = { sheet: 'web', level: 'component', found: [{ ...(element as object), name: 'src/cart.ts' }], unknown: [] } as never;
+    expect(mapShowOf(pointing, 'working', 'c1', 5)).toEqual({ chatId: 'c1', state: 'working', sheet: 'web', level: 'component', parts: ['web.cart'], wires: [], note: '', elements: [element], at: 5 });
+    expect(mapShowOf({ sheet: 'web', level: 'component', found: [], unknown: [] }, 'working', 'c1')).toBeNull();
+  });
+});

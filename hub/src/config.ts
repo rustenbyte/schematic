@@ -44,6 +44,13 @@ export type Config = {
   speechPrompt: string
   /** whisper.cpp unused this long is stopped, to give its memory back; the next recording starts it. 0 never stops. */
   speechIdleMinutes: number
+  /**
+   * The ports a chat's app is shown on, on 127.0.0.1 only: each an origin of its own, apart from the hub's
+   * (app-proxy.ts). `ops/tailscale-serve.sh` puts them on the tailnet too, for the phone.
+   */
+  appPorts: number[]
+  /** The script the app proxy adds to an app's pages, for pointing at its elements (TypeScript, its types stripped). */
+  overlayFile: string
 }
 
 export function expandHome(path: string): string {
@@ -83,6 +90,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     speechLanguage: 'nl',
     speechPrompt: 'Claude, schematic, hub, tmux, composer, chat, branch, commit, pull request, worktree, Angular, TypeScript.',
     speechIdleMinutes: 10,
+    appPorts: [4410, 4411, 4412, 4413, 4414, 4415, 4416, 4417, 4418, 4419],
+    overlayFile: join(repo, 'web/src/overlay/overlay.ts'),
     ...file,
   }
   if (env.CI_PORT !== undefined) config.port = Number(env.CI_PORT)
@@ -99,5 +108,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     whisperServer: config.whisperServer === '' ? '' : expandHome(config.whisperServer),
     whisperModel: expandHome(config.whisperModel),
     whisperVadModel: config.whisperVadModel === '' ? '' : expandHome(config.whisperVadModel),
+    overlayFile: expandHome(config.overlayFile),
   }
 }

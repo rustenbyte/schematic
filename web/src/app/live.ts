@@ -1,5 +1,5 @@
 import { Injectable, signal } from '@angular/core';
-import type { Chat, ChatEvent, Delta, GitHubView, Limits, MapView, Shown } from './api';
+import type { AppView, Chat, ChatEvent, Delta, GitHubView, Limits, MapView, Shown } from './api';
 
 type Listener = { onEvent: (event: ChatEvent) => void; onDelta: (delta: Delta) => void };
 
@@ -16,6 +16,8 @@ export class Live {
   readonly maps = signal<ReadonlyMap<string, MapView>>(new Map());
   /** The latest of each project's GitHub the stream told of (as gh read it), by the project's folder. */
   readonly github = signal<ReadonlyMap<string, GitHubView>>(new Map());
+  /** The latest of each chat's app the stream told of: its servers starting, running, stopping, their output. */
+  readonly apps = signal<ReadonlyMap<string, AppView>>(new Map());
   /** The latest thing a chat's Claude showed on a surface of a project (its map, its files), with the project's folder. */
   readonly shown = signal<Shown | null>(null);
   readonly connected = signal(false);
@@ -54,6 +56,10 @@ export class Live {
     source.addEventListener('github', (message) => {
       const { projectPath, github } = JSON.parse((message as MessageEvent).data) as { projectPath: string; github: GitHubView };
       this.github.update((all) => new Map(all).set(projectPath, github));
+    });
+    source.addEventListener('app', (message) => {
+      const { chatId, app } = JSON.parse((message as MessageEvent).data) as { chatId: string; app: AppView };
+      this.apps.update((all) => new Map(all).set(chatId, app));
     });
     source.addEventListener('show', (message) => {
       const { projectPath, surface, show } = JSON.parse((message as MessageEvent).data) as Shown;

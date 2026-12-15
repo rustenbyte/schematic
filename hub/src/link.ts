@@ -61,7 +61,7 @@ async function handle(chats: Chats, surfaces: Surfaces, request: IncomingMessage
   if (what === 'show' || what === 'sight') {
     const surface = named ?? 'map'
     try {
-      if (what === 'sight' && request.method === 'GET') return send(response, 200, surfaces.sight(chat.projectPath, surface))
+      if (what === 'sight' && request.method === 'GET') return send(response, 200, surfaces.sight(chat.projectPath, surface, id))
       if (what === 'show' && request.method === 'POST') {
         const asked = await readJson(request)
         if (typeof asked !== 'object' || asked === null || Array.isArray(asked)) throw new UserError('ask with an object')

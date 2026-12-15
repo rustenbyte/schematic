@@ -1,5 +1,5 @@
 import { inject, Injectable, signal } from '@angular/core';
-import type { GitHubShow, MapShow } from '../api';
+import type { AppShow, GitHubShow, MapShow } from '../api';
 import { ChatAtHand } from '../workbench/at-hand';
 
 /**
@@ -43,6 +43,21 @@ export class Shows {
     const asked = this.askedGitHub();
     if (asked === null || asked.projectId !== projectId) return null;
     this.askedGitHub.set(null);
+    return asked.show;
+  }
+
+  /** A show to put on a chat's app, asked for from the chat (a click on its card). */
+  readonly askedApp = signal<{ projectId: string; show: AppShow } | null>(null);
+
+  askApp(projectId: string, show: AppShow): void {
+    this.askedApp.set({ projectId, show });
+  }
+
+  /** The show asked for on this project's app, once: null when none is. */
+  takeApp(projectId: string): AppShow | null {
+    const asked = this.askedApp();
+    if (asked === null || asked.projectId !== projectId) return null;
+    this.askedApp.set(null);
     return asked.show;
   }
 }

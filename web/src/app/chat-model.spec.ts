@@ -203,11 +203,13 @@ describe('quiet', () => {
       ]),
     );
     expect(outline(quiet(items))).toEqual(['p', 'steps(1)', 'say:This is where it goes.', 'tool', 'steps(1)', 'say:Done.', 'end']);
-    expect(['mcp__hub-link__map_show', 'map_show', 'mcp__hub-link__files_show', 'mcp__hub-link__github_show', 'mcp__hub-link__map_view', 'github_view', 'xmap_show'].map(isShow)).toEqual([
+    expect(['mcp__hub-link__map_show', 'map_show', 'mcp__hub-link__files_show', 'mcp__hub-link__github_show', 'mcp__hub-link__app_show', 'mcp__hub-link__map_view', 'github_view', 'app_view', 'xmap_show'].map(isShow)).toEqual([
       'map',
       'map',
       'files',
       'github',
+      'app',
+      null,
       null,
       null,
       null,

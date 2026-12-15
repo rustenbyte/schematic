@@ -43,6 +43,7 @@ import { Workspace } from '../workspace';
         </div>
         <a class="btn" [routerLink]="['/p', projectId(), 'map']"><app-icon name="sheet" [size]="15" /> Map</a>
         <a class="btn" [routerLink]="['/p', projectId(), 'files']" title="Browse and search the project's code"><app-icon name="code" [size]="15" /> Files</a>
+        <a class="btn" [routerLink]="['/p', projectId(), 'app']" title="The project's app, run from the chat at hand's worktree"><app-icon name="monitor" [size]="15" /> App</a>
         <button class="btn primary" [disabled]="starting()" (click)="newChat()">
           @if (starting()) {
             <span class="spin" aria-hidden="true"></span> Starting…
