@@ -517,13 +517,13 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
           <ul>
             <li>The phone reaches the Mac over your tailnet. Add the app to the Home Screen.</li>
             <li>
-              A new version of the app comes in by itself: while you are away from it, or with Reload when it says it was updated. What you
-              were typing stays.
+              A new version of the app comes in by itself: while you are away from it, or with Reload when it says it was updated.
+              <strong>Reload newest</strong> in Settings fetches it at once. What you were typing stays.
             </li>
             <li>
               The tab bar at the foot holds what the Mac's sidebar does: <strong>Workflows</strong> (what needs you, every workflow, and New
               workflow), <strong>Projects</strong>, <strong>Usage</strong>, and <strong>Settings</strong> (theme, notifications, voice, the hub's
-              connection and this help).
+              connection, Reload newest and this help).
             </li>
             <li>
               A project and a workflow open as pages of their own over the tabs: Back goes from a workflow to its project, and from a project to
@@ -575,6 +575,10 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
           <ul>
             <li>
               <strong>Theme</strong>: Paper (light), Blueprint (dark), or the system's choice; at the foot of the sidebar, or in the phone's Settings.
+            </li>
+            <li>
+              <strong>Reload newest</strong>, under Version at the foot of the sidebar or in the phone's Settings: fetches the newest schematic
+              from the hub and reloads, without waiting for it to come in by itself. What you were typing stays.
             </li>
             <li>
               The hub's settings are in <code>~/.schematic/config.json</code>: <code>roots</code> and <code>pinned</code> for the projects,
