@@ -22,6 +22,9 @@ tmux -L schematic         one session per chat: claude --plugin-dir plugin/ --se
 
 hub ─ Unix socket ~/.schematic/run/schematic.sock (0600)
    └─ schematic engine     Python (schematic/): the sheets of every project's map, from its last scan
+
+hub ─ 127.0.0.1:4410…4419  a port of its own for each chat's running app (its .claude/launch.json), framed by the app
+   └─ dev servers          run in the chat's worktree, stopped with the chat
 ```
 
 - **Messages and slash commands** are typed into the chat's terminal, so Claude gets them exactly as if you had typed
@@ -45,14 +48,14 @@ hub ─ Unix socket ~/.schematic/run/schematic.sock (0600)
   (arrow keys go through several, Escape closes). Each chat's Claude knows this: asked for a screenshot, it reads the
   file so that you see it. The hub keeps the pictures in its database.
 - **The workbench**: the middle of the window holds one surface of a project, what you work on: a chat, the map, its
-  GitHub or the files. Beside it is the dock, with what you work with. Beside a chat that is its changes, its console
+  GitHub, the files or its app. Beside it is the dock, with what you work with. Beside a chat that is its changes, its console
   and the files; beside the others it is the **chat at hand**: the project's chat you last opened, which goes along from one
   surface to the next (pick another in the dock, or start one there). `]` shows or hides the dock, and `A` puts what is
   selected on the surface into the chat's box. On the phone, the surface and each part of the dock are tabs.
 - **Claude points, and sees what you point at**, on each surface. It shows you parts of the map (`map_show`), the
-  lines of a file it means (`files_show`) and issues on GitHub (`github_show`): a surface that is open shows them at
-  once, and a card in the chat shows them again. It asks what you have in sight with `map_view`, `files_view` and
-  `github_view`. It never changes which surface is open.
+  lines of a file it means (`files_show`), issues on GitHub (`github_show`) and elements of the app (`app_show`): a
+  surface that is open shows them at once, and a card in the chat shows them again. It asks what you have in sight
+  with `map_view`, `files_view`, `github_view` and `app_view`. It never changes which surface is open.
 - **GitHub**: a project whose git remote is on GitHub has its planning as a surface, with the chat at hand beside it:
   its milestones (how far each is, when due, what it holds), the board of its GitHub Project (a column for each
   Status) and its issues and pull requests, to filter. Select one to have Claude see it; Enter shows it in full in the
@@ -63,6 +66,13 @@ hub ─ Unix socket ~/.schematic/run/schematic.sock (0600)
   file by name (`:12` for a line), ⇧⌘F searches the files, and each file Claude read or changed opens there from the
   chat. `A` asks the chat about the open file, at the line marked. Claude sees the file you have open and the lines in
   sight, and marks the lines it shows you.
+- **The app**: the project's own app, running, with the chat at hand beside it. The hub runs what the project's
+  `.claude/launch.json` names (the file Claude Code's desktop app reads) in that chat's worktree, so Claude's changes
+  show as it makes them: each server on a free port (`PORT`, and `PORT_<NAME>` for the others), dependencies installed
+  first where a worktree has none. Alt+click selects an element: Claude sees it with the Angular components it is in
+  and their source files, which open in the files or on the map, and `A` asks about it. Claude opens pages, outlines
+  elements and offers CSS options to try on the page before it builds one. Console errors, failed requests and the
+  servers' output are in the Log, and Claude reads them too. On the phone, Select makes the next tap select.
 - **Notifications**: turn them on per device (Settings on the phone's home page, the sidebar's foot on the Mac). When
   Claude finishes a turn, each device gets the chat's title and the start of the answer, and a tap opens the chat. None
   comes for a chat you are using right then: a window in front, showing it, with a key, click, touch or scroll in the
@@ -183,6 +193,8 @@ All settings live in `~/.schematic/config.json`. Everything is optional:
 | `speechLanguage` | `nl` | the language you speak, as Whisper names it; `auto` detects it each time |
 | `speechPrompt` | code words such as tmux, branch, pull request | words Whisper should expect; the project's name is added |
 | `speechIdleMinutes` | `10` | stops whisper.cpp when unused, to give its memory back; `0` keeps it |
+| `appPorts` | `[4410, …, 4419]` | the ports a chat's running app is shown on, one each, on 127.0.0.1; `ops/tailscale-serve.sh` serves them on the tailnet |
+| `overlayFile` | `web/src/overlay/overlay.ts` of this repository | the script added to the app's pages, to point at its elements |
 
 New chat opens a chat at once, with nothing to fill in: its first message names it. The chat's header shows the model
 and effort it runs on. `/model opus` or `/effort high` (or `default`) changes them for that chat alone: the hub restarts
@@ -202,6 +214,9 @@ or `/effort` into a chat, because they would save the value as your default for 
 - Files open read only and only inside the project: the hub refuses a path that leaves it, by `..` or through a link.
 - Speech is turned into text on the Mac. A recording travels over the tailnet to the hub, which hands it to whisper.cpp
   on a private socket. It is never written to disk or kept, and the microphone is let go as soon as you stop.
+- A project's app never runs under the hub's address: each is shown on a port of its own, an origin of its own, so
+  nothing in it (or in the packages it loads) can call the hub's API, which the hub refuses from any other origin. Its
+  ports check your login as the hub does and let only the hub's own pages frame them.
 - There is no telemetry and nothing loads from third parties. Data stays in `~/.schematic` (`hub.db` is SQLite).
 - GitHub is read by the hub, with `gh` as you are logged in, and only for a project with a GitHub remote. The app shows
   no pictures from GitHub (people are their initials), descriptions and comments go through the same sanitized

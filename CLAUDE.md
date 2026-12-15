@@ -58,6 +58,12 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
     GitHub with `gh` in Bash. The repository comes from the git remotes (`githubRepo` in `projects.ts`).
   - `worktrees.ts`: each chat's own git worktree and branch: made from the remote's default branch, named after the
     chat, put away when it is archived (if nothing would be lost) and made again when it is opened.
+  - `apps.ts`: each chat's running app: the servers its `.claude/launch.json` names, run in the chat's worktree under a
+    watchdog (ports in `PORT` and `PORT_<NAME>`, dependencies installed first), stopped with the chat; and the app as
+    a surface (what Claude shows and offers on it, what the person selected there).
+  - `app-proxy.ts`: the slots a running app is shown on (`appPorts`), each an origin of its own so the app can never
+    reach the hub's API: it forwards to the app's server, lets only the hub frame it, adds the overlay to its pages and
+    keeps its failed requests and console errors.
   - `images.ts`: the images tool results held (screenshots), known by their bytes: PNG, JPEG, GIF, WebP only.
   - `push.ts`: notifications when a turn ends (Web Push: VAPID and aes128gcm with `node:crypto`), and who is using
     which chat.
@@ -85,6 +91,11 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
     dock beside it (`frame.ts`), the chat at hand in each project (`at-hand.ts`), that chat docked (`docked-chat.ts`)
     and what the person has in sight on each surface, for Claude (`sight.ts`). A new view of a project is another
     surface on the frame, not a page with a side panel of its own; Claude's shows on it offer, and never switch.
+  - `app-surface/*`: the app surface (`app-page.ts`: the app framed from its slot, the Element and Log tabs, Claude's
+    options), its pure logic in `model.ts`. What comes from the app's page is checked and cut to size there.
+  - `../overlay/overlay.ts`: the script the slots add to the app's pages, plain TypeScript with no imports (the hub
+    serves it with its types stripped): Alt+click selects an element with its Angular components, Claude's outlines and
+    options show there. It talks to the workbench only, by `postMessage`, after its hello.
   - `notify.ts` (this device's push subscription, the Off/On switch) and `presence.ts` (tells the hub which chat
     someone is using). Angular's own service worker shows the notifications; there is no worker code of ours.
   - `speech.ts`: dictation: this device's microphone (MediaRecorder), turned into the 16 kHz WAV the hub's

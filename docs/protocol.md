@@ -27,7 +27,7 @@ The body is one event or a list of events, in order. The plugin posts:
 | `delta` | streamed text, at most every 120 ms | `turnId`, `step`, `index`, `text`. Not stored |
 | `text`, `thinking` | a block ends | `turnId`, `step`, `index`, `text`, `agentId`? |
 | `tool` | before a tool runs | `id`, `tool`, `input`, `agentId`? |
-| `tool.result` | after it runs | `id`, `tool`, `ok`, `text`, `filePath`?, `kind`? (`create`, `edit` or `overwrite`), `patch`? (structured hunks, up to 800 lines), `content`? (a new file), `truncated`?, `images`? (below), `answers`? (AskUserQuestion: what was answered, one per question, `null` for none), `show`? (what a `_show` tool showed, `map_show`, `files_show` or `github_show`, as the stream's `show` has it) |
+| `tool.result` | after it runs | `id`, `tool`, `ok`, `text`, `filePath`?, `kind`? (`create`, `edit` or `overwrite`), `patch`? (structured hunks, up to 800 lines), `content`? (a new file), `truncated`?, `images`? (below), `answers`? (AskUserQuestion: what was answered, one per question, `null` for none), `show`? (what a `_show` tool showed, `map_show`, `files_show`, `github_show` or `app_show`, as the stream's `show` has it) |
 | `turn.end` | `turn.complete` | `turnId`, `reason` (`answer`, `aborted`, …), `durationMs`, `answer`, `usage` |
 | `usage` | after each turn, and on request | `usage: {startedAt, context, rateLimits, cost}` |
 | `commands` | on request | `commands: [{name, description, source}]` |
@@ -146,6 +146,15 @@ surface is not open. A bad request answers 400 `{error}`; so does a surface ther
   these tools only to a chat whose project has a GitHub remote, with `ghBin` set: the hub starts it with the
   repository in `CI_GITHUB`, and allows `github_show` and `github_view` with `--allowedTools`.
 
+- `app`: `show` takes `{path?, selector?, note?, options?: [{label, css, component?}], restart?}`, about the asking
+  chat's own app. `path` is a page of the app (from `/`), `selector` an element to outline; `options` are 2 to 4 ways
+  to style it, CSS (up to 8000 characters each) the person flips between on the page, scoped to an Angular component's
+  elements when `component` names one. It starts the chat's app when it is not running (`restart` starts it again),
+  and `text` says so, as it says a launch file missing or broken. The sight is `{chatId, server, path, title,
+  selection}`; `text` tells whose app it is, the page, the element selected (with its components and their files, its
+  box and layout, its HTML), how the servers are doing, and what went wrong lately. It says so when the person has
+  another chat's app open. The hub always allows `app_show` and `app_view`.
+
 `POST /link/:chat/show` and `GET /link/:chat/sight` are the map's: the plugin a chat started with before the other
 surfaces asks there.
 
@@ -208,7 +217,38 @@ A project's files are read only. Every `path` is relative to the project, and th
 | `PATCH /api/projects/:id/map` | `{packages}`: what scans pass as `--package`; `[]` lets schematic find them |
 | `POST /api/projects/:id/map/scan`, `POST /api/projects/:id/map/scan/stop` | start or stop the project's scan |
 | `GET /api/projects/:id/map/states…`, `GET /api/projects/:id/map/compare…` | the sheets, as `schematic.api` answers them, from the engine |
-| `PUT /api/projects/:id/:surface/sight`, `DELETE /api/projects/:id/:surface/sight` | what the person has in sight on a surface; none once they leave it. The map: `{state, base, sheet, sheetTitle, level, selected, parts, flow}`. The files: `{path, line, end, visible: [first, last]}` (`path` null with no file open). GitHub: `{view, milestone, project, query, selected: {number, title, kind, state}, visible: [{number, title, state}]}` (`milestone` and `project` as `{number, title}`, or null) |
+| `PUT /api/projects/:id/:surface/sight`, `DELETE /api/projects/:id/:surface/sight` | what the person has in sight on a surface; none once they leave it. The map: `{state, base, sheet, sheetTitle, level, selected, parts, flow}`. The files: `{path, line, end, visible: [first, last]}` (`path` null with no file open). The app: `{chatId, server, path, title, selection}`. GitHub: `{view, milestone, project, query, selected: {number, title, kind, state}, visible: [{number, title, state}]}` (`milestone` and `project` as `{number, title}`, or null) |
+
+### The app
+
+| | |
+| --- | --- |
+| `GET /api/projects/:id/app?chat=` | `{chatId, workdir, servers, error, run}`: the chat's app. `servers` are the names its launch file gives, `error` why it gives none; `run` is null when it is not running, else `{servers: [{name, cwd, port, state, code, output}], shown, slot, problems: [{at, kind, text}], startedAt}` |
+| `POST /api/projects/:id/app/start`, `…/restart`, `…/stop` | with `{chat}`: runs the chat's app (unless it runs), runs it anew, or stops it; answers the app |
+| `POST /api/projects/:id/app/server` | with `{chat, server}`: shows that server of the app on its slot |
+
+A chat's app is what `.claude/launch.json` in its worktree names (the file Claude Code's desktop app reads, comments
+allowed): each configuration with `runtimeExecutable` and `runtimeArgs`, or `program` and `args` (run with node), in
+`cwd` (a folder of the project). `url`-only configurations are left out. Each server gets a free port in `PORT`, also
+put in place of a `--port` or `-p` in its arguments unless `autoPort` is false, and each other server's port in
+`PORT_<NAME>` (its name upper-cased, other characters `_`), with its `env` on top. A folder with `package-lock.json`
+and no `node_modules` gets `npm ci` first, one with `uv.lock` and no `.venv` `uv sync --locked`. A server is
+`installing`, `starting`, `running` once its port answers (within 120 s) or `exited` with its `code`; `output` is its
+last 200 lines. Each runs under a watchdog in a process group of its own, which ends the group when the hub goes. The
+app stops when its chat stops or is archived.
+
+A running app is shown on a **slot**, a port of the hub's own (`appPorts`, by default 4410–4419), so it has an origin
+of its own and nothing in it can reach the hub's API. A slot checks the person as the hub does, forwards to the shown
+server with `Host` and `Origin` made its own (WebSockets too), lets only the hub's own addresses frame it
+(`Content-Security-Policy: frame-ancestors`, no `X-Frame-Options`), and adds the overlay to each HTML page: a script at
+`/__schematic/overlay.js`, which the slot serves (`web/src/overlay/overlay.ts`, its types stripped). The overlay sends
+console errors to `POST /__schematic/log` (same origin only); the slot keeps them with the requests its server failed
+(400 and up, or no answer) as the app's `problems`, the last 50. The workbench and the overlay talk with `postMessage`,
+each to the other's origin only, and the overlay only after the workbench's `hello`: `{source: 'schematic', kind}` with
+`hello`, `outline {selector, note}`, `clear`, `css {css, component}` and `pick {on}` one way, and `ready {path, title}`,
+`route {path, title}`, `select {selection}`, `outlined {found}` and `cleared` the other.
+
+The stream sends `app` (`{projectPath, chatId, app}`) when a chat's app changes, at most every 400 ms.
 
 ### GitHub
 
@@ -254,7 +294,9 @@ The stream sends:
   it;
 - `show` (`{projectPath, surface, show}`) when a chat's Claude shows something on a surface of its project: on the
   `map` `{chatId, state, sheet, level, parts, wires, note, elements, at}`, in the `files` `{chatId, path, line, end,
-  note, at}`, on `github` `{chatId, view, milestone, project, lit: [{number, title}], where, note, at}`;
+  note, at}`, on `github` `{chatId, view, milestone, project, lit: [{number, title}], where, note, at}`, on the `app`
+  `{chatId, path, selector, note, options, at}`;
+- `app` (`{projectPath, chatId, app}`) when a chat's app changes;
 - with `chat=`, that chat's `event` messages (each with `id: seq`, so `Last-Event-ID` resumes) and its `delta`
   messages;
 - `ready` once it has caught up, and a ping every 20 s.

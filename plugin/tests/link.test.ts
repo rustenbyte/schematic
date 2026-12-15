@@ -78,6 +78,11 @@ function world(
       text = JSON.stringify({ text: 'Shown on GitHub: the board of “Shop”, with #1 lit.', show: { view: 'board', items: [1] } })
     }
     if (e.url.endsWith('/files/sight')) text = JSON.stringify({ text: 'The person has `src/a.ts` open in the files.', sight: { path: 'src/a.ts' } })
+    if (e.url.endsWith('/app/show')) {
+      asked.push(JSON.parse(body))
+      text = JSON.stringify({ text: 'Shown on the app: the page /cart.', show: { path: '/cart', selector: null, options: [] } })
+    }
+    if (e.url.endsWith('/app/sight')) text = JSON.stringify({ text: 'The person has its app open on the workbench.', sight: { path: '/cart' } })
     if (e.url.endsWith('/permission')) {
       asked.push(JSON.parse(body))
       text = JSON.stringify(options.permission ?? {})
@@ -242,6 +247,7 @@ test("the plugin's own tools never ask, in any mode: it runs them itself, before
   ])
   // Should one reach the engine after all, its permission request is allowed at once, plan mode or not.
   expect(await $.classic.PermissionRequest({ tool_name: 'mcp__hub-link__map_view', tool_input: {}, permission_mode: 'plan' } as never)).toEqual({ decision: { behavior: 'allow' } })
+  expect(await $.classic.PermissionRequest({ tool_name: 'mcp__hub-link__app_show', tool_input: {}, permission_mode: 'plan' } as never)).toEqual({ decision: { behavior: 'allow' } })
   // Another server's tool of the same name is not ours: the engine runs it, and asks.
   await $.tool.call({ tool: 'mcp__other__map_show', tool_use_id: 'u3' } as never)
   await $.classic.PermissionRequest({ tool_name: 'mcp__other__map_show', tool_input: {} } as never)
@@ -333,7 +339,7 @@ test('a /clear tells the hub the session it goes on in', async ($, on) => {
 test('with schematic set up, its queries are tools that run the CLI in the project', async ($, on) => {
   const w = world(on, { schematic: '/opt/schematic' })
   await $.session.start(start)
-  expect(w.registered).toEqual(['schematic_routes', 'schematic_trace', 'schematic_chip', 'schematic_flows', 'schematic_flow', 'files_show', 'files_view', 'map_show', 'map_view'])
+  expect(w.registered).toEqual(['schematic_routes', 'schematic_trace', 'schematic_chip', 'schematic_flows', 'schematic_flow', 'files_show', 'files_view', 'app_show', 'app_view', 'map_show', 'map_view'])
   // schematic is not on the PATH, so the way to scan names it in full.
   expect(w.described[0]).toContain("`'/opt/schematic' --project . scan`")
   const answer = await $.tool.run({ tool: 'mcp__hub-link__schematic_trace', tool_use_id: 'u1', start: 'GET /api/items' } as never)
@@ -405,6 +411,21 @@ test('plan mode reminds Claude to walk the plan on the map, where the map is the
   expect((await reminder('sparse')).text).toBe('Plan mode is on.\n\nBefore ExitPlanMode, walk the plan on the map with map_show: what each step adds, changes and removes.')
 })
 
+test("Claude opens a page of the chat's app, offers options there, and asks what the person selected, through the hub", async ($, on) => {
+  const w = world(on)
+  await $.session.start(start)
+  const options = [
+    { label: 'Right', css: '.a { justify-content: flex-end }', component: 'Bar' },
+    { label: 'Wide', css: '.a { width: 100% }' },
+  ]
+  await $.tool.call({ tool: 'mcp__hub-link__app_show', tool_use_id: 'u9', path: '/cart', options, restart: true, other: 1 } as never)
+  expect(w.asked).toEqual([{ path: '/cart', options, restart: true }])
+  expect(w.posted.find((event) => event.type === 'tool.result')).toMatchObject({ tool: 'mcp__hub-link__app_show', text: 'Shown on the app: the page /cart.', show: { path: '/cart' } })
+  const seen = await $.tool.run({ tool: 'app_view', tool_use_id: 'u10' } as never)
+  expect((seen as { content?: { text: string }[] }).content?.[0]?.text).toBe('The person has its app open on the workbench.')
+  expect(w.fetched.filter((call) => call.includes('/app/'))).toEqual(['POST http://hub/link/chat1/app/show', 'GET http://hub/link/chat1/app/sight'])
+})
+
 test('what map_show showed goes with its result, for the chat to show again', async ($, on) => {
   const w = world(on, { schematic: '/opt/schematic' })
   await $.session.start(start)
@@ -422,7 +443,7 @@ test('what map_show showed goes with its result, for the chat to show again', as
 test("without schematic only the files' tools are there", async ($, on) => {
   const w = world(on)
   await $.session.start(start)
-  expect(w.registered).toEqual(['files_show', 'files_view'])
+  expect(w.registered).toEqual(['files_show', 'files_view', 'app_show', 'app_view'])
 })
 
 test('an unlinked session gets no tools of the workbench', async ($, on) => {
@@ -457,7 +478,7 @@ test('hello carries the model; a main-loop request posts its model and effort wh
 test('for a project on GitHub, Claude lights its issues on the GitHub surface, through the hub', async ($, on) => {
   const w = world(on, { github: 'acme/shop' })
   await $.session.start(start)
-  expect(w.registered).toEqual(['files_show', 'files_view', 'github_show', 'github_view'])
+  expect(w.registered).toEqual(['files_show', 'files_view', 'app_show', 'app_view', 'github_show', 'github_view'])
   await $.tool.call({ tool: 'mcp__hub-link__github_show', tool_use_id: 'u7', items: [1], view: 'board', note: 'Next up' } as never)
   expect(w.asked).toEqual([{ items: [1], view: 'board', note: 'Next up' }])
   expect(w.posted.find((event) => event.type === 'tool.result')).toMatchObject({ tool: 'mcp__hub-link__github_show', show: { view: 'board', items: [1] } })

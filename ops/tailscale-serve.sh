@@ -1,6 +1,7 @@
 #!/bin/bash
 # Puts the hub on your tailnet, and only there: https://<this machine>.<tailnet>.ts.net. Tailscale Serve (not Funnel)
 # is reachable by your own devices alone, and tells the hub who is asking, which config.json's allowedLogins checks.
+# Each project's app, shown on a port of its own, is served on that port too. APP_PORTS overrides 4410-4419.
 set -euo pipefail
 
 PORT="${1:-4400}"
@@ -11,6 +12,11 @@ if ! tailscale status >/dev/null 2>&1; then
   exit 1
 fi
 tailscale serve --bg --https=443 "http://127.0.0.1:$PORT"
+# The project's apps, each on a port of its own (config.json's appPorts): https://<this machine>.<tailnet>.ts.net:4410.
+APP_PORTS="${APP_PORTS:-$(seq 4410 4419)}"
+for port in $APP_PORTS; do
+  tailscale serve --bg --https="$port" "http://127.0.0.1:$port"
+done
 tailscale serve status
 echo
 echo "Your login, for allowedLogins in ~/.schematic/config.json:"

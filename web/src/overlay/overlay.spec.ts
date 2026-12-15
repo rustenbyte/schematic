@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type AngularDebug, cleanHtml, componentChain, consoleText, describe as describeElement, hostSelector, labelFor, scopeCss, selectorFor, start } from './overlay';
+import { type AngularDebug, cleanHtml, componentChain, consoleText, describe as describeElement, hostSelector, labelFor, type OverlaySelection, scopeCss, selectorFor, start } from './overlay';
 
 function page(html: string): Document {
   document.body.innerHTML = html;
@@ -83,9 +83,16 @@ describe('componentChain', () => {
 describe('describe', () => {
   it('says what the element is, where, and the components it is in', () => {
     const doc = page('<app-root data-component="App"><nav style="display: flex; gap: 8px"><a id="home" class="link ng-star-inserted" href="/">Home</a></nav></app-root>');
-    (window as unknown as { ng: AngularDebug }).ng = fakeAngular(doc);
-    const selection = describeElement(doc.querySelector('a') as Element, window);
-    delete (window as unknown as { ng?: AngularDebug }).ng;
+    // The test's own window: Angular's compiler is on its `ng`, so that is put back as it was.
+    const global = window as unknown as { ng?: unknown };
+    const angular = global.ng;
+    global.ng = fakeAngular(doc);
+    let selection: OverlaySelection;
+    try {
+      selection = describeElement(doc.querySelector('a') as Element, window);
+    } finally {
+      global.ng = angular;
+    }
     expect(selection).toMatchObject({ tag: 'a', id: 'home', classes: ['link'], text: 'Home', selector: '#home', html: '<a id="home" class="link ng-star-inserted" href="/">Home</a>' });
     expect(selection.parent['display']).toBe('flex');
     expect(selection.components.map((found) => found.name)).toEqual(['App']);
