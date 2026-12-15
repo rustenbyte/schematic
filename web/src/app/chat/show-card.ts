@@ -105,7 +105,6 @@ export function linesOf(show: Pick<FilesShow, 'line' | 'end'>): string {
     button.card:hover {
       background: var(--surface-2);
       border-color: var(--border-strong);
-      border-left-color: var(--current);
     }
     .card.agent {
       margin-left: var(--s5);
