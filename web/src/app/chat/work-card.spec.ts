@@ -171,6 +171,12 @@ describe('WorkCard', () => {
     TestBed.configureTestingModule({ providers: [provideRouter([]), { provide: Api, useValue: { workStatus: async () => clean } }] });
     ({ element } = await mount(work({ map: { error: 'this project has no map yet' } })));
     expect(element.textContent).toContain('No comparison on the schema: this project has no map yet');
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({ providers: [provideRouter([]), { provide: Api, useValue: { workStatus: async () => clean } }] });
+    const same = { base: 'b', head: 'h', top: 'shop', focus: 'shop', sheets: [{ id: 'shop', title: 'shop', parent: null, status: 'same' as const, changes: 0 }] };
+    const mounted = await mount(work({ map: same }));
+    expect(mounted.element.textContent).toContain('No part or call of the schema changes');
+    expect(mounted.button('Show the change on the schema')).toBeUndefined();
   });
 
   it('says what accepting did, once it did', async () => {
@@ -186,6 +192,7 @@ describe('WorkCard', () => {
   it('shows a work sent back with its note, and one presented again as only its title', async () => {
     let { element } = await mount(work({ state: 'returned', note: 'Rename the button' }));
     expect(element.querySelector('.said')?.textContent).toBe('Rename the button');
+    expect(element.querySelector('.summary')).toBeNull();
     TestBed.resetTestingModule();
     TestBed.configureTestingModule({ providers: [provideRouter([]), { provide: Api, useValue: { workStatus: async () => clean } }] });
     ({ element } = await mount(work({ state: 'superseded' })));

@@ -251,7 +251,7 @@ export class Acceptance {
     return (
       `Put to the person as pull request #${pull.number} (${pull.url}): ${plural(count, 'commit')}, ${plural(changed.length, 'file')}, ${branch} into ${pull.into}. ` +
       'They accept it in schematic, which merges it, or send it back with what to change, which reaches you as their message. ' +
-      'End your turn now: the card shows your summary, so add a short line at most. Never merge it yourself.'
+      'End your turn now, with one short line at most: the card shows your summary, the commits and files and the change on the schema, so do not repeat any of it. Never merge it yourself.'
     )
   }
 

@@ -84,7 +84,7 @@ const FILE_MARK: Record<WorkFile['status'], string> = { added: 'A', modified: 'M
 /**
  * Claude's finished work, put to the person (work_ready): its summary, the pull request with its checks, the commits
  * and files, the change on the schema (the branch it goes into, compared with it), and what Claude showed while
- * finishing it. Accept changes merges the pull request, at the commit presented; Send back takes a note, which reaches
+ * finishing it. Once decided, only its head, facts and outcome stay. Accept changes merges the pull request, at the commit presented; Send back takes a note, which reaches
  * Claude as the person's message. Once accepted, the workflow can be archived from here.
  *
  * Accept has no letter key: the message box has the keys, and a stray letter must never merge. With `keys`, N opens
@@ -133,7 +133,7 @@ const FILE_MARK: Record<WorkFile['status'], string> = { added: 'A', modified: 'M
         </div>
       }
 
-      @if (w.state === 'open' || w.state === 'returned') {
+      @if (w.state === 'open') {
         @if (w.summary) {
           <div class="summary" [class.folded]="folded()">
             <app-markdown [text]="w.summary" />
@@ -198,12 +198,12 @@ const FILE_MARK: Record<WorkFile['status'], string> = { added: 'A', modified: 'M
                   <li class="faint">and {{ sheets().length - sheetsListed }} more sheets</li>
                 }
               </ul>
+              <button type="button" class="link" (click)="showOnSchema()">
+                <app-icon name="sheet" [size]="13" /> Show the change on the schema
+              </button>
             } @else {
-              <p class="line faint">No part or call of the schema changes.</p>
+              <p class="line faint">No part or call of the schema changes: the change is inside them.</p>
             }
-            <button type="button" class="link" (click)="showOnSchema()">
-              <app-icon name="sheet" [size]="13" /> Show the change on the schema
-            </button>
           }
         </div>
 
@@ -398,7 +398,7 @@ export class WorkCard {
     const count = this.item().files.length + this.item().more.files;
     return count === 1 ? '1 file' : `${count} files`;
   });
-  protected readonly foldable = computed(() => this.item().summary.length > FOLD_AT || this.item().state !== 'open');
+  protected readonly foldable = computed(() => this.item().summary.length > FOLD_AT);
   protected readonly folded = computed(() => this.foldable() && !this.whole());
   protected readonly checks = computed(() => {
     const status = this.status();
