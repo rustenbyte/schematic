@@ -288,7 +288,8 @@ app stops when its chat stops or is archived.
 
 A running app is shown on a **slot**, a port of the hub's own (`appPorts`, by default 4410–4419), so it has an origin
 of its own and nothing in it can reach the hub's API. A slot checks the person as the hub does, forwards to the shown
-server with `Host` and `Origin` made its own (WebSockets too), lets only the hub's own addresses frame it
+server with `Host` and `Origin` made its own and without the Tailscale and `X-Forwarded-*` headers, as if asked on its
+own address (WebSockets too), lets only the hub's own addresses frame it
 (`Content-Security-Policy: frame-ancestors`, no `X-Frame-Options`), and adds the overlay to each HTML page: a script at
 `/__schematic/overlay.js`, which the slot serves (`web/src/overlay/overlay.ts`, its types stripped). The overlay sends
 console errors to `POST /__schematic/log` (same origin only); the slot keeps them with the requests its server failed
