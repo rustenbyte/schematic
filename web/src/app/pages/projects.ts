@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { ago, plain, STATUS_LABEL } from '../format';
+import { ago, plain, STATUS_LABEL, waitsFor } from '../format';
 import { Icon } from '../icon';
 import { Layout } from '../layout';
 import { Limits } from '../limits';
@@ -34,7 +34,7 @@ import { Workspace } from '../workspace';
               <span class="dot waiting"></span>
               <span class="grow">
                 <span class="name ellipsis">{{ chat.title }}</span>
-                <span class="meta"><span class="ellipsis">{{ projectName(chat.projectId) }} · {{ chat.asks.length ? 'Permission request' : (chat.waitingFor ?? 'Waiting in the terminal') }}</span></span>
+                <span class="meta"><span class="ellipsis">{{ projectName(chat.projectId) }} · {{ waitsFor(chat) }}</span></span>
               </span>
               <span class="go">Answer <app-icon name="chevron-right" [size]="14" /></span>
             </a>
@@ -172,6 +172,7 @@ export class ProjectsPage {
   protected readonly query = signal('');
   protected readonly ago = ago;
   protected readonly plain = plain;
+  protected readonly waitsFor = waitsFor;
   protected readonly label = STATUS_LABEL;
 
   protected readonly waiting = computed(() => this.workspace.chats().filter((chat) => chat.status === 'waiting' || chat.asks.length > 0));

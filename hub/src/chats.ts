@@ -32,6 +32,8 @@ export type ChatView = Omit<ChatRecord, 'secret'> & {
   usage?: Usage
   /** Permission requests waiting for an answer. */
   asks: string[]
+  /** The first of them: the tool it is for, and how many questions it asks (0 for a permission). */
+  asking: { tool: string; questions: number } | null
   /** The model and effort the running claude reports: the chat's own, or the user's defaults where it has none. */
   reported: { model?: string; effort?: string }
   /** The folder its claude works in: its worktree, or the project's own folder; and that folder's id for the files. */
@@ -54,6 +56,8 @@ export type PermissionAnswer = { allow?: boolean; always?: boolean; answers?: st
 
 type Ask = {
   id: string
+  /** The tool it is for: AskUserQuestion for Claude's questions. */
+  tool: string
   /** How many questions it asks: AskUserQuestion's; 0 for a permission. */
   questions: number
   /** The tool call it is for, where the plugin could tell: its result closes the ask. */
@@ -66,6 +70,12 @@ type Ask = {
 
 const QUESTION_TOOL = 'AskUserQuestion'
 const ANSWER_LIMIT = 10_000
+
+/** The first open request, as the app says what a chat waits for. */
+function firstAsk(asks: Map<string, Ask>): { tool: string; questions: number } | null {
+  for (const ask of asks.values()) return { tool: ask.tool, questions: ask.questions }
+  return null
+}
 
 /** How many questions a request asks: AskUserQuestion's list, 0 for any other tool. */
 function questionCount(tool: string, input: unknown): number {
@@ -251,6 +261,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
       queue: [...runtime.queue],
       usage: runtime.usage,
       asks: [...runtime.asks.keys()],
+      asking: firstAsk(runtime.asks),
       reported: { model: runtime.model, effort: runtime.effort },
     }
   }
@@ -658,7 +669,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
         this.changed(id)
       }
       const timer = setTimeout(() => settle('permission.expired'), this.config.permissionTimeoutSeconds * 1000)
-      runtime.asks.set(askId, { id: askId, questions, toolUseId, resolve, settle, timer })
+      runtime.asks.set(askId, { id: askId, tool, questions, toolUseId, resolve, settle, timer })
       signal.addEventListener('abort', () => settle('permission.closed'))
       this.changed(id)
     })

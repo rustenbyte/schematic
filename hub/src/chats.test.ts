@@ -215,8 +215,10 @@ test('a permission request waits for the phone; answering it resolves the plugin
   const pending = r.chats.ask(chat.id, { tool: 'Bash', input: { command: 'touch x' }, canAlways: true }, new AbortController().signal)
   const asked = r.chats.events(chat.id).find((event) => event.type === 'permission.ask')!
   assert.deepEqual(r.chats.get(chat.id).asks, [asked.data.askId])
+  assert.deepEqual(r.chats.get(chat.id).asking, { tool: 'Bash', questions: 0 })
   r.chats.answer(chat.id, String(asked.data.askId), { allow: true })
   assert.deepEqual(await pending, { allow: true, always: false })
+  assert.equal(r.chats.get(chat.id).asking, null)
   assert.throws(() => r.chats.answer(chat.id, String(asked.data.askId), { allow: false }), /already answered/)
 })
 
@@ -244,6 +246,7 @@ test('Claude’s questions are answered with one answer each, never with a bare 
   assert.equal(asked.data.toolUseId, 'toolu_1')
   assert.equal(asked.data.canAlways, false)
   const askId = String(asked.data.askId)
+  assert.deepEqual(r.chats.get(chat.id).asking, { tool: 'AskUserQuestion', questions: 2 })
   assert.throws(() => r.chats.answer(chat.id, askId, { allow: true }), /answer each of the 2 questions/)
   assert.throws(() => r.chats.answer(chat.id, askId, { allow: true, answers: ['SQLite', ' '] }), /answer each question/)
   r.chats.answer(chat.id, askId, { allow: true, always: true, answers: ['SQLite', 'Lint, Tests'] })

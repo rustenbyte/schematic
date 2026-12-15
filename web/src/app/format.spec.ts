@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { modelName } from './format';
+import { modelName, waitsFor } from './format';
 
 describe('modelName', () => {
   it('names a model as people say it', () => {
@@ -13,5 +13,16 @@ describe('modelName', () => {
   it('leaves a name it does not know as given', () => {
     expect(modelName('claude-3-5-sonnet-20241022')).toBe('claude-3-5-sonnet-20241022');
     expect(modelName('my-gateway/model')).toBe('my-gateway/model');
+  });
+});
+
+describe('waitsFor', () => {
+  it('says what a chat waits for: a question, a tool, or the terminal', () => {
+    expect(waitsFor({ asks: ['a1'], asking: { tool: 'AskUserQuestion', questions: 1 } })).toBe('Asks you a question');
+    expect(waitsFor({ asks: ['a1'], asking: { tool: 'AskUserQuestion', questions: 3 } })).toBe('Asks you 3 questions');
+    expect(waitsFor({ asks: ['a1'], asking: { tool: 'Bash', questions: 0 } })).toBe('Wants to use Bash');
+    expect(waitsFor({ asks: ['a1'] })).toBe('Wants your permission');
+    expect(waitsFor({ asks: [], waitingFor: 'Trust this folder?' })).toBe('Trust this folder?');
+    expect(waitsFor({ asks: [] })).toBe('Waiting in the terminal');
   });
 });

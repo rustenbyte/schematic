@@ -1,4 +1,4 @@
-import type { ChatStatus, RateLimit } from './api';
+import type { Chat, ChatStatus, RateLimit } from './api';
 
 export function ago(at: number, now = Date.now()): string {
   if (!at) return '';
@@ -43,6 +43,15 @@ export function modelName(model: string): string {
   const [, family = '', major, minor, wide] = match;
   const version = major === undefined ? '' : ` ${major}${minor === undefined ? '' : `.${minor}`}`;
   return `${family.charAt(0).toUpperCase()}${family.slice(1)}${version}${wide ? ' (1M)' : ''}`;
+}
+
+/** What a chat waits for from the person, in words: Claude's question, a tool it wants to use, or the terminal. */
+export function waitsFor(chat: Pick<Chat, 'asks' | 'asking' | 'waitingFor'>): string {
+  const asking = chat.asking ?? null;
+  if (asking !== null && asking.questions > 0) return asking.questions === 1 ? 'Asks you a question' : `Asks you ${asking.questions} questions`;
+  if (asking !== null) return `Wants to use ${asking.tool}`;
+  if (chat.asks.length > 0) return 'Wants your permission';
+  return chat.waitingFor ?? 'Waiting in the terminal';
 }
 
 export const STATUS_LABEL: Record<ChatStatus, string> = {
