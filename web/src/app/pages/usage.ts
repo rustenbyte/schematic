@@ -1,9 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, OnInit, signal } from '@angular/core';
-import { RouterLink } from '@angular/router';
 import { Api, type UsageDay } from '../api';
 import { limitLabel, tokens, until } from '../format';
 import { Icon } from '../icon';
-import { Layout } from '../layout';
 import { Live } from '../live';
 import { Workspace } from '../workspace';
 import { SidebarToggle } from '../sidebar-toggle';
@@ -11,15 +9,12 @@ import { SidebarToggle } from '../sidebar-toggle';
 /** The subscription's limits, and the tokens of every turn, by day and by project. */
 @Component({
   selector: 'app-usage',
-  imports: [RouterLink, Icon, SidebarToggle],
+  imports: [Icon, SidebarToggle],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <header class="topbar">
       <app-sidebar-toggle />
-      @if (!layout.wide()) {
-        <a class="icon-btn" routerLink="/" aria-label="Back"><app-icon name="chevron-left" [size]="20" /></a>
-      }
-      <span class="title" [class.pad]="layout.wide()">Usage</span>
+      <span class="title pad">Usage</span>
     </header>
     <main class="page">
       <h2 class="section-title">Subscription limits</h2>
@@ -102,7 +97,6 @@ export class UsagePage implements OnInit {
   private readonly api = inject(Api);
   private readonly live = inject(Live);
   private readonly workspace = inject(Workspace);
-  protected readonly layout = inject(Layout);
   protected readonly days = 14;
   private readonly usage = signal<UsageDay[]>([]);
   protected readonly error = signal('');

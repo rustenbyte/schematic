@@ -33,7 +33,7 @@ import { FilesPage } from './files';
         <app-github-page [projectId]="projectId()" />
       }
       @default {
-        <app-workbench surface="workflows" surfaceLabel="Workflows" surfaceIcon="chat" [projectId]="projectId()" [back]="['/']">
+        <app-workbench surface="workflows" surfaceLabel="Workflows" surfaceIcon="chat" [projectId]="projectId()" [back]="['/projects']">
           @if (!layout.wide()) {
             <app-limits workbenchEnd />
           }
