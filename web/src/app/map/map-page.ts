@@ -52,6 +52,7 @@ import { isPlanned, marksLine, marksOf, proposalOf } from './proposal';
 import { Shows } from './shows';
 import {
   at,
+  BOUNDARY,
   drawing,
   elkGraph,
   highlight,
@@ -78,7 +79,7 @@ import {
   type SheetAt,
 } from './tree';
 import { SheetView } from './view';
-import { Viewport } from './viewport';
+import { ROOM, Viewport, type Region, type Room } from './viewport';
 
 const GROUPINGS: readonly { id: Grouping; label: string }[] = [
   { id: 'none', label: 'No groups' },
@@ -126,6 +127,18 @@ function part(value: string): string {
 }
 
 /**
+ * What Fit shows of a sheet whose whole is too small to read: from its top left to the right of what the layout placed,
+ * the libraries' rail cut where it runs on past the folder's own parts. Null when the rail runs on past nothing.
+ */
+function focusOf(sheet: Sheet, layout: { width: number; height: number; parts: ReadonlyMap<number, PlacedPart>; groups: ReadonlyMap<string, { x: number; w: number }> }): Region | null {
+  const own = [...layout.parts].filter(([index]) => sheet.parts[index]?.kind !== 'library').map(([, placed]) => placed);
+  const boundary = layout.groups.get(BOUNDARY);
+  const right = Math.max(0, ...own.map((placed) => placed.x + placed.w), ...(boundary === undefined ? [] : [boundary.x + boundary.w]));
+  const width = right + 50;
+  return right > 0 && width < layout.width * 0.8 ? { x: 0, y: 0, width, height: layout.height } : null;
+}
+
+/**
  * A project's map: schematic's sheets of it, at the four C4 levels, with its flows, and a second sheet beside.
  *
  * Opening another sheet adds a step to the browser's history, so Back and Forward walk the sheets seen; Backspace
@@ -156,101 +169,78 @@ function part(value: string): string {
       [chatId]="chatId()"
       [tabs]="tabs()"
       [back]="['/p', projectId()]"
+      phoneInitial="details"
     >
       <ng-container ngProjectAs="[surfaceBar]">
+      @if (!layout.wide() && up(); as above) {
+        <button type="button" class="icon-btn up" (click)="go(navigate(above))" aria-label="The folder above" title="The folder above">
+          <app-icon name="arrow-up" [size]="18" />
+        </button>
+      }
       <div class="map-title">
         <nav class="where" aria-label="Sheet path">
-          @for (step of crumbs(); track step.id; let first = $first; let last = $last) {
-            @if (!first) {
-              <span class="sep" aria-hidden="true">/</span>
+          @if (layout.wide()) {
+            @for (step of crumbs(); track step.id; let first = $first; let last = $last) {
+              @if (!first) {
+                <span class="sep" aria-hidden="true">/</span>
+              }
+              @if (last) {
+                <span class="here ellipsis" aria-current="page">{{ step.title }}</span>
+              } @else {
+                <button type="button" (click)="go(navigate(step.id))">{{ step.title }}</button>
+              }
+            } @empty {
+              <span class="here">Schema</span>
             }
-            @if (last) {
-              <span class="here ellipsis" aria-current="page">{{ step.title }}</span>
-            } @else {
-              <button type="button" (click)="go(navigate(step.id))">{{ step.title }}</button>
-            }
-          } @empty {
-            <span class="here">Schema</span>
+          } @else {
+            <!-- On a phone the sheet's name alone; the Sheets tab lists the others. -->
+            <button type="button" class="here ellipsis" aria-current="page" (click)="bench().show('sheets')" title="Every sheet">
+              {{ crumbs().at(-1)?.title ?? 'Schema' }}
+            </button>
           }
         </nav>
-        <span class="sub">
-          <span class="ellipsis">Schema of {{ projectName() }}</span>
-          @if (states().states.length > 1) {
-            <span class="sep" aria-hidden="true">/</span>
-            <select
-              class="inline-select"
-              aria-label="State"
-              [value]="head()"
-              (change)="chooseHead($any($event.target).value)"
-            >
-              @for (s of states().states; track s.id) {
-                <option [value]="s.id" [title]="s.subject" [selected]="s.id === head()">
-                  {{ s.label }}
-                </option>
-              }
-            </select>
-            <span>against</span>
-            <select
-              class="inline-select"
-              aria-label="Compared with"
-              (change)="chooseBase($any($event.target).value)"
-            >
-              <option value="" [selected]="base() === null">nothing</option>
-              @for (s of states().states; track s.id) {
-                @if (s.id !== head()) {
-                  <option [value]="s.id" [title]="s.subject" [selected]="s.id === base()">
-                    {{ s.label }}
-                  </option>
-                }
-              }
-            </select>
-          }
-          @if (scanning()) {
-            <span class="sep" aria-hidden="true">/</span>
-            <span class="scan-state busy"
-              ><span class="spin" aria-hidden="true"></span> Scanning {{ running() }}</span
-            >
-          } @else if (map()?.scan?.ok === false) {
-            <span class="sep" aria-hidden="true">/</span>
-            <button type="button" class="scan-state fault" (click)="scanOpen.set(true)">
-              Last scan failed
-            </button>
-          } @else if (changed() > 0) {
-            <span class="sep" aria-hidden="true">/</span>
-            <button
-              type="button"
-              class="scan-state stale"
-              (click)="scanOpen.set(true)"
-              [title]="changedTitle()"
-            >
-              {{ changed() }} {{ changed() === 1 ? 'file' : 'files' }} changed since the scan
-            </button>
-          } @else if (map()?.scannedAt) {
-            <span class="sep" aria-hidden="true">/</span>
-            <span class="scan-state">Scanned {{ when(map()!.scannedAt!) }}</span>
-          }
-        </span>
+        @if (layout.wide()) {
+          <span class="sub"><ng-container *ngTemplateOutlet="subLine" /></span>
+        }
       </div>
-      <button
-        type="button"
-        class="btn small"
-        [class.primary]="changed() > 0 && !scanning()"
-        (click)="scanOpen.set(!scanOpen())"
-        [attr.aria-expanded]="scanOpen()"
-        aria-controls="map-scan"
-      >
-        Scan
-      </button>
+      @if (layout.wide()) {
+        <button
+          type="button"
+          class="btn small"
+          [class.primary]="changed() > 0 && !scanning()"
+          (click)="scanOpen.set(!scanOpen())"
+          [attr.aria-expanded]="scanOpen()"
+          aria-controls="map-scan"
+        >
+          Scan
+        </button>
+      } @else if (phase() === 'ready') {
+        <select class="level-chip" aria-label="C4 level" [value]="level()" (change)="go(zoom($any($event.target).value))">
+          @for (one of levels; track one) {
+            <option [value]="one" [selected]="level() === one">{{ levelLabel[one] }}</option>
+          }
+        </select>
+        <button type="button" class="icon-btn" #more (click)="openMore(more)" aria-label="More for the schema" title="Scan, group, expand">
+          <app-icon name="more" [size]="18" />
+        </button>
+        @if (phoneSub()) {
+          <span class="sub phone-sub"><ng-container *ngTemplateOutlet="subLine" /></span>
+        }
+      } @else {
+        <button type="button" class="btn small" (click)="scanOpen.set(!scanOpen())" [attr.aria-expanded]="scanOpen()" aria-controls="map-scan">Scan</button>
+      }
       </ng-container>
 
       <main
         class="stage"
         #stage
         [class.busy]="busy()"
+        [class.phone]="!layout.wide()"
+        [style.--cover.px]="cover()"
       >
         <div class="progress" aria-hidden="true"></div>
         <svg class="drawing" #svg aria-label="Sheet"></svg>
-        @if (phase() === 'ready') {
+        @if (phase() === 'ready' && layout.wide()) {
           <div class="toolbar sheet-tools">
             <div class="segmented" role="group" aria-label="C4 level">
               @for (one of levels; track one) {
@@ -273,9 +263,12 @@ function part(value: string): string {
           </div>
           <div class="toolbar zoom" role="group" aria-label="Zoom">
             <button class="tool" aria-label="Zoom out" (click)="viewport?.zoomBy(0.8)">−</button>
-            <button class="tool" (click)="viewport?.fit(size.width, size.height)">Fit</button>
+            <button class="tool" (click)="fitSheet()">Fit</button>
             <button class="tool" aria-label="Zoom in" (click)="viewport?.zoomBy(1.25)">+</button>
           </div>
+        } @else if (phase() === 'ready') {
+          <!-- On a phone two fingers zoom: Fit alone stays, above the sheet. -->
+          <button type="button" class="toolbar fit" (click)="fitSheet()" aria-label="Fit the sheet">Fit</button>
         }
         <div
           class="title-block"
@@ -432,6 +425,69 @@ function part(value: string): string {
       </ng-template>
     </app-workbench>
 
+    <!-- What the schema is of and how its scan stands: under its path on a wide screen, a row of its own on a phone. -->
+    <ng-template #subLine>
+      @if (layout.wide()) {
+        <span class="ellipsis">Schema of {{ projectName() }}</span>
+      }
+      @if (states().states.length > 1) {
+        @if (layout.wide()) {
+          <span class="sep" aria-hidden="true">/</span>
+        }
+        <select
+          class="inline-select"
+          aria-label="State"
+          [value]="head()"
+          (change)="chooseHead($any($event.target).value)"
+        >
+          @for (s of states().states; track s.id) {
+            <option [value]="s.id" [title]="s.subject" [selected]="s.id === head()">
+              {{ s.label }}
+            </option>
+          }
+        </select>
+        <span>against</span>
+        <select
+          class="inline-select"
+          aria-label="Compared with"
+          (change)="chooseBase($any($event.target).value)"
+        >
+          <option value="" [selected]="base() === null">nothing</option>
+          @for (s of states().states; track s.id) {
+            @if (s.id !== head()) {
+              <option [value]="s.id" [title]="s.subject" [selected]="s.id === base()">
+                {{ s.label }}
+              </option>
+            }
+          }
+        </select>
+      }
+      @if (scanning()) {
+        <span class="sep wide-only" aria-hidden="true">/</span>
+        <span class="scan-state busy"
+          ><span class="spin" aria-hidden="true"></span> Scanning {{ running() }}</span
+        >
+      } @else if (map()?.scan?.ok === false) {
+        <span class="sep wide-only" aria-hidden="true">/</span>
+        <button type="button" class="scan-state fault" (click)="scanOpen.set(true)">
+          Last scan failed
+        </button>
+      } @else if (changed() > 0) {
+        <span class="sep wide-only" aria-hidden="true">/</span>
+        <button
+          type="button"
+          class="scan-state stale"
+          (click)="scanOpen.set(true)"
+          [title]="changedTitle()"
+        >
+          {{ changed() }} {{ changed() === 1 ? 'file' : 'files' }} changed since the scan
+        </button>
+      } @else if (map()?.scannedAt) {
+        <span class="sep wide-only" aria-hidden="true">/</span>
+        <span class="scan-state">Scanned {{ when(map()!.scannedAt!) }}</span>
+      }
+    </ng-template>
+
     <ng-template #scanForm>
       <form class="scan-form" (submit)="$event.preventDefault(); startScan()">
         <label for="map-packages">Packages</label>
@@ -492,6 +548,8 @@ export class MapPage implements OnDestroy {
   private readonly inspectorBox = viewChild.required<ElementRef<HTMLDivElement>>('inspector');
   private readonly outputBox = viewChild<ElementRef<HTMLPreElement>>('log');
   protected readonly bench = viewChild.required(Workbench);
+  /** The workbench, once it is there: what its phone's sheet covers of the drawing. */
+  private readonly benchOnce = viewChild(Workbench);
   private readonly docked = viewChild(DockedChat);
   private readonly injector = inject(Injector);
 
@@ -646,6 +704,18 @@ export class MapPage implements OnDestroy {
     return links;
   });
 
+  /** The folder above the open sheet, for the phone's ↑; null at the top. */
+  protected readonly up = computed(() => {
+    const open = this.sheet();
+    return open === null ? null : parentOf(this.nodes(), open.id);
+  });
+  /** Whether the phone's bar has a second row to say: states to choose, or how the scan stands when it matters. */
+  protected readonly phoneSub = computed(
+    () => this.states().states.length > 1 || this.scanning() || this.map()?.scan?.ok === false || this.changed() > 0,
+  );
+  /** How much of the drawing the phone's sheet covers, above its bar, in px. */
+  protected readonly cover = computed(() => this.benchOnce()?.cover() ?? 0);
+
   /** The path from the top sheet, the project's own folder, to the open one: each step a way back up. */
   protected readonly crumbs = computed(() => {
     const open = this.sheet();
@@ -727,6 +797,8 @@ export class MapPage implements OnDestroy {
   private inspector: Inspector | null = null;
   private side: SidePane | null = null;
   protected size = { width: 0, height: 0 };
+  /** What Fit shows where the whole sheet would be too small to read: the sheet without the rail's overhang. */
+  private focus: Region | null = null;
   /** Where each part of the open sheet stands in its drawing. */
   private laidOut: ReadonlyMap<number, PlacedPart> = new Map();
   private readonly expanded = new Set<number>();
@@ -861,20 +933,24 @@ export class MapPage implements OnDestroy {
 
   private mount(): void {
     const svg = this.svg().nativeElement;
-    this.viewport = new Viewport(svg, svg);
+    this.viewport = new Viewport(svg, svg, () => this.room());
     this.view = new SheetView(svg, {
       part: (index) =>
         this.select('main', this.current === null ? null : pickPart(this.current, index)),
       menu: (index, x, y) => this.showMenu('main', index, x, y),
       wire: (wire) =>
         this.select('main', this.current === null ? null : pickWire(this.current, wire)),
-      clear: () => this.select('main', null),
+      clear: (x, y) => {
+        // A finger that just misses a part still picks it.
+        const near = this.layout.desktop() || this.current === null ? null : this.nearPart(x, y);
+        this.select('main', near === null || this.current === null ? null : pickPart(this.current, near));
+      },
       dragging: () => this.viewport?.dragging ?? false,
     });
     this.inspector = new Inspector(this.inspectorBox().nativeElement, {
       go: (index) => this.go(this.goThere(this.focused, index)),
       beside: (index) => this.go(this.openBeside(this.focused, index)),
-      selectPart: (index) => this.selectPart(this.focused, index),
+      selectPart: (index) => this.selectPart(this.focused, index, true),
       toggle: (index) => this.go(this.toggle(this.focused, index)),
       clearFlow: () => this.chooseFlow(null),
       ask: () => this.askAbout(this.subject()),
@@ -1013,17 +1089,72 @@ export class MapPage implements OnDestroy {
     for (const wire of d.wires) {
       if (lit.wires.includes(wireKey(wire))) shown.add(wire.source).add(wire.target);
     }
-    const boxes = [...shown].flatMap((index) => this.laidOut.get(index) ?? []);
-    viewport.fit(this.size.width, this.size.height);
-    if (boxes.length === 0 || viewport.scale >= 0.6) return;
+    viewport.fit(this.size.width, this.size.height, this.focus);
+    const region = this.regionOf([...shown]);
+    if (region === null || (viewport.scale >= 0.6 && viewport.inSight(region))) return;
+    viewport.show(region);
+  }
+
+  /** Where some parts of the open sheet stand together, in the drawing; null for none. */
+  private regionOf(indexes: readonly number[]): Region | null {
+    const boxes = indexes.flatMap((index) => this.laidOut.get(index) ?? []);
+    if (boxes.length === 0) return null;
     const left = Math.min(...boxes.map((box) => box.x));
     const top = Math.min(...boxes.map((box) => box.y));
-    viewport.show({
+    return {
       x: left,
       y: top,
       width: Math.max(...boxes.map((box) => box.x + box.w)) - left,
       height: Math.max(...boxes.map((box) => box.y + box.h)) - top,
-    });
+    };
+  }
+
+  /** The room kept clear round the drawing: its toolbars on a wide screen; on a phone the Fit button and the sheet. */
+  private room(): Room {
+    if (this.layout.wide()) return ROOM;
+    return { top: 12, right: 12, bottom: 64 + this.cover(), left: 12 };
+  }
+
+  /** Fits the open sheet into its room, or the folder's own parts where the whole sheet is too small to read. */
+  protected fitSheet(): void {
+    this.viewport?.fit(this.size.width, this.size.height, this.focus);
+  }
+
+  /** The part of the open sheet nearest a point of the window, within a finger's reach of it; null for none. */
+  private nearPart(clientX: number, clientY: number): number | null {
+    const viewport = this.viewport;
+    if (viewport === null) return null;
+    const p = viewport.toDrawing(clientX, clientY);
+    const reach = 14 / viewport.scale;
+    let nearest: number | null = null;
+    let best = reach;
+    for (const [index, box] of this.laidOut) {
+      const dx = Math.max(box.x - p.x, 0, p.x - (box.x + box.w));
+      const dy = Math.max(box.y - p.y, 0, p.y - (box.y + box.h));
+      const distance = Math.hypot(dx, dy);
+      if (distance <= best) {
+        best = distance;
+        nearest = index;
+      }
+    }
+    return nearest;
+  }
+
+  /** The phone's menu for the schema: the scan, how parts are grouped, and their methods shown or hidden. */
+  protected openMore(button: HTMLElement): void {
+    const items: MenuEntry[] = [
+      { label: 'Scan…', icon: 'refresh', run: () => this.scanOpen.set(true) },
+      'separator',
+      ...GROUPINGS.map((one) => ({
+        label: one.label,
+        checked: this.grouping() === one.id,
+        run: () => this.regroup(one.id),
+      })),
+      'separator',
+      { label: 'Expand all', icon: 'list', run: () => this.expandAll() },
+      { label: 'Collapse all', run: () => this.collapseAll() },
+    ];
+    this.contextMenu.toggle(items, button);
   }
 
   /** The parts and wires of a drawing that what Claude showed stands for; null on another sheet. */
@@ -1339,7 +1470,8 @@ export class MapPage implements OnDestroy {
     view.point(this.pointedOn(d));
     this.size = { width: layout.width, height: layout.height };
     this.laidOut = layout.parts;
-    if (fit) viewport.fit(layout.width, layout.height);
+    this.focus = focusOf(sheet, layout);
+    if (fit) viewport.fit(layout.width, layout.height, this.focus);
     this.placed = new Map(
       [...layout.parts].map(([index, placed]) => [
         at(sheet.parts, index).id,
@@ -1362,8 +1494,12 @@ export class MapPage implements OnDestroy {
     this.closeBeside();
   }
 
-  /** Select a part or a wire of a pane, or nothing, and show its details. */
-  private select(pane: PaneName, pick: Choice | null): void {
+  /**
+   * Select a part or a wire of a pane, or nothing, and show its details. On a phone they rise in the sheet at half its
+   * height, with what is selected moved into sight above it; nothing selected lowers them again. `reveal` moves it into
+   * sight on a wide screen too, as when it was picked from a list rather than on the drawing.
+   */
+  private select(pane: PaneName, pick: Choice | null, reveal = false): void {
     this.focused = pane;
     if (pane === 'side') {
       this.side?.select(pick);
@@ -1372,13 +1508,27 @@ export class MapPage implements OnDestroy {
       this.view?.select(this.current === null ? null : highlight(pick, this.current));
       this.selection.set(this.pickTitle());
       this.reportSight();
+      const phone = !this.layout.wide();
+      if (pick !== null && phone) this.bench().show('details', 'half');
+      if (pick === null && phone && this.bench().shown() === 'details') this.bench().showSurface();
+      const region = pick === null ? null : this.regionOf('part' in pick ? this.indexesOf([pick.part]) : this.indexesOf([...pick.wire]));
+      if (region !== null && (reveal || phone)) this.viewport?.keepInSight(region);
     }
     this.renderPanel();
   }
 
-  private selectPart(pane: PaneName, index: number): void {
+  /** The indexes on the open sheet of parts named by their ids. */
+  private indexesOf(ids: readonly string[]): number[] {
+    const parts = this.sheet()?.parts ?? [];
+    return ids.flatMap((id) => {
+      const index = parts.findIndex((found) => found.id === id);
+      return index < 0 ? [] : [index];
+    });
+  }
+
+  private selectPart(pane: PaneName, index: number, reveal = false): void {
     const drawn = this.drawn(pane);
-    if (drawn !== null) this.select(pane, pickPart(drawn.drawing, index));
+    if (drawn !== null) this.select(pane, pickPart(drawn.drawing, index), reveal);
   }
 
   /** Show or hide the methods of a part as rows. */
@@ -1444,6 +1594,7 @@ export class MapPage implements OnDestroy {
       comparison: drawn.comparison,
       base: this.state(this.base()),
       head,
+      phone: !this.layout.wide(),
     };
     const lit = drawn.highlight;
     const asked = ++this.asked;
@@ -1610,11 +1761,14 @@ export class MapPage implements OnDestroy {
     const items: MenuEntry[] = [];
     if (this.target(pane, index) !== null) {
       items.push({ label: 'Go there', icon: 'goto', run: () => this.go(this.goThere(pane, index)) });
-      items.push({
-        label: 'Open beside',
-        icon: 'panel',
-        run: () => this.go(this.openBeside(pane, index)),
-      });
+      // Two sheets side by side don't fit on a phone.
+      if (this.layout.wide()) {
+        items.push({
+          label: 'Open beside',
+          icon: 'panel',
+          run: () => this.go(this.openBeside(pane, index)),
+        });
+      }
     }
     if (found.methods.length > 0 && found.kind !== 'library') {
       items.push({
@@ -1643,6 +1797,8 @@ export class MapPage implements OnDestroy {
       this.writeHash();
       return;
     }
+    // On a phone the sheet goes down, to show the sheet gone to.
+    if (!this.layout.wide()) this.bench().showSurface();
     history.pushState(history.state, '', location.href);
     this.level.set(target.level);
     await this.open(target.sheet);
@@ -1695,7 +1851,7 @@ export class MapPage implements OnDestroy {
     const stage = this.stage().nativeElement;
     if (stage.classList.contains('split') === on) return;
     stage.classList.toggle('split', on);
-    this.viewport?.fit(this.size.width, this.size.height);
+    this.fitSheet();
     this.side?.fit();
   }
 

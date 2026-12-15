@@ -305,6 +305,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               schema's Sheets, Details and Flows; GitHub's Item; the app's Element and Log). Beside a project's views it starts a new workflow.
             </li>
             <li><kbd>]</kbd> shows or hides the dock, as does its ×; drag its edge to size it. Each view keeps its own.</li>
+            <li>On a phone the dock is a sheet over the view: its tabs wait in a bar at the foot, and it rises when you open one.</li>
             <li>
               <kbd>[</kbd> folds the sidebar away, to give the middle the whole width, as an app's desktop layout may need; the
               <app-icon class="inline" name="sidebar" [size]="13" /> at the start of the top bar, or <kbd>[</kbd> again, shows it. This device
@@ -357,7 +358,20 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               <kbd>Backspace</kbd> opens the folder above. The browser's Back and Forward walk the sheets you saw, and the address keeps the view, so a
               link to it shows the same.
             </li>
-            <li>Scroll or pinch to zoom, drag to move; Fit shows the whole sheet. The toolbar picks the level and how parts are grouped.</li>
+            <li>
+              Scroll or pinch to zoom, drag to move; Fit shows the sheet. When the whole sheet would be too small to read, Fit shows the folder's own
+              parts, and the libraries it uses stay beside them to move to. The toolbar picks the level and how parts are grouped.
+            </li>
+            <li>
+              With nothing selected, Details lists the sheet's parts: inside the folder, then outside it, each with its calls. Tap one to select it on
+              the schema; its <app-icon class="inline" name="chevron-right" [size]="13" /> goes into it.
+            </li>
+            <li>
+              <strong>On a phone</strong>: pinch to zoom, drag with one finger or two. A tap selects a part, and the sheet rises with its details:
+              <strong>Open</strong> goes into it, and the sheet lowers again. Drag the sheet up for the parts, down to see the whole schema.
+              <app-icon class="inline" name="arrow-up" [size]="13" /> goes to the folder above, the folder's name opens Sheets, and
+              <app-icon class="inline" name="more" [size]="13" /> holds Scan, Group by, Expand all and Collapse all.
+            </li>
             <li>With more than one state scanned, the row above it compares two of them: a part is green where it was added, amber where it changed and dashed red where it was removed; a
               method in it is marked +, Δ or −.</li>
           </ul>
@@ -490,9 +504,12 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               were typing stays.
             </li>
             <li>
-              Pages stack: the Overview, then a project, then a workflow; Back goes to the project. Under the top bar a row holds the views, then
-              the view's dock tabs (the chat, and the view's own: Changes and Console; Sheets, Details and Flows; the Item; Element and Log),
-              scrolling sideways.
+              Pages stack: the Overview, then a project, then a workflow; Back goes to the project. Under the top bar a row holds the views.
+            </li>
+            <li>
+              The dock is a sheet at the foot of the view. Its bar holds its tabs (the chat, and the view's own: Changes and Console; Sheets,
+              Details and Flows; the Item; Element and Log): tap one to raise the sheet halfway, tap it again to lower it. Drag the handle to
+              raise it all the way, or down to the bar. While you type in the chat, the bar steps aside.
             </li>
             <li>
               On the app there is no Alt: turn on <strong>Select</strong> above it, and the next tap selects an element instead of pressing it.

@@ -1036,15 +1036,16 @@ export class GitHubPage implements OnDestroy {
     });
   }
 
-  /** Selects an item; on a phone, where nothing is beside the surface, it opens too. */
+  /** Selects an item; on a phone it opens too, in the sheet at half its height, with the list in sight above it. */
   protected pick(number: number | null): void {
     void this.router.navigate([], { relativeTo: this.route, queryParams: { item: number }, queryParamsHandling: 'merge', replaceUrl: true });
     if (number !== null && !this.layout.wide()) this.bench().show('item');
   }
 
+  /** Opens an item to read it: in the dock, or on a phone in all of the sheet. */
   protected openItem(number: number): void {
     this.pick(number);
-    this.bench().show('item');
+    this.bench().show('item', 'full');
   }
 
   protected milestoneTitle(number: number | null): string | null {
