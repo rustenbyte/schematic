@@ -54,6 +54,10 @@ hub ─ Unix socket ~/.schematic/run/schematic.sock (0600)
   Home Screen.
 - **Stopped chats** resume with `claude --resume`. Chats left idle for an hour are stopped to save memory, and your next
   message starts them again.
+- **Menus**: right-click a chat or a project in the sidebar, or a part of the map (Shift+F10 or the menu key from the
+  keyboard). A chat's ⋯ button has the same menu.
+- **Help**: the app explains itself on its Help page (the sidebar, or Help on the phone's home page), keys included.
+  `?` opens it at the keys from anywhere.
 
 ## Maps
 

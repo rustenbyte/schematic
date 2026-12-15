@@ -7,5 +7,6 @@ export const routes: Routes = [
   { path: 'p/:projectId', loadComponent: () => import('./pages/project').then((m) => m.ProjectPage) },
   { path: 'c/:chatId', loadComponent: () => import('./pages/chat').then((m) => m.ChatPage) },
   { path: 'usage', loadComponent: () => import('./pages/usage').then((m) => m.UsagePage), title: 'Usage' },
+  { path: 'help', loadComponent: () => import('./pages/help').then((m) => m.HelpPage), title: 'Help' },
   { path: '**', redirectTo: '' },
 ];

@@ -13,6 +13,14 @@ export function besideChatKey(projectId: string): string {
 @Injectable({ providedIn: 'root' })
 export class Shows {
   readonly asked = signal<{ projectId: string; show: MapShow } | null>(null);
+  /** A chat asked to be beside its project's map (its menu, its Map button): the map shows it in its panel. */
+  readonly beside = signal<{ projectId: string; chatId: string } | null>(null);
+
+  /** Puts the chat beside its project's map, from now on: at once when the map is open, else as it opens. */
+  putBeside(projectId: string, chatId: string): void {
+    localStorage.setItem(besideChatKey(projectId), chatId);
+    this.beside.set({ projectId, chatId });
+  }
 
   ask(projectId: string, show: MapShow): void {
     this.asked.set({ projectId, show });
