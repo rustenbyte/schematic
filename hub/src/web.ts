@@ -93,6 +93,16 @@ export class Web {
     return found
   }
 
+  /** The folder whose files are read: a project's, or a chat's own worktree of one (its `workdirId`). */
+  private async folder(id: string): Promise<string> {
+    const chat = [...this.chats.list(), ...this.chats.list(undefined, true)].find((found) => found.worktree !== null && found.workdirId === id)
+    if (chat !== undefined) {
+      await this.project(chat.projectId)
+      return chat.workdir
+    }
+    return (await this.project(id)).path
+  }
+
   private define(): void {
     const chats = this.chats
     const param = (context: Context, index: number) => context.params[index] as string
@@ -113,10 +123,10 @@ export class Web {
     })
     this.route('GET', '/api/projects/:id', async (context) => this.project(param(context, 0)))
     const path = (context: Context) => context.url.searchParams.get('path') ?? ''
-    this.route('GET', '/api/projects/:id/tree', async (context) => this.files.list((await this.project(param(context, 0))).path, path(context)))
-    this.route('GET', '/api/projects/:id/file', async (context) => this.files.read((await this.project(param(context, 0))).path, path(context)))
+    this.route('GET', '/api/projects/:id/tree', async (context) => this.files.list(await this.folder(param(context, 0)), path(context)))
+    this.route('GET', '/api/projects/:id/file', async (context) => this.files.read(await this.folder(param(context, 0)), path(context)))
     this.route('GET', '/api/projects/:id/raw', async (context) => {
-      const image = await this.files.raw((await this.project(param(context, 0))).path, path(context))
+      const image = await this.files.raw(await this.folder(param(context, 0)), path(context))
       // An SVG opened on its own runs no script and gets no origin of its own: sandboxed.
       context.response.writeHead(200, {
         'content-type': image.type,
@@ -141,15 +151,15 @@ export class Web {
     })
     this.route('GET', '/api/projects/:id/find', async (context) => {
       const limit = Math.min(200, Math.max(1, Number(context.url.searchParams.get('limit') ?? 50) || 50))
-      return this.files.find((await this.project(param(context, 0))).path, context.url.searchParams.get('q') ?? '', limit)
+      return this.files.find(await this.folder(param(context, 0)), context.url.searchParams.get('q') ?? '', limit)
     })
     this.route('GET', '/api/projects/:id/grep', async (context) => {
-      const project = await this.project(param(context, 0))
+      const folder = await this.folder(param(context, 0))
       const query = context.url.searchParams
       // A search the app gave up on (a newer one replaced it) stops git too.
       const abort = new AbortController()
       context.response.on('close', () => abort.abort())
-      return this.files.grep(project.path, query.get('q') ?? '', {
+      return this.files.grep(folder, query.get('q') ?? '', {
         regex: query.get('regex') === '1',
         caseSensitive: query.get('case') === '1',
         signal: abort.signal,

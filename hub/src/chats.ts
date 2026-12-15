@@ -7,6 +7,7 @@ import { imageOf } from './images.ts'
 import { projectId } from './projects.ts'
 import type { ChatEvent, ChatRecord, Store } from './store.ts'
 import type { Terminal } from './tmux.ts'
+import { canBranch, currentBranch, makeWorktree, nameBranch, removeWorktree, restoreWorktree } from './worktrees.ts'
 
 export type ChatStatus = 'stopped' | 'starting' | 'idle' | 'busy' | 'waiting'
 
@@ -33,6 +34,9 @@ export type ChatView = Omit<ChatRecord, 'secret'> & {
   asks: string[]
   /** The model and effort the running claude reports: the chat's own, or the user's defaults where it has none. */
   reported: { model?: string; effort?: string }
+  /** The folder its claude works in: its worktree, or the project's own folder; and that folder's id for the files. */
+  workdir: string
+  workdirId: string
 }
 
 /** What the web app hears. */
@@ -231,9 +235,12 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
   view(chat: ChatRecord): ChatView {
     const { secret: _secret, ...kept } = chat
     const runtime = this.runtime(chat.id)
+    const workdir = chat.worktree ?? chat.projectPath
     return {
       ...kept,
       projectId: projectId(chat.projectPath),
+      workdir,
+      workdirId: projectId(workdir),
       status: runtime.status,
       waitingFor: runtime.waitingFor,
       hint: runtime.hint,
@@ -297,8 +304,21 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
       lastText: '',
       archived: false,
       verbose: false,
+      worktree: null,
+      branch: null,
+    }
+    let unmade: string | undefined
+    if (this.config.worktrees && (await canBranch(chat.projectPath))) {
+      try {
+        const made = await makeWorktree(chat.projectPath, chat.id)
+        Object.assign(chat, { worktree: made.path, branch: made.branch })
+      } catch (error) {
+        unmade = (error as Error).message.trim().split('\n').pop()
+      }
     }
     this.store.createChat(chat)
+    if (chat.worktree !== null) this.notice(chat.id, `Works in its own worktree, on branch ${chat.branch}.`)
+    if (unmade !== undefined) this.notice(chat.id, `No worktree of its own (${unmade}): it works in the project folder.`, 'error')
     await this.start(chat.id)
     return this.get(chat.id)
   }
@@ -309,6 +329,14 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     const runtime = this.runtime(id)
     if (runtime.status !== 'stopped') return
     if (chat.archived) this.store.updateChat(id, { archived: false })
+    if (chat.worktree !== null && chat.branch !== null) {
+      // Archiving took it away: back on its branch, or anew where that went too.
+      const again = await restoreWorktree(chat.projectPath, chat.worktree, chat.branch).catch((error: Error) => {
+        throw new UserError(`its worktree could not be made again: ${error.message.trim().split('\n').pop()}`)
+      })
+      if (again === 'branch') this.notice(id, `Its worktree is back, on branch ${chat.branch}.`)
+      if (again === 'new') this.notice(id, `Its worktree is made anew: branch ${chat.branch} was gone.`)
+    }
     const args = [this.config.claudeBin, '--plugin-dir', this.config.pluginDir]
     args.push(...(chat.launched ? ['--resume', chat.sessionId] : ['--session-id', chat.sessionId]))
     if (chat.model) args.push('--model', chat.model)
@@ -320,7 +348,9 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     // hello again, and must not pass for the new one.
     const secret = randomBytes(24).toString('base64url')
     this.store.updateChat(id, { secret })
-    const env = { CI_SOCKET: this.socketPath, CI_CHAT: id, CI_SECRET: secret, CI_SCHEMATIC: this.config.schematicBin }
+    const env: Record<string, string> = { CI_SOCKET: this.socketPath, CI_CHAT: id, CI_SECRET: secret, CI_SCHEMATIC: this.config.schematicBin }
+    // A chat in a worktree: the plugin tells Claude where the project's own folder is, which it leaves alone.
+    if (chat.worktree !== null) env.CI_PROJECT = chat.projectPath
     // The launcher holds the chat's secret, so it is the session's to read once: it removes itself first.
     const script = join(this.config.dataDir, 'run', `launch-${id}.sh`)
     await writeFile(
@@ -337,7 +367,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
       { mode: 0o700 },
     )
     Object.assign(runtime, { status: 'starting', connected: false, hint: undefined, waitingFor: undefined, startedAt: Date.now(), lastActivity: Date.now(), typedAt: undefined, ended: false })
-    await this.terminal.start(this.terminalName(id), chat.projectPath, script)
+    await this.terminal.start(this.terminalName(id), chat.worktree ?? chat.projectPath, script)
     this.notice(id, chat.launched ? 'Resumed.' : 'Started.')
     this.changed(id)
   }
@@ -366,6 +396,15 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     await this.stop(id)
     this.store.updateChat(id, { archived: true })
     this.changed(id)
+    const chat = this.record(id)
+    if (chat.worktree === null || chat.branch === null) return
+    try {
+      const done = await removeWorktree(chat.projectPath, chat.worktree, chat.branch)
+      if (done === 'removed') this.notice(id, `Its worktree is put away. Opening the chat again brings it back.`)
+      if (done === 'changed') this.notice(id, 'Its worktree stays: it has changes that are not committed.')
+    } catch (error) {
+      this.notice(id, `Its worktree stays: ${(error as Error).message.trim().split('\n').pop()}`, 'error')
+    }
   }
 
   rename(id: string, title: string): void {
@@ -415,7 +454,18 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
   private name(id: string, chat: ChatRecord, message: string): void {
     if (chat.title !== UNTITLED || message.startsWith('/')) return
     const title = titleFrom(message)
-    if (title) this.store.updateChat(id, { title })
+    if (!title) return
+    this.store.updateChat(id, { title })
+    // Its branch is named after it too, while nobody has pushed it yet.
+    if (chat.worktree !== null) void this.branchMoved(id, nameBranch(chat.worktree, id, title))
+  }
+
+  /** Keeps the branch a chat's worktree is on, as it was renamed or as Claude switched it. */
+  private async branchMoved(id: string, found: Promise<string | null>): Promise<void> {
+    const branch = await found.catch(() => null)
+    if (branch === null || this.store.chat(id)?.branch === branch) return
+    this.store.updateChat(id, { branch })
+    this.changed(id)
   }
 
   /** What `/model` or `/effort` alone says: what the chat runs on, and how to change it. */
@@ -684,6 +734,8 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
       case 'turn.end': {
         // No request outlives the turn that made it (one interrupted while a dialog was open, say).
         if (event.agentId === undefined) this.closeAsks(id, () => true)
+        const worktree = this.record(id).worktree
+        if (worktree !== null && event.agentId === undefined) void this.branchMoved(id, currentBranch(worktree))
         this.add(id, type, this.data(event))
         const usage = event.usage as Record<string, unknown> | null | undefined
         if (usage) {

@@ -100,6 +100,7 @@ export async function rig(overrides: Partial<Config> = {}): Promise<Rig> {
     idleStopMinutes: 60,
     permissionTimeoutSeconds: 540,
     pushSubject: 'mailto:test@example.com',
+    worktrees: false,
     ...overrides,
   }
   const store = new Store(join(dir, 'hub.db'))
