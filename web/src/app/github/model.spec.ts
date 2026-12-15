@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { GitHubItem, GitHubProject, GitHubView } from '../api';
-import { aboutItem, applyEdit, boardStep, columns, due, filterItems, initials, labelColor, labelInk, moveStatus, progress, since, step } from './model';
+import { aboutItem, applyEdit, boardStep, columns, due, filterItems, initials, labelColor, moveStatus, progress, since, step } from './model';
 
 function item(number: number, extra: Partial<GitHubItem> = {}): GitHubItem {
   return {
@@ -108,9 +108,7 @@ describe('people, labels and questions', () => {
     expect([initials('rustenbyte'), initials('mick-r'), initials('a_b_c'), initials('x')]).toEqual(['RU', 'MR', 'AB', 'X']);
   });
 
-  it("writes a label in a colour that reads on it, and takes nothing but a colour from GitHub", () => {
-    expect(labelInk('ffffff')).toBe('#1f2328');
-    expect(labelInk('d73a4a')).toBe('#ffffff');
+  it("takes nothing but a colour from GitHub for a label", () => {
     expect(labelColor('d73a4a')).toBe('#d73a4a');
     expect(labelColor('red;background:url(x)')).toBe('#888888');
   });

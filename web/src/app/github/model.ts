@@ -87,14 +87,6 @@ export function initials(login: string): string {
   return letters.toUpperCase();
 }
 
-/** Text that reads on a label's colour (GitHub's hex, without `#`): dark on light, light on dark. */
-export function labelInk(color: string): string {
-  const hex = /^[0-9a-f]{6}$/i.test(color) ? color : '888888';
-  const [r, g, b] = [0, 2, 4].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255) as [number, number, number];
-  const light = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  return light > 0.55 ? '#1f2328' : '#ffffff';
-}
-
 /** A label's colour as CSS: the hex GitHub keeps, checked, so nothing but a colour reaches the style. */
 export function labelColor(color: string): string {
   return /^[0-9a-f]{6}$/i.test(color) ? `#${color}` : '#888888';

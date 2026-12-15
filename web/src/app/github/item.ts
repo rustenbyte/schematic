@@ -3,7 +3,8 @@ import { Api, type GitHubDetail, type GitHubEdit, type GitHubItem, type GitHubVi
 import { ago } from '../format';
 import { Icon } from '../icon';
 import { Markdown } from '../markdown';
-import { initials, labelColor, labelInk } from './model';
+import { GitHubLabelChip } from './label';
+import { initials } from './model';
 
 /** How an item stands, in a word, and the tone it is shown in. */
 export function standing(item: Pick<GitHubItem, 'kind' | 'state' | 'draft'>, reason: string | null = null): { label: string; tone: string } {
@@ -21,7 +22,7 @@ const REVIEW: Readonly<Record<string, string>> = { APPROVED: 'Approved', CHANGES
  */
 @Component({
   selector: 'app-github-item',
-  imports: [Icon, Markdown],
+  imports: [Icon, Markdown, GitHubLabelChip],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (item(); as it) {
@@ -46,7 +47,7 @@ const REVIEW: Readonly<Record<string, string>> = { APPROVED: 'Approved', CHANGES
             </select>
           </dd>
           @for (placed of boards(); track placed.project) {
-            <dt class="ellipsis" [title]="'Status on ' + placed.title"><label [for]="'status-' + placed.project">{{ placed.title }}</label></dt>
+            <dt class="ellipsis" [title]="'Its Status on the board “' + placed.title + '”'"><label [for]="'status-' + placed.project">{{ boards().length > 1 ? placed.title : 'Status' }}</label></dt>
             <dd>
               @if (placed.statuses.length) {
                 <select class="pick" [id]="'status-' + placed.project" (change)="setStatus(it.number, placed.project, $any($event.target).value)">
@@ -72,7 +73,7 @@ const REVIEW: Readonly<Record<string, string>> = { APPROVED: 'Approved', CHANGES
             <dt>Labels</dt>
             <dd class="labels">
               @for (label of it.labels; track label.name) {
-                <span class="label" [style.background]="labelColor(label.color)" [style.color]="labelInk(label.color)">{{ label.name }}</span>
+                <app-gh-label [label]="label" />
               }
             </dd>
           }
@@ -163,15 +164,16 @@ const REVIEW: Readonly<Record<string, string>> = { APPROVED: 'Approved', CHANGES
     .top .who { color: var(--muted); font-size: var(--fs-sm); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .top .icon-btn { margin-left: auto; }
     .num { color: var(--muted); font-variant-numeric: tabular-nums; font-size: var(--fs-sm); }
-    h2 { margin: 0; font-size: var(--fs-lg); line-height: 1.3; overflow-wrap: anywhere; }
+    h2 { margin: 0; color: var(--text-strong); font-size: var(--fs-lg); font-weight: 650; line-height: 1.3; letter-spacing: -0.005em; overflow-wrap: anywhere; text-wrap: balance; }
     h3 { display: flex; align-items: center; gap: 6px; margin: 0 0 var(--s2); font-size: var(--fs-sm); color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
     h3 .count { font-weight: 500; }
     .state { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: 999px; font-size: var(--fs-xs); font-weight: 600; }
-    .state.open { background: var(--added-soft); color: var(--added); }
+    .state.open { background: var(--added-soft); color: var(--add-text); }
     .state.draft { background: var(--surface-2); color: var(--muted); border: 1px solid var(--border); }
-    .state.merged, .state.done { background: var(--accent-soft); color: var(--accent); }
+    .state.merged, .state.done { background: var(--accent-soft); color: var(--accent-strong); }
     .state.shut { background: var(--surface-2); color: var(--muted); }
-    .facts { display: grid; grid-template-columns: minmax(80px, max-content) 1fr; gap: 6px var(--s3); margin: 0; font-size: var(--fs-sm); }
+    .facts { display: grid; grid-template-columns: 88px minmax(0, 1fr); align-items: center; gap: 8px var(--s3); margin: 0; font-size: var(--fs-sm); }
+    .facts .pick { min-width: 160px; }
     .facts dt { color: var(--muted); }
     .facts dd { margin: 0; min-width: 0; }
     .facts dt { align-self: center; }
@@ -179,10 +181,10 @@ const REVIEW: Readonly<Record<string, string>> = { APPROVED: 'Approved', CHANGES
     .pick { height: 28px; max-width: 100%; padding: 0 26px 0 var(--s2); border: 1px solid var(--border); border-radius: var(--r); background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E") no-repeat right 8px center / 12px; color: var(--text); font-size: var(--fs-sm); appearance: none; }
     .pick:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
     .acts { display: flex; gap: var(--s2); }
-    .people, .labels { display: flex; flex-wrap: wrap; gap: 4px 8px; }
+    .people { display: flex; flex-wrap: wrap; gap: 4px 8px; }
+    .labels { display: flex; flex-wrap: wrap; gap: 4px; }
     .person { display: inline-flex; align-items: center; gap: 5px; }
     .initials { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--surface-3); color: var(--text); font-size: 9px; font-weight: 650; letter-spacing: 0.02em; flex: none; }
-    .label { display: inline-flex; align-items: center; height: 19px; padding: 0 7px; border-radius: 999px; font-size: var(--fs-xs); font-weight: 550; }
     .mono { font-family: var(--mono); font-size: var(--fs-xs); }
     .add { color: var(--add-text); font-variant-numeric: tabular-nums; }
     .del { color: var(--del-text); font-variant-numeric: tabular-nums; }
@@ -238,8 +240,6 @@ export class GitHubItemView {
     return decision ? (REVIEW[decision] ?? null) : null;
   });
   protected readonly initials = initials;
-  protected readonly labelColor = labelColor;
-  protected readonly labelInk = labelInk;
   private asked = 0;
 
   constructor() {
