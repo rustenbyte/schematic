@@ -5,7 +5,7 @@ import { access, fromApp } from './auth.ts'
 import { type Chats, type HubEvent, UserError } from './chats.ts'
 import type { Config } from './config.ts'
 import { ProjectFiles } from './files.ts'
-import type { GitHub, GitHubEvent } from './github.ts'
+import { type GitHub, type GitHubEvent, readGitHubEdit } from './github.ts'
 import { readJson } from './link.ts'
 import type { MapEvent, Maps } from './maps.ts'
 import { type Project, scanProjects } from './projects.ts'
@@ -200,6 +200,13 @@ export class Web {
       const number = Number(param(context, 1))
       if (!Number.isInteger(number) || number < 1) throw new UserError('an issue or pull request is a number')
       return this.github.detail((await this.project(param(context, 0))).path, number)
+    })
+    // The person changes an item on the surface: its Status on a board, its milestone, open or closed.
+    this.route('POST', '/api/projects/:id/github/items/:number', async (context) => {
+      const number = Number(param(context, 1))
+      if (!Number.isInteger(number) || number < 1) throw new UserError('an issue or pull request is a number')
+      const project = await this.project(param(context, 0))
+      return this.github.edit(project.path, number, readGitHubEdit(await this.body(context)))
     })
     // What the person has in sight on a surface (the map, the files), for Claude to ask about; none once they leave it.
     this.route('PUT', '/api/projects/:id/:surface/sight', async (context) => {

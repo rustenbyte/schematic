@@ -184,6 +184,7 @@ A project's files are read only. Every `path` is relative to the project, and th
 | --- | --- |
 | `GET /api/projects/:id/github` | `{enabled, reason?, repo, url, fetchedAt, error, refreshing, milestones, items, projects}`: the project's GitHub as the hub last read it. The first ask reads it; `?fresh=1` (the surface opening) reads it again in the background when it is over 30 s old |
 | `POST /api/projects/:id/github/refresh` | reads it again now, and answers it |
+| `POST /api/projects/:id/github/items/:number` | changes it, and answers the project's GitHub with the change made: `{project, status}` (its Status on that Project's board, by name; `null` for none), `{milestone}` (a number, `null` for none) or `{state: open\|closed}`. Nothing else is written. Each is checked against what was read: the item, the board it is on, the Status and the milestone must be there, and a merged pull request stays merged. What GitHub refuses answers 400 `GitHub refused it: …` |
 | `GET /api/projects/:id/github/items/:number` | one issue or pull request in full: `{number, kind, title, body, createdAt, author, stateReason, comments, commentCount, linked}`, and for a pull request `head, base, additions, deletions, changedFiles, reviewDecision` |
 
 The hub reads GitHub with `gh api graphql` (`ghBin`, as you are logged in there), never through a shell: the
@@ -195,6 +196,11 @@ the `error`. Items are `{number, kind: issue|pr, title, state: open|closed|merge
 color}], assignees, milestone, updatedAt, projects: [{project, item, status}]}`; milestones `{number, title, state,
 dueOn, description, url, open, closed}`; Projects `{id, number, title, url, closed, statusField, statuses: [{id, name,
 color}]}`. People are logins only: the app shows no pictures from GitHub.
+
+A change goes through `gh` as the person is logged in: the Status with `updateProjectV2ItemFieldValue` (or
+`clearProjectV2ItemFieldValue`), the milestone and the state with `PATCH repos/:owner/:name/issues/:n` (`pulls/:n` to
+close or reopen a pull request). The hub shows it at once and reads GitHub again 1.5 s later; a read that began before
+the change is dropped and made again, so it never puts the old value back.
 
 While the person has a project's GitHub in sight, and the app is open somewhere (its stream connected), the hub reads it
 again when a chat of the project ends a turn, and every two minutes. The app asks with `?fresh=1` again when its window

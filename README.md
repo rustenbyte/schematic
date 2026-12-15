@@ -56,7 +56,8 @@ hub ─ Unix socket ~/.schematic/run/schematic.sock (0600)
 - **GitHub**: a project whose git remote is on GitHub has its planning as a surface, with the chat at hand beside it:
   its milestones (how far each is, when due, what it holds), the board of its GitHub Project (a column for each
   Status) and its issues and pull requests, to filter. Select one to have Claude see it; Enter shows it in full in the
-  dock, `A` asks about it. Claude changes GitHub with `gh` in the chat, as any command, and the surface reads GitHub
+  dock, `A` asks about it. Drag a card to another column (or Shift+←/→) to change its Status, and set the milestone or
+  close and reopen in the dock: each change shows at once and goes to GitHub as you. Claude changes GitHub with `gh` in the chat, as any command, and the surface reads GitHub
   again when the turn ends. The hub reads it with your `gh`; people show as initials, and nothing loads from GitHub.
 - **Files**: browse a project's code (read only), with the chat at hand beside it, or in a chat's dock. ⌘P goes to a
   file by name (`:12` for a line), ⇧⌘F searches the files, and each file Claude read or changed opens there from the

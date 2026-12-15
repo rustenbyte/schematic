@@ -172,6 +172,8 @@ export type GitHubView = {
   items: GitHubItem[];
   projects: GitHubProject[];
 };
+/** A change the person makes on the GitHub surface: a Status on a board (null for none), a milestone, open or closed. */
+export type GitHubEdit = { project: number; status: string | null } | { milestone: number | null } | { state: 'open' | 'closed' };
 /** One issue or pull request in full, for the Item tab. */
 export type GitHubDetail = {
   number: number;
@@ -281,6 +283,10 @@ export class Api {
   }
   githubItem(projectId: string, number: number) {
     return this.call<GitHubDetail>('GET', `/api/projects/${projectId}/github/items/${number}`);
+  }
+  /** Changes an item on GitHub, as the person asks on the surface: answers the project's GitHub with the change. */
+  editGitHub(projectId: string, number: number, change: GitHubEdit) {
+    return this.call<GitHubView>('POST', `/api/projects/${projectId}/github/items/${number}`, change);
   }
   chats(projectId: string, archived = false) {
     return this.call<Chat[]>('GET', `/api/projects/${projectId}/chats${archived ? '?archived=1' : ''}`);

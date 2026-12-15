@@ -16,7 +16,7 @@ import {
 } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { Api, type GitHubItem, type GitHubShow, type GitHubSight, type GitHubView } from '../api';
+import { Api, type GitHubEdit, type GitHubItem, type GitHubShow, type GitHubSight, type GitHubView } from '../api';
 import { ago } from '../format';
 import { Icon } from '../icon';
 import { Layout } from '../layout';
@@ -29,6 +29,7 @@ import { Workspace } from '../workspace';
 import { GitHubItemView, standing } from './item';
 import {
   aboutItem,
+  applyEdit,
   boardStep,
   columns,
   due,
@@ -37,6 +38,7 @@ import {
   isView,
   labelColor,
   labelInk,
+  moveStatus,
   progress,
   since,
   step,
@@ -169,6 +171,12 @@ function byOpenThenRecent(a: GitHubItem, b: GitHubItem): number {
             </button>
           </div>
         }
+        @if (editError(); as e) {
+          <p class="warn" role="alert">
+            <app-icon name="alert" [size]="14" /><span class="grow">{{ e }}</span>
+            <button type="button" class="icon-btn" (click)="editError.set(null)" title="Dismiss" aria-label="Dismiss"><app-icon name="x" [size]="13" /></button>
+          </p>
+        }
         @if (github(); as g) {
           @if (g.error && g.fetchedAt !== null) {
             <p class="warn" role="status"><app-icon name="alert" [size]="14" />GitHub could not be read again ({{ g.error }}): this is what was read {{ ago(g.fetchedAt) }}.</p>
@@ -250,7 +258,15 @@ function byOpenThenRecent(a: GitHubItem, b: GitHubItem): number {
                   @if (board(); as b) {
                     <div class="board" role="list" [attr.aria-label]="'The board of ' + b.title">
                       @for (column of boardColumns(); track column.status) {
-                        <section class="column" role="listitem" [attr.aria-label]="column.status ?? 'No status'">
+                        <section
+                          class="column"
+                          role="listitem"
+                          [attr.aria-label]="column.status ?? 'No status'"
+                          [class.drop]="dropOn() === column.status"
+                          (dragover)="dragOver($event, column.status)"
+                          (dragleave)="dragLeave($event, column.status)"
+                          (drop)="dropped($event, column.status)"
+                        >
                           <header>
                             <span [class]="'tone ' + column.tone" aria-hidden="true"></span>
                             <span class="ellipsis">{{ column.status ?? 'No status' }}</span>
@@ -267,6 +283,10 @@ function byOpenThenRecent(a: GitHubItem, b: GitHubItem): number {
                                 [class.on]="it.number === selectedNumber()"
                                 [class.lit]="lit().has(it.number)"
                                 [class.closed]="it.state !== 'open'"
+                                [class.dragged]="dragging() === it.number"
+                                draggable="true"
+                                (dragstart)="dragStart($event, it.number)"
+                                (dragend)="dragEnd()"
                                 (click)="pick(it.number)"
                                 (dblclick)="openItem(it.number)"
                               >
@@ -336,7 +356,7 @@ function byOpenThenRecent(a: GitHubItem, b: GitHubItem): number {
         <app-docked-chat [projectId]="projectId()" [selection]="selectedLabel()" [intro]="intro" (ask)="askAbout()" />
       </ng-template>
       <ng-template dockTab="item">
-        <app-github-item [projectId]="projectId()" [item]="selected()" [github]="github()" (select)="pick($event)" />
+        <app-github-item [projectId]="projectId()" [item]="selected()" [github]="github()" (select)="pick($event)" (change)="change($event.number, $event.change)" />
       </ng-template>
     </app-workbench>
     <ng-template #row let-it>
@@ -466,6 +486,11 @@ function byOpenThenRecent(a: GitHubItem, b: GitHubItem): number {
     .card.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
     .card.lit { border-left: 3px solid var(--current); background: linear-gradient(var(--current-soft), var(--current-soft)), var(--surface); }
     .card.closed .card-title { color: var(--muted); }
+    .card[draggable='true'] { cursor: grab; }
+    .card.dragged { opacity: 0.45; }
+    .column.drop { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); background: var(--accent-soft); }
+    .grow { flex: 1; min-width: 0; }
+    .warn .icon-btn { width: 22px; height: 22px; color: inherit; }
     .card-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
     .ms-chip { display: inline-flex; align-items: center; gap: 3px; margin-left: auto; max-width: 60%; color: var(--muted); font-size: var(--fs-xs); }
     .card-title { line-height: 1.35; overflow-wrap: anywhere; }
@@ -647,6 +672,13 @@ export class GitHubPage implements OnDestroy {
   private lastTold: object | null = inject(Live).shown()?.show ?? null;
   private told: string | null = null;
   private readonly clock = setInterval(() => this.now.set(Date.now()), 30_000);
+  /** What GitHub refused of the person's last change, for them to read. */
+  protected readonly editError = signal<string | null>(null);
+  /** The changes made and not yet answered: laid over whatever the stream tells meanwhile, so nothing jumps back. */
+  private pending: { number: number; change: GitHubEdit }[] = [];
+  /** The card being dragged, and the column it is over (null: No status; undefined: none). */
+  protected readonly dragging = signal<number | null>(null);
+  protected readonly dropOn = signal<string | null | undefined>(undefined);
   private typed: ReturnType<typeof setTimeout> | undefined;
 
   constructor() {
@@ -662,7 +694,7 @@ export class GitHubPage implements OnDestroy {
     effect(() => {
       const path = this.project()?.path;
       const told = path === undefined ? undefined : this.live.github().get(path);
-      if (told !== undefined) untracked(() => this.loaded.set(told));
+      if (told !== undefined) untracked(() => this.loaded.set(this.withPending(told)));
     });
     // A show asked for from a chat's card, once GitHub is read.
     effect(() => {
@@ -727,10 +759,95 @@ export class GitHubPage implements OnDestroy {
       if (projectId !== this.projectId()) return;
       // The stream may have told of a newer read meanwhile.
       const current = this.loaded();
-      if (current === null || (current.fetchedAt ?? 0) <= (github.fetchedAt ?? 0)) this.loaded.set(github);
+      if (current === null || (current.fetchedAt ?? 0) <= (github.fetchedAt ?? 0)) this.loaded.set(this.withPending(github));
     } catch (error) {
       if (projectId === this.projectId()) this.loadError.set(error instanceof Error ? error.message : String(error));
     }
+  }
+
+  private withPending(view: GitHubView): GitHubView {
+    return this.pending.reduce((shown, made) => applyEdit(shown, made.number, made.change), view);
+  }
+
+  /**
+   * Changes an item on GitHub: at once on the surface, then as the hub answers. What GitHub refuses is said, and the
+   * surface goes back to what the hub has.
+   */
+  async change(number: number, change: GitHubEdit): Promise<void> {
+    const before = this.loaded();
+    if (before === null || applyEdit(before, number, change) === before) return;
+    const made = { number, change };
+    this.pending.push(made);
+    this.loaded.set(applyEdit(before, number, change));
+    this.editError.set(null);
+    const projectId = this.projectId();
+    try {
+      const answered = await this.api.editGitHub(projectId, number, change);
+      this.pending = this.pending.filter((one) => one !== made);
+      if (projectId === this.projectId()) this.loaded.set(this.withPending(answered));
+    } catch (error) {
+      this.pending = this.pending.filter((one) => one !== made);
+      if (projectId !== this.projectId()) return;
+      this.editError.set(`#${number}: ${error instanceof Error ? error.message : String(error)}`);
+      try {
+        this.loaded.set(this.withPending(await this.api.github(projectId)));
+      } catch {
+        this.loaded.set(this.withPending(before));
+      }
+    }
+  }
+
+  protected dragStart(event: DragEvent, number: number): void {
+    this.dragging.set(number);
+    event.dataTransfer?.setData('text/plain', `#${number}`);
+    if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+  }
+
+  protected dragEnd(): void {
+    this.dragging.set(null);
+    this.dropOn.set(undefined);
+  }
+
+  /** A column takes a card that is not in it already. */
+  protected dragOver(event: DragEvent, status: string | null): void {
+    const number = this.dragging();
+    const board = this.board();
+    if (number === null || board === null) return;
+    const placed = this.github()?.items.find((item) => item.number === number)?.projects.find((found) => found.project === board.number);
+    if (placed === undefined || placed.status === status) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+    this.dropOn.set(status);
+  }
+
+  protected dragLeave(event: DragEvent, status: string | null): void {
+    const into = event.relatedTarget;
+    if (into instanceof Node && (event.currentTarget as HTMLElement).contains(into)) return;
+    if (this.dropOn() === status) this.dropOn.set(undefined);
+  }
+
+  protected dropped(event: DragEvent, status: string | null): void {
+    event.preventDefault();
+    const number = this.dragging();
+    const board = this.board();
+    this.dragEnd();
+    if (number === null || board === null) return;
+    void this.change(number, { project: board.number, status });
+    this.pick(number);
+  }
+
+  /** Shift+← or Shift+→: the selected card to the Status before or after. */
+  private shift(delta: number): boolean {
+    const board = this.board();
+    const item = this.selected();
+    if (this.viewName() !== 'board' || board === null || item === null) return false;
+    const placed = item.projects.find((found) => found.project === board.number);
+    if (placed === undefined) return false;
+    const status = moveStatus(board.statuses.map((found) => found.name), placed.status, delta);
+    if (status === undefined) return true;
+    void this.change(item.number, { project: board.number, status });
+    this.reveal(item.number);
+    return true;
   }
 
   protected refresh(): void {
@@ -852,6 +969,9 @@ export class GitHubPage implements OnDestroy {
       if (this.selectedNumber() === null) return;
       event.preventDefault();
       this.pick(null);
+    } else if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && event.shiftKey) {
+      if (event.target instanceof HTMLElement && event.target.closest('.dock, [role="menu"]')) return;
+      if (this.shift(event.key === 'ArrowLeft' ? -1 : 1)) event.preventDefault();
     } else if ((event.key === 'ArrowUp' || event.key === 'ArrowDown' || event.key === 'ArrowLeft' || event.key === 'ArrowRight') && !event.shiftKey) {
       if (event.target instanceof HTMLElement && event.target.closest('.dock, [role="menu"]')) return;
       if (this.move(event.key)) event.preventDefault();

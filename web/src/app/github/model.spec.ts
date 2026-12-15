@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { GitHubItem, GitHubProject } from '../api';
-import { aboutItem, boardStep, columns, due, filterItems, initials, labelColor, labelInk, progress, since, step } from './model';
+import type { GitHubItem, GitHubProject, GitHubView } from '../api';
+import { aboutItem, applyEdit, boardStep, columns, due, filterItems, initials, labelColor, labelInk, moveStatus, progress, since, step } from './model';
 
 function item(number: number, extra: Partial<GitHubItem> = {}): GitHubItem {
   return {
@@ -151,5 +151,71 @@ describe('moving and time', () => {
     expect(since('2026-12-15T11:55:00Z', now)).toBe('5 min ago');
     expect(since('2026-12-12T12:00:00Z', now)).toBe('3 d ago');
     expect(since('2026-10-01T12:00:00Z', now)).toBe('1 Oct 2026');
+  });
+});
+
+describe('changes on the surface', () => {
+  const view: GitHubView = {
+    enabled: true,
+    repo: 'acme/shop',
+    url: '',
+    fetchedAt: 1,
+    error: null,
+    refreshing: false,
+    milestones: [
+      { number: 1, title: 'Checkout', state: 'open', dueOn: null, description: '', url: '', open: 2, closed: 1 },
+      { number: 2, title: 'Later', state: 'open', dueOn: null, description: '', url: '', open: 0, closed: 0 },
+    ],
+    items: [
+      item(1, { milestone: 1, projects: [{ project: 3, item: 'I1', status: 'Todo' }] }),
+      item(2, { milestone: 1 }),
+      item(3, { milestone: 1, state: 'closed' }),
+      item(4, { kind: 'pr', state: 'merged' }),
+    ],
+    projects: [project],
+  };
+  const counts = (shown: GitHubView) => shown.milestones.map((milestone) => [milestone.number, milestone.open, milestone.closed]);
+
+  it('moves a card to another Status, and only on a board it is on', () => {
+    const moved = applyEdit(view, 1, { project: 3, status: 'Done' });
+    expect(moved.items[0]!.projects).toEqual([{ project: 3, item: 'I1', status: 'Done' }]);
+    expect(applyEdit(view, 1, { project: 3, status: null }).items[0]!.projects[0]!.status).toBeNull();
+    expect(applyEdit(view, 2, { project: 3, status: 'Done' })).toBe(view);
+    expect(view.items[0]!.projects[0]!.status).toBe('Todo');
+  });
+
+  it('moves an item between milestones, and closes or reopens it, keeping the counts', () => {
+    expect(counts(applyEdit(view, 2, { milestone: 2 }))).toEqual([
+      [1, 1, 1],
+      [2, 1, 0],
+    ]);
+    expect(counts(applyEdit(view, 2, { milestone: null }))).toEqual([
+      [1, 1, 1],
+      [2, 0, 0],
+    ]);
+    const closed = applyEdit(view, 1, { state: 'closed' });
+    expect(closed.items[0]!.state).toBe('closed');
+    expect(counts(closed)).toEqual([
+      [1, 1, 2],
+      [2, 0, 0],
+    ]);
+    expect(counts(applyEdit(view, 3, { state: 'open' }))).toEqual([
+      [1, 3, 0],
+      [2, 0, 0],
+    ]);
+  });
+
+  it('leaves a merged pull request, and an item not there, as they are', () => {
+    expect(applyEdit(view, 4, { state: 'open' })).toBe(view);
+    expect(applyEdit(view, 99, { milestone: 2 })).toBe(view);
+  });
+
+  it('moves a card a column with Shift and an arrow, from no status to the first', () => {
+    const statuses = ['Todo', 'In progress', 'Done'];
+    expect(moveStatus(statuses, 'Todo', 1)).toBe('In progress');
+    expect(moveStatus(statuses, 'Done', 1)).toBeUndefined();
+    expect(moveStatus(statuses, 'Todo', -1)).toBeUndefined();
+    expect(moveStatus(statuses, null, 1)).toBe('Todo');
+    expect(moveStatus(statuses, null, -1)).toBeUndefined();
   });
 });

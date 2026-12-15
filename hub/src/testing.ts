@@ -222,26 +222,67 @@ export async function fakeGh(dir: string): Promise<string> {
     `#!${process.execPath}
 const fs = require('node:fs')
 const args = process.argv.slice(2)
-const vars = {}
-for (let i = 2; i < args.length; i += 2) {
-  const [key, ...rest] = args[i + 1].split('=')
-  const value = rest.join('=')
-  vars[key] = args[i] === '-F' ? JSON.parse(value) : value
+const log = (entry) => fs.appendFileSync(${JSON.stringify(join(dir, 'gh.log'))}, JSON.stringify(entry) + '\\n')
+// What was changed, as GitHub would keep it: Status by Project item, milestone and state by number.
+const statePath = ${JSON.stringify(join(dir, 'gh-state.json'))}
+const saved = fs.existsSync(statePath) ? JSON.parse(fs.readFileSync(statePath, 'utf8')) : { status: {}, milestone: {}, state: {} }
+const save = () => fs.writeFileSync(statePath, JSON.stringify(saved))
+const fieldsOf = (list) => {
+  const fields = {}
+  for (let i = 0; i < list.length; i += 2) {
+    const [key, ...rest] = list[i + 1].split('=')
+    fields[key] = list[i] === '-F' ? JSON.parse(rest.join('=')) : rest.join('=')
+  }
+  return fields
 }
+if (args[1] === '-X') {
+  // REST: an issue's or pull request's milestone or state. #3 is not ours to change.
+  const [, , method, path, ...rest] = args
+  const fields = fieldsOf(rest)
+  log({ kind: 'rest', method, path, ...fields })
+  const number = Number(path.split('/').pop())
+  if (number === 3) {
+    process.stdout.write(JSON.stringify({ message: 'Resource not accessible by integration' }))
+    process.stderr.write('gh: Resource not accessible by integration (HTTP 403)\\n')
+    process.exit(1)
+  }
+  if ('milestone' in fields) saved.milestone[number] = fields.milestone
+  if ('state' in fields) saved.state[number] = fields.state.toUpperCase()
+  save()
+  process.stdout.write('{}')
+  process.exit(0)
+}
+const vars = fieldsOf(args.slice(2))
 const query = vars.query
 delete vars.query
-fs.appendFileSync(${JSON.stringify(join(dir, 'gh.log'))}, JSON.stringify({ kind: /issueOrPullRequest/.test(query) ? 'detail' : /milestones\\(/.test(query) ? 'repository' : 'items', ...vars }) + '\\n')
+const kind = /updateProjectV2ItemFieldValue/.test(query) ? 'set' : /clearProjectV2ItemFieldValue/.test(query) ? 'clear' : /issueOrPullRequest/.test(query) ? 'detail' : /milestones\\(/.test(query) ? 'repository' : 'items'
+log({ kind, ...vars })
+if (kind === 'set' || kind === 'clear') {
+  const names = { o1: 'Todo', o2: 'In progress', o3: 'Done', r1: 'Later' }
+  saved.status[vars.item] = kind === 'set' ? names[vars.option] : null
+  save()
+  process.stdout.write(JSON.stringify({ data: { [kind === 'set' ? 'updateProjectV2ItemFieldValue' : 'clearProjectV2ItemFieldValue']: { projectV2Item: { id: vars.item } } } }))
+  process.exit(0)
+}
+// gh-slow makes a read take a while, as GitHub's can: what it read is from when it began.
+if (fs.existsSync(${JSON.stringify(join(dir, 'gh-slow'))}) && (kind === 'items' || kind === 'repository')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 700)
 if (vars.owner === 'broken') {
   process.stdout.write(JSON.stringify({ data: null, errors: [{ message: 'Could not resolve to a Repository' }] }))
   process.exit(1)
 }
 const board = { id: 'P1', number: 3, title: 'Shop', url: 'https://github.com/orgs/acme/projects/3', closed: false, field: { id: 'F1', options: [{ id: 'o1', name: 'Todo', color: 'GREEN' }, { id: 'o2', name: 'In progress', color: 'YELLOW' }, { id: 'o3', name: 'Done', color: 'PURPLE' }] } }
 const other = { id: 'P2', number: 7, title: 'Roadmap', url: 'https://github.com/users/me/projects/7', closed: false, field: { id: 'F2', options: [{ id: 'r1', name: 'Later', color: 'GRAY' }] } }
-const issue = (number, title, extra = {}) => ({
-  number, title, state: 'OPEN', url: 'https://github.com/acme/shop/issues/' + number, updatedAt: '2026-12-0' + (number % 9 + 1) + 'T10:00:00Z',
-  author: { login: 'ann' }, labels: { nodes: [{ name: 'bug', color: 'd73a4a' }] }, assignees: { nodes: [{ login: 'bob' }] },
-  milestone: { number: 1 }, projectItems: { nodes: [{ id: 'I' + number, project: board, status: { name: 'Todo' } }] }, ...extra,
-})
+const issue = (number, title, extra = {}) => {
+  const made = {
+    number, title, state: 'OPEN', url: 'https://github.com/acme/shop/issues/' + number, updatedAt: '2026-12-0' + (number % 9 + 1) + 'T10:00:00Z',
+    author: { login: 'ann' }, labels: { nodes: [{ name: 'bug', color: 'd73a4a' }] }, assignees: { nodes: [{ login: 'bob' }] },
+    milestone: { number: 1 }, projectItems: { nodes: [{ id: 'I' + number, project: board, status: { name: 'Todo' } }] }, ...extra,
+  }
+  if (number in saved.milestone) made.milestone = saved.milestone[number] === null ? null : { number: saved.milestone[number] }
+  if (number in saved.state) made.state = saved.state[number]
+  made.projectItems = { nodes: made.projectItems.nodes.map((node) => (node.id in saved.status ? { ...node, status: saved.status[node.id] === null ? null : { name: saved.status[node.id] } } : node)) }
+  return made
+}
 let data
 if (/issueOrPullRequest/.test(query)) {
   const found = vars.number === 999 ? null : vars.number === 5
