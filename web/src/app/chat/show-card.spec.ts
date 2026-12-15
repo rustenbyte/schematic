@@ -51,7 +51,7 @@ describe('a show on GitHub', () => {
     expect(card.querySelector('.what')?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
       'On GitHub: the board of “Shop” — #1 Checkout fails, #2 Totals round wrong',
     );
-    card.querySelector<HTMLButtonElement>('button.show')!.click();
+    card.querySelector<HTMLButtonElement>('button.card')!.click();
     expect(TestBed.inject(ChatAtHand).chosen('p1')).toBe('c1');
     expect(TestBed.inject(Shows).takeGitHub('p1')).toBe(show);
     expect(navigate).toHaveBeenCalledWith(['/p', 'p1', 'github']);

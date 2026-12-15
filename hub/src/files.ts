@@ -4,6 +4,7 @@ import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { UserError } from './chats.ts'
 import type { Surface } from './surfaces.ts'
+import { worktreePath } from './worktrees.ts'
 
 const run = promisify(execFile)
 
@@ -424,7 +425,11 @@ export function filesSurface(files: ProjectFiles): Surface<FilesSight, FilesShow
     tell: tellFilesSight,
     async show(projectPath, chatId, asked, open) {
       if (typeof asked.path !== 'string' || asked.path.trim() === '') throw new UserError('path names the file to show')
-      const file = await files.read(projectPath, inProject(projectPath, asked.path.trim()))
+      // A chat in a worktree of its own names its files there: the same path in the project.
+      const own = worktreePath(projectPath, chatId)
+      const given = asked.path.trim()
+      const path = given.startsWith(own + sep) ? relative(own, given) : given
+      const file = await files.read(projectPath, inProject(projectPath, path))
       let line = lineNumber(asked.line, 'line')
       let end = lineNumber(asked.end, 'end')
       if (file.kind === 'text') {

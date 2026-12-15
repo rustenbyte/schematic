@@ -181,6 +181,22 @@ test("a project's files are read through the api, never outside the project", as
   assert.equal(outside.status, 400)
 })
 
+test("a chat in its own worktree has its files read from there, by the worktree's id", async () => {
+  const [alpha] = (await call({ path: '/api/projects' })).body as { id: string }[]
+  const chat = (await call({ method: 'POST', path: `/api/projects/${alpha!.id}/chats`, headers: app, body: {} })).body as { id: string }
+  const worktree = join(r.dir, 'projects', 'alpha', '.claude', 'worktrees', chat.id)
+  await mkdir(worktree, { recursive: true })
+  await writeFile(join(worktree, 'notes.md'), 'on the branch\n')
+  r.store.updateChat(chat.id, { worktree, branch: `chat/${chat.id}` })
+  const seen = (await call({ path: `/api/chats/${chat.id}` })).body as { workdir: string; workdirId: string; projectId: string }
+  assert.equal(seen.workdir, worktree)
+  assert.notEqual(seen.workdirId, seen.projectId)
+  const file = await call({ path: `/api/projects/${seen.workdirId}/file?path=notes.md` })
+  assert.equal((file.body as { text: string }).text, 'on the branch\n')
+  assert.equal((await call({ path: `/api/projects/${alpha!.id}/file?path=notes.md` })).status, 400)
+  assert.equal((await call({ path: '/api/projects/nothing/tree?path=' })).status, 400)
+})
+
 test('an image is sent sandboxed, so an SVG opened on its own runs nothing', async () => {
   const [alpha] = (await call({ path: '/api/projects' })).body as { id: string }[]
   await writeFile(join(r.dir, 'projects', 'alpha', 'icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')
@@ -333,6 +349,9 @@ test('each surface has its own show and sight: the map by name, and the files', 
   assert.equal(shown.at(-1)!.surface, 'files')
   const told = shown.at(-1)!.show as FilesShow
   assert.deepEqual({ chatId: told.chatId, path: told.path, line: told.line, end: told.end, note: told.note }, { chatId: chat.id, path: 'src/orders.ts', line: 7, end: 20, note: 'The total' })
+  // A chat in a worktree of its own names the file there: the same path in the project.
+  const own = await call({ ...link, method: 'POST', path: `/link/${chat.id}/files/show`, body: { path: join(alpha!.path, '.claude', 'worktrees', chat.id, 'src/orders.ts'), line: 2 } })
+  assert.equal((own.body as { text: string }).text, 'Shown in the files: `src/orders.ts`, line 2 marked.')
   const bad = async (body: unknown) => (await call({ ...link, method: 'POST', path: `/link/${chat.id}/files/show`, body })).body
   assert.deepEqual(await bad({ path: 'src/orders.ts', line: 21 }), { error: 'src/orders.ts has 20 lines' })
   assert.deepEqual(await bad({ path: 'src/nope.ts' }), { error: 'src/nope.ts is not there' })

@@ -292,6 +292,20 @@ test('a chat whose terminal ended is stopped; one idle too long is stopped', asy
   assert.equal(r.chats.get(idle.id).status, 'stopped')
 })
 
+test('a chat the hub stopped stays stopped when its dying plugin polls once more, with no second notice', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  r.chats.receive(chat.id, [{ type: 'hello', sessionId: chat.sessionId, state: { status: 'idle' } }])
+  await r.chats.stopIdle(Date.now() + 61 * 60_000)
+  const last = new AbortController()
+  const polled = r.chats.poll(chat.id, last.signal)
+  last.abort()
+  assert.deepEqual(await polled, [])
+  await r.chats.reconcile()
+  assert.equal(r.chats.get(chat.id).status, 'stopped')
+  const notices = r.chats.events(chat.id).flatMap((event) => (event.type === 'notice' ? [event.data['text']] : []))
+  assert.deepEqual(notices.slice(1), ['Stopped after 60 minutes without use. Your next message resumes it.'])
+})
+
 test('the console presses only known keys', async () => {
   const chat = await r.chats.create({ projectPath: project() })
   await r.chats.keys(chat.id, ['Down', 'Enter'])

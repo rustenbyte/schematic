@@ -5,6 +5,9 @@ function escape(text: string): string {
   return text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
 }
 
+/** Inline code up to this long is kept on one line. */
+const SHORT_CODE = 32;
+
 /**
  * Claude's markdown. Raw HTML shows as text, and an image shows as a link, so a page never loads what Claude's output
  * points at by itself; Angular's sanitizer still runs over the result.
@@ -19,6 +22,10 @@ const marked = new Marked({
     },
     image({ href, text }: Tokens.Image) {
       return `<a href="${escape(href)}" target="_blank" rel="noopener noreferrer">${escape(text || href)}</a>`;
+    },
+    // A short name stays whole on its line; a long one may break, and each piece keeps its box.
+    codespan({ text }: Tokens.Codespan) {
+      return `<code${text.length <= SHORT_CODE ? ' class="whole"' : ''}>${escape(text)}</code>`;
     },
     link({ href, tokens }: Tokens.Link) {
       const inner = this.parser.parseInline(tokens);
@@ -54,7 +61,8 @@ export function renderMarkdown(text: string): string {
     app-markdown .md h1 { font-size: 1.35em; } .md h2 { font-size: 1.18em; } .md h3 { font-size: 1.03em; } .md h4 { font-size: 1em; color: var(--muted); }
     app-markdown .md a { color: var(--accent); text-decoration: underline; text-decoration-color: var(--accent-line); text-underline-offset: 2px; }
     app-markdown .md a:hover { text-decoration-color: currentColor; }
-    app-markdown .md code { background: var(--code-bg); border: 1px solid var(--border); padding: 0.08em 0.35em; border-radius: 5px; font-size: 0.86em; color: var(--text-strong); }
+    app-markdown .md code { background: var(--code-bg); border: 1px solid var(--border); padding: 0.08em 0.3em; border-radius: 5px; font-size: 0.86em; color: var(--text-strong); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+    app-markdown .md code.whole { white-space: nowrap; }
     app-markdown .md pre { position: relative; background: var(--code-bg); border: 1px solid var(--border); padding: var(--s3) var(--s4); border-radius: var(--r); overflow-x: auto; line-height: 1.55; }
     app-markdown .md pre code { background: none; border: 0; padding: 0; font-size: var(--fs-sm); color: var(--text); }
     app-markdown .md blockquote { border-left: 3px solid var(--border-strong); margin-left: 0; padding: 0.1em 0 0.1em var(--s3); color: var(--muted); }

@@ -1,0 +1,176 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { lstat, mkdir, mkdtemp, readFile, readlink, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, test } from 'node:test'
+import { type Rig, rig } from './testing.ts'
+import { branchFor, canBranch, currentBranch, makeWorktree, nameBranch, removeWorktree, restoreWorktree, worktreePath } from './worktrees.ts'
+
+const git = (cwd: string, ...args: string[]): string =>
+  execFileSync('git', ['-C', cwd, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim()
+
+const exists = (path: string) => lstat(path).then(
+  () => true,
+  () => false,
+)
+
+let dir: string
+/** A project cloned from a remote whose main moved on after the clone, as when a pull request was merged. */
+let project: string
+let remote: string
+
+beforeEach(async () => {
+  dir = await realpath(await mkdtemp(join(tmpdir(), 'ci-worktrees-')))
+  remote = join(dir, 'remote.git')
+  const seed = join(dir, 'seed')
+  git(dir, 'init', '-q', '--bare', '-b', 'main', remote)
+  git(dir, 'init', '-q', '-b', 'main', seed)
+  await writeFile(join(seed, 'README.md'), 'one\n')
+  await writeFile(join(seed, '.gitignore'), '.env\n')
+  await writeFile(join(seed, '.worktreeinclude'), '.env\n')
+  git(seed, 'add', '.')
+  git(seed, 'commit', '-q', '-m', 'one')
+  git(seed, 'push', '-q', remote, 'main')
+  project = join(dir, 'project')
+  git(dir, 'clone', '-q', remote, project)
+  await mkdir(join(project, '.claude'))
+  await writeFile(join(project, '.claude', 'settings.local.json'), '{"permissions":{"allow":["Bash(ls:*)"]}}\n')
+  await writeFile(join(project, '.env'), 'SECRET=1\n')
+  await writeFile(join(seed, 'README.md'), 'two\n')
+  git(seed, 'commit', '-q', '-am', 'two')
+  git(seed, 'push', '-q', remote, 'main')
+})
+
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true })
+})
+
+test('a branch name comes from the title: its words, lowercase, at most 40 letters', () => {
+  assert.equal(branchFor('Fix the toolbar'), 'chat/fix-the-toolbar')
+  assert.equal(branchFor('Café: résumé & "quotes"!'), 'chat/cafe-resume-quotes')
+  assert.equal(branchFor('We need right-click functionality in the map, for every part of it'), 'chat/we-need-right-click-functionality-in-the')
+  assert.equal(branchFor('Showcase how the interactions between chat and map work'), 'chat/showcase-how-the-interactions-between')
+  assert.equal(branchFor('…'), null)
+})
+
+test('only the top of a repository with a commit gets worktrees', async () => {
+  assert.equal(await canBranch(project), true)
+  await mkdir(join(project, 'sub'))
+  assert.equal(await canBranch(join(project, 'sub')), false)
+  assert.equal(await canBranch(dir), false)
+  git(dir, 'init', '-q', join(dir, 'empty'))
+  assert.equal(await canBranch(join(dir, 'empty')), false)
+})
+
+test("a chat's worktree starts from the remote's main as merged last, on a branch of its own that tracks nothing", async () => {
+  const made = await makeWorktree(project, 'abc123')
+  assert.equal(made.path, worktreePath(project, 'abc123'))
+  assert.equal(made.path, join(project, '.claude', 'worktrees', 'abc123'))
+  assert.deepEqual([made.branch, made.base], ['chat/abc123', 'origin/main'])
+  assert.equal(await readFile(join(made.path, 'README.md'), 'utf8'), 'two\n')
+  assert.equal(await currentBranch(made.path), 'chat/abc123')
+  assert.throws(() => git(made.path, 'rev-parse', '--abbrev-ref', '@{upstream}'))
+  // The project's own folder is left as it was, and does not list the worktrees as new files.
+  assert.equal(await readFile(join(project, 'README.md'), 'utf8'), 'one\n')
+  assert.equal(git(project, 'status', '--porcelain', '--', '.claude/worktrees'), '')
+  // What git does not carry: the local settings by a link, and what .worktreeinclude names, copied.
+  assert.equal(await readlink(join(made.path, '.claude', 'settings.local.json')), join(project, '.claude', 'settings.local.json'))
+  assert.equal(await readFile(join(made.path, '.env'), 'utf8'), 'SECRET=1\n')
+})
+
+test('without a remote, the worktree starts from what the project has checked out', async () => {
+  const local = join(dir, 'local')
+  git(dir, 'init', '-q', '-b', 'trunk', local)
+  await writeFile(join(local, 'a.txt'), 'a\n')
+  git(local, 'add', '.')
+  git(local, 'commit', '-q', '-m', 'a')
+  const made = await makeWorktree(local, 'x1')
+  assert.equal(made.base, 'HEAD')
+  assert.equal(git(made.path, 'rev-parse', 'HEAD'), git(local, 'rev-parse', 'HEAD'))
+})
+
+test("the branch takes the chat's title once, while nobody pushed it, and never another chat's name", async () => {
+  const one = await makeWorktree(project, 'one')
+  const two = await makeWorktree(project, 'two')
+  assert.equal(await nameBranch(one.path, 'one', 'Fix the toolbar'), 'chat/fix-the-toolbar')
+  assert.equal(await nameBranch(two.path, 'two', 'Fix the toolbar'), 'chat/fix-the-toolbar-two')
+  assert.equal(await currentBranch(two.path), 'chat/fix-the-toolbar-two')
+  // Named already.
+  assert.equal(await nameBranch(one.path, 'one', 'Something else'), null)
+  // Pushed before its title came: the name on the remote stays.
+  const three = await makeWorktree(project, 'three')
+  git(three.path, 'push', '-q', '-u', 'origin', 'chat/three')
+  assert.equal(await nameBranch(three.path, 'three', 'Late title'), null)
+})
+
+test('an archived chat loses its worktree only when nothing would be lost, and gets it back on its branch', async () => {
+  const made = await makeWorktree(project, 'w1')
+  await writeFile(join(made.path, 'README.md'), 'changed\n')
+  assert.equal(await removeWorktree(project, made.path, made.branch), 'changed')
+  assert.equal(await exists(made.path), true)
+  git(made.path, 'commit', '-q', '-am', 'work')
+  const work = git(made.path, 'rev-parse', 'HEAD')
+  assert.equal(await removeWorktree(project, made.path, made.branch), 'removed')
+  assert.equal(await exists(made.path), false)
+  // Its commit is on no other branch: the branch stays.
+  assert.equal(git(project, 'rev-parse', made.branch), work)
+  assert.equal(await removeWorktree(project, made.path, made.branch), null)
+  assert.equal(await restoreWorktree(project, made.path, made.branch), 'branch')
+  assert.equal(await readFile(join(made.path, 'README.md'), 'utf8'), 'changed\n')
+  assert.equal(await restoreWorktree(project, made.path, made.branch), null)
+})
+
+test('a worktree with nothing of its own goes with its branch, and comes back anew from main', async () => {
+  const made = await makeWorktree(project, 'w2')
+  assert.equal(await removeWorktree(project, made.path, made.branch), 'removed')
+  assert.throws(() => git(project, 'rev-parse', '--verify', '-q', made.branch))
+  assert.equal(await restoreWorktree(project, made.path, made.branch), 'new')
+  assert.equal(await currentBranch(made.path), made.branch)
+})
+
+let r: Rig
+const chatsTest = (name: string, body: () => Promise<void>) =>
+  test(name, async () => {
+    r = await rig({ worktrees: true, roots: [dir] })
+    try {
+      await body()
+    } finally {
+      await r.done()
+    }
+  })
+
+chatsTest("a new chat's claude runs in its own worktree, and Claude hears where the project's folder is", async () => {
+  const chat = await r.chats.create({ projectPath: project })
+  const path = worktreePath(project, chat.id)
+  assert.deepEqual([chat.worktree, chat.branch, chat.workdir], [path, `chat/${chat.id}`, path])
+  assert.notEqual(chat.workdirId, chat.projectId)
+  assert.equal(r.terminal.started[0]!.cwd, path)
+  assert.match(await readFile(r.terminal.started[0]!.script, 'utf8'), new RegExp(`export CI_PROJECT='${project}'`))
+  assert.match(JSON.stringify(r.chats.events(chat.id)), /own worktree, on branch chat\//)
+})
+
+chatsTest('its first message names its branch, and archiving puts the worktree away until the chat is opened again', async () => {
+  const chat = await r.chats.create({ projectPath: project })
+  await r.chats.send(chat.id, 'Fix the toolbar')
+  for (let i = 0; i < 50 && r.chats.get(chat.id).branch !== 'chat/fix-the-toolbar'; i++) await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(r.chats.get(chat.id).branch, 'chat/fix-the-toolbar')
+  await r.chats.archive(chat.id)
+  assert.equal(await exists(chat.worktree!), false)
+  assert.match(JSON.stringify(r.chats.events(chat.id)), /worktree is put away/)
+  await r.chats.start(chat.id)
+  assert.equal(await currentBranch(chat.worktree!), 'chat/fix-the-toolbar')
+  assert.equal(r.terminal.started.at(-1)!.cwd, chat.worktree)
+})
+
+chatsTest('a project folder that is no repository keeps its chats in the folder itself', async () => {
+  const plain = join(dir, 'plain')
+  await mkdir(plain)
+  const chat = await r.chats.create({ projectPath: plain })
+  assert.deepEqual([chat.worktree, chat.branch, chat.workdir, chat.workdirId], [null, null, plain, chat.projectId])
+  assert.equal(r.terminal.started[0]!.cwd, plain)
+  assert.doesNotMatch(await readFile(r.terminal.started[0]!.script, 'utf8'), /CI_PROJECT/)
+})

@@ -771,7 +771,7 @@ export class MapPage implements OnDestroy {
       this.lastTold = told.show;
       untracked(() => this.go(this.showOnMap(told.show, false)));
     });
-    // "Show on the map" in a chat: once the map is drawn.
+    // A map card clicked in a chat: once the map is drawn.
     effect(() => {
       const asked = this.shows.asked();
       if (asked === null || asked.projectId !== this.projectId()) return;

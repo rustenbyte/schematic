@@ -30,6 +30,8 @@ export type Config = {
   permissionTimeoutSeconds: number
   /** The contact the push services see in each notification's signature (VAPID `sub`): a `mailto:` or `https:` URL. */
   pushSubject: string
+  /** Whether each new chat in a git project works in a worktree of its own, on its own branch (worktrees.ts). */
+  worktrees: boolean
 }
 
 export function expandHome(path: string): string {
@@ -62,6 +64,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     idleStopMinutes: 60,
     permissionTimeoutSeconds: 540,
     pushSubject: 'mailto:schematic@example.com',
+    worktrees: true,
     ...file,
   }
   if (env.CI_PORT !== undefined) config.port = Number(env.CI_PORT)
