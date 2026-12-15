@@ -426,8 +426,12 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
       if (again === 'branch') this.notice(id, `Its worktree is back, on branch ${chat.branch}.`)
       if (again === 'new') this.notice(id, `Its worktree is made anew: branch ${chat.branch} was gone.`)
     }
+    // Before its first turn a chat has no conversation to resume, but the claude that ran may have kept a transcript of
+    // its start all the same, and `--session-id` refuses an id in use: such a chat starts a session of its own again.
+    const sessionId = chat.launched ? chat.sessionId : randomUUID()
+    if (sessionId !== chat.sessionId) this.store.updateChat(id, { sessionId })
     const args = [this.config.claudeBin, '--plugin-dir', this.config.pluginDir]
-    args.push(...(chat.launched ? ['--resume', chat.sessionId] : ['--session-id', chat.sessionId]))
+    args.push(...(chat.launched ? ['--resume', sessionId] : ['--session-id', sessionId]))
     if (chat.model) args.push('--model', chat.model)
     if (chat.effort) args.push('--effort', chat.effort)
     if (chat.permissionMode) args.push('--permission-mode', chat.permissionMode)
@@ -886,8 +890,8 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
         this.emit('hub', { kind: 'delta', chatId: id, turnId: str(event.turnId), step: num(event.step), index: num(event.index), text: str(event.text) })
         return
       case 'turn.start':
-        // The session has a conversation now, which the next start resumes. Until its first turn claude keeps no
-        // transcript, and `--resume` of it fails: such a chat starts anew.
+        // The session has a conversation now, which the next start resumes. Until its first turn there is none to
+        // resume: such a chat starts a new session (`start`).
         if (event.agentId === undefined && !this.record(id).launched) this.store.updateChat(id, { launched: true })
         this.add(id, type, this.data(event))
         return
