@@ -6,14 +6,16 @@ import { Icon } from '../icon';
 import { Layout } from '../layout';
 import { Live } from '../live';
 import { Workspace } from '../workspace';
+import { SidebarToggle } from '../sidebar-toggle';
 
 /** The subscription's limits, and the tokens of every turn, by day and by project. */
 @Component({
   selector: 'app-usage',
-  imports: [RouterLink, Icon],
+  imports: [RouterLink, Icon, SidebarToggle],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <header class="topbar">
+      <app-sidebar-toggle />
       @if (!layout.wide()) {
         <a class="icon-btn" routerLink="/" aria-label="Back"><app-icon name="chevron-left" [size]="20" /></a>
       }

@@ -8,6 +8,7 @@ import { copyText } from './clipboard';
 import { MenuTrigger, type MenuEntry } from './context-menu';
 import { ago } from './format';
 import { Icon } from './icon';
+import { Layout } from './layout';
 import { Limits } from './limits';
 import { Live } from './live';
 import { MapNav } from './map/map-nav';
@@ -30,7 +31,12 @@ const OPEN_KEY = 'ci.sidebar.open';
         <span class="mark"><app-icon name="logo" [size]="24" [stroke]="1.4" /></span>
         <span>schematic</span>
       </a>
-      <span class="conn" [class.on]="live.connected()" role="status" [attr.aria-label]="connLabel()" [title]="connLabel()"></span>
+      <span class="head-end">
+        <span class="conn" [class.on]="live.connected()" role="status" [attr.aria-label]="connLabel()" [title]="connLabel()"></span>
+        <button type="button" class="icon-btn" (click)="layout.fold(true)" title="Hide the sidebar ([)" aria-label="Hide the sidebar">
+          <app-icon name="sidebar" [size]="16" />
+        </button>
+      </span>
     </div>
     <div class="search-box find">
       <app-icon name="search" [size]="14" />
@@ -191,7 +197,8 @@ const OPEN_KEY = 'ci.sidebar.open';
   `,
   styles: `
     :host { display: flex; flex-direction: column; height: 100dvh; background: var(--sidebar); border-right: 1px solid var(--border); }
-    .head { display: flex; align-items: center; justify-content: space-between; height: var(--topbar-h); padding: 0 var(--s4) 0 var(--s3); flex: none; }
+    .head { display: flex; align-items: center; justify-content: space-between; height: var(--topbar-h); padding: 0 var(--s2) 0 var(--s3); flex: none; }
+    .head-end { display: flex; align-items: center; gap: var(--s2); }
     /* schematic's mark: the chip, and its name set wide and heavy. */
     .brand { display: flex; align-items: center; gap: 8px; font-size: var(--fs-md); font-weight: 760; font-stretch: expanded; color: var(--text-strong); text-decoration: none; letter-spacing: -0.015em; border-radius: var(--r); }
     .mark { display: inline-flex; flex: none; }
@@ -273,6 +280,7 @@ export class Sidebar {
   private readonly api = inject(Api);
   private readonly actions = inject(ChatActions);
   private readonly host: ElementRef<HTMLElement> = inject(ElementRef);
+  protected readonly layout = inject(Layout);
   private readonly injector = inject(Injector);
   private readonly renameInput = viewChild<ElementRef<HTMLInputElement>>('rename');
   /** The chat whose row is being renamed in place. */
@@ -392,12 +400,17 @@ export class Sidebar {
     this.nav.open(top);
   }
 
-  /** ⌘K (Ctrl+K elsewhere) finds a project or chat. */
+  /** ⌘K (Ctrl+K elsewhere) finds a project or chat, showing a folded sidebar first. */
   protected onKey(event: KeyboardEvent): void {
     if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'k') {
       event.preventDefault();
-      this.search().nativeElement.focus();
-      this.search().nativeElement.select();
+      const find = () => {
+        this.search().nativeElement.focus();
+        this.search().nativeElement.select();
+      };
+      if (!this.layout.folded()) return find();
+      this.layout.fold(false);
+      afterNextRender(find, { injector: this.injector });
     }
   }
 

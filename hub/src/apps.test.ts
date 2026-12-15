@@ -265,6 +265,24 @@ test("the person's selection reaches Claude as the page describes it, checked an
   assert.throws(() => r.surfaces.setSight(path, 'app', { server: 'web' }), /chatId names the chat/)
 })
 
+test("the frame's size reaches Claude, as the width the app lays itself out for", async () => {
+  const { path, chatId } = await project({ configurations: [{ name: 'web', program: 'server.js' }] })
+  r.surfaces.setSight(path, 'app', { chatId, server: 'web', path: '/', title: '', selection: null, frame: { width: 728.4, height: 790 } })
+  assert.equal(
+    r.surfaces.sight(path, 'app', chatId).text,
+    [
+      'The person has its app open on the workbench, the server web at /.',
+      'It is shown 728×790 CSS pixels big: it lays itself out for that width, as on a screen that size.',
+      'Nothing is selected: they select an element with Alt+click.',
+      'Its servers are not running.',
+    ].join('\n'),
+  )
+  for (const frame of [{ width: 0, height: 790 }, { width: '728', height: 790 }, 'wide']) {
+    r.surfaces.setSight(path, 'app', { chatId, server: 'web', path: '/', title: '', selection: null, frame })
+    assert.doesNotMatch(r.surfaces.sight(path, 'app', chatId).text, /CSS pixels/)
+  }
+})
+
 function call(method: string, path: string, body?: unknown): Promise<{ status: number; body: unknown }> {
   return new Promise((resolve, reject) => {
     const sent = request({ host: '127.0.0.1', port: r.config.port, method, path, headers: { 'content-type': 'application/json', 'x-ci': '1' } }, (response) => {

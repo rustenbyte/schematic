@@ -1,0 +1,20 @@
+{
+  "version": "0.0.1",
+  // schematic itself, for the App surface: the web app from Angular's dev server (it reloads as you change it), and
+  // a hub of its own with its data in .dev/hub/ (hub/src/dev.ts), apart from the hub you use.
+  "configurations": [
+    {
+      "name": "web",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["start", "--", "--port", "4200", "--proxy-config", "proxy.conf.mjs"],
+      "cwd": "web",
+      "port": 4200
+    },
+    {
+      "name": "hub",
+      "program": "hub/src/dev.ts",
+      "args": ["--port", "4401"],
+      "port": 4401
+    }
+  ]
+}

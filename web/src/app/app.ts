@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, inject, OnInit } from '@angular/cor
 import { Router, RouterOutlet } from '@angular/router';
 import { Api } from './api';
 import { ContextMenuHost } from './context-menu';
-import { isHelpKey } from './keys';
+import { isHelpKey, isTyping } from './keys';
 import { Layout } from './layout';
 import { Live } from './live';
 import { Notify } from './notify';
@@ -19,7 +19,7 @@ import { AppUpdates } from './updates';
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'onKey($event)' },
   template: `
-    <div class="shell" [class.wide]="layout.wide()">
+    <div class="shell" [class.wide]="layout.wide()" [class.folded]="layout.folded()">
       @if (layout.wide()) {
         <app-sidebar />
       }
@@ -36,6 +36,8 @@ import { AppUpdates } from './updates';
   styles: `
     .shell { height: 100dvh; }
     .shell.wide { display: grid; grid-template-columns: 272px minmax(0, 1fr); }
+    .shell.wide.folded { grid-template-columns: minmax(0, 1fr); }
+    .shell.folded app-sidebar { display: none; }
     .main { height: 100dvh; overflow-y: auto; min-width: 0; }
     /* A new version, offered: at the top on a phone, clear of the composer; over the sidebar's foot on a wide screen. */
     .update { position: fixed; z-index: 40; top: calc(env(safe-area-inset-top) + 8px); left: 50%; translate: -50% 0; display: flex; align-items: center; gap: var(--s3); max-width: calc(100vw - 24px); padding: 6px 6px 6px var(--s3); border: 1px solid var(--border-strong); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--shadow-sm); color: var(--text); font-size: var(--fs-ui); white-space: nowrap; }
@@ -68,8 +70,13 @@ export class App implements OnInit {
     );
   }
 
-  /** `?` opens the help at its keys, from anywhere but a text field. */
+  /** `?` opens the help at its keys, and `[` folds the sidebar away or back, from anywhere but a text field. */
   protected onKey(event: KeyboardEvent): void {
+    if (event.key === '[' && !event.metaKey && !event.ctrlKey && !event.altKey && !event.defaultPrevented && !isTyping(event.target) && this.layout.wide()) {
+      event.preventDefault();
+      this.layout.fold();
+      return;
+    }
     if (!isHelpKey(event)) return;
     event.preventDefault();
     void this.router.navigate(['/help'], { fragment: 'keys' });

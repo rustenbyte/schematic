@@ -237,4 +237,7 @@ cd schematic && uv sync && uv run ruff check src tests && uv run mypy && uv run 
 CI_DATA_DIR=/tmp/ci-dev CI_PORT=4455 node hub/src/main.ts   # a second hub with its own data
 ```
 
+schematic can run itself on its own App surface: `.claude/launch.json` starts the web app's dev server and a hub of
+its own (`hub/src/dev.ts`, its data in `.dev/hub/`), so a chat working on schematic shows its changes as it makes them.
+
 `docs/protocol.md` describes the messages between the plugin, the hub and the web app.

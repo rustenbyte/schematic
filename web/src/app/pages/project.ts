@@ -6,13 +6,15 @@ import { Icon } from '../icon';
 import { Layout } from '../layout';
 import { Limits } from '../limits';
 import { Workspace } from '../workspace';
+import { SidebarToggle } from '../sidebar-toggle';
 
 @Component({
   selector: 'app-project',
-  imports: [RouterLink, Limits, Icon],
+  imports: [RouterLink, Limits, Icon, SidebarToggle],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <header class="topbar">
+      <app-sidebar-toggle />
       @if (!layout.wide()) {
         <a class="back" routerLink="/"><app-icon name="chevron-left" [size]="20" /> Overview</a>
       }

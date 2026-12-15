@@ -8,7 +8,7 @@ import { HelpPage, SECTIONS, SHORTCUTS } from './help';
 
 async function open(url: string) {
   TestBed.configureTestingModule({
-    providers: [provideRouter([{ path: 'help', component: HelpPage }]), { provide: Layout, useValue: { wide: signal(true), desktop: signal(true) } }],
+    providers: [provideRouter([{ path: 'help', component: HelpPage }]), { provide: Layout, useValue: { wide: signal(true), desktop: signal(true), folded: signal(false) } }],
   });
   const harness = await RouterTestingHarness.create();
   await harness.navigateByUrl(url, HelpPage);

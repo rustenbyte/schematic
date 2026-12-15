@@ -3,6 +3,7 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { Icon } from '../icon';
 import { Layout } from '../layout';
+import { SidebarToggle } from '../sidebar-toggle';
 
 /** A section of the help, as its contents list it. */
 export const SECTIONS: readonly { id: string; title: string }[] = [
@@ -32,6 +33,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
     rows: [
       { keys: ['⌘K'], what: 'Find a project or chat, in the sidebar' },
       { keys: ['?'], what: 'This help, at its keys' },
+      { keys: ['['], what: 'Fold the sidebar away, or show it again' },
       { keys: [']'], what: 'Show or hide the dock beside the chat, the map, GitHub, the files or the app' },
       { keys: ['Right-click', 'Shift+F10', 'Menu key'], what: 'The menu of a chat, a project, or a part of the map' },
       { keys: ['Shift+right-click'], what: 'The browser’s own menu instead' },
@@ -113,10 +115,11 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
 /** The app's help: how it works and every key, for the desktop and the phone. `?` opens it at the keys. */
 @Component({
   selector: 'app-help',
-  imports: [RouterLink, Icon],
+  imports: [RouterLink, Icon, SidebarToggle],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <header class="topbar">
+      <app-sidebar-toggle />
       @if (!layout.wide()) {
         <a class="icon-btn" routerLink="/" aria-label="Back"><app-icon name="chevron-left" [size]="20" /></a>
       }
@@ -276,6 +279,11 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               or open it on its own with <app-icon class="inline" name="open" [size]="13" />.
             </li>
             <li><kbd>]</kbd> shows or hides the dock; drag its edge to size it. The chat, the map, GitHub, the files and the app each keep their own.</li>
+            <li>
+              <kbd>[</kbd> folds the sidebar away, to give the middle the whole width, as an app's desktop layout may need; the
+              <app-icon class="inline" name="sidebar" [size]="13" /> at the start of the top bar, or <kbd>[</kbd> again, shows it. This device
+              remembers it.
+            </li>
             <li>
               <kbd>A</kbd> puts what is selected (a part of the map, an issue, the open file at its line, an element of the app) into the box of the chat
               at hand; your question follows.

@@ -261,8 +261,18 @@ export type AppView = { chatId: string; workdir: string; servers: string[]; erro
 export type AppOption = { label: string; css: string; component: string | null };
 /** What a chat's Claude showed on its app: a page to open, an element to outline, options to try. */
 export type AppShow = { chatId: string; path: string | null; selector: string | null; note: string; options: AppOption[]; at: number };
-/** What the person has in sight on the app, for Claude: whose app, which server and page, the element selected. */
-export type AppSight = { chatId: string; server: string; path: string; title: string; selection: OverlaySelection | null };
+/**
+ * What the person has in sight on the app, for Claude: whose app, which server and page, the element selected, and
+ * the frame's size in CSS pixels (the width the app lays itself out for).
+ */
+export type AppSight = {
+  chatId: string;
+  server: string;
+  path: string;
+  title: string;
+  selection: OverlaySelection | null;
+  frame: { width: number; height: number } | null;
+};
 
 /** What a chat's Claude showed, as the stream tells it: on which surface, in which project. */
 export type Shown = { projectPath: string } & (

@@ -575,7 +575,16 @@ export type AppSelection = {
 }
 
 /** What the person has in sight on the app: whose app, which server, which page, and the element selected. */
-export type AppSight = { chatId: string; server: string; path: string; title: string; selection: AppSelection | null; at: number }
+/** What the person has in sight on the app; `frame` is the size the app lays itself out in (CSS pixels), when known. */
+export type AppSight = {
+  chatId: string
+  server: string
+  path: string
+  title: string
+  selection: AppSelection | null
+  frame: { width: number; height: number } | null
+  at: number
+}
 
 /** CSS Claude offers to try on the page: one option, previewed live; `component` scopes it to that component's elements. */
 export type AppOption = { label: string; css: string; component: string | null }
@@ -642,8 +651,16 @@ export function readAppSight(given: Record<string, unknown>): AppSight {
     path: text(given.path, 1000),
     title: text(given.title, 300),
     selection: readSelection(given.selection),
+    frame: readFrame(given.frame),
     at: Date.now(),
   }
+}
+
+function readFrame(value: unknown): AppSight['frame'] {
+  if (typeof value !== 'object' || value === null) return null
+  const given = value as Record<string, unknown>
+  const frame = { width: size(given.width), height: size(given.height) }
+  return frame.width > 0 && frame.height > 0 ? frame : null
 }
 
 function clock(at: number): string {
@@ -668,6 +685,9 @@ export function tellAppSight(sight: AppSight, run: AppRunView | null, asking: st
   const whose = asking === null || asking === sight.chatId ? 'its app' : `the app of another chat (${sight.chatId}), not yours`
   const page = sight.path === '' ? '' : ` at ${sight.path}${sight.title === '' ? '' : ` ("${sight.title}")`}`
   const lines = [`The person has ${whose} open on the workbench, ${sight.server === '' ? 'its first server' : `the server ${sight.server}`}${page}.`]
+  if (sight.frame !== null) {
+    lines.push(`It is shown ${sight.frame.width}×${sight.frame.height} CSS pixels big: it lays itself out for that width, as on a screen that size.`)
+  }
   const selection = sight.selection
   if (selection === null) {
     lines.push('Nothing is selected: they select an element with Alt+click.')
