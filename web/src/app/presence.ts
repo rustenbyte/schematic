@@ -1,17 +1,26 @@
 import { inject, Injectable } from '@angular/core';
 import { NavigationEnd, Router } from '@angular/router';
 import { Api } from './api';
+import { ChatAtHand } from './workbench/at-hand';
 
 /** Without a key, click, touch or scroll for this long, nobody counts as using the window. */
 export const IDLE_MS = 2 * 60_000;
 /** How often the window renews its word with the hub, which lets it lapse after 45 s. */
 const RENEW_MS = 20_000;
 
-export type Seen = { path: string; visible: boolean; focused: boolean; lastInput: number; now: number };
+export type Seen = {
+  path: string;
+  /** The chat docked beside the surface in sight (the map, the files), if one is. */
+  docked?: string | null;
+  visible: boolean;
+  focused: boolean;
+  lastInput: number;
+  now: number;
+};
 
-/** The chat someone is using in this window: shown, in front, and touched in the last two minutes. */
+/** The chat someone is using in this window, on its own page or docked: shown, in front, and touched in the last two minutes. */
 export function using(seen: Seen): string | null {
-  const chat = /^\/c\/([\w-]+)/.exec(seen.path)?.[1] ?? null;
+  const chat = /^\/c\/([\w-]+)/.exec(seen.path)?.[1] ?? seen.docked ?? null;
   return seen.visible && seen.focused && seen.now - seen.lastInput < IDLE_MS ? chat : null;
 }
 
@@ -23,6 +32,7 @@ export function using(seen: Seen): string | null {
 export class Presence {
   private readonly api = inject(Api);
   private readonly router = inject(Router);
+  private readonly atHand = inject(ChatAtHand);
   private readonly client = crypto.randomUUID();
   private lastInput = Date.now();
   private said: string | null = null;
@@ -55,6 +65,7 @@ export class Presence {
     const now = Date.now();
     const chat = using({
       path: this.router.url,
+      docked: this.atHand.docked(),
       visible: document.visibilityState === 'visible',
       focused: document.hasFocus(),
       lastInput: this.lastInput,

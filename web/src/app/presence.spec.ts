@@ -10,6 +10,12 @@ describe('using', () => {
     expect(using({ ...front, path: '/c/abc-1?x=1' })).toBe('abc-1');
   });
 
+  it('is the chat docked beside the surface in sight, as on its own page', () => {
+    expect(using({ ...front, path: '/p/proj/map', docked: 'abc-2' })).toBe('abc-2');
+    expect(using({ ...front, path: '/c/abc-1', docked: 'abc-2' })).toBe('abc-1');
+    expect(using({ ...front, path: '/p/proj/files', docked: 'abc-2', focused: false })).toBeNull();
+  });
+
   it('is nothing on a page that is not a chat', () => {
     expect(using({ ...front, path: '/' })).toBeNull();
     expect(using({ ...front, path: '/p/proj/files' })).toBeNull();

@@ -2,7 +2,8 @@ import { ChangeDetectionStrategy, Component, computed, inject, input } from '@an
 import { Router } from '@angular/router';
 import type { Item } from '../chat-model';
 import { Icon } from '../icon';
-import { besideChatKey, Shows } from '../map/shows';
+import { Shows } from '../map/shows';
+import { ChatAtHand } from '../workbench/at-hand';
 
 type ToolItem = Extract<Item, { kind: 'tool' }>;
 
@@ -130,6 +131,7 @@ export class MapCard {
   readonly projectId = input.required<string>();
   private readonly shows = inject(Shows);
   private readonly router = inject(Router);
+  private readonly atHand = inject(ChatAtHand);
 
   protected readonly show = computed(() => this.item().result?.show ?? null);
   protected readonly failed = computed(() => this.item().result?.ok === false);
@@ -154,7 +156,7 @@ export class MapCard {
     const show = this.show();
     const projectId = this.projectId();
     if (show === null || projectId === '') return;
-    localStorage.setItem(besideChatKey(projectId), show.chatId);
+    this.atHand.set(projectId, show.chatId);
     this.shows.ask(projectId, show);
     const map = `/p/${projectId}/map`;
     if (this.router.url.split('#')[0] !== map) void this.router.navigate(['/p', projectId, 'map']);

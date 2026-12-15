@@ -1,5 +1,5 @@
 /*
- * The map: schematic's drawing of a project, scoped to <app-map> and not to a chat beside it in its panel. Its colours are the app's palette (styles.css), so
+ * The map: schematic's drawing of a project, scoped to <app-map> and not to the chat docked beside it. Its colours are the app's palette (styles.css), so
  * Paper and Blueprint follow the app's theme; what only a drawing has is kept here.
  */
 @scope (app-map) to (app-chat) {
@@ -14,16 +14,8 @@
     --t-xl: 19px;
   }
 
-  /* A page of the app, as a chat is: the header, then the drawing on its desk beside the side panel. */
+  /* A surface of the workbench, as a chat is: the drawing on its desk, with the dock beside it. */
   :scope { display: flex; flex-direction: column; height: 100dvh; min-height: 0; overflow: hidden; }
-  .work { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; }
-  .work.split { grid-template-columns: minmax(0, 1fr) var(--panel-width, 400px); }
-  .work > [hidden] { display: none; }
-  .panel { position: relative; display: flex; min-width: 0; min-height: 0; border-left: 1px solid var(--border); background: var(--sidebar); }
-  .panel-body { flex: 1; min-width: 0; overflow-y: auto; }
-  .resize { position: absolute; left: -4px; top: 0; bottom: 0; width: 8px; cursor: col-resize; z-index: 4; }
-  .resize::after { content: ""; position: absolute; left: 3px; top: 0; bottom: 0; width: 2px; background: transparent; transition: background-color var(--t) var(--ease); }
-  .resize:hover::after { background: var(--accent); }
   code { font-family: inherit; font-stretch: condensed; font-weight: 600; }
   .segmented { display: inline-flex; padding: 2px; gap: 2px; border: 1px solid var(--rule-strong); border-radius: 8px; background: var(--raised); }
   .segmented button { border: 0; background: none; padding: 3px 10px; border-radius: 6px; color: var(--ink-2); white-space: nowrap; }
@@ -342,20 +334,6 @@
   .pointer .icon-btn { flex: none; width: 26px; height: 26px; }
   .stage:has(.pointer) .notice { bottom: 170px; }
 
-  /* The chat beside the map: which one, what Claude sees selected, and the conversation filling the panel. */
-  .panel.chatting .panel-body { overflow: hidden; display: flex; flex-direction: column; font-size: var(--fs-md); line-height: 1.5; }
-  .beside { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-  .beside-head { flex: none; display: flex; align-items: center; gap: 6px; height: 44px; padding: 0 var(--s2) 0 var(--s3); border-bottom: 1px solid var(--border); }
-  .beside-head .dot { flex: none; }
-  .beside-pick { flex: 1; min-width: 0; max-width: none; height: 28px; font-size: var(--fs-ui); font-weight: 600; }
-  .beside-title { flex: 1; font-weight: 600; font-size: var(--fs-ui); }
-  .beside-head .icon-btn { flex: none; width: 30px; height: 30px; }
-  .beside-context { flex: none; display: flex; align-items: center; gap: var(--s2); padding: 6px var(--s2) 6px var(--s3); border-bottom: 1px solid var(--border); background: var(--current-soft); color: var(--muted); font-size: var(--fs-sm); }
-  .beside-context .ellipsis { flex: 1; min-width: 0; }
-  .beside-context b { color: var(--text); font-weight: 620; }
-  .beside-context kbd { margin-left: 4px; }
-  .beside app-chat { flex: 1; min-height: 0; }
-  .beside-empty { flex: 1; padding: var(--s6) var(--s4); }
 
   /* The header: the sheet's path as the title, and under it the state and the scan. */
   .topbar .title { display: flex; flex-direction: column; gap: 1px; overflow: visible; }
@@ -369,9 +347,6 @@
   .inline-select { max-width: 180px; height: 20px; padding: 0 2px; border: 0; border-radius: var(--r-sm); background: none; color: var(--text); font-size: var(--fs-sm); font-weight: 550; cursor: pointer; }
   .inline-select:hover { background: var(--surface-2); }
   .topbar .scan-state { font-size: var(--fs-sm); }
-  .tabs { padding: var(--s2) var(--s3); border-bottom: 1px solid var(--border); background: var(--bg); }
-  .tabs .seg { display: flex; }
-  .tabs .seg button { flex: 1; height: 32px; font-size: var(--fs-ui); }
   /* The sheets on a phone, where there is no sidebar to list them. */
   .phone-sheets { display: flex; flex-direction: column; gap: 1px; padding: var(--s2); }
   .phone-sheets button { display: flex; align-items: center; gap: var(--s2); height: 40px; padding: 0 var(--s3) 0 calc(var(--s3) + var(--depth, 0) * 16px); border: 0; border-radius: var(--r); background: none; color: var(--text); font-size: var(--fs-md); text-align: left; }
@@ -380,8 +355,8 @@
   @media (max-width: 999px) {
     .title-block, .sheet-tools .segmented, .divider { display: none; }
   }
-  /* The drawing and its details keep the drawing's own size of text. */
-  .stage, .panel-body { font-size: var(--t-md); line-height: 1.45; }
+  /* The drawing, its details and its flows keep the drawing's own size of text; the chat in the dock keeps the app's. */
+  .stage, .inspector, .flows, .phone-sheets { font-size: var(--t-md); line-height: 1.45; }
   .inspector .actions .btn { font-size: var(--fs-sm); }
 }
 

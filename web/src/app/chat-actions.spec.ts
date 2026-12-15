@@ -6,7 +6,8 @@ import { Api, type Chat } from './api';
 import { ChatActions, type ChatHere } from './chat-actions';
 import type { MenuEntry, MenuItem } from './context-menu';
 import { Live } from './live';
-import { besideChatKey, Shows } from './map/shows';
+import { Shows } from './map/shows';
+import { ChatAtHand } from './workbench/at-hand';
 
 @Component({ template: '' })
 class Blank {}
@@ -151,11 +152,11 @@ describe('a chat’s menu', () => {
     expect(router.url).toBe('/c/c2');
   });
 
-  it('opens the map with the chat beside it', async () => {
+  it('opens the map with the chat at hand beside it', async () => {
     const { actions, router, here } = mount();
     item(actions.menu(chat(), here()), 'Open beside the map').run();
     await vi.waitFor(() => expect(router.url).toBe('/p/p1/map'));
-    expect(localStorage.getItem(besideChatKey('p1'))).toBe('c1');
+    expect(TestBed.inject(ChatAtHand).chosen('p1')).toBe('c1');
     expect(TestBed.inject(Shows).beside()).toEqual({ projectId: 'p1', chatId: 'c1' });
   });
 
