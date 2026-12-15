@@ -112,7 +112,11 @@ async function handle(chats: Chats, surfaces: Surfaces, acceptance: Acceptance, 
     chats.receive(id, Array.isArray(body) ? (body as Record<string, unknown>[]) : [body as Record<string, unknown>])
     return send(response, 200, {})
   }
-  const asked = body as { tool?: unknown; input?: unknown; canAlways?: unknown; toolUseId?: unknown }
-  const answer = await chats.ask(id, { tool: asked.tool, input: asked.input, canAlways: asked.canAlways, toolUseId: asked.toolUseId }, closed.signal)
-  if (!closed.signal.aborted) send(response, 200, answer)
+  // A permission request, or (`{wait}`) the plugin asking again for one it was told to wait on.
+  const asked = body as { tool?: unknown; input?: unknown; canAlways?: unknown; toolUseId?: unknown; wait?: unknown }
+  const reply =
+    typeof asked.wait === 'string'
+      ? await chats.wait(id, asked.wait, closed.signal)
+      : await chats.ask(id, { tool: asked.tool, input: asked.input, canAlways: asked.canAlways, toolUseId: asked.toolUseId }, closed.signal)
+  if (!closed.signal.aborted) send(response, 200, reply)
 }

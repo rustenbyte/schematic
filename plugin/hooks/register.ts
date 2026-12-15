@@ -724,10 +724,22 @@ function denial(plan: boolean, message: unknown): string {
 }
 
 /**
- * Puts a permission request to the chat and waits for its answer: `{}` when it gave none in time, undefined when the
- * hub is away or `signal` ended the wait (the terminal dialog was answered first), which also closes the request.
+ * Puts a permission request to the chat and waits for its answer, however long that takes: `{}` when it closed there
+ * with no answer, undefined when the hub is away or `signal` ended the wait (the terminal dialog was answered first),
+ * which also closes the request. One request may last ten minutes: the hub ends each sooner with `{wait}`, and the
+ * plugin asks again for the same request.
  */
 async function askChat($: EngineInterface, body: Record<string, unknown>, signal: AbortSignal): Promise<ChatAnswer | undefined> {
+  let asking = body
+  for (;;) {
+    const reply = await permissionRequest($, asking, signal)
+    if (reply === undefined || typeof reply.wait !== 'string') return reply
+    asking = { wait: reply.wait }
+  }
+}
+
+/** One of `askChat`'s requests to the hub: what it answered, or undefined when it couldn't. */
+async function permissionRequest($: EngineInterface, body: Record<string, unknown>, signal: AbortSignal): Promise<(ChatAnswer & { wait?: unknown }) | undefined> {
   try {
     const feed = $.http.stream(
       `http://hub/link/${chat}/permission`,
@@ -743,7 +755,7 @@ async function askChat($: EngineInterface, body: Record<string, unknown>, signal
     let text = ''
     for await (const piece of feed) text += piece.text ?? ''
     if (!(await feed.result).ok) return undefined
-    return JSON.parse(text || '{}') as ChatAnswer
+    return JSON.parse(text || '{}') as ChatAnswer & { wait?: unknown }
   } catch {
     return undefined
   }

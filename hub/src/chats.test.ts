@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { afterEach, beforeEach, test } from 'node:test'
+import { afterEach, beforeEach, mock, test } from 'node:test'
 import type { HubEvent } from './chats.ts'
 import { type Rig, rig } from './testing.ts'
 
@@ -262,6 +262,59 @@ test('a permission request the terminal answered first is closed', async () => {
   assert.deepEqual(await pending, {})
   assert.ok(r.chats.events(chat.id).some((event) => event.type === 'permission.closed'))
   assert.deepEqual(r.chats.get(chat.id).asks, [])
+})
+
+test('a request waits until it is answered: the plugin, told to wait, asks again and gets the answer', async () => {
+  await r.done()
+  r = await rig({ permissionHoldSeconds: 0.02 })
+  const chat = await r.chats.create({ projectPath: project() })
+  const signal = new AbortController().signal
+  const first = await r.chats.ask(chat.id, { tool: 'Bash', input: { command: 'touch x' }, canAlways: true }, signal)
+  const askId = String(r.chats.events(chat.id).find((event) => event.type === 'permission.ask')!.data.askId)
+  assert.deepEqual(first, { wait: askId })
+  assert.deepEqual(r.chats.get(chat.id).asks, [askId])
+  assert.deepEqual(await r.chats.wait(chat.id, askId, signal), { wait: askId })
+  const third = r.chats.wait(chat.id, askId, signal)
+  r.chats.answer(chat.id, askId, { allow: true })
+  assert.deepEqual(await third, { allow: true, always: false })
+  assert.deepEqual(r.chats.get(chat.id).asks, [])
+  assert.deepEqual(await r.chats.wait(chat.id, askId, signal), {})
+  assert.ok(!r.chats.events(chat.id).some((event) => event.type === 'permission.closed'))
+})
+
+test('an answer given while the plugin was between two requests goes to the next', async () => {
+  await r.done()
+  r = await rig({ permissionHoldSeconds: 0.02 })
+  const chat = await r.chats.create({ projectPath: project() })
+  const signal = new AbortController().signal
+  const first = (await r.chats.ask(chat.id, { tool: 'Bash', input: {}, canAlways: false }, signal)) as { wait: string }
+  r.chats.answer(chat.id, first.wait, { allow: false, message: 'Not now.' })
+  assert.deepEqual(await r.chats.wait(chat.id, first.wait, signal), { allow: false, always: false, message: 'Not now.' })
+  assert.deepEqual(await r.chats.wait(chat.id, first.wait, signal), {})
+})
+
+test('the terminal answering while the plugin waits again closes the request; a plugin that never asks again too', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  mock.timers.enable({ apis: ['setTimeout'] })
+  try {
+    const asking = r.chats.ask(chat.id, { tool: 'Bash', input: {}, canAlways: false }, new AbortController().signal)
+    mock.timers.tick(540_000)
+    const { wait } = (await asking) as { wait: string }
+    const gone = new AbortController()
+    const again = r.chats.wait(chat.id, wait, gone.signal)
+    gone.abort()
+    assert.deepEqual(await again, {})
+    assert.deepEqual(r.chats.get(chat.id).asks, [])
+    const left = r.chats.ask(chat.id, { tool: 'Bash', input: {}, canAlways: false }, new AbortController().signal)
+    mock.timers.tick(540_000)
+    await left
+    assert.equal(r.chats.get(chat.id).asks.length, 1)
+    mock.timers.tick(30_000)
+    assert.deepEqual(r.chats.get(chat.id).asks, [])
+    assert.equal(r.chats.events(chat.id).filter((event) => event.type === 'permission.closed').length, 2)
+  } finally {
+    mock.timers.reset()
+  }
 })
 
 test('a refusal carries the person’s note to the plugin, an allow never does', async () => {

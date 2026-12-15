@@ -110,7 +110,7 @@ export async function rig(overrides: Partial<Config> = {}): Promise<Rig> {
     schematicBin: '',
     ghBin: '',
     idleStopMinutes: 60,
-    permissionTimeoutSeconds: 540,
+    permissionHoldSeconds: 540,
     pushSubject: 'mailto:test@example.com',
     worktrees: false,
     whisperServer: '',

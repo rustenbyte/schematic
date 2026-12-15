@@ -246,7 +246,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
             <li>
               <strong>Permission requests</strong> show as a card in the chat: Allow <kbd>Y</kbd>, Always allow <kbd>A</kbd> (for this in this
               project), or Deny <kbd>N</kbd>. The keys work while nothing is typed in the message box. The terminal asks at the same time, and the
-              first answer wins. With no answer from the app within nine minutes, the terminal's question stays open: answer it in the Console. If an
+              first answer wins. The card waits for you as long as it takes, until Claude stops or its turn ends. If an
               answer doesn't go through, the card says why. schematic's own tools (showing you the schema, the files, GitHub or the app, and the
               schema's queries) never ask.
             </li>
@@ -545,7 +545,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
             </li>
             <li>
               The hub's settings are in <code>~/.schematic/config.json</code>: <code>roots</code> and <code>pinned</code> for the projects,
-              <code>allowedLogins</code> for your phone, <code>idleStopMinutes</code>, <code>permissionTimeoutSeconds</code>, <code>ghBin</code>
+              <code>allowedLogins</code> for your phone, <code>idleStopMinutes</code>, <code>ghBin</code>
               (gh for GitHub; <code>""</code> turns GitHub off), and <code>whisperServer</code> and <code>speechLanguage</code> for speech
               (<code>""</code> turns it off). Restart the hub after changing them.
             </li>
