@@ -34,6 +34,8 @@ export type Chat = {
   queue: string[];
   usage?: Usage;
   asks: string[];
+  /** The first of them: the tool it is for, and how many questions it asks (0 for a permission). */
+  asking?: { tool: string; questions: number } | null;
   /** The model and effort the running claude reports, defaults resolved. */
   reported?: { model?: string; effort?: string };
   /** Its own git worktree of the project and the branch checked out there; null works in the project folder. */
