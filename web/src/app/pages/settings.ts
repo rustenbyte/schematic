@@ -5,12 +5,13 @@ import { Live } from '../live';
 import { Notify, NotifySwitch } from '../notify';
 import { SidebarToggle } from '../sidebar-toggle';
 import { ThemeSwitch } from '../theme';
+import { ReloadNewest } from '../updates';
 import { VoicePicker } from '../voice';
 
-/** The phone's Settings: this device's theme, notifications and voice, the hub's connection, and the help. */
+/** The phone's Settings: this device's theme, notifications and voice, the hub's connection and newest version, and the help. */
 @Component({
   selector: 'app-settings',
-  imports: [RouterLink, Icon, SidebarToggle, ThemeSwitch, NotifySwitch, VoicePicker],
+  imports: [RouterLink, Icon, SidebarToggle, ThemeSwitch, NotifySwitch, VoicePicker, ReloadNewest],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <header class="topbar">
@@ -47,6 +48,11 @@ import { VoicePicker } from '../voice';
             <span class="dot" [class.idle]="live.connected()" [class.waiting]="!live.connected()"></span>
             {{ live.connected() ? 'Connected' : 'Reconnecting…' }}
           </span>
+        </div>
+        <div class="row setting">
+          <span class="name">Version</span>
+          <app-reload-newest />
+          <p class="note">Fetches the newest schematic from the hub and reloads. What you were typing stays.</p>
         </div>
       </div>
 

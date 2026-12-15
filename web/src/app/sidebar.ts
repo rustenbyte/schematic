@@ -14,6 +14,7 @@ import { Live } from './live';
 import { Notify, NotifySwitch } from './notify';
 import { VoicePicker } from './voice';
 import { ThemeSwitch } from './theme';
+import { ReloadNewest } from './updates';
 import { views, workflowLink } from './workbench/views';
 import { Workspace, type ProjectSummary } from './workspace';
 
@@ -22,7 +23,7 @@ const OPEN_KEY = 'ci.sidebar.open';
 /** The desktop's left column: every project, the open ones with their workflows. */
 @Component({
   selector: 'app-sidebar',
-  imports: [RouterLink, RouterLinkActive, Limits, Icon, ThemeSwitch, NotifySwitch, MenuTrigger, VoicePicker],
+  imports: [RouterLink, RouterLinkActive, Limits, Icon, ThemeSwitch, NotifySwitch, MenuTrigger, VoicePicker, ReloadNewest],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'onKey($event)' },
   template: `
@@ -126,6 +127,7 @@ const OPEN_KEY = 'ci.sidebar.open';
       <div class="setting"><span>Theme</span><app-theme-switch /></div>
       <div class="setting"><span>Notifications</span><app-notify-switch /></div>
       <div class="setting" title="The voice that reads Claude's answers in voice mode (a workflow's menu)"><span>Voice</span><app-voice-picker /></div>
+      <div class="setting"><span>Version</span><app-reload-newest /></div>
       @if (notify.error()) {
         <p class="setting-error">{{ notify.error() }}</p>
       }
