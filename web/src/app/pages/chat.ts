@@ -280,7 +280,7 @@ function isTyping(target: EventTarget | null): boolean {
             [chatId]="chatId()"
             [busy]="chat()?.status === 'busy'"
             [queue]="chat()?.queue ?? []"
-            [placeholder]="chat()?.status === 'busy' ? 'Queue a message for when Claude is done' : 'Message Claude'"
+            [placeholder]="chat()?.status === 'busy' ? 'Queue a message' : 'Message Claude'"
             (send)="send($event)"
             [mode]="chat()?.permissionMode ?? null"
             (interrupt)="interrupt()"
@@ -342,8 +342,10 @@ function isTyping(target: EventTarget | null): boolean {
     .end.stopped app-icon { color: var(--faint); }
     .divider { display: flex; align-items: center; gap: var(--s3); color: var(--faint); font-size: var(--fs-xs); font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; margin: var(--s3) 0; }
     .divider::before, .divider::after { content: ''; flex: 1; border-top: 1px dashed var(--border-strong); }
-    .notice { align-self: center; display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); color: var(--muted); font-size: var(--fs-sm); line-height: 1.5; }
-    .notice.warn { background: var(--waiting-soft); border-color: var(--waiting-line); color: var(--waiting); }
+    /* What happened to the chat, said quietly between the turns; a warning gets a box of its own. */
+    .notice { align-self: center; max-width: min(100%, 60ch); padding: 2px var(--s2); color: var(--muted); font-size: var(--fs-sm); line-height: 1.5; text-align: center; text-wrap: balance; }
+    .notice app-icon { display: inline-flex; vertical-align: -2px; margin-right: 6px; }
+    .notice.warn { padding: 6px var(--s3); border: 1px solid var(--waiting-line); border-radius: var(--r); background: var(--waiting-soft); color: var(--waiting); text-align: left; }
     .working { display: flex; align-items: center; gap: 10px; font-size: var(--fs-ui); color: var(--muted); }
     .dots { display: inline-flex; gap: 3px; }
     .dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); animation: blink 1.2s infinite ease-in-out both; }

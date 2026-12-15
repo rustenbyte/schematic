@@ -101,6 +101,8 @@ type Runtime = {
   /** The model and effort the plugin last reported. */
   model?: string
   effort?: string
+  /** This hub saw the chat's claude end: a poll from it after that is its last, not one from before a hub restart. */
+  ended?: boolean
 }
 
 /** Commands the web app does not send, and why. */
@@ -364,7 +366,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
       ].join('\n'),
       { mode: 0o700 },
     )
-    Object.assign(runtime, { status: 'starting', connected: false, hint: undefined, waitingFor: undefined, startedAt: Date.now(), lastActivity: Date.now(), typedAt: undefined })
+    Object.assign(runtime, { status: 'starting', connected: false, hint: undefined, waitingFor: undefined, startedAt: Date.now(), lastActivity: Date.now(), typedAt: undefined, ended: false })
     await this.terminal.start(this.terminalName(id), chat.worktree ?? chat.projectPath, script)
     this.notice(id, chat.launched ? 'Resumed.' : 'Started.')
     this.changed(id)
@@ -385,7 +387,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     }
     runtime.asks.clear()
     runtime.poll?.([])
-    Object.assign(runtime, { status: 'stopped', connected: false, waitingFor: undefined, hint: undefined, poll: undefined, inbox: [], typedAt: undefined, model: undefined, effort: undefined })
+    Object.assign(runtime, { status: 'stopped', connected: false, waitingFor: undefined, hint: undefined, poll: undefined, inbox: [], typedAt: undefined, model: undefined, effort: undefined, ended: true })
     this.notice(id, reason)
     this.changed(id)
   }
@@ -599,7 +601,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
   /** Waits for messages for the plugin; an empty list after a while, and it asks again. */
   poll(id: string, signal: AbortSignal): Promise<Record<string, unknown>[]> {
     const runtime = this.runtime(id)
-    if (!runtime.connected) {
+    if (!runtime.connected && runtime.ended !== true) {
       // A chat that was running before the hub restarted: have the plugin say where it stands.
       runtime.inbox.push({ type: 'sync' })
       if (runtime.status === 'stopped') Object.assign(runtime, { status: 'starting', startedAt: Date.now() })
@@ -827,7 +829,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
       if (runtime.status !== 'stopped' && !running.has(name)) {
         this.stopped(chat.id, 'Claude exited.')
       } else if (runtime.status === 'stopped' && running.has(name)) {
-        Object.assign(runtime, { status: 'starting', startedAt: Date.now() })
+        Object.assign(runtime, { status: 'starting', startedAt: Date.now(), ended: false })
         this.changed(chat.id)
       } else if (runtime.status === 'starting' && !runtime.connected && Date.now() - runtime.startedAt > 4000) {
         const screen = await this.terminal.capture(name).catch(() => '')
