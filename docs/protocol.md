@@ -151,7 +151,8 @@ surface is not open. A bad request answers 400 `{error}`; so does a surface ther
   to style it, CSS (up to 8000 characters each) the person flips between on the page, scoped to an Angular component's
   elements when `component` names one. It starts the chat's app when it is not running (`restart` starts it again),
   and `text` says so, as it says a launch file missing or broken. The sight is `{chatId, server, path, title,
-  selection}`; `text` tells whose app it is, the page, the element selected (with its components and their files, its
+  selection, frame}` (`frame` the frame's `{width, height}` in CSS pixels, the size the app lays itself out for);
+  `text` tells whose app it is, the page, the frame's size, the element selected (with its components and their files, its
   box and layout, its HTML), how the servers are doing, and what went wrong lately. It says so when the person has
   another chat's app open. The hub always allows `app_show` and `app_view`.
 
@@ -217,7 +218,7 @@ A project's files are read only. Every `path` is relative to the project, and th
 | `PATCH /api/projects/:id/map` | `{packages}`: what scans pass as `--package`; `[]` lets schematic find them |
 | `POST /api/projects/:id/map/scan`, `POST /api/projects/:id/map/scan/stop` | start or stop the project's scan |
 | `GET /api/projects/:id/map/states…`, `GET /api/projects/:id/map/compare…` | the sheets, as `schematic.api` answers them, from the engine |
-| `PUT /api/projects/:id/:surface/sight`, `DELETE /api/projects/:id/:surface/sight` | what the person has in sight on a surface; none once they leave it. The map: `{state, base, sheet, sheetTitle, level, selected, parts, flow}`. The files: `{path, line, end, visible: [first, last]}` (`path` null with no file open). The app: `{chatId, server, path, title, selection}`. GitHub: `{view, milestone, project, query, selected: {number, title, kind, state}, visible: [{number, title, state}]}` (`milestone` and `project` as `{number, title}`, or null) |
+| `PUT /api/projects/:id/:surface/sight`, `DELETE /api/projects/:id/:surface/sight` | what the person has in sight on a surface; none once they leave it. The map: `{state, base, sheet, sheetTitle, level, selected, parts, flow}`. The files: `{path, line, end, visible: [first, last]}` (`path` null with no file open). The app: `{chatId, server, path, title, selection, frame}`. GitHub: `{view, milestone, project, query, selected: {number, title, kind, state}, visible: [{number, title, state}]}` (`milestone` and `project` as `{number, title}`, or null) |
 
 ### The app
 

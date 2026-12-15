@@ -16,6 +16,7 @@ import {
 import { RouterLink } from '@angular/router';
 import { Icon, type IconName } from '../icon';
 import { Layout } from '../layout';
+import { SidebarToggle } from '../sidebar-toggle';
 
 /** A tab of the dock: its button in the header (or the phone's tab row), and a body given by `dockTab`. */
 export type DockTab = {
@@ -85,11 +86,12 @@ export class DockTabBody {
  */
 @Component({
   selector: 'app-workbench',
-  imports: [NgTemplateOutlet, RouterLink, Icon],
+  imports: [NgTemplateOutlet, RouterLink, Icon, SidebarToggle],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'onKey($event)' },
   template: `
     <header class="topbar">
+      <app-sidebar-toggle />
       @if (!layout.wide() && back(); as link) {
         <a class="icon-btn" [routerLink]="link" aria-label="Back"><app-icon name="chevron-left" [size]="20" /></a>
       }

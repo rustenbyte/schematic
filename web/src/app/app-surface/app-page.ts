@@ -316,6 +316,8 @@ export class AppPage implements OnDestroy {
   /** Whether the overlay in the page answered: it takes messages then. */
   private readonly ready = signal(false);
   protected readonly selection = signal<OverlaySelection | null>(null);
+  /** The size the app has to lay itself out in: the frame's, in CSS pixels. */
+  private readonly frameSize = signal<{ width: number; height: number } | null>(null);
   protected readonly selectionName = computed(() => {
     const picked = this.selection();
     return picked === null ? null : elementName(picked);
@@ -397,6 +399,18 @@ export class AppPage implements OnDestroy {
         }
       });
     });
+    // The frame's size, which decides the app's layout (a desktop one or a phone one).
+    effect((onCleanup) => {
+      const frame = this.frame()?.nativeElement;
+      if (frame === undefined) return this.frameSize.set(null);
+      const observer = new ResizeObserver(() => {
+        const size = { width: Math.round(frame.clientWidth), height: Math.round(frame.clientHeight) };
+        const was = untracked(this.frameSize);
+        if (was === null || was.width !== size.width || was.height !== size.height) this.frameSize.set(size);
+      });
+      observer.observe(frame);
+      onCleanup(() => observer.disconnect());
+    });
     // What the person has in sight, for Claude (app_view).
     effect(() => {
       const projectId = this.projectId();
@@ -404,7 +418,7 @@ export class AppPage implements OnDestroy {
       const sight =
         chatId === null
           ? null
-          : { chatId, server: this.view()?.run?.shown ?? '', path: this.path(), title: this.title(), selection: this.selection() };
+          : { chatId, server: this.view()?.run?.shown ?? '', path: this.path(), title: this.title(), selection: this.selection(), frame: this.frameSize() };
       untracked(() => {
         if (this.told !== null && this.told !== projectId) this.sight.publish(this.told, 'app', null);
         this.told = projectId;

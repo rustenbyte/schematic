@@ -8,14 +8,16 @@ import { Notify, NotifySwitch } from '../notify';
 import { VoicePicker } from '../voice';
 import { ThemeSwitch } from '../theme';
 import { Workspace } from '../workspace';
+import { SidebarToggle } from '../sidebar-toggle';
 
 /** Home: what needs you, the latest chats anywhere, and every project. */
 @Component({
   selector: 'app-projects',
-  imports: [RouterLink, Limits, Icon, ThemeSwitch, NotifySwitch, VoicePicker],
+  imports: [RouterLink, Limits, Icon, ThemeSwitch, NotifySwitch, VoicePicker, SidebarToggle],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <header class="topbar">
+      <app-sidebar-toggle />
       @if (layout.wide()) {
         <span class="title pad">Overview</span>
       } @else {
