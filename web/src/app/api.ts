@@ -184,6 +184,8 @@ export type GitHubView = {
 export type GitHubEdit = { project: number; status: string | null } | { milestone: number | null } | { state: 'open' | 'closed' };
 /** One issue or pull request in full, for the Item tab. */
 export type GitHubDetail = {
+  /** The item as the list has it: for one that is not among those read. */
+  item: GitHubItem;
   number: number;
   kind: 'issue' | 'pr';
   title: string;

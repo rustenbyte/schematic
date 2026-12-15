@@ -1,5 +1,6 @@
-import { ChangeDetectionStrategy, Component, computed, input, ViewEncapsulation } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, ViewEncapsulation } from '@angular/core';
 import { Marked, type Tokens } from 'marked';
+import { GitHubLinks } from './github/links';
 
 function escape(text: string): string {
   return text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
@@ -40,11 +41,16 @@ export function renderMarkdown(text: string): string {
   return marked.parse(text) as string;
 }
 
+/**
+ * Markdown, shown: Claude's, and GitHub's in an item. A link to a project's own issue, pull request or milestone opens
+ * on its GitHub surface; with ⌘ or Ctrl, Shift or the middle button it opens on github.com, as every other link does.
+ */
 @Component({
   selector: 'app-markdown',
   // The HTML comes in through innerHTML, which emulated encapsulation can't reach: the rules are scoped by hand.
   encapsulation: ViewEncapsulation.None,
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { '(click)': 'follow($event)' },
   template: `<div class="md" [innerHTML]="html()"></div>`,
   styles: `
     app-markdown { display: block; min-width: 0; }
@@ -77,4 +83,11 @@ export function renderMarkdown(text: string): string {
 export class Markdown {
   readonly text = input.required<string>();
   protected readonly html = computed(() => renderMarkdown(this.text()));
+  private readonly github = inject(GitHubLinks);
+
+  protected follow(event: MouseEvent): void {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
+    if (link instanceof HTMLAnchorElement && this.github.open(link.href)) event.preventDefault();
+  }
 }

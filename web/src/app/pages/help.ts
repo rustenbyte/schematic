@@ -332,6 +332,10 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               GitHub is read again while you have it open, and every two minutes too; <app-icon class="inline" name="refresh" [size]="13" /> reads it
               now.
             </li>
+            <li>
+              A link to the project's own issue, pull request or milestone, in a chat or in an item, opens here: an issue or pull request in the
+              Item tab, even one closed long ago. <kbd>⌘</kbd>-click it to open it on github.com.
+            </li>
             <li>People show as their initials, and nothing loads from GitHub: Open on GitHub is a link for you to follow.</li>
           </ul>
         </section>
