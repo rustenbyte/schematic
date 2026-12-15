@@ -27,6 +27,18 @@ export function diffLines(patch: readonly Hunk[] | undefined, created?: string):
   return lines;
 }
 
+/** The line of the new file where a patch first changes something: where to look. */
+export function firstChange(patch: readonly Hunk[] | undefined): number | null {
+  const hunk = patch?.[0];
+  if (hunk === undefined) return null;
+  let line = hunk.newStart;
+  for (const text of hunk.lines) {
+    if (text[0] === '+' || text[0] === '-') return line;
+    if (text[0] !== '\\') line++;
+  }
+  return hunk.newStart;
+}
+
 export function diffStats(lines: readonly DiffLine[]): { added: number; removed: number } {
   return {
     added: lines.filter((line) => line.kind === 'add').length,

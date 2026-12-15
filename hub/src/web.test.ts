@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { request } from 'node:http'
 import type { Server } from 'node:http'
+import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { serveLink } from './link.ts'
-import { type Rig, rig } from './testing.ts'
+import { fakeBrowser, png, type Rig, rig } from './testing.ts'
 import { Web } from './web.ts'
 
 let r: Rig
@@ -11,7 +13,7 @@ let web: Server
 let link: Server
 beforeEach(async () => {
   r = await rig()
-  web = await new Web(r.chats, r.store, r.config).listen()
+  web = await new Web(r.chats, r.store, r.config, r.push).listen()
   link = await serveLink(r.chats)
 })
 afterEach(async () => {
@@ -115,4 +117,113 @@ test('the plugin link needs the chat secret, and its events reach the chat', asy
   assert.equal(r.chats.get(chat.id).status, 'idle')
   const inbox = await call({ socketPath, path: `/link/${chat.id}/inbox`, headers: { 'x-ci-secret': secret } })
   assert.deepEqual(inbox.body, [{ type: 'commands' }, { type: 'usage' }])
+})
+
+/** A request with bytes for a body, answered with bytes and headers. */
+function bytes(options: { method?: string; path: string; headers?: Record<string, string>; body?: Buffer; socketPath?: string }) {
+  return new Promise<{ status: number; headers: Record<string, unknown>; body: Buffer }>((resolve, reject) => {
+    const sent = request(
+      { host: '127.0.0.1', port: options.socketPath === undefined ? r.config.port : undefined, socketPath: options.socketPath, method: options.method ?? 'GET', path: options.path, headers: options.headers },
+      (response) => {
+        const chunks: Buffer[] = []
+        response.on('data', (chunk: Buffer) => chunks.push(chunk))
+        response.on('end', () => resolve({ status: response.statusCode ?? 0, headers: response.headers, body: Buffer.concat(chunks) }))
+      },
+    )
+    sent.on('error', reject)
+    sent.end(options.body)
+  })
+}
+
+test("the plugin hands the hub a tool result's image, and the app gets it by its id", async () => {
+  const [alpha] = (await call({ path: '/api/projects' })).body as { id: string }[]
+  const chat = (await call({ method: 'POST', path: `/api/projects/${alpha!.id}/chats`, headers: app, body: {} })).body as { id: string }
+  const socketPath = r.chats.socketPath
+  const secret = r.store.chat(chat.id)!.secret
+  const shot = png(1280, 800)
+  const upload = (body: Buffer, key = secret) =>
+    bytes({ socketPath, method: 'POST', path: `/link/${chat.id}/images`, headers: { 'content-type': 'image/png', 'x-ci-secret': key }, body })
+  assert.equal((await upload(shot, 'nope')).status, 403)
+  const refused = await upload(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'))
+  assert.equal(refused.status, 400, 'only PNG, JPEG, GIF and WebP, whatever the sender calls it')
+  const kept = await upload(shot)
+  assert.equal(kept.status, 200)
+  const ref = JSON.parse(kept.body.toString()) as { id: string; type: string; width: number; height: number }
+  assert.deepEqual({ ...ref, id: undefined }, { id: undefined, type: 'image/png', width: 1280, height: 800 })
+  assert.equal(JSON.parse((await upload(shot)).body.toString()).id, ref.id, 'the same picture again is the same image')
+
+  const served = await bytes({ path: `/api/images/${ref.id}` })
+  assert.equal(served.status, 200)
+  assert.equal(served.headers['content-type'], 'image/png')
+  assert.match(String(served.headers['content-security-policy']), /sandbox/)
+  assert.match(String(served.headers['cache-control']), /immutable/)
+  assert.deepEqual(served.body, shot)
+  assert.equal((await bytes({ path: `/api/images/${'0'.repeat(64)}` })).status, 404)
+})
+
+test("a project's files are read through the api, never outside the project", async () => {
+  const [alpha] = (await call({ path: '/api/projects' })).body as { id: string }[]
+  const root = join(r.dir, 'projects', 'alpha')
+  await mkdir(join(root, 'src'), { recursive: true })
+  await writeFile(join(root, 'src', 'main.ts'), 'console.log("hi")\n')
+  const tree = await call({ path: `/api/projects/${alpha!.id}/tree?path=` })
+  assert.deepEqual((tree.body as { entries: { name: string }[] }).entries.map((entry) => entry.name), ['src'])
+  const file = await call({ path: `/api/projects/${alpha!.id}/file?path=src/main.ts` })
+  assert.equal((file.body as { text: string }).text, 'console.log("hi")\n')
+  const found = await call({ path: `/api/projects/${alpha!.id}/find?q=main` })
+  assert.deepEqual((found.body as { files: { path: string }[] }).files.map((each) => each.path), ['src/main.ts'])
+  const grep = await call({ path: `/api/projects/${alpha!.id}/grep?q=console` })
+  assert.deepEqual((grep.body as { matches: unknown[] }).matches, [{ path: 'src/main.ts', line: 1, text: 'console.log("hi")' }])
+  const outside = await call({ path: `/api/projects/${alpha!.id}/file?path=${encodeURIComponent('../../hub.db')}` })
+  assert.equal(outside.status, 400)
+})
+
+test('an image is sent sandboxed, so an SVG opened on its own runs nothing', async () => {
+  const [alpha] = (await call({ path: '/api/projects' })).body as { id: string }[]
+  await writeFile(join(r.dir, 'projects', 'alpha', 'icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')
+  const headers = await new Promise<Record<string, unknown>>((resolve, reject) => {
+    request({ host: '127.0.0.1', port: r.config.port, path: `/api/projects/${alpha!.id}/raw?path=icon.svg` }, (response) => {
+      response.resume()
+      resolve({ status: response.statusCode, ...response.headers })
+    })
+      .on('error', reject)
+      .end()
+  })
+  assert.equal(headers.status, 200)
+  assert.equal(headers['content-type'], 'image/svg+xml')
+  assert.match(String(headers['content-security-policy']), /sandbox/)
+  assert.equal(headers['x-content-type-options'], 'nosniff')
+})
+
+test('a device subscribes for notifications: a first one goes out at once, and a refusal is said', async () => {
+  const key = (await call({ path: '/api/push' })).body as { publicKey: string }
+  assert.equal(Buffer.from(key.publicKey, 'base64url').length, 65)
+  const phone = fakeBrowser()
+  const made = await call({ method: 'POST', path: '/api/push/subscribe', headers: app, body: { ...phone.subscription, expirationTime: null } })
+  assert.equal(made.status, 200)
+  assert.equal(r.store.pushSubscriptions().length, 1)
+  const first = phone.open(r.pushService.sent[0]!.init.body as Uint8Array) as { notification: { title: string } }
+  assert.equal(first.notification.title, 'Notifications are on')
+  // The app says it again at each start: that sends nothing.
+  await call({ method: 'POST', path: '/api/push/subscribe', headers: app, body: phone.subscription })
+  assert.equal(r.pushService.sent.length, 1)
+  await call({ method: 'POST', path: '/api/push/unsubscribe', headers: app, body: { endpoint: phone.subscription.endpoint } })
+  assert.deepEqual(r.store.pushSubscriptions(), [])
+
+  r.pushService.status = 403
+  const refused = await call({ method: 'POST', path: '/api/push/subscribe', headers: app, body: fakeBrowser().subscription })
+  assert.equal(refused.status, 400)
+  assert.match((refused.body as { error: string }).error, /refused the test notification: 403/)
+  assert.deepEqual(r.store.pushSubscriptions(), [])
+  const elsewhere = await call({ method: 'POST', path: '/api/push/subscribe', headers: app, body: fakeBrowser('https://example.com/x').subscription })
+  assert.equal(elsewhere.status, 400)
+})
+
+test('the app says which chat someone is using, and when nobody is', async () => {
+  assert.equal((await call({ method: 'POST', path: '/api/presence', headers: app, body: { client: 'w1', chat: 'c1' } })).status, 200)
+  assert.equal(r.push.watched('c1'), true)
+  await call({ method: 'POST', path: '/api/presence', headers: app, body: { client: 'w1', chat: null } })
+  assert.equal(r.push.watched('c1'), false)
+  assert.equal((await call({ method: 'POST', path: '/api/presence', headers: app, body: { client: 'w1', chat: 3 } })).status, 400)
+  assert.equal((await call({ method: 'POST', path: '/api/presence', body: { client: 'w1', chat: 'c1' } })).status, 403)
 })

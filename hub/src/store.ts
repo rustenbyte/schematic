@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
+import type { Image, ImageType } from './images.ts'
 
 /** A chat as kept: one claude conversation in one project folder. */
 export type ChatRecord = {
@@ -84,6 +85,20 @@ create table if not exists turns (
   primary key (chat_id, turn_id)
 );
 create table if not exists kv (key text primary key, value text not null);
+create table if not exists images (
+  id text primary key,
+  type text not null,
+  width integer not null,
+  height integer not null,
+  bytes blob not null,
+  created_at integer not null
+);
+create table if not exists push_subscriptions (
+  endpoint text primary key,
+  p256dh text not null,
+  auth text not null,
+  created_at integer not null
+);
 `
 
 type Row = Record<string, string | number | null>
@@ -256,6 +271,40 @@ export class Store {
       cacheReadTokens: Number(row.cache_read_tokens),
       cacheCreationTokens: Number(row.cache_creation_tokens),
     }))
+  }
+
+  /** The devices that get notifications: each browser's push subscription. */
+  pushSubscriptions(): { endpoint: string; keys: { p256dh: string; auth: string } }[] {
+    const rows = this.db.prepare('select endpoint, p256dh, auth from push_subscriptions order by created_at').all() as Row[]
+    return rows.map((row) => ({ endpoint: String(row.endpoint), keys: { p256dh: String(row.p256dh), auth: String(row.auth) } }))
+  }
+
+  addPushSubscription(device: { endpoint: string; keys: { p256dh: string; auth: string } }, at = Date.now()): void {
+    this.db
+      .prepare(
+        `insert into push_subscriptions (endpoint, p256dh, auth, created_at) values (?, ?, ?, ?)
+           on conflict (endpoint) do update set p256dh = excluded.p256dh, auth = excluded.auth`,
+      )
+      .run(device.endpoint, device.keys.p256dh, device.keys.auth, at)
+  }
+
+  removePushSubscription(endpoint: string): void {
+    this.db.prepare('delete from push_subscriptions where endpoint = ?').run(endpoint)
+  }
+
+  /** Keeps an image a tool result held; the same bytes again are kept once. */
+  addImage(image: Image, at = Date.now()): void {
+    this.db
+      .prepare('insert or ignore into images (id, type, width, height, bytes, created_at) values (?, ?, ?, ?, ?, ?)')
+      .run(image.id, image.type, image.width, image.height, image.bytes, at)
+  }
+
+  image(id: string): Image | undefined {
+    const row = this.db.prepare('select id, type, width, height, bytes from images where id = ?').get(id) as
+      | { id: string; type: string; width: number; height: number; bytes: Uint8Array }
+      | undefined
+    if (row === undefined) return undefined
+    return { id: row.id, type: row.type as ImageType, width: row.width, height: row.height, bytes: Buffer.from(row.bytes) }
   }
 
   get(key: string): string | undefined {

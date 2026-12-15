@@ -1,11 +1,12 @@
 import { chmod, mkdir, rm } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { dirname } from 'node:path'
-import type { Chats } from './chats.ts'
+import { type Chats, UserError } from './chats.ts'
+import { IMAGE_LIMIT } from './images.ts'
 
 const MAX_BODY = 8 * 1024 * 1024
 
-export async function readJson(request: IncomingMessage, limit = MAX_BODY): Promise<unknown> {
+async function readBytes(request: IncomingMessage, limit: number): Promise<Buffer> {
   let size = 0
   const chunks: Buffer[] = []
   for await (const chunk of request) {
@@ -13,7 +14,11 @@ export async function readJson(request: IncomingMessage, limit = MAX_BODY): Prom
     if (size > limit) throw new Error('body too large')
     chunks.push(chunk as Buffer)
   }
-  const text = Buffer.concat(chunks).toString('utf8')
+  return Buffer.concat(chunks)
+}
+
+export async function readJson(request: IncomingMessage, limit = MAX_BODY): Promise<unknown> {
+  const text = (await readBytes(request, limit)).toString('utf8')
   return text === '' ? {} : (JSON.parse(text) as unknown)
 }
 
@@ -43,7 +48,7 @@ export async function serveLink(chats: Chats): Promise<Server> {
 }
 
 async function handle(chats: Chats, request: IncomingMessage, response: ServerResponse): Promise<void> {
-  const match = /^\/link\/([\w-]+)\/(events|inbox|permission)$/.exec(new URL(request.url ?? '/', 'http://hub').pathname)
+  const match = /^\/link\/([\w-]+)\/(events|inbox|permission|images)$/.exec(new URL(request.url ?? '/', 'http://hub').pathname)
   if (match === null) return send(response, 404, { error: 'not found' })
   const [, id, what] = match as unknown as [string, string, string]
   const secret = request.headers['x-ci-secret']
@@ -56,12 +61,21 @@ async function handle(chats: Chats, request: IncomingMessage, response: ServerRe
     return send(response, 200, await chats.poll(id, closed.signal))
   }
   if (request.method !== 'POST') return send(response, 405, { error: 'method not allowed' })
+  if (what === 'images') {
+    // The image's bytes as they are; the hub tells what they are from the bytes themselves.
+    try {
+      return send(response, 200, chats.keepImage(await readBytes(request, IMAGE_LIMIT)))
+    } catch (error) {
+      if (error instanceof UserError) return send(response, 400, { error: error.message })
+      throw error
+    }
+  }
   const body = await readJson(request)
   if (what === 'events') {
     chats.receive(id, Array.isArray(body) ? (body as Record<string, unknown>[]) : [body as Record<string, unknown>])
     return send(response, 200, {})
   }
-  const asked = body as { tool?: unknown; input?: unknown; canAlways?: unknown }
-  const answer = await chats.ask(id, { tool: asked.tool, input: asked.input, canAlways: asked.canAlways }, closed.signal)
+  const asked = body as { tool?: unknown; input?: unknown; canAlways?: unknown; toolUseId?: unknown }
+  const answer = await chats.ask(id, { tool: asked.tool, input: asked.input, canAlways: asked.canAlways, toolUseId: asked.toolUseId }, closed.signal)
   if (!closed.signal.aborted) send(response, 200, answer)
 }

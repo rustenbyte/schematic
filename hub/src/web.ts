@@ -4,8 +4,10 @@ import { extname, join, normalize, sep } from 'node:path'
 import { access, fromApp } from './auth.ts'
 import { type Chats, type HubEvent, UserError } from './chats.ts'
 import type { Config } from './config.ts'
+import { ProjectFiles } from './files.ts'
 import { readJson } from './link.ts'
 import { type Project, scanProjects } from './projects.ts'
+import type { Push } from './push.ts'
 import type { Store } from './store.ts'
 
 const TYPES: Record<string, string> = {
@@ -55,11 +57,14 @@ export class Web {
   private readonly chats: Chats
   private readonly store: Store
   private readonly config: Config
+  private readonly push: Push
+  private readonly files = new ProjectFiles()
 
-  constructor(chats: Chats, store: Store, config: Config) {
+  constructor(chats: Chats, store: Store, config: Config, push: Push) {
     this.chats = chats
     this.store = store
     this.config = config
+    this.push = push
     this.define()
   }
 
@@ -104,6 +109,49 @@ export class Web {
       })
     })
     this.route('GET', '/api/projects/:id', async (context) => this.project(param(context, 0)))
+    const path = (context: Context) => context.url.searchParams.get('path') ?? ''
+    this.route('GET', '/api/projects/:id/tree', async (context) => this.files.list((await this.project(param(context, 0))).path, path(context)))
+    this.route('GET', '/api/projects/:id/file', async (context) => this.files.read((await this.project(param(context, 0))).path, path(context)))
+    this.route('GET', '/api/projects/:id/raw', async (context) => {
+      const image = await this.files.raw((await this.project(param(context, 0))).path, path(context))
+      // An SVG opened on its own runs no script and gets no origin of its own: sandboxed.
+      context.response.writeHead(200, {
+        'content-type': image.type,
+        'cache-control': 'no-store',
+        'content-security-policy': "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox",
+        ...SECURITY_HEADERS,
+      })
+      context.response.end(image.body)
+    })
+    this.route('GET', '/api/images/:id', async (context) => {
+      const image = this.store.image(param(context, 0))
+      if (image === undefined) return json(context.response, 404, { error: 'no such image' })
+      // Named by its own hash: the same address is always the same picture.
+      context.response.writeHead(200, {
+        'content-type': image.type,
+        'content-length': image.bytes.length,
+        'cache-control': 'private, max-age=31536000, immutable',
+        'content-security-policy': "default-src 'none'; sandbox",
+        ...SECURITY_HEADERS,
+      })
+      context.response.end(image.bytes)
+    })
+    this.route('GET', '/api/projects/:id/find', async (context) => {
+      const limit = Math.min(200, Math.max(1, Number(context.url.searchParams.get('limit') ?? 50) || 50))
+      return this.files.find((await this.project(param(context, 0))).path, context.url.searchParams.get('q') ?? '', limit)
+    })
+    this.route('GET', '/api/projects/:id/grep', async (context) => {
+      const project = await this.project(param(context, 0))
+      const query = context.url.searchParams
+      // A search the app gave up on (a newer one replaced it) stops git too.
+      const abort = new AbortController()
+      context.response.on('close', () => abort.abort())
+      return this.files.grep(project.path, query.get('q') ?? '', {
+        regex: query.get('regex') === '1',
+        caseSensitive: query.get('case') === '1',
+        signal: abort.signal,
+      })
+    })
     this.route('GET', '/api/projects/:id/chats', async (context) => {
       const project = await this.project(param(context, 0))
       return chats.list(project.path, context.url.searchParams.get('archived') === '1')
@@ -171,7 +219,28 @@ export class Web {
     })
     this.route('POST', '/api/chats/:id/asks/:ask', async (context) => {
       const body = await this.body(context)
-      chats.answer(param(context, 0), param(context, 1), { allow: body.allow === true, always: body.always === true })
+      chats.answer(param(context, 0), param(context, 1), {
+        allow: body.allow === true,
+        always: body.always === true,
+        ...(body.answers === undefined ? {} : { answers: body.answers as string[] }),
+      })
+      return null
+    })
+    this.route('GET', '/api/push', async () => ({ publicKey: this.push.publicKey }))
+    this.route('POST', '/api/push/subscribe', async (context) => {
+      await this.push.subscribe(await this.body(context))
+      return null
+    })
+    this.route('POST', '/api/push/unsubscribe', async (context) => {
+      this.push.unsubscribe((await this.body(context)).endpoint)
+      return null
+    })
+    this.route('POST', '/api/presence', async (context) => {
+      const body = await this.body(context)
+      const client = text(body.client, 'client')
+      if (client.length > 64) throw new UserError('client must be at most 64 characters')
+      if (body.chat !== null && typeof body.chat !== 'string') throw new UserError('chat must be text or null')
+      this.push.watch(client, body.chat)
       return null
     })
     this.route('GET', '/api/usage', async (context) => {
@@ -206,6 +275,7 @@ export class Web {
         if (match === null || route.method !== method) continue
         try {
           const result = await route.handler({ request, response, url, params: match.slice(1), login: allowed.login })
+          if (response.headersSent) return // the handler answered itself
           return json(response, 200, result)
         } catch (error) {
           if (error instanceof UserError || error instanceof SyntaxError) return json(response, 400, { error: error.message })

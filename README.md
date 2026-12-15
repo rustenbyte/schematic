@@ -26,11 +26,26 @@ tmux -L claude-interface   one session per chat: claude --plugin-dir plugin/ --s
   and every step stays stored either way.
 - **Permission requests** appear in the app and in the terminal at once. Whichever you answer first wins. With no answer
   from the app before the timeout, the terminal's question stays open.
+- **Claude's questions** (AskUserQuestion) are a form in the chat: pick an option for each question, several where it
+  asks for several, or type your own answer; Decline answers none. On the Mac, digits pick an option and Enter sends.
+  The terminal asks at the same time, and an answer given there shows in the chat.
 - **Permission modes**: Shift+Tab in the message box steps through them as it does in the terminal (manual, accept
   edits, plan, auto…), and the line under the box shows the mode the way the terminal's footer does. Click it, or tap
   it on the phone, for the next mode. A chat keeps its mode when it is stopped and resumed.
 - **The Console** shows a chat's live terminal and has the keys its dialogs need, such as the folder trust question.
   `tmux -L claude-interface attach -t ci-<chat id>` opens the same terminal on the Mac.
+- **Screenshots** show in the chat. Whatever image a tool brought back (a screenshot from a browser or the screen, an
+  image file Claude read) stays in sight under its step, even in a quiet chat, sized to fit; a click shows it full size
+  (arrow keys go through several, Escape closes). Each chat's Claude knows this: asked for a screenshot, it reads the
+  file so that you see it. The hub keeps the pictures in its database.
+- **Files**: browse a project's code (read only) on its own page or in a chat's side panel. ⌘P goes to a file by name
+  (`:12` for a line), ⇧⌘F searches the files, and each file Claude read or changed opens there from the chat.
+- **Notifications**: turn them on per device (Settings on the phone's home page, the sidebar's foot on the Mac). When
+  Claude finishes a turn, each device gets the chat's title and the start of the answer, and a tap opens the chat. None
+  comes for a chat you are using right then: a window in front, showing it, with a key, click, touch or scroll in the
+  last two minutes. A Mac left alone with the chat open lets the phone hear. A turn you interrupted, a subagent's, or
+  one with more messages queued sends nothing. On the iPhone they need iOS 16.4 or later and the app added to the
+  Home Screen.
 - **Stopped chats** resume with `claude --resume`. Chats left idle for an hour are stopped to save memory, and your next
   message starts them again.
 
@@ -55,6 +70,7 @@ launchd agent (`com.claude-interface.hub`). The agent starts at login and restar
 3. Add that login to `allowedLogins` in `~/.claude-interface/config.json`, then restart the hub:
    `launchctl kickstart -k gui/$(id -u)/com.claude-interface.hub`.
 4. Open the address on your phone and add it to the Home Screen.
+5. Open the app from the Home Screen and set Notifications to On. A first notification arrives at once.
 
 So that it is always reachable, the Mac should never sleep (`sudo pmset -a sleep 0`), should start again after a power
 cut (`sudo pmset -a autorestart 1`), and should log in automatically: the hub runs in your login session, where claude
@@ -74,6 +90,7 @@ All settings live in `~/.claude-interface/config.json`. Everything is optional:
 | `permissionTimeoutSeconds` | `540` | how long a permission request waits for the app |
 | `claudeBin`, `tmuxBin` | `~/.local/bin/claude`, `/opt/homebrew/bin/tmux` | |
 | `schematicBin` | `~/dev/projects/schematic/.venv/bin/schematic` | `""` turns schematic off |
+| `pushSubject` | `mailto:claude-interface@example.com` | the contact in each notification's VAPID signature, which push services ask for; a plain `mailto:` or `https:` URL |
 
 New chat opens a chat at once, with nothing to fill in: its first message names it. The chat's header shows the model
 and effort it runs on. `/model opus` or `/effort high` (or `default`) changes them for that chat alone: the hub restarts
@@ -90,7 +107,13 @@ or `/effort` into a chat, because they would save the value as your default for 
   appears on a command line.
 - Claude's markdown is sanitized: raw HTML shows as text, and images show as links, so a page never loads a remote URL
   by itself.
+- Files open read only and only inside the project: the hub refuses a path that leaves it, by `..` or through a link.
 - There is no telemetry and nothing loads from third parties. Data stays in `~/.claude-interface` (`hub.db` is SQLite).
+- Notifications are the one thing that leaves the tailnet: the hub posts them to the push service of the device's
+  browser (Apple's for the iPhone), which is the only way to wake a phone. Each is encrypted for that device alone
+  (RFC 8291) and signed with the hub's own key (VAPID, kept in `hub.db`), so the push service carries the chat's title
+  and the start of the answer without being able to read them. It does see when they are sent. The hub posts only to
+  Apple's, Google's, Mozilla's and Microsoft's push services.
 
 ## Development
 

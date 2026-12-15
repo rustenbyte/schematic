@@ -41,6 +41,7 @@ import { Workspace } from '../workspace';
             <span class="path">{{ project()?.path }}</span>
           </p>
         </div>
+        <a class="btn" [routerLink]="['/p', projectId(), 'files']" title="Browse and search the project's code"><app-icon name="code" [size]="15" /> Files</a>
         <button class="btn primary" [disabled]="starting()" (click)="newChat()">
           @if (starting()) {
             <span class="spin" aria-hidden="true"></span> Starting…

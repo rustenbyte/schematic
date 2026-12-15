@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Config } from './config.ts'
+import { imageOf } from './images.ts'
 import { projectId } from './projects.ts'
 import type { ChatEvent, ChatRecord, Store } from './store.ts'
 import type { Terminal } from './tmux.ts'
@@ -44,12 +45,38 @@ export type HubEvent =
 /** A mistake in what was asked: the web app shows it as said. */
 export class UserError extends Error {}
 
-export type PermissionAnswer = { allow?: boolean; always?: boolean }
+/** An answer to a permission request; to Claude's questions (AskUserQuestion), `answers` in their order. */
+export type PermissionAnswer = { allow?: boolean; always?: boolean; answers?: string[] }
 
 type Ask = {
   id: string
+  /** How many questions it asks: AskUserQuestion's; 0 for a permission. */
+  questions: number
+  /** The tool call it is for, where the plugin could tell: its result closes the ask. */
+  toolUseId?: string
   resolve: (answer: PermissionAnswer) => void
+  /** Ends it without an answer from here, recording `type` (`permission.closed`, `permission.expired`). */
+  settle: (type: string) => void
   timer: NodeJS.Timeout
+}
+
+const QUESTION_TOOL = 'AskUserQuestion'
+const ANSWER_LIMIT = 10_000
+
+/** How many questions a request asks: AskUserQuestion's list, 0 for any other tool. */
+function questionCount(tool: string, input: unknown): number {
+  const questions = (input as { questions?: unknown } | null)?.questions
+  return tool === QUESTION_TOOL && Array.isArray(questions) ? questions.length : 0
+}
+
+/** One answer per question, each said: a label, labels joined, or the person's own words. */
+function answersOf(value: unknown, count: number): string[] {
+  if (!Array.isArray(value) || value.length !== count) throw new UserError(`answer each of the ${count} questions`)
+  return value.map((answer) => {
+    if (typeof answer !== 'string' || answer.trim() === '') throw new UserError('answer each question')
+    if (answer.length > ANSWER_LIMIT) throw new UserError(`an answer may have at most ${ANSWER_LIMIT} characters`)
+    return answer.trim()
+  })
 }
 
 type Runtime = {
@@ -490,15 +517,25 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     return this.terminal.capture(this.terminalName(id)).catch(() => '')
   }
 
+  /** Answers a permission request: allow or deny. Claude's questions are answered with `answers`, or declined. */
   answer(id: string, askId: string, answer: PermissionAnswer): void {
     const runtime = this.runtime(id)
     const ask = runtime.asks.get(askId)
     if (ask === undefined) throw new UserError('that request was already answered')
+    const allow = answer.allow === true
+    // A question allowed without its answers would leave the terminal's dialog to ask again.
+    const answers = allow && ask.questions > 0 ? answersOf(answer.answers, ask.questions) : undefined
+    const always = answer.always === true && ask.questions === 0
     runtime.asks.delete(askId)
     clearTimeout(ask.timer)
-    this.add(id, 'permission.answer', { askId, allow: answer.allow === true, always: answer.always === true })
-    ask.resolve({ allow: answer.allow === true, always: answer.always === true })
+    this.add(id, 'permission.answer', { askId, allow, always, ...(answers === undefined ? {} : { answers }) })
+    ask.resolve({ allow, always, ...(answers === undefined ? {} : { answers }) })
     this.changed(id)
+  }
+
+  /** Ends the open requests `which` picks as answered elsewhere: in the terminal, or by the turn ending. */
+  private closeAsks(id: string, which: (ask: Ask) => boolean): void {
+    for (const ask of [...this.runtime(id).asks.values()]) if (which(ask)) ask.settle('permission.closed')
   }
 
   // The plugin's side.
@@ -538,10 +575,19 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
   }
 
   /** Holds a permission request until the phone answers, the terminal does (the request closes) or time runs out. */
-  ask(id: string, request: { tool: unknown; input: unknown; canAlways: unknown }, signal: AbortSignal): Promise<PermissionAnswer> {
+  ask(id: string, request: { tool: unknown; input: unknown; canAlways: unknown; toolUseId?: unknown }, signal: AbortSignal): Promise<PermissionAnswer> {
     const runtime = this.runtime(id)
     const askId = randomBytes(6).toString('base64url')
-    this.add(id, 'permission.ask', { askId, tool: str(request.tool), input: request.input, canAlways: request.canAlways === true })
+    const tool = str(request.tool)
+    const toolUseId = str(request.toolUseId) || undefined
+    const questions = questionCount(tool, request.input)
+    this.add(id, 'permission.ask', {
+      askId,
+      tool,
+      input: request.input,
+      canAlways: request.canAlways === true && questions === 0,
+      ...(toolUseId === undefined ? {} : { toolUseId }),
+    })
     return new Promise((resolve) => {
       const settle = (type: string) => {
         if (!runtime.asks.has(askId)) return
@@ -552,10 +598,18 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
         this.changed(id)
       }
       const timer = setTimeout(() => settle('permission.expired'), this.config.permissionTimeoutSeconds * 1000)
-      runtime.asks.set(askId, { id: askId, resolve, timer })
+      runtime.asks.set(askId, { id: askId, questions, toolUseId, resolve, settle, timer })
       signal.addEventListener('abort', () => settle('permission.closed'))
       this.changed(id)
     })
+  }
+
+  /** Keeps an image a tool result held, which the result's `images` then names; refuses what is no PNG, JPEG, GIF or WebP. */
+  keepImage(bytes: Buffer): { id: string; type: string; width: number; height: number } {
+    const image = imageOf(bytes)
+    if (image === undefined) throw new UserError('not a PNG, JPEG, GIF or WebP image')
+    this.store.addImage(image)
+    return { id: image.id, type: image.type, width: image.width, height: image.height }
   }
 
   /** The plugin's events, in order. */
@@ -617,11 +671,17 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
       case 'text':
       case 'thinking':
       case 'tool':
-      case 'tool.result':
       case 'command':
         this.add(id, type, this.data(event))
         return
+      case 'tool.result':
+        // The call ran, so its request was answered: in the terminal, where the plugin's request may still wait.
+        this.closeAsks(id, (ask) => ask.toolUseId !== undefined && ask.toolUseId === str(event.id))
+        this.add(id, type, this.data(event))
+        return
       case 'turn.end': {
+        // No request outlives the turn that made it (one interrupted while a dialog was open, say).
+        if (event.agentId === undefined) this.closeAsks(id, () => true)
         this.add(id, type, this.data(event))
         const usage = event.usage as Record<string, unknown> | null | undefined
         if (usage) {

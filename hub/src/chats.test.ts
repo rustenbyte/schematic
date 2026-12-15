@@ -230,6 +230,56 @@ test('a permission request the terminal answered first is closed', async () => {
   assert.deepEqual(r.chats.get(chat.id).asks, [])
 })
 
+const QUESTIONS = {
+  questions: [
+    { question: 'Which database?', header: 'Database', options: [{ label: 'SQLite' }, { label: 'Postgres' }], multiSelect: false },
+    { question: 'Which checks?', header: 'Checks', options: [{ label: 'Lint' }, { label: 'Tests' }], multiSelect: true },
+  ],
+}
+
+test('Claude’s questions are answered with one answer each, never with a bare allow', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  const pending = r.chats.ask(chat.id, { tool: 'AskUserQuestion', input: QUESTIONS, canAlways: true, toolUseId: 'toolu_1' }, new AbortController().signal)
+  const asked = r.chats.events(chat.id).find((event) => event.type === 'permission.ask')!
+  assert.equal(asked.data.toolUseId, 'toolu_1')
+  assert.equal(asked.data.canAlways, false)
+  const askId = String(asked.data.askId)
+  assert.throws(() => r.chats.answer(chat.id, askId, { allow: true }), /answer each of the 2 questions/)
+  assert.throws(() => r.chats.answer(chat.id, askId, { allow: true, answers: ['SQLite', ' '] }), /answer each question/)
+  r.chats.answer(chat.id, askId, { allow: true, always: true, answers: ['SQLite', 'Lint, Tests'] })
+  assert.deepEqual(await pending, { allow: true, always: false, answers: ['SQLite', 'Lint, Tests'] })
+  const answered = r.chats.events(chat.id).find((event) => event.type === 'permission.answer')!
+  assert.deepEqual(answered.data, { askId, allow: true, always: false, answers: ['SQLite', 'Lint, Tests'] })
+})
+
+test('declining Claude’s questions needs no answers', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  const pending = r.chats.ask(chat.id, { tool: 'AskUserQuestion', input: QUESTIONS, canAlways: false }, new AbortController().signal)
+  const asked = r.chats.events(chat.id).find((event) => event.type === 'permission.ask')!
+  r.chats.answer(chat.id, String(asked.data.askId), { allow: false })
+  assert.deepEqual(await pending, { allow: false, always: false })
+})
+
+test('a request whose call ran, or whose turn ended, is closed: it was answered in the terminal', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  r.chats.receive(chat.id, [{ type: 'hello', sessionId: chat.sessionId, state: { status: 'busy' } }])
+  const question = r.chats.ask(chat.id, { tool: 'AskUserQuestion', input: QUESTIONS, canAlways: false, toolUseId: 'toolu_1' }, new AbortController().signal)
+  const other = r.chats.ask(chat.id, { tool: 'Bash', input: { command: 'ls' }, canAlways: true }, new AbortController().signal)
+  r.chats.receive(chat.id, [{ type: 'tool.result', id: 'toolu_2', tool: 'Bash', ok: true, text: '' }])
+  assert.equal(r.chats.get(chat.id).asks.length, 2)
+  r.chats.receive(chat.id, [{ type: 'tool.result', id: 'toolu_1', tool: 'AskUserQuestion', ok: true, text: 'answered' }])
+  assert.deepEqual(await question, {})
+  assert.equal(r.chats.get(chat.id).asks.length, 1)
+  r.chats.receive(chat.id, [{ type: 'turn.end', turnId: 't1', agentId: 'a1', reason: 'answer' }])
+  assert.equal(r.chats.get(chat.id).asks.length, 1)
+  r.chats.receive(chat.id, [{ type: 'turn.end', turnId: 't1', reason: 'aborted' }])
+  assert.deepEqual(await other, {})
+  const types = r.chats.events(chat.id).map((event) => event.type)
+  assert.equal(types.filter((type) => type === 'permission.closed').length, 2)
+  // Closed before the result is stored: the chat shows the request settled as the call's result comes in.
+  assert.ok(types.indexOf('permission.closed') < types.lastIndexOf('tool.result'))
+})
+
 test('a chat whose terminal ended is stopped; one idle too long is stopped', async () => {
   const chat = await r.chats.create({ projectPath: project() })
   r.terminal.running.clear()

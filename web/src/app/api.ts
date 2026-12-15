@@ -73,16 +73,37 @@ export type UsageDay = {
   cacheCreationTokens: number;
 };
 
+export type TreeEntry = { name: string; kind: 'dir' | 'file'; link?: true; ignored?: true };
+
+/** A folder of a project; `path` is relative to the project, `''` for the project itself. */
+export type Listing = { path: string; entries: TreeEntry[]; truncated?: true };
+
+export type FileText = {
+  path: string;
+  size: number;
+  modifiedAt: number;
+  kind: 'text' | 'binary' | 'image';
+  text?: string;
+  /** Only the first MiB came. */
+  truncated?: true;
+};
+
+/** A file Go to file found, and where its letters matched the query. */
+export type Found = { path: string; positions: number[] };
+
+export type GrepMatch = { path: string; line: number; text: string };
+
 export class ApiError extends Error {}
 
 /** The hub's API. Every change carries `X-CI`, which another site's page cannot send. */
 @Injectable({ providedIn: 'root' })
 export class Api {
-  private async call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  private async call<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
     const response = await fetch(path, {
       method,
       headers: method === 'GET' ? {} : { 'content-type': 'application/json', 'x-ci': '1' },
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal,
     });
     const text = await response.text();
     const parsed = text ? (JSON.parse(text) as unknown) : null;
@@ -157,10 +178,60 @@ export class Api {
   archive(id: string) {
     return this.call<Chat>('POST', `/api/chats/${id}/archive`, {});
   }
-  answer(id: string, askId: string, allow: boolean, always = false) {
-    return this.call<null>('POST', `/api/chats/${id}/asks/${askId}`, { allow, always });
+  /** Answers a permission request (`allow`, `always`), or Claude's questions: `answers` in their order, or a decline. */
+  answer(id: string, askId: string, answer: { allow: boolean; always?: boolean; answers?: string[] }) {
+    return this.call<null>('POST', `/api/chats/${id}/asks/${askId}`, { allow: answer.allow, always: answer.always === true, ...(answer.answers ? { answers: answer.answers } : {}) });
+  }
+  /** A folder of the project. */
+  tree(projectId: string, path: string) {
+    return this.call<Listing>('GET', `/api/projects/${projectId}/tree?path=${encodeURIComponent(path)}`);
+  }
+  file(projectId: string, path: string) {
+    return this.call<FileText>('GET', `/api/projects/${projectId}/file?path=${encodeURIComponent(path)}`);
+  }
+  /** An image of the project, as it is, for an `<img>`. */
+  rawUrl(projectId: string, path: string): string {
+    return `/api/projects/${projectId}/raw?path=${encodeURIComponent(path)}`;
+  }
+  /** An image a tool result held (a screenshot), for an `<img>`. No file extension: the service worker keeps none of it. */
+  imageUrl(id: string): string {
+    return `/api/images/${encodeURIComponent(id)}`;
+  }
+  /** Go to file: fuzzy matches on the path, the best first; `total` counts the project's files. */
+  find(projectId: string, query: string, limit = 50) {
+    return this.call<{ files: Found[]; total: number }>('GET', `/api/projects/${projectId}/find?q=${encodeURIComponent(query)}&limit=${limit}`);
+  }
+  /** Search the project's files for a line; aborting the signal stops the search on the Mac too. */
+  grep(projectId: string, query: string, options: { regex?: boolean; caseSensitive?: boolean } = {}, signal?: AbortSignal) {
+    const search = new URLSearchParams({ q: query });
+    if (options.regex) search.set('regex', '1');
+    if (options.caseSensitive) search.set('case', '1');
+    return this.call<{ matches: GrepMatch[]; truncated?: true }>('GET', `/api/projects/${projectId}/grep?${search}`, undefined, signal);
   }
   usage(days = 14) {
     return this.call<{ limits: Limits | null; days: UsageDay[] }>('GET', `/api/usage?days=${days}`);
+  }
+  /** The hub's key, which a push subscription is made with (VAPID). */
+  pushKey() {
+    return this.call<{ publicKey: string }>('GET', '/api/push');
+  }
+  /** Notifications on this device. A new one gets a first notification at once, or the push service's refusal. */
+  subscribePush(subscription: PushSubscriptionJSON) {
+    return this.call<null>('POST', '/api/push/subscribe', subscription);
+  }
+  unsubscribePush(endpoint: string) {
+    return this.call<null>('POST', '/api/push/unsubscribe', { endpoint });
+  }
+  /**
+   * Which chat someone is using in this window, or null. Sent with keepalive, so that the last word still goes as the
+   * page hides; if it is lost, a notification comes that was not needed.
+   */
+  presence(client: string, chat: string | null): void {
+    fetch('/api/presence', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-ci': '1' },
+      body: JSON.stringify({ client, chat }),
+      keepalive: true,
+    }).catch(() => undefined);
   }
 }

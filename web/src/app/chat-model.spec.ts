@@ -40,6 +40,51 @@ describe('ChatModel', () => {
     expect(items[0]).toMatchObject({ state: 'closed' });
   });
 
+  it('shows Claude’s questions once: the call, the chat’s request it names, and what was answered', () => {
+    const model = new ChatModel();
+    const input = {
+      questions: [
+        { question: 'Which database?', header: 'Database', options: [{ label: 'SQLite', description: 'One file' }, { label: 'Postgres' }], multiSelect: false },
+        { question: 'How many workers?', header: 'Workers', kind: 'number', min: 1, max: 8, options: [], multiSelect: false },
+      ],
+    };
+    let items = model.apply([
+      event('tool', { id: 'q1', tool: 'AskUserQuestion', input }),
+      event('permission.ask', { askId: 'k', tool: 'AskUserQuestion', input, canAlways: false, toolUseId: 'q1' }),
+    ]);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ kind: 'question', id: 'q1', askId: 'k', ask: 'open', done: false });
+    const question = items[0] as Extract<Item, { kind: 'question' }>;
+    expect(question.questions[0]).toMatchObject({ header: 'Database', free: null, options: [{ label: 'SQLite', description: 'One file' }, { label: 'Postgres', description: '' }] });
+    expect(question.questions[1]).toMatchObject({ free: 'number', options: [], min: 1, max: 8 });
+    items = model.apply([event('permission.answer', { askId: 'k', allow: true, always: false, answers: ['SQLite', '4'] })]);
+    expect(items[0]).toMatchObject({ ask: 'allowed', answers: ['SQLite', '4'], done: false });
+    items = model.apply([event('tool.result', { id: 'q1', tool: 'AskUserQuestion', ok: true, text: 'answered', answers: ['SQLite', '4'] })]);
+    expect(items[0]).toMatchObject({ done: true, failed: false, text: 'answered' });
+  });
+
+  it('joins a request that names no call to the question still waiting, and takes answers given in the terminal', () => {
+    const model = new ChatModel();
+    const input = { questions: [{ question: 'Go?', header: 'Go', options: [{ label: 'Yes' }, { label: 'No' }], multiSelect: false }] };
+    const items = model.apply([
+      event('tool', { id: 'q1', tool: 'AskUserQuestion', input }),
+      event('permission.ask', { askId: 'k', tool: 'AskUserQuestion', input, canAlways: false }),
+      event('permission.closed', { askId: 'k' }),
+      event('tool.result', { id: 'q1', tool: 'AskUserQuestion', ok: true, text: 'answered', answers: ['No'] }),
+    ]);
+    expect(items).toEqual([expect.objectContaining({ kind: 'question', askId: 'k', ask: 'closed', answers: ['No'], done: true })]);
+  });
+
+  it('shows a request for questions whose call is not loaded on its own, and a declined one as such', () => {
+    const model = new ChatModel();
+    const input = { questions: [{ question: 'Go?', header: 'Go', options: [{ label: 'Yes' }, { label: 'No' }], multiSelect: false }] };
+    const items = model.apply([
+      event('permission.ask', { askId: 'k', tool: 'AskUserQuestion', input, canAlways: false, toolUseId: 'gone' }),
+      event('permission.answer', { askId: 'k', allow: false, always: false }),
+    ]);
+    expect(items).toEqual([expect.objectContaining({ kind: 'question', key: 'ask:k', askId: 'k', ask: 'denied' })]);
+  });
+
   it('ends a turn, ending text that was still streaming', () => {
     const model = new ChatModel();
     model.stream({ chatId: 'c', turnId: 't', step: 0, index: 0, text: 'cut' });
@@ -127,12 +172,26 @@ describe('quiet', () => {
       event('text', { turnId: 's', step: 0, index: 0, text: 'sub', agentId: 'a1' }),
       event('tool', { id: 'p', tool: 'ExitPlanMode', input: { plan: 'x' } }),
     ]);
-    expect(outline(quiet(items))).toEqual(['p', 'steps(1)', 'tool', 'steps(1)', 'tool']);
+    expect(outline(quiet(items))).toEqual(['p', 'steps(1)', 'question', 'steps(1)', 'tool']);
   });
 
   it('shows what a turn said last when it ended on a step', () => {
     const items = new ChatModel().apply(turn('t', [{ tool: 'Edit' }, 'All done, committing.', { tool: 'Bash' }]));
     expect(outline(quiet(items))).toEqual(['p', 'steps(1)', 'say:All done, committing.', 'steps(1)', 'end']);
+  });
+
+  it('keeps a screenshot in sight, and folds the work around it', () => {
+    const items = new ChatModel().apply([
+      ...turn('t', [{ tool: 'Bash', input: { command: 'npx playwright screenshot' } }, { tool: 'Read', input: { file_path: '/tmp/shot.png' } }], false),
+      event('tool.result', { id: 't1', tool: 'Read', ok: true, text: '', images: [{ id: 'abc', type: 'image/png', width: 1280, height: 800 }] }),
+      event('tool', { id: 'b', tool: 'Bash', input: { command: 'rm /tmp/shot.png' } }),
+      event('tool.result', { id: 'b', tool: 'Bash', ok: true, text: '' }),
+      event('text', { turnId: 't', step: 9, index: 0, text: 'Here is the page.' }),
+      event('turn.end', { turnId: 't', reason: 'answer', durationMs: 1, usage: {} }),
+    ]);
+    const entries = quiet(items);
+    expect(outline(entries)).toEqual(['p', 'steps(1)', 'tool', 'steps(1)', 'say:Here is the page.', 'end']);
+    expect(entries[2]).toMatchObject({ kind: 'tool', tool: 'Read', result: { images: [{ id: 'abc' }] } });
   });
 
   it('leaves a chat without steps as it is', () => {

@@ -26,6 +26,8 @@ export type Config = {
   idleStopMinutes: number
   /** How long a permission request waits for the phone before only the terminal dialog is left. */
   permissionTimeoutSeconds: number
+  /** The contact the push services see in each notification's signature (VAPID `sub`): a `mailto:` or `https:` URL. */
+  pushSubject: string
 }
 
 export function expandHome(path: string): string {
@@ -56,6 +58,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     schematicBin: '~/dev/projects/schematic/.venv/bin/schematic',
     idleStopMinutes: 60,
     permissionTimeoutSeconds: 540,
+    pushSubject: 'mailto:claude-interface@example.com',
     ...file,
   }
   if (env.CI_PORT !== undefined) config.port = Number(env.CI_PORT)

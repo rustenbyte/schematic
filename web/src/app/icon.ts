@@ -30,7 +30,12 @@ const ICONS: Record<IconName, readonly string[]> = {
   info: ['M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z', 'M12 16v-4', 'M12 8h.01'],
   'x-circle': ['M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z', 'M15 9l-6 6', 'M9 9l6 6'],
   'check-circle': ['M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z', 'M8.5 12.5l2.5 2.5 4.5-5'],
+  question: ['M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z', 'M9.6 9.4a2.5 2.5 0 1 1 3.4 2.4c-.6.3-1 .8-1 1.5v.5', dot(12, 17)],
   folder: ['M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'],
+  'folder-open': ['M3 17V7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v1', 'M3 17l2.4-5.6A2 2 0 0 1 7.2 10H20a1 1 0 0 1 .9 1.4l-2.4 6.4a2 2 0 0 1-1.9 1.2H5a2 2 0 0 1-2-2z'],
+  code: ['M9 7l-5 5 5 5', 'M15 7l5 5-5 5'],
+  goto: ['M13 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h4', 'M13 3l6 6v3', 'M13 3v6h6', 'M15 18h7', 'M19 15l3 3-3 3'],
+  refresh: ['M20 12a8 8 0 1 1-2.6-5.9', 'M20 4v5h-5'],
   branch: ['M6 3v12', 'M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', 'M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', 'M18 9a9 9 0 0 1-9 9'],
   chat: ['M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z'],
   grid: ['M4 4h6v6H4z', 'M14 4h6v6h-6z', 'M14 14h6v6h-6z', 'M4 14h6v6H4z'],
@@ -50,8 +55,9 @@ const ICONS: Record<IconName, readonly string[]> = {
 export type IconName =
   | 'chevron-left' | 'chevron-right' | 'chevron-down' | 'plus' | 'x' | 'check' | 'arrow-up' | 'more' | 'search'
   | 'terminal' | 'diff' | 'file' | 'pencil' | 'globe' | 'bolt' | 'list' | 'agent' | 'sparkle' | 'shield' | 'alert'
-  | 'info' | 'x-circle' | 'check-circle' | 'folder' | 'branch' | 'chat' | 'grid' | 'gauge' | 'copy' | 'archive'
-  | 'play' | 'power' | 'stop' | 'logo' | 'panel' | 'sun' | 'moon' | 'monitor';
+  | 'info' | 'x-circle' | 'check-circle' | 'question' | 'folder' | 'branch' | 'chat' | 'grid' | 'gauge' | 'copy' | 'archive'
+  | 'play' | 'power' | 'stop' | 'logo' | 'panel' | 'sun' | 'moon' | 'monitor' | 'folder-open' | 'code' | 'goto'
+  | 'refresh';
 
 /** Which icon each of Claude's tools gets in a tool row. */
 export function toolIcon(tool: string): IconName {

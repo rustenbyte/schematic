@@ -6,6 +6,7 @@ import { ago } from './format';
 import { Icon } from './icon';
 import { Limits } from './limits';
 import { Live } from './live';
+import { Notify, NotifySwitch } from './notify';
 import { ThemeSwitch } from './theme';
 import { Workspace } from './workspace';
 
@@ -14,7 +15,7 @@ const OPEN_KEY = 'ci.sidebar.open';
 /** The desktop's left column: every project, the open ones with their chats. */
 @Component({
   selector: 'app-sidebar',
-  imports: [RouterLink, RouterLinkActive, Limits, Icon, ThemeSwitch],
+  imports: [RouterLink, RouterLinkActive, Limits, Icon, ThemeSwitch, NotifySwitch],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'onKey($event)' },
   template: `
@@ -55,6 +56,9 @@ const OPEN_KEY = 'ci.sidebar.open';
             } @else if (project.running) {
               <span class="dot busy" [title]="project.running + ' running'"></span>
             }
+            <a class="new" [routerLink]="['/p', project.id, 'files']" title="Files" [attr.aria-label]="'Files of ' + project.name">
+              <app-icon name="code" [size]="14" />
+            </a>
             <button type="button" class="new" [class.busy]="workspace.starting() === project.id" (click)="workspace.newChat(project.id)" title="New chat" [attr.aria-label]="'New chat in ' + project.name">
               <app-icon name="plus" [size]="14" />
             </button>
@@ -84,7 +88,11 @@ const OPEN_KEY = 'ci.sidebar.open';
     </nav>
     <div class="foot">
       <app-limits [stacked]="true" />
-      <div class="theme"><span>Theme</span><app-theme-switch /></div>
+      <div class="setting"><span>Theme</span><app-theme-switch /></div>
+      <div class="setting"><span>Notifications</span><app-notify-switch /></div>
+      @if (notify.error()) {
+        <p class="setting-error">{{ notify.error() }}</p>
+      }
     </div>
   `,
   styles: `
@@ -133,12 +141,14 @@ const OPEN_KEY = 'ci.sidebar.open';
     .chat-row.quiet:hover { color: var(--text); }
     .none { margin: var(--s2) var(--s3); color: var(--faint); font-size: var(--fs-ui); }
     .foot { flex: none; border-top: 1px solid var(--border); padding: var(--s2) var(--s2) calc(var(--s2) + var(--bottom)); }
-    .theme { display: flex; align-items: center; justify-content: space-between; padding: var(--s1) var(--s1) 0 10px; font-size: var(--fs-xs); font-weight: 600; color: var(--faint); }
+    .setting { display: flex; align-items: center; justify-content: space-between; padding: var(--s1) var(--s1) 0 10px; font-size: var(--fs-xs); font-weight: 600; color: var(--faint); }
+    .setting-error { margin: var(--s1) var(--s1) 0 10px; font-size: var(--fs-xs); color: var(--danger); }
   `,
 })
 export class Sidebar {
   protected readonly live = inject(Live);
   protected readonly workspace = inject(Workspace);
+  protected readonly notify = inject(Notify);
   private readonly router = inject(Router);
   private readonly search = viewChild.required<ElementRef<HTMLInputElement>>('search');
   protected readonly query = signal('');

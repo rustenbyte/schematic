@@ -12,7 +12,8 @@ docs/protocol.md for the messages.
   It refuses `/login` and `/logout`.
 - Prompts are typed into tmux (`paste-buffer`), not sent with `$.prompt.submit`. That way they reach Claude as the
   user's own words (origin `composer`).
-- Privacy: no telemetry and no third-party assets. Markdown escapes raw HTML and turns images into links.
+- Privacy: no telemetry and no third-party assets. Markdown escapes raw HTML and turns images into links. Notifications
+  are the one exception: Web Push through the browser's push service, encrypted for the device (no push library).
 - Desktop is first-class: from 1000px wide there is a sidebar, the chat and a side panel. Keyboard first. The phone gets
   stacked pages.
 
@@ -24,13 +25,20 @@ docs/protocol.md for the messages.
   - `web.ts`: the REST API and SSE.
   - `link.ts`: the plugin's Unix socket.
   - `auth.ts`: Tailscale identity checks and CSRF.
+  - `files.ts`: a project's files, read only and never outside it: folders, text, Go to file, search.
+  - `images.ts`: the images tool results held (screenshots), known by their bytes: PNG, JPEG, GIF, WebP only.
+  - `push.ts`: notifications when a turn ends (Web Push: VAPID and aes128gcm with `node:crypto`), and who is using
+    which chat.
 - `plugin/`: the `hub-link` mod (`hooks/register.ts`). `$` may be passed only to functions declared at the top level of
   the file, and never in a spread call. Test stand-ins return `{ value }`.
 - `web/`: an Angular 22 app (zoneless, signals, OnPush, standalone, no NgModules) with Vitest.
   - `chat-model.ts`: turns events into items.
   - `pages/chat.ts`: the chat view.
   - `chat/*`: the chat's parts.
+  - `files/*` and `pages/files.ts`: the code browser (tree, viewer, ⌘P, search), also the chat's Files panel.
   - `sidebar.ts` and `workspace.ts`: the desktop shell.
+  - `notify.ts` (this device's push subscription, the Off/On switch) and `presence.ts` (tells the hub which chat
+    someone is using). Angular's own service worker shows the notifications; there is no worker code of ours.
 
 ## Checks
 

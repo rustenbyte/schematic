@@ -3,6 +3,8 @@ import { RouterOutlet } from '@angular/router';
 import { Api } from './api';
 import { Layout } from './layout';
 import { Live } from './live';
+import { Notify } from './notify';
+import { Presence } from './presence';
 import { Sidebar } from './sidebar';
 import { Theme } from './theme';
 
@@ -31,9 +33,13 @@ export class App implements OnInit {
   protected readonly layout = inject(Layout);
   /** Keeps the browser's bar in step with a pinned theme. */
   private readonly theme = inject(Theme);
+  private readonly notify = inject(Notify);
+  private readonly presence = inject(Presence);
 
   ngOnInit(): void {
     this.live.open(null);
+    this.presence.start();
+    void this.notify.sync();
     this.api.me().then(
       (me) => {
         if (me.limits !== null && this.live.limits() === null) this.live.limits.set(me.limits);

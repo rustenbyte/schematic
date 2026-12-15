@@ -2,9 +2,14 @@ import type { ChatEvent, Delta } from './api';
 
 export type Hunk = { oldStart: number; oldLines: number; newStart: number; newLines: number; lines: string[] };
 
+/** An image a tool result held, as the hub keeps it: a screenshot, an image file Claude read. */
+export type ImageRef = { id: string; type: string; width?: number; height?: number };
+
 export type ToolResult = {
   ok: boolean;
   text: string;
+  /** What the chat shows of it; `GET /api/images/:id` has the bytes. */
+  images?: ImageRef[];
   filePath?: string;
   kind?: 'create' | 'edit' | 'overwrite';
   patch?: Hunk[];
@@ -14,6 +19,27 @@ export type ToolResult = {
 
 export type AskState = 'open' | 'allowed' | 'denied' | 'closed' | 'expired';
 
+/** Claude's question tool: a dialog in the terminal, a form in the chat. */
+export const QUESTION_TOOL = 'AskUserQuestion';
+
+export type QuestionOption = { label: string; description: string; preview: string };
+
+/** One of Claude's questions, as AskUserQuestion asks it: options to pick (Other is always there), or a box to fill. */
+export type Question = {
+  question: string;
+  header: string;
+  description: string;
+  options: QuestionOption[];
+  multiSelect: boolean;
+  /** Asked for words or a number rather than a choice. */
+  free: 'text' | 'number' | null;
+  placeholder: string;
+  min?: number;
+  max?: number;
+  step?: number;
+  unit: string;
+};
+
 /** One thing the chat view shows. */
 export type Item =
   | { kind: 'prompt'; key: string; text: string; command: boolean; origin: string; at: number }
@@ -21,6 +47,25 @@ export type Item =
   | { kind: 'thinking'; key: string; text: string; agent: boolean }
   | { kind: 'tool'; key: string; id: string; tool: string; input: Record<string, unknown>; result?: ToolResult; agent: boolean }
   | { kind: 'ask'; key: string; askId: string; tool: string; input: Record<string, unknown>; canAlways: boolean; state: AskState; always: boolean }
+  | {
+      /** Claude's questions: the AskUserQuestion call, the chat's request to answer them, and what was answered. */
+      kind: 'question';
+      key: string;
+      /** The tool call's id; '' where only the request came. */
+      id: string;
+      /** The chat's request, while there is one to answer here; null where the terminal alone asks. */
+      askId: string | null;
+      ask: AskState | null;
+      questions: Question[];
+      /** One per question, in order (null: left unanswered), once known: from the chat's answer or the call's result. */
+      answers: readonly (string | null)[] | null;
+      /** The call has its result: answered, or declined (`failed`). */
+      done: boolean;
+      failed: boolean;
+      /** What the call told Claude. */
+      text: string;
+      agent: boolean;
+    }
   | { kind: 'end'; key: string; reason: string; durationMs: number; outputTokens: number }
   | { kind: 'cleared'; key: string }
   | { kind: 'notice'; key: string; text: string; level: string };
@@ -33,6 +78,37 @@ function blockKey(data: { turnId?: unknown; step?: unknown; index?: unknown }): 
   return `${str(data.turnId)}:${String(data.step ?? 0)}:${String(data.index ?? 0)}`;
 }
 
+function num(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+/** AskUserQuestion's questions, from the call's input. */
+export function questionsOf(input: Record<string, unknown>): Question[] {
+  const list = Array.isArray(input['questions']) ? (input['questions'] as unknown[]) : [];
+  return list.map((raw) => {
+    const asked = (raw ?? {}) as Record<string, unknown>;
+    const free = asked['kind'] === 'text' || asked['kind'] === 'number' ? asked['kind'] : null;
+    const options = Array.isArray(asked['options']) ? (asked['options'] as Record<string, unknown>[]) : [];
+    return {
+      question: str(asked['question']),
+      header: str(asked['header']),
+      description: str(asked['description']),
+      options: free !== null ? [] : options.map((option) => ({ label: str(option?.['label']), description: str(option?.['description']), preview: str(option?.['preview']) })).filter((option) => option.label !== ''),
+      multiSelect: asked['multiSelect'] === true,
+      free,
+      placeholder: str(asked['placeholder']),
+      min: num(asked['min']),
+      max: num(asked['max']),
+      step: num(asked['step']),
+      unit: str(asked['unit']),
+    };
+  });
+}
+
+function answerList(value: unknown): (string | null)[] | null {
+  return Array.isArray(value) ? value.map((answer) => (typeof answer === 'string' ? answer : null)) : null;
+}
+
 /**
  * The chat as a list of items, built from its stored events in order, with the text still streaming in from deltas.
  * Pure: it keeps its items and returns new arrays, so a view can hold them in a signal.
@@ -40,6 +116,8 @@ function blockKey(data: { turnId?: unknown; step?: unknown; index?: unknown }): 
 export class ChatModel {
   private list: Item[] = [];
   private lastSeq = 0;
+  /** Which item each request for Claude's questions is shown in, by its id. */
+  private readonly questionAsks = new Map<string, string>();
 
   get items(): readonly Item[] {
     return this.list;
@@ -82,6 +160,33 @@ export class ChatModel {
     if (at !== -1) list[at] = change(list[at]);
   }
 
+  /**
+   * The chat's request to answer Claude's questions joins the call that asks them: the one it names, else the newest
+   * still waiting. One with no call in sight (an earlier part of the chat not loaded) is shown on its own.
+   */
+  private askQuestion(list: Item[], data: Record<string, unknown>): boolean {
+    const askId = str(data['askId']);
+    const named = str(data['toolUseId']);
+    let at = named ? list.findIndex((item) => item.kind === 'question' && item.id === named) : -1;
+    if (at === -1) {
+      for (let index = list.length - 1; index >= 0 && at === -1; index--) {
+        const item = list[index];
+        if (item.kind === 'question' && item.askId === null && !item.done) at = index;
+      }
+    }
+    if (at === -1) {
+      const input = (data['input'] ?? {}) as Record<string, unknown>;
+      list.push({ kind: 'question', key: `ask:${askId}`, id: '', askId, ask: 'open', questions: questionsOf(input), answers: null, done: false, failed: false, text: '', agent: false });
+      this.questionAsks.set(askId, `ask:${askId}`);
+      return true;
+    }
+    const item = list[at];
+    if (item.kind !== 'question') return false;
+    list[at] = { ...item, askId, ask: 'open' };
+    this.questionAsks.set(askId, item.key);
+    return true;
+  }
+
   private applyOne(list: Item[], event: ChatEvent): void {
     const data = event.data;
     const agent = data['agentId'] !== undefined && data['agentId'] !== null;
@@ -106,15 +211,27 @@ export class ChatModel {
       case 'tool': {
         const id = str(data['id']);
         const input = (data['input'] ?? {}) as Record<string, unknown>;
-        list.push({ kind: 'tool', key: `tool:${id}`, id, tool: str(data['tool']), input, agent });
+        const tool = str(data['tool']);
+        if (tool === QUESTION_TOOL) {
+          list.push({ kind: 'question', key: `tool:${id}`, id, askId: null, ask: null, questions: questionsOf(input), answers: null, done: false, failed: false, text: '', agent });
+          return;
+        }
+        list.push({ kind: 'tool', key: `tool:${id}`, id, tool, input, agent });
         return;
       }
       case 'tool.result': {
         const { id, tool: _tool, agentId: _agentId, ...result } = data;
-        this.update(list, `tool:${str(id)}`, (item) => (item.kind === 'tool' ? { ...item, result: result as unknown as ToolResult } : item));
+        this.update(list, `tool:${str(id)}`, (item) => {
+          if (item.kind === 'question') {
+            const answers = answerList(data['answers']) ?? item.answers;
+            return { ...item, done: true, failed: data['ok'] === false, answers, text: str(data['text']) };
+          }
+          return item.kind === 'tool' ? { ...item, result: result as unknown as ToolResult } : item;
+        });
         return;
       }
       case 'permission.ask':
+        if (str(data['tool']) === QUESTION_TOOL && this.askQuestion(list, data)) return;
         list.push({
           kind: 'ask',
           key: `ask:${str(data['askId'])}`,
@@ -126,17 +243,25 @@ export class ChatModel {
           always: false,
         });
         return;
-      case 'permission.answer':
-        this.update(list, `ask:${str(data['askId'])}`, (item) =>
-          item.kind === 'ask' ? { ...item, state: data['allow'] === true ? 'allowed' : 'denied', always: data['always'] === true } : item,
-        );
+      case 'permission.answer': {
+        const askId = str(data['askId']);
+        this.update(list, this.questionAsks.get(askId) ?? `ask:${askId}`, (item) => {
+          const state = data['allow'] === true ? 'allowed' : 'denied';
+          if (item.kind === 'question') return { ...item, ask: state, answers: answerList(data['answers']) ?? item.answers };
+          return item.kind === 'ask' ? { ...item, state, always: data['always'] === true } : item;
+        });
         return;
+      }
       case 'permission.closed':
-      case 'permission.expired':
-        this.update(list, `ask:${str(data['askId'])}`, (item) =>
-          item.kind === 'ask' && item.state === 'open' ? { ...item, state: event.type === 'permission.closed' ? 'closed' : 'expired' } : item,
-        );
+      case 'permission.expired': {
+        const askId = str(data['askId']);
+        const state = event.type === 'permission.closed' ? 'closed' : 'expired';
+        this.update(list, this.questionAsks.get(askId) ?? `ask:${askId}`, (item) => {
+          if (item.kind === 'question') return item.ask === 'open' ? { ...item, ask: state } : item;
+          return item.kind === 'ask' && item.state === 'open' ? { ...item, state } : item;
+        });
         return;
+      }
       case 'turn.end': {
         if (agent) return;
         // Text still marked as streaming in this turn was cut off (an interrupt): it stays as it got.
@@ -187,13 +312,21 @@ export type Entry = Item | Steps;
 /** Tools that are Claude talking to you, not working: a question, a plan. They stay in sight. */
 const SAYING = new Set(['AskUserQuestion', 'ExitPlanMode']);
 
-/** Whether a quiet chat folds the item away: the work, not what Claude says to you or asks of you. */
+/** The images a tool call's result holds: screenshots, image files read. */
+export function imagesOf(item: Item): readonly ImageRef[] {
+  return item.kind === 'tool' ? (item.result?.images ?? []) : [];
+}
+
+/**
+ * Whether a quiet chat folds the item away: the work, not what Claude says to you or asks of you. A tool that brought
+ * back a picture (a screenshot, an image file read) is something to see: it stays too.
+ */
 export function isStep(item: Item): boolean {
   switch (item.kind) {
     case 'thinking':
       return true;
     case 'tool':
-      return !SAYING.has(item.tool);
+      return !SAYING.has(item.tool) && imagesOf(item).length === 0;
     case 'text':
       return item.agent; // a subagent's text is its own work, never the answer
     case 'ask':

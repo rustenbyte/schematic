@@ -18,8 +18,12 @@ const EDIT_RESULT = {
  * The world beneath the plugin, registered before the test's first call on `$`: a linked session, a hub that
  * records what it is sent and answers permission requests as told, and an engine that answers every event.
  */
-function world(on: On, options: { linked?: boolean; permission?: Record<string, unknown>; schematic?: string } = {}) {
+function world(
+  on: On,
+  options: { linked?: boolean; permission?: Record<string, unknown>; schematic?: string; toolResult?: unknown; during?: () => Promise<unknown> } = {},
+) {
   const posted: Posted[] = []
+  const uploaded: { type: string | undefined; base64: string }[] = []
   const asked: unknown[] = []
   const registered: string[] = []
   const ran: string[][] = []
@@ -44,6 +48,11 @@ function world(on: On, options: { linked?: boolean; permission?: Record<string, 
     const body = typeof e.init?.body === 'string' ? e.init.body : '[]'
     if (e.url.endsWith('/events')) posted.push(...(JSON.parse(body) as Posted[]))
     let text = '[]'
+    if (e.url.endsWith('/images')) {
+      const type = e.init?.headers?.['content-type']
+      uploaded.push({ type, base64: (e.init?.body as { base64: string }).base64 })
+      text = JSON.stringify({ id: `img${uploaded.length}`, type, width: 2, height: 1 })
+    }
     if (e.url.endsWith('/permission')) {
       asked.push(JSON.parse(body))
       text = JSON.stringify(options.permission ?? {})
@@ -53,8 +62,13 @@ function world(on: On, options: { linked?: boolean; permission?: Record<string, 
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
   on('session.state', (_$, e) => ({ status: e.status }))
   on('session.end', (_$, e) => ({ sessionId: e.sessionId }) as never)
-  on('tool.call', () => EDIT_RESULT as never)
+  // `during` runs while the call does: a permission check asking, as it does while the plugin's `tool.call` waits.
+  on('tool.call', async () => {
+    await options.during?.()
+    return (options.toolResult ?? EDIT_RESULT) as never
+  })
   on('classic.PermissionRequest', () => ({}))
+  on('classic.SessionStart', () => ({}))
   on('turn.step', async function* (_$, e) {
     yield { kind: 'text', index: 0, text: 'Hel', ref: 1 } as never
     yield { kind: 'text', index: 0, text: 'lo', ref: 2 } as never
@@ -62,7 +76,7 @@ function world(on: On, options: { linked?: boolean; permission?: Record<string, 
     return { turnId: e.turnId, index: e.index, answer: 'Hello', toolUses: [], stopReason: 'end_turn', usage: null } as never
   })
   on('turn.complete', () => ({ text: 'Hello', usage: { input_tokens: 1, output_tokens: 2 } }) as never)
-  return { posted, asked, clock, registered, ran, types: () => posted.map((event) => event.type) }
+  return { posted, uploaded, asked, clock, registered, ran, types: () => posted.map((event) => event.type) }
 }
 
 const start = { cwd: '/tmp/project', surface: 'terminal' as const, isInteractive: true }
@@ -112,6 +126,54 @@ test('an edit is posted with its diff', async ($, on) => {
   expect(result?.patch).toEqual(EDIT_RESULT.result.structuredPatch)
 })
 
+test('an image file read is handed to the hub, and its result names it', async ($, on) => {
+  const read = { ref: 1, text: '', result: { type: 'image', file: { base64: 'iVBORw0K', type: 'image/png', originalSize: 6 } } }
+  const w = world(on, { toolResult: read })
+  await $.session.start(start)
+  await $.tool.call({ tool: 'Read', file_path: '/tmp/shot.png' } as never)
+  expect(w.uploaded).toEqual([{ type: 'image/png', base64: 'iVBORw0K' }])
+  const result = w.posted.find((event) => event.type === 'tool.result')
+  expect(result?.images).toEqual([{ id: 'img1', type: 'image/png', width: 2, height: 1 }])
+})
+
+test("an MCP tool's screenshots are handed to the hub, in either form, and other blocks are not", async ($, on) => {
+  const blocks = [
+    { type: 'text', text: 'Captured' },
+    { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: '/9j/4AAQ' } },
+    { type: 'image', data: 'R0lGODlh', mimeType: 'image/gif' },
+    { type: 'image', data: 'PHN2Zz4=', mimeType: 'image/svg+xml' },
+  ]
+  const w = world(on, { toolResult: { ref: 1, text: 'Captured', result: blocks } })
+  await $.session.start(start)
+  await $.tool.call({ tool: 'mcp__browser__screenshot' } as never)
+  expect(w.uploaded.map((image) => image.type)).toEqual(['image/jpeg', 'image/gif'])
+  const result = w.posted.find((event) => event.type === 'tool.result')
+  expect((result?.images as unknown[]).length).toBe(2)
+  expect(result?.text).toBe('Captured')
+})
+
+test('a result without images uploads nothing and names none', async ($, on) => {
+  const w = world(on)
+  await $.session.start(start)
+  await $.tool.call({ tool: 'Edit', file_path: '/tmp/project/a.txt', old_string: 'hi', new_string: 'hello' } as never)
+  expect(w.uploaded).toEqual([])
+  expect('images' in (w.posted.find((event) => event.type === 'tool.result') ?? {})).toBe(false)
+})
+
+test('a linked session tells Claude that reading an image file shows it', async ($, on) => {
+  world(on)
+  await $.session.start(start)
+  const answer = await $.classic.SessionStart({ source: 'startup' } as never)
+  expect(answer.additionalContext?.length).toBe(1)
+  expect(answer.additionalContext?.[0]).toContain('Read its file')
+})
+
+test('an unlinked session adds nothing at its start', async ($, on) => {
+  world(on, { linked: false })
+  await $.session.start(start)
+  expect(await $.classic.SessionStart({ source: 'startup' } as never)).toEqual({})
+})
+
 test('a permission the phone allows is allowed, with the suggested rules when it says always', async ($, on) => {
   const w = world(on, { permission: { allow: true, always: true } })
   await $.session.start(start)
@@ -134,6 +196,46 @@ test('a permission the phone leaves unanswered goes to the terminal dialog', asy
   await $.session.start(start)
   const answer = await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: { command: 'rm x' } } as never)
   expect(answer).toEqual({})
+})
+
+const QUESTIONS = {
+  questions: [
+    { question: 'Which database?', header: 'Database', options: [{ label: 'SQLite', description: '' }, { label: 'Postgres', description: '' }], multiSelect: false },
+    { question: 'Which checks?', header: 'Checks', options: [{ label: 'Lint', description: '' }, { label: 'Tests', description: '' }], multiSelect: true },
+  ],
+}
+
+test('Claude’s questions answered in the chat give the tool its answers, keyed by each question', async ($, on) => {
+  const w = world(on, { permission: { allow: true, answers: ['SQLite', 'Lint, Tests'] } })
+  await $.session.start(start)
+  const answer = await $.classic.PermissionRequest({ tool_name: 'AskUserQuestion', tool_input: QUESTIONS } as never)
+  expect(w.asked).toEqual([{ tool: 'AskUserQuestion', input: QUESTIONS, canAlways: false }])
+  expect(answer).toEqual({
+    decision: { behavior: 'allow', updatedInput: { ...QUESTIONS, answers: { 'Which database?': 'SQLite', 'Which checks?': 'Lint, Tests' } } },
+  })
+})
+
+test('Claude’s questions declined in the chat are refused, with what Claude hears', async ($, on) => {
+  world(on, { permission: { allow: false } })
+  await $.session.start(start)
+  const declined = await $.classic.PermissionRequest({ tool_name: 'AskUserQuestion', tool_input: QUESTIONS } as never)
+  expect(declined).toEqual({ decision: { behavior: 'deny', message: 'The person declined to answer these questions in claude-interface.' } })
+})
+
+test('a bare allow of Claude’s questions does not answer them', async ($, on) => {
+  world(on, { permission: { allow: true, answers: ['SQLite'] } })
+  await $.session.start(start)
+  expect(await $.classic.PermissionRequest({ tool_name: 'AskUserQuestion', tool_input: QUESTIONS } as never)).toEqual({})
+})
+
+test('a permission request names the call it is for, and the result of a question says what was chosen', async ($, on) => {
+  const result = { ref: 1, text: 'answered', result: { ...QUESTIONS, answers: { 'Which database?': 'Postgres' } } }
+  const during = () => $.classic.PermissionRequest({ tool_name: 'AskUserQuestion', tool_input: QUESTIONS } as never)
+  const w = world(on, { toolResult: result, during })
+  await $.session.start(start)
+  await $.tool.call({ tool: 'AskUserQuestion', tool_use_id: 'toolu_9', ...QUESTIONS } as never)
+  expect((w.asked[0] as { toolUseId?: string }).toolUseId).toBe('toolu_9')
+  expect(w.posted.find((event) => event.type === 'tool.result')?.answers).toEqual(['Postgres', null])
 })
 
 test('a /clear tells the hub the session it goes on in', async ($, on) => {

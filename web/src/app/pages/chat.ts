@@ -1,4 +1,5 @@
 import {
+  afterNextRender,
   afterRenderEffect,
   ChangeDetectionStrategy,
   Component,
@@ -6,6 +7,7 @@ import {
   effect,
   ElementRef,
   inject,
+  Injector,
   input,
   OnDestroy,
   signal,
@@ -15,10 +17,15 @@ import {
 import { Router, RouterLink } from '@angular/router';
 import { Api, type Chat, type ChatEvent, type Delta } from '../api';
 import { AskCard } from '../chat/ask-card';
+import { QuestionCard } from '../chat/question-card';
 import { Changes, fileChanges } from '../chat/changes';
 import { Composer } from '../chat/composer';
 import { Console } from '../chat/console';
+import { FileBrowser, type FileTarget, isGoToFile, isSearchFiles } from '../files/browser';
+import { FileOpener } from '../files/opener';
+import { inProject } from '../files/paths';
 import { StepsLine } from '../chat/steps';
+import { TerminalWait } from '../chat/terminal-wait';
 import { Icon } from '../icon';
 import { ToolRow } from '../chat/tool-row';
 import { ChatModel, quiet, type Entry, type Item } from '../chat-model';
@@ -28,7 +35,7 @@ import { Live } from '../live';
 import { Markdown } from '../markdown';
 import { Workspace } from '../workspace';
 
-type Panel = 'changes' | 'console';
+type Panel = 'changes' | 'console' | 'files';
 type EndItem = Extract<Item, { kind: 'end' }>;
 
 /** How many of a chat's latest events open with it; the rest on request. */
@@ -42,9 +49,10 @@ function isTyping(target: EventTarget | null): boolean {
 
 @Component({
   selector: 'app-chat',
-  imports: [RouterLink, Markdown, ToolRow, AskCard, Composer, Changes, Console, StepsLine, Icon],
+  imports: [RouterLink, Markdown, ToolRow, AskCard, QuestionCard, Composer, Changes, Console, StepsLine, TerminalWait, FileBrowser, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'onKey($event)' },
+  providers: [FileOpener],
   template: `
     <header class="topbar">
       @if (!layout.wide()) {
@@ -123,6 +131,9 @@ function isTyping(target: EventTarget | null): boolean {
           <button [class.on]="panel() === 'console'" [attr.aria-pressed]="panel() === 'console'" (click)="togglePanel('console')">
             <app-icon name="terminal" [size]="14" /> Console
           </button>
+          <button [class.on]="panel() === 'files'" [attr.aria-pressed]="panel() === 'files'" (click)="togglePanel('files')" title="The project's files (⌘P goes to one)">
+            <app-icon name="code" [size]="14" /> Files
+          </button>
         </div>
       }
       <div class="menu-anchor">
@@ -163,6 +174,7 @@ function isTyping(target: EventTarget | null): boolean {
             }
           </button>
           <button [class.on]="view() === 'console'" [attr.aria-pressed]="view() === 'console'" (click)="view.set('console')"><app-icon name="terminal" [size]="14" /> Console</button>
+          <button [class.on]="view() === 'files'" [attr.aria-pressed]="view() === 'files'" (click)="view.set('files')"><app-icon name="code" [size]="14" /> Files</button>
         </div>
       </nav>
     }
@@ -198,7 +210,14 @@ function isTyping(target: EventTarget | null): boolean {
               } @else if (item.kind === 'tool') {
                 <app-tool [item]="item" [root]="root()" />
               } @else if (item.kind === 'ask') {
-                <app-ask [item]="item" [root]="root()" [keys]="layout.desktop() && item.askId === openAsk()" (answer)="answer(item.askId, $event)" />
+                <app-ask [item]="item" [root]="root()" [keys]="layout.desktop() && item.askId === openAsk()?.askId" (answer)="answer(item.askId, $event)" />
+              } @else if (item.kind === 'question') {
+                <app-question
+                  [item]="item"
+                  [keys]="layout.desktop() && item.askId !== null && item.askId === openAsk()?.askId"
+                  (answer)="item.askId !== null && answer(item.askId, $event)"
+                  (openConsole)="showConsole()"
+                />
               } @else if (item.kind === 'end') {
                 <div class="end" [class.stopped]="item.reason === 'aborted'" [attr.data-anchor]="item.key">
                   <app-icon [name]="item.reason === 'aborted' ? 'stop' : 'check'" [size]="12" [stroke]="2.2" />
@@ -236,6 +255,9 @@ function isTyping(target: EventTarget | null): boolean {
         </div>
 
         <div class="dock">
+          @if (waiting(); as wait) {
+            <app-terminal-wait class="wait" [chatId]="wait.id" [folder]="wait.folder" [hint]="wait.hint" (openConsole)="showConsole()" (failed)="error.set($event)" />
+          }
           @if (banner(); as b) {
             <div class="banner" [class.warn]="b.warn" role="status">
               <app-icon [name]="b.warn ? 'alert' : 'info'" [size]="15" />
@@ -270,13 +292,17 @@ function isTyping(target: EventTarget | null): boolean {
       </section>
 
       @if (layout.wide() ? panel() !== null : view() !== 'chat') {
-        <aside class="panel" [attr.aria-label]="(layout.wide() ? panel() : view()) === 'changes' ? 'Changes' : 'Console'">
+        <aside class="panel" [attr.aria-label]="side() === 'changes' ? 'Changes' : side() === 'files' ? 'Files' : 'Console'">
           @if (layout.wide()) {
             <div class="resize" (pointerdown)="startResize($event)" title="Drag to resize" aria-hidden="true"></div>
           }
-          <div class="panel-body">
-            @if ((layout.wide() ? panel() : view()) === 'changes') {
+          <div class="panel-body" [class.files]="side() === 'files'">
+            @if (side() === 'changes') {
               <app-changes [items]="items()" [root]="root()" />
+            } @else if (side() === 'files') {
+              @if (chat(); as c) {
+                <app-files [projectId]="c.projectId" [path]="openFile()?.path ?? null" [line]="openFile()?.line ?? null" [stamp]="toolStamp()" (go)="showFile(c.projectId, $event)" />
+              }
             } @else {
               <app-console [chatId]="chatId()" [running]="running()" />
             }
@@ -365,10 +391,13 @@ function isTyping(target: EventTarget | null): boolean {
     .banner.warn { background: var(--waiting-soft); border-color: var(--waiting-line); color: var(--waiting); }
     .error-banner { background: var(--danger-soft); border-color: color-mix(in srgb, var(--danger) 35%, transparent); color: var(--danger); }
     .small-x { width: 28px; height: 28px; color: inherit; }
-    @media (max-width: 640px) { .banner { width: calc(100% - 2 * var(--s3)); } }
-    .grow { flex: 1; min-width: 0; }
+    .wait { display: block; max-width: var(--measure); width: calc(100% - 2 * var(--s5)); margin: 0 auto var(--s2); }
+    @media (max-width: 640px) { .banner, .wait { width: calc(100% - 2 * var(--s3)); } }
+    .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
     .panel { position: relative; border-left: 1px solid var(--border); background: var(--sidebar); min-height: 0; min-width: 0; display: flex; }
     .panel-body { flex: 1; min-width: 0; overflow-y: auto; }
+    .panel-body.files { display: flex; flex-direction: column; overflow: hidden; }
+    .panel-body.files app-files { flex: 1; }
     .resize { position: absolute; left: -4px; top: 0; bottom: 0; width: 8px; cursor: col-resize; z-index: 2; }
     .resize::after { content: ''; position: absolute; left: 3px; top: 0; bottom: 0; width: 2px; background: transparent; transition: background-color var(--t) var(--ease); }
     .resize:hover::after { background: var(--accent); }
@@ -395,6 +424,12 @@ export class ChatPage implements OnDestroy {
   protected readonly panel = signal<Panel | null>(this.storedPanel());
   protected readonly panelWidth = signal(Number(localStorage.getItem(PANEL_WIDTH_KEY)) || 460);
   protected readonly view = signal<'chat' | Panel>('chat');
+  /** What the side shows: the panel beside the chat, or the tab in its place on a phone. */
+  protected readonly side = computed<Panel | null>(() => (this.layout.wide() ? this.panel() : this.view() === 'chat' ? null : (this.view() as Panel)));
+  /** The file open in the Files panel; switching to another chat of the same project keeps it. */
+  private readonly file = signal<(FileTarget & { projectId: string }) | null>(null);
+  private readonly browser = viewChild(FileBrowser);
+  private readonly injector = inject(Injector);
   /** The folded runs of steps unfolded here, by key. */
   protected readonly unfolded = signal<ReadonlySet<string>>(new Set());
 
@@ -443,9 +478,19 @@ export class ChatPage implements OnDestroy {
     return chat.asks.length > 0 ? 'Needs your answer' : STATUS_LABEL[chat.status];
   });
   protected readonly changeCount = computed(() => fileChanges(this.items()).length);
-  protected readonly openAsk = computed(() => {
-    const asks = this.items().filter((item) => item.kind === 'ask' && item.state === 'open');
-    return asks.at(-1)?.kind === 'ask' ? (asks.at(-1) as Extract<Item, { kind: 'ask' }>).askId : null;
+  protected readonly openFile = computed(() => {
+    const file = this.file();
+    return file !== null && file.projectId === this.chat()?.projectId ? file : null;
+  });
+  /** Moves with each tool Claude finishes: files may have changed, so the Files panel reads them again. */
+  protected readonly toolStamp = computed(() => this.items().reduce((count, item) => count + (item.kind === 'tool' && item.result !== undefined ? 1 : 0), 0));
+  /** The newest request open in the chat, which the keys answer: a permission (Y, A, N), or Claude's questions. */
+  protected readonly openAsk = computed<{ askId: string; question: boolean } | null>(() => {
+    for (const item of [...this.items()].reverse()) {
+      if (item.kind === 'ask' && item.state === 'open') return { askId: item.askId, question: false };
+      if (item.kind === 'question' && item.ask === 'open' && item.askId !== null) return { askId: item.askId, question: true };
+    }
+    return null;
   });
 
   protected readonly context = computed(() => {
@@ -474,18 +519,28 @@ export class ChatPage implements OnDestroy {
     // A folded turn that is running says so on its own line.
     if (shown.some((entry) => entry.kind === 'steps' && entry.live)) return false;
     const last = shown.at(-1);
-    return !(last?.kind === 'text' && last.streaming) && !(last?.kind === 'tool' && last.result === undefined) && last?.kind !== 'ask';
+    return (
+      !(last?.kind === 'text' && last.streaming) &&
+      !(last?.kind === 'tool' && last.result === undefined) &&
+      last?.kind !== 'ask' &&
+      !(last?.kind === 'question' && !last.done)
+    );
+  });
+
+  /** A claude that waits in its terminal before connecting (the folder trust question, or it exited). */
+  protected readonly waiting = computed(() => {
+    const chat = this.chat();
+    return chat?.status === 'starting' && chat.hint ? { id: chat.id, folder: chat.projectPath, hint: chat.hint } : null;
   });
 
   protected readonly banner = computed<{ text: string; warn?: boolean; console?: boolean; start?: boolean } | null>(() => {
     const chat = this.chat();
     if (chat === null) return null;
-    if (chat.status === 'stopped') return { text: 'This chat is stopped. Your next message resumes it.', start: true };
-    if (chat.status === 'starting') {
-      return chat.hint
-        ? { text: `Claude is starting. The terminal shows: ${chat.hint}`, warn: true, console: true }
-        : { text: 'Claude is starting…' };
+    if (chat.status === 'stopped') {
+      return { text: `This chat is stopped. Your next message ${chat.launched ? 'resumes' : 'starts'} it.`, start: true };
     }
+    // What the terminal shows while claude waits there is the job of the card above.
+    if (chat.status === 'starting') return chat.hint ? null : { text: 'Claude is starting…' };
     if (chat.status === 'waiting' && chat.asks.length === 0) {
       return { text: `Claude is waiting in the terminal${chat.waitingFor ? `: ${chat.waitingFor}` : ''}.`, warn: true, console: true };
     }
@@ -493,6 +548,13 @@ export class ChatPage implements OnDestroy {
   });
 
   constructor() {
+    inject(FileOpener).handle((path, line) => {
+      const chat = this.chat();
+      const relative = chat === null ? null : inProject(path, chat.projectPath);
+      if (chat === null || relative === null) return;
+      this.showFile(chat.projectId, { path: relative, line });
+      this.showSide('files');
+    });
     effect(() => {
       const id = this.chatId();
       untracked(() => void this.open(id));
@@ -528,7 +590,7 @@ export class ChatPage implements OnDestroy {
 
   private storedPanel(): Panel | null {
     const stored = localStorage.getItem(PANEL_KEY);
-    return stored === 'none' ? null : stored === 'console' ? 'console' : 'changes';
+    return stored === 'none' ? null : stored === 'console' || stored === 'files' ? stored : 'changes';
   }
 
   private async open(id: string, all = false): Promise<void> {
@@ -592,6 +654,14 @@ export class ChatPage implements OnDestroy {
   }
 
   protected onKey(event: KeyboardEvent): void {
+    // ⌘P goes to a file, ⇧⌘F searches the files: in the Files panel, opened for it. They work while typing too.
+    if (isGoToFile(event) || isSearchFiles(event)) {
+      event.preventDefault();
+      const goTo = isGoToFile(event);
+      this.showSide('files');
+      afterNextRender(() => (goTo ? this.browser()?.openQuickOpen() : this.browser()?.openSearch()), { injector: this.injector });
+      return;
+    }
     // Ctrl+O, as in Claude Code's own terminal: every step, or only what Claude says. It works while typing too.
     if (event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'o') {
       event.preventDefault();
@@ -609,13 +679,14 @@ export class ChatPage implements OnDestroy {
       }
       return;
     }
-    // y, a or n answer the newest open request, when no text field has the keys.
+    // y, a or n answer the newest open permission request, when no text field has the keys. Claude's questions take
+    // their own keys (digits and Enter, in the question card).
     const ask = this.openAsk();
-    if (ask !== null && !isTyping(event.target) && !event.metaKey && !event.ctrlKey && !event.altKey) {
+    if (ask !== null && !ask.question && !isTyping(event.target) && !event.metaKey && !event.ctrlKey && !event.altKey) {
       const key = event.key.toLowerCase();
       if (key === 'y' || key === 'a' || key === 'n') {
         event.preventDefault();
-        void this.answer(ask, { allow: key !== 'n', always: key === 'a' });
+        void this.answer(ask.askId, { allow: key !== 'n', always: key === 'a' });
       }
     }
   }
@@ -646,8 +717,9 @@ export class ChatPage implements OnDestroy {
     void this.act(() => this.api.stop(this.chatId()));
   }
 
-  protected async answer(askId: string, answer: { allow: boolean; always: boolean }): Promise<void> {
-    await this.act(() => this.api.answer(this.chatId(), askId, answer.allow, answer.always));
+  /** Answers a permission request, or Claude's questions (`answers`, one per question; `allow: false` declines them). */
+  protected async answer(askId: string, answer: { allow: boolean; always?: boolean; answers?: string[] }): Promise<void> {
+    await this.act(() => this.api.answer(this.chatId(), askId, answer));
     this.composer()?.focus();
   }
 
@@ -714,12 +786,20 @@ export class ChatPage implements OnDestroy {
   }
 
   protected showConsole(): void {
+    this.showSide('console');
+  }
+
+  private showSide(panel: Panel): void {
     if (this.layout.wide()) {
-      this.panel.set('console');
-      localStorage.setItem(PANEL_KEY, 'console');
+      this.panel.set(panel);
+      localStorage.setItem(PANEL_KEY, panel);
     } else {
-      this.view.set('console');
+      this.view.set(panel);
     }
+  }
+
+  protected showFile(projectId: string, target: FileTarget): void {
+    this.file.set({ projectId, ...target });
   }
 
   protected startResize(start: PointerEvent): void {

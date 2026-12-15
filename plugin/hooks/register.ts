@@ -8,7 +8,8 @@ import type { EngineInterface, Register } from 'claude-code'
  * - posts what the session does (its state, prompts, the turn's text as it streams, tool calls with their diffs, the
  *   turn's end and usage) to the hub over the Unix socket;
  * - long-polls the hub for requests (usage, commands, a sync after the hub restarts);
- * - puts permission requests to the phone, while the terminal dialog stays open: whichever answers first wins;
+ * - puts permission requests and Claude's questions (AskUserQuestion) to the chat, while the terminal dialog stays
+ *   open: whichever answers first wins;
  * - with `CI_SCHEMATIC` set, gives Claude schematic's read-only queries as tools.
  *
  * Prompts and slash commands do not come through here: the hub types them into the terminal, so they are the
@@ -25,6 +26,61 @@ let polling = false
 const TEXT_LIMIT = 4000
 const PATCH_LINES = 800
 const DELTA_MS = 120
+
+/** Claude's questions to the person: a dialog in the terminal, a form in the chat. */
+const QUESTION_TOOL = 'AskUserQuestion'
+/** What Claude hears when the person declines its questions in the chat, as Escape at the dialog. */
+const DECLINED = 'The person declined to answer these questions in claude-interface.'
+
+/** The tool calls running now, by id, each with its tool and its input as `canonical` writes it. */
+const running = new Map<string, { tool: string; input: string }>()
+
+/** JSON with every object's keys sorted, so two copies of one input read the same. */
+function canonical(value: unknown): string {
+  return JSON.stringify(value, (_key, item: unknown) =>
+    item !== null && typeof item === 'object' && !Array.isArray(item)
+      ? Object.fromEntries(Object.entries(item as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      : item,
+  )
+}
+
+/**
+ * The running call a permission request is for: the one with its tool and input, else the only one of its tool.
+ * The hub closes the request once that call's result comes, which means the terminal answered it.
+ */
+function callOf(tool: string, input: unknown): string | undefined {
+  const wanted = canonical(input)
+  const same = [...running].filter(([, call]) => call.tool === tool)
+  return (same.find(([, call]) => call.input === wanted) ?? (same.length === 1 ? same[0] : undefined))?.[0]
+}
+
+/**
+ * The answers AskUserQuestion takes, keyed by each question's own text (the hub's copy may be cut short), from the
+ * chat's answers in the questions' order; undefined when they do not fit the questions.
+ */
+function answersFor(input: unknown, answers: unknown): Record<string, string> | undefined {
+  const questions = (input as { questions?: unknown } | null)?.questions
+  if (!Array.isArray(questions) || !Array.isArray(answers) || answers.length !== questions.length) return undefined
+  const keyed: Record<string, string> = {}
+  for (const [index, question] of questions.entries()) {
+    const text = (question as { question?: unknown } | null)?.question
+    const answer: unknown = answers[index]
+    if (typeof text !== 'string' || typeof answer !== 'string' || answer === '') return undefined
+    keyed[text] = answer
+  }
+  return keyed
+}
+
+/** The images of one tool result the chat shows, and the size of each (what `$.http.fetch` sends as bytes). */
+const IMAGES_PER_RESULT = 8
+const IMAGE_BYTES = 4 * 1024 * 1024
+const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
+
+/** What Claude learns at each session start: the person sees images only where a tool result holds them. */
+const SHOWING_IMAGES =
+  'The person follows this session in claude-interface, a web app, often on their phone. Besides your text, it shows them ' +
+  'the images your tool results hold: a Read of an image file, a screenshot tool\'s picture. To show them a screenshot ' +
+  'or any other image, Read its file; a path alone shows them nothing.'
 
 const SCHEMATIC_LIMIT = 60_000
 
@@ -224,6 +280,14 @@ function outcome(tool: string, result: unknown): Record<string, unknown> {
     text: typeof answered.text === 'string' ? trim(answered.text, TEXT_LIMIT) : '',
   }
   const detail = answered.result as Record<string, unknown> | undefined
+  if (tool === QUESTION_TOOL && detail !== undefined && detail !== null && Array.isArray(detail.questions)) {
+    // What the person chose, wherever they answered, in the questions' order (null for one left unanswered).
+    const given = (detail.answers ?? {}) as Record<string, unknown>
+    out.answers = (detail.questions as { question?: unknown }[]).map((question) => {
+      const answer = typeof question?.question === 'string' ? given[question.question] : undefined
+      return typeof answer === 'string' ? trim(answer, TEXT_LIMIT) : null
+    })
+  }
   if (detail !== undefined && typeof detail === 'object' && typeof detail.filePath === 'string') {
     out.filePath = detail.filePath
     let lines = 0
@@ -245,6 +309,91 @@ function outcome(tool: string, result: unknown): Record<string, unknown> {
     }
   }
   return out
+}
+
+type Picture = { type: string; base64: string }
+
+/**
+ * The images a tool's result holds, in order: a Read of an image file (`{type: 'image', file: {base64, type}}`), an MCP
+ * tool's picture as the API takes it (`{type: 'image', source: {data, media_type}}`) or as the server sent it
+ * (`{type: 'image', data, mimeType}`), and Bash output that is an image (a `data:` URL).
+ */
+function pictures(result: unknown): Picture[] {
+  const found: Picture[] = []
+  const add = (type: unknown, base64: unknown) => {
+    if (typeof type === 'string' && IMAGE_TYPES.has(type) && typeof base64 === 'string' && base64 !== '') found.push({ type, base64 })
+  }
+  const walk = (value: unknown, depth: number): void => {
+    if (found.length >= IMAGES_PER_RESULT || depth > 5 || value === null || typeof value !== 'object') return
+    if (Array.isArray(value)) {
+      for (const item of value.slice(0, 100)) walk(item, depth + 1)
+      return
+    }
+    const block = value as Record<string, unknown>
+    if (block.type === 'image') {
+      const file = block.file as Record<string, unknown> | undefined
+      const source = block.source as Record<string, unknown> | undefined
+      if (file !== undefined && typeof file === 'object') add(file.type, file.base64)
+      else if (source !== undefined && typeof source === 'object') add(source.media_type, source.data)
+      else add(block.mimeType, block.data)
+      return
+    }
+    if (block.isImage === true && typeof block.stdout === 'string') {
+      const url = /^data:(image\/[\w.+-]+);base64,([A-Za-z0-9+/=\s]+)$/.exec(block.stdout.trim())
+      if (url !== null) add(url[1], (url[2] as string).replaceAll(/\s/g, ''))
+      return
+    }
+    for (const item of Object.values(block)) walk(item, depth + 1)
+  }
+  walk((result as { result?: unknown } | undefined)?.result, 0)
+  return found.slice(0, IMAGES_PER_RESULT)
+}
+
+type ChatAnswer = { allow?: boolean; always?: boolean; answers?: unknown }
+
+/**
+ * Puts a permission request to the chat and waits for its answer: `{}` when it gave none in time, undefined when the
+ * hub is away or `signal` ended the wait (the terminal dialog was answered first), which also closes the request.
+ */
+async function askChat($: EngineInterface, body: Record<string, unknown>, signal: AbortSignal): Promise<ChatAnswer | undefined> {
+  try {
+    const feed = $.http.stream(
+      `http://hub/link/${chat}/permission`,
+      {
+        method: 'POST',
+        socketPath: socket,
+        headers: { 'content-type': 'application/json', 'x-ci-secret': secret as string },
+        body: JSON.stringify(body),
+        timeoutMs: 600_000,
+      },
+      { signal },
+    )
+    let text = ''
+    for await (const piece of feed) text += piece.text ?? ''
+    if (!(await feed.result).ok) return undefined
+    return JSON.parse(text || '{}') as ChatAnswer
+  } catch {
+    return undefined
+  }
+}
+
+/** Hands an image to the hub, which keeps it; what the chat shows of it, or nothing when the hub is away. */
+async function upload($: EngineInterface, picture: Picture): Promise<Record<string, unknown> | undefined> {
+  if (!linked() || (picture.base64.length * 3) / 4 > IMAGE_BYTES) return undefined
+  try {
+    const response = await $.http.fetch(`http://hub/link/${chat}/images`, {
+      method: 'POST',
+      socketPath: socket,
+      headers: { 'content-type': picture.type, 'x-ci-secret': secret as string },
+      body: { base64: picture.base64 },
+      timeoutMs: 20_000,
+    })
+    if (!response.ok) return undefined
+    const kept = JSON.parse(response.text || '{}') as { id?: unknown; type?: unknown; width?: unknown; height?: unknown }
+    return typeof kept.id === 'string' ? { id: kept.id, type: kept.type, width: kept.width, height: kept.height } : undefined
+  } catch {
+    return undefined
+  }
 }
 
 export const register: Register = (on) => {
@@ -355,22 +504,52 @@ export const register: Register = (on) => {
     const { tool, tool_use_id: id, agentId: _agentId, ...input } = e as typeof e & { agentId?: string }
     const agentId = (e as { agentId?: string }).agentId
     await post($, { type: 'tool', id, tool, input: trim(input), agentId })
-    const result = await next(e)
-    await post($, { type: 'tool.result', id, tool, agentId, ...outcome(tool, result) })
+    // Its permission request, if it makes one, comes while `next` runs: it names this call by its input.
+    const { consent: _consent, requestMeta: _requestMeta, ...asked } = input as Record<string, unknown>
+    if (id) running.set(id, { tool, input: canonical(asked) })
+    let result: Awaited<ReturnType<typeof next>>
+    try {
+      result = await next(e)
+    } finally {
+      if (id) running.delete(id)
+    }
+    // A screenshot or an image file read: the hub keeps the bytes, and the result names them.
+    const images: Record<string, unknown>[] = []
+    for (const picture of linked() ? pictures(result) : []) {
+      const kept = await upload($, picture)
+      if (kept !== undefined) images.push(kept)
+    }
+    await post($, { type: 'tool.result', id, tool, agentId, ...outcome(tool, result), ...(images.length > 0 ? { images } : {}) })
     return result
   }).catch(($, e, next) => next(e))
 
+  // So that Claude shows a screenshot by reading its file, which the chat then shows, rather than naming a path.
+  on('classic.SessionStart', async ($, e, next) => {
+    const result = await next(e)
+    // It may come before `session.start` has read the environment.
+    if (!linked() && !(await $.env.get('CI_CHAT'))) return result
+    return { ...result, additionalContext: [...(result.additionalContext ?? []), SHOWING_IMAGES] }
+  }).catch(($, e, next) => next(e))
+
+  // The terminal's dialog stays open meanwhile: whichever is answered first wins. Claude's questions come here too
+  // (AskUserQuestion asks as a permission), and are answered by giving the tool its answers, as the dialog does.
   on('classic.PermissionRequest', async ($, e, next) => {
     if (!linked()) return next(e)
     const suggestions = e.permission_suggestions ?? []
-    const response = await $.http.fetch(`http://hub/link/${chat}/permission`, {
-      method: 'POST',
-      socketPath: socket,
-      headers: { 'content-type': 'application/json', 'x-ci-secret': secret as string },
-      body: JSON.stringify({ tool: e.tool_name, input: trim(e.tool_input), canAlways: suggestions.length > 0 }),
-      timeoutMs: 600_000,
-    })
-    const answered = JSON.parse(response.text || '{}') as { allow?: boolean; always?: boolean }
+    const toolUseId = callOf(e.tool_name, e.tool_input)
+    const answered = await askChat(
+      $,
+      { tool: e.tool_name, input: trim(e.tool_input), canAlways: suggestions.length > 0, ...(toolUseId === undefined ? {} : { toolUseId }) },
+      next.signal,
+    )
+    if (answered === undefined) return next(e)
+    if (e.tool_name === QUESTION_TOOL) {
+      if (answered.allow === false) return { decision: { behavior: 'deny', message: DECLINED } }
+      const answers = answered.allow === true ? answersFor(e.tool_input, answered.answers) : undefined
+      // An allow without answers would only open the dialog again: that is left to the terminal.
+      if (answers === undefined) return next(e)
+      return { decision: { behavior: 'allow', updatedInput: { ...(e.tool_input as Record<string, unknown>), answers } } }
+    }
     if (answered.allow === true) {
       return { decision: { behavior: 'allow', ...(answered.always && suggestions.length > 0 ? { updatedPermissions: suggestions } : {}) } }
     }

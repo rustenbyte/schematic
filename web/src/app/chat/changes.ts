@@ -1,6 +1,8 @@
-import { ChangeDetectionStrategy, Component, computed, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
 import { shortPath, type Hunk, type Item } from '../chat-model';
-import { Diff, diffLines, diffStats } from '../diff';
+import { Diff, diffLines, diffStats, firstChange } from '../diff';
+import { FileOpener } from '../files/opener';
+import { inProject } from '../files/paths';
 import { Icon } from '../icon';
 
 export type FileChange = {
@@ -45,20 +47,27 @@ export function fileChanges(items: readonly Item[]): FileChange[] {
       <div class="files">
         @for (file of files(); track file.path) {
           <div class="file" [class.open]="isOpen(file.path)">
-            <button class="head" (click)="toggle(file.path)" [attr.aria-expanded]="isOpen(file.path)" [title]="file.path">
-              <app-icon class="caret" name="chevron-right" [size]="12" [stroke]="2.2" />
-              <app-icon class="ficon" name="file" [size]="14" />
-              <span class="path">
-                @if (dir(file.path)) {
-                  <span class="dir">{{ dir(file.path) }}</span><span class="slash">/</span>
+            <div class="file-head">
+              <button class="head" (click)="toggle(file.path)" [attr.aria-expanded]="isOpen(file.path)" [title]="file.path">
+                <app-icon class="caret" name="chevron-right" [size]="12" [stroke]="2.2" />
+                <app-icon class="ficon" name="file" [size]="14" />
+                <span class="path">
+                  @if (dir(file.path)) {
+                    <span class="dir">{{ dir(file.path) }}</span><span class="slash">/</span>
+                  }
+                  <span class="base">{{ base(file.path) }}</span>
+                </span>
+                @if (file.created) {
+                  <span class="badge accent">new</span>
                 }
-                <span class="base">{{ base(file.path) }}</span>
-              </span>
-              @if (file.created) {
-                <span class="badge accent">new</span>
+                <span class="stats"><span class="add">+{{ file.added }}</span><span class="del">−{{ file.removed }}</span></span>
+              </button>
+              @if (opener !== null && inProject(file.path, root()) !== null) {
+                <button class="open-file" (click)="openFile(file)" [title]="'Open ' + base(file.path) + ' in Files'" [attr.aria-label]="'Open ' + base(file.path) + ' in Files'">
+                  <app-icon name="code" [size]="14" />
+                </button>
               }
-              <span class="stats"><span class="add">+{{ file.added }}</span><span class="del">−{{ file.removed }}</span></span>
-            </button>
+            </div>
             @if (isOpen(file.path)) {
               @for (edit of file.edits; track edit.key) {
                 <app-diff [patch]="edit.patch" [created]="edit.created ? edit.content : undefined" [truncated]="edit.truncated" />
@@ -82,9 +91,12 @@ export function fileChanges(items: readonly Item[]): FileChange[] {
     .summary .btn { margin-left: auto; }
     .files { display: flex; flex-direction: column; gap: var(--s2); padding: var(--s3); }
     .file { border: 1px solid var(--border); border-radius: var(--r); overflow: hidden; background: var(--surface); }
-    .head { display: flex; align-items: center; gap: var(--s2); width: 100%; height: 36px; padding: 0 var(--s3) 0 10px; border: 0; background: var(--surface); text-align: left; font-size: var(--fs-ui); transition: background-color var(--t-fast) var(--ease); }
+    .file-head { display: flex; align-items: center; background: var(--surface); }
+    .file.open .file-head { border-bottom: 1px solid var(--border); }
+    .open-file { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 28px; height: 28px; margin-right: 4px; border: 0; border-radius: var(--r-sm); background: none; color: var(--muted); }
+    .open-file:hover { background: var(--surface-2); color: var(--accent); }
+    .head { display: flex; align-items: center; gap: var(--s2); flex: 1; min-width: 0; width: 100%; height: 36px; padding: 0 var(--s3) 0 10px; border: 0; background: var(--surface); text-align: left; font-size: var(--fs-ui); transition: background-color var(--t-fast) var(--ease); }
     .head:hover { background: var(--surface-2); }
-    .file.open .head { border-bottom: 1px solid var(--border); }
     .caret { color: var(--faint); transition: transform var(--t) var(--ease); }
     .file.open .caret { transform: rotate(90deg); }
     .ficon { color: var(--muted); }
@@ -106,6 +118,14 @@ export class Changes {
     this.files().reduce((sum, file) => ({ added: sum.added + file.added, removed: sum.removed + file.removed }), { added: 0, removed: 0 }),
   );
   private readonly closed = signal<ReadonlySet<string>>(new Set());
+  /** In a chat, a changed file opens in the Files panel, at the latest change. */
+  protected readonly opener = inject(FileOpener, { optional: true });
+  protected readonly inProject = inProject;
+
+  protected openFile(file: FileChange): void {
+    const last = file.edits.at(-1);
+    this.opener?.open(file.path, firstChange(last?.patch) ?? (last?.created ? 1 : null));
+  }
   protected readonly allOpen = computed(() => this.closed().size === 0);
 
   protected dir(path: string): string {

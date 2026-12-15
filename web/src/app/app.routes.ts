@@ -2,6 +2,7 @@ import { Routes } from '@angular/router';
 
 export const routes: Routes = [
   { path: '', loadComponent: () => import('./pages/projects').then((m) => m.ProjectsPage), title: 'Projects' },
+  { path: 'p/:projectId/files', loadComponent: () => import('./pages/files').then((m) => m.FilesPage), title: 'Files' },
   { path: 'p/:projectId', loadComponent: () => import('./pages/project').then((m) => m.ProjectPage) },
   { path: 'c/:chatId', loadComponent: () => import('./pages/chat').then((m) => m.ChatPage) },
   { path: 'usage', loadComponent: () => import('./pages/usage').then((m) => m.UsagePage), title: 'Usage' },
