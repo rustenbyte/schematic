@@ -181,18 +181,42 @@ export function setting(message: string): Setting | undefined {
   return { key, value: argument }
 }
 
-/** A title from a first message: its first line, cut at a word near 60 characters. */
-export function titleFrom(text: string): string {
+/**
+ * A title from a first message: its first line, cut at a word near `limit` characters. It stands until the plugin
+ * says the message in a few words (`shortTitle`).
+ */
+export function titleFrom(text: string, limit = 60): string {
   const line =
     text
       .split('\n')
       .map((part) => part.replace(/^\s*(?:[#>]+|[-*]|\d+\.)\s+/, '').replace(/\s+/g, ' ').trim())
       .find((part) => part !== '') ?? ''
   const capital = /^[a-z]+(?=[\s,]|$)/.test(line) ? line.charAt(0).toUpperCase() + line.slice(1) : line
-  if (capital.length <= 60) return capital
-  const cut = capital.slice(0, 60)
+  if (capital.length <= limit) return capital
+  const cut = capital.slice(0, limit)
   const space = cut.lastIndexOf(' ')
-  return `${(space > 30 ? cut.slice(0, space) : cut).replace(/[\s,.;:–-]+$/, '')}…`
+  return `${(space > limit / 2 ? cut.slice(0, space) : cut).replace(/[\s,.;:–-]+$/, '')}…`
+}
+
+/** The most of a first message the plugin is sent to name the chat by: its gist is at the start. */
+const NAMING_TEXT_LIMIT = 4000
+
+/**
+ * A chat's title from what the plugin's model made of its first message: its first line without quotes, a label or a
+ * full stop, cut at a word near 48 characters. Null when nothing is left.
+ */
+export function shortTitle(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const line = value
+    .split('\n')
+    .map((part) => part.trim())
+    .find((part) => part !== '')
+  if (line === undefined) return null
+  const bare = line
+    .replace(/^(?:#+\s*)?(?:\*\*)?(?:title|titel|name|naam)(?:\*\*)?\s*:\s*/i, '')
+    .replace(/^[\s"'“”‘’`*_]+|[\s"'“”‘’`*_]+$/g, '')
+    .replace(/[\s.,;:]+$/, '')
+  return titleFrom(bare, 48) || null
 }
 
 /** Keys the console may press. */
@@ -522,14 +546,30 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     await this.pump(id)
   }
 
-  /** Names an untitled chat after its first message (a slash command does not count). */
+  /**
+   * Names an untitled chat after its first message (a slash command does not count): its first line at once, and a
+   * few words once the plugin has said the message in them (`named`).
+   */
   private name(id: string, chat: ChatRecord, message: string): void {
     if ((chat.title !== UNTITLED && chat.title !== UNTITLED_BEFORE) || message.startsWith('/')) return
     const title = titleFrom(message)
     if (!title) return
     this.store.updateChat(id, { title })
-    // Its branch is named after it too, while nobody has pushed it yet.
-    if (chat.worktree !== null) void this.branchMoved(id, nameBranch(chat.worktree, id, title))
+    this.tell(id, { type: 'title', text: message.slice(0, NAMING_TEXT_LIMIT), provisional: title })
+  }
+
+  /**
+   * The plugin's few words for a chat's first message (null when its model gave none). They take the place of the
+   * first line while that still stands, and the chat's branch is named after what stands, while nobody has pushed it.
+   */
+  private named(id: string, provisional: string, words: string | null): void {
+    const chat = this.store.chat(id)
+    if (chat === undefined || provisional === '' || chat.title !== provisional) return
+    if (words !== null && words !== provisional) {
+      this.store.updateChat(id, { title: words })
+      this.changed(id)
+    }
+    if (chat.worktree !== null) void this.branchMoved(id, nameBranch(chat.worktree, id, words ?? provisional))
   }
 
   /** Keeps the branch a chat's worktree is on, as it was renamed or as Claude switched it. */
@@ -920,6 +960,9 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
         if (sessionId) this.store.updateChat(id, { sessionId })
         return
       }
+      case 'title':
+        this.named(id, str(event.provisional), shortTitle(event.title))
+        return
       case 'error':
         this.notice(id, `Plugin: ${str(event.message)}`, 'error')
         return

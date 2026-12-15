@@ -7,7 +7,8 @@ import type { EngineInterface, Register } from 'claude-code'
  * does nothing. What it does:
  * - posts what the session does (its state, prompts, the turn's text as it streams, tool calls with their diffs, the
  *   turn's end and usage) to the hub over the Unix socket;
- * - long-polls the hub for requests (usage, commands, a sync after the hub restarts);
+ * - long-polls the hub for requests (usage, commands, a sync after the hub restarts, a few words to name a new
+ *   workflow by, from a small model through the session's own client);
  * - puts permission requests, Claude's questions (AskUserQuestion) and its plan (ExitPlanMode, whole) to the chat,
  *   while the terminal dialog stays open: whichever answers first wins; its own tools never ask;
  * - with `CI_PROJECT` set, tells Claude it works in a worktree of its own, apart from that project folder; with
@@ -453,8 +454,29 @@ async function usage($: EngineInterface): Promise<void> {
   await post($, { type: 'usage', usage: { startedAt, context, rateLimits, cost } })
 }
 
+/** How a workflow is named: its first message, said in a few words. */
+const NAMING =
+  'You name a piece of software work after the message that starts it. Reply with the name alone: 2 to 5 words, at ' +
+  'most 40 characters, in the language of the message, in sentence case, with no quotes and no full stop. Name the ' +
+  'work itself (what is built, changed, fixed or looked into), not how the message puts it.'
+
+/** The few words a small model says the first message in, through the session's own client; null when it gave none. */
+async function shortTitle($: EngineInterface, text: string): Promise<string | null> {
+  try {
+    const reply = await $.model.complete({ model: 'haiku', system: NAMING, prompt: `<message>\n${text}\n</message>`, maxTokens: 60, effort: 'low', timeoutMs: 30_000 })
+    return reply.isAnswered && reply.text.trim() !== '' ? reply.text.trim() : null
+  } catch {
+    return null
+  }
+}
+
 async function answer($: EngineInterface, message: Record<string, unknown>): Promise<void> {
   switch (message.type) {
+    case 'title': {
+      const text = typeof message.text === 'string' ? message.text : ''
+      await post($, { type: 'title', provisional: message.provisional, title: text === '' ? null : await shortTitle($, text) })
+      return
+    }
     case 'sync':
       await hello($)
       await usage($)

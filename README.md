@@ -92,8 +92,8 @@ hub ─ 127.0.0.1:4410…4419  a port of its own for each chat's running app (it
 - **Each workflow has its own worktree.** A new workflow in a git project works in its own worktree
   (`.claude/worktrees/<chat id>`, where `claude --worktree` puts them) on its own branch, made from the remote's
   default branch as fetched just then. Workflows then work side by side without touching each other's files or the
-  project's own folder, and each one's work goes in as a pull request. The branch takes the workflow's name from its first
-  message (`chat/fix-the-toolbar`) and shows under its title. The worktree shares the project's local Claude
+  project's own folder, and each one's work goes in as a pull request. The branch takes the workflow's name
+  (`chat/fix-the-toolbar`) and shows under its title. The worktree shares the project's local Claude
   settings and copies what `.worktreeinclude` names (an `.env`, say); dependencies are installed in it as needed. The
   workflow's Files view reads the worktree. Archiving a workflow puts its worktree away if nothing would be lost, and its
   branch too when all of it is merged; opening the workflow again brings the worktree back.
@@ -208,7 +208,9 @@ All settings live in `~/.schematic/config.json`. Everything is optional:
 | `appPorts` | `[4410, …, 4419]` | the ports a chat's running app is shown on, one each, on 127.0.0.1; `ops/tailscale-serve.sh` serves them on the tailnet |
 | `overlayFile` | `web/src/overlay/overlay.ts` of this repository | the script added to the app's pages, to point at its elements |
 
-New workflow opens one at once, with nothing to fill in: its first message names it. The chat shows the model
+New workflow opens one at once, with nothing to fill in: its first message names it. Its first line stands for a
+moment, until the chat's own claude has said the message in a few words (Haiku, through your subscription, as Claude
+Code names its sessions); those words become the workflow's name and its branch's. The chat shows the model
 and effort it runs on. `/model opus` or `/effort high` (or `default`) changes them for that chat alone: the hub restarts
 its claude with `--model` and `--effort`, and the conversation goes on. The app never types Claude Code's own `/model`
 or `/effort` into a chat, because they would save the value as your default for every new session.

@@ -21,7 +21,19 @@ const EDIT_RESULT = {
  */
 function world(
   on: On,
-  options: { linked?: boolean; permission?: Record<string, unknown> | Record<string, unknown>[]; schematic?: string; github?: string; project?: string; toolResult?: unknown; during?: () => Promise<unknown> } = {},
+  options: {
+    linked?: boolean
+    permission?: Record<string, unknown> | Record<string, unknown>[]
+    schematic?: string
+    github?: string
+    project?: string
+    toolResult?: unknown
+    during?: () => Promise<unknown>
+    /** What the hub's inbox answers the first time it is asked. */
+    inbox?: Record<string, unknown>[]
+    /** What the small model replies, or nothing for none. */
+    reply?: string
+  } = {},
 ) {
   const posted: Posted[] = []
   const uploaded: { type: string | undefined; base64: string }[] = []
@@ -30,6 +42,7 @@ function world(
   const described: string[] = []
   const ran: string[][] = []
   const fetched: string[] = []
+  const completions: { model: string; system?: unknown; prompt: unknown }[] = []
   const env: Record<string, string> = options.linked === false ? {} : { CI_SOCKET: '/tmp/ci-test.sock', CI_CHAT: 'chat1', CI_SECRET: 'secret1' }
   if (options.schematic !== undefined) env['CI_SCHEMATIC'] = options.schematic
   if (options.github !== undefined) env['CI_GITHUB'] = options.github
@@ -55,6 +68,10 @@ function world(
     const body = typeof e.init?.body === 'string' ? e.init.body : '[]'
     if (e.url.endsWith('/events')) posted.push(...(JSON.parse(body) as Posted[]))
     let text = '[]'
+    if (e.url.endsWith('/inbox') && options.inbox !== undefined) {
+      text = JSON.stringify(options.inbox)
+      options.inbox = undefined
+    }
     if (e.url.endsWith('/images')) {
       const type = e.init?.headers?.['content-type']
       uploaded.push({ type, base64: (e.init?.body as { base64: string }).base64 })
@@ -97,6 +114,11 @@ function world(
     }
     return { value: { status: 200, ok: true, headers: {}, text } }
   })
+  on('model.complete', (_$, e) => {
+    completions.push({ model: e.model, system: e.system, prompt: e.prompt })
+    const usage = { input_tokens: 1, output_tokens: 1 }
+    return { value: (options.reply === undefined ? { isAnswered: false, reason: 'empty-reply', usage } : { isAnswered: true, text: options.reply, usage, model: e.model }) as never }
+  })
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
   on('session.state', (_$, e) => ({ status: e.status }))
   on('session.end', (_$, e) => ({ sessionId: e.sessionId }) as never)
@@ -115,7 +137,7 @@ function world(
     return { turnId: e.turnId, index: e.index, answer: 'Hello', toolUses: [], stopReason: 'end_turn', usage: null } as never
   })
   on('turn.complete', () => ({ text: 'Hello', usage: { input_tokens: 1, output_tokens: 2 } }) as never)
-  return { posted, uploaded, asked, clock, registered, described, ran, fetched, types: () => posted.map((event) => event.type) }
+  return { posted, uploaded, asked, clock, registered, described, ran, fetched, completions, types: () => posted.map((event) => event.type) }
 }
 
 const start = { cwd: '/tmp/project', surface: 'terminal' as const, isInteractive: true }
@@ -376,6 +398,28 @@ test('a permission request names the call it is for, and the result of a questio
   await $.tool.call({ tool: 'AskUserQuestion', tool_use_id: 'toolu_9', ...QUESTIONS } as never)
   expect((w.asked[0] as { toolUseId?: string }).toolUseId).toBe('toolu_9')
   expect(w.posted.find((event) => event.type === 'tool.result')?.answers).toEqual(['Postgres', null])
+})
+
+test("a new workflow's first message is said in a few words by a small model, for the hub to name it by", async ($, on) => {
+  const text = 'De namen van workflows zijn nu altijd veel te lang, dat moet korter.'
+  const w = world(on, { inbox: [{ type: 'title', text, provisional: 'De namen van workflows zijn nu altijd veel te lang, dat moet…' }], reply: ' Kortere workflownamen\n' })
+  await $.session.start(start)
+  await w.clock.advance(1)
+  expect(w.completions).toHaveLength(1)
+  expect(w.completions[0]?.model).toBe('haiku')
+  expect(String(w.completions[0]?.prompt)).toContain(text)
+  expect(w.posted.find((event) => event.type === 'title')).toEqual({
+    type: 'title',
+    provisional: 'De namen van workflows zijn nu altijd veel te lang, dat moet…',
+    title: 'Kortere workflownamen',
+  })
+})
+
+test('when the small model gives no words, the hub hears so and keeps the first line', async ($, on) => {
+  const w = world(on, { inbox: [{ type: 'title', text: 'fix the toolbar', provisional: 'Fix the toolbar' }] })
+  await $.session.start(start)
+  await w.clock.advance(1)
+  expect(w.posted.find((event) => event.type === 'title')).toEqual({ type: 'title', provisional: 'Fix the toolbar', title: null })
 })
 
 test('a /clear tells the hub the session it goes on in', async ($, on) => {
