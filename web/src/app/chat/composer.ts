@@ -102,7 +102,7 @@ export type Engine = { model: string; effort: string | null; own: boolean; title
           </button>
         </div>
       </div>
-      @if (shownMode() || engine() || layout.desktop()) {
+      @if (shownMode() || engine() || branch() || layout.desktop()) {
         <div class="foot">
           @if (shownMode() || engine()) {
             <div class="line">
@@ -129,12 +129,21 @@ export type Engine = { model: string; effort: string | null; own: boolean; title
               }
             </div>
           }
-          @if (layout.desktop()) {
-            <div class="tips">
-              <span><kbd>↵</kbd> send</span>
-              <span><kbd>⇧↵</kbd> new line</span>
-              <span><kbd>/</kbd> commands</span>
-              <span><kbd>esc</kbd> stop</span>
+          @if (layout.desktop() || branch()) {
+            <div class="line keys">
+              @if (layout.desktop()) {
+                <div class="tips">
+                  <span><kbd>↵</kbd> send</span>
+                  <span><kbd>⇧↵</kbd> new line</span>
+                  <span><kbd>/</kbd> commands</span>
+                  <span><kbd>esc</kbd> stop</span>
+                </div>
+              }
+              @if (branch(); as b) {
+                <span class="branch" [title]="'Works in its own worktree, on branch ' + b">
+                  <app-icon name="branch" [size]="12" [stroke]="2" /><span class="ellipsis">{{ b }}</span>
+                </span>
+              }
             </div>
           }
         </div>
@@ -163,7 +172,11 @@ export type Engine = { model: string; effort: string | null; own: boolean; title
     .engine .effort { color: var(--faint); }
     .engine:hover { color: var(--text-strong); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--border-strong); }
     @media (pointer: coarse) { .engine { padding: 6px 0; } }
-    .tips { display: flex; flex-wrap: wrap; gap: var(--s4); font-size: var(--fs-xs); color: var(--faint); }
+    .tips { flex: 0 1 auto; min-width: 0; display: flex; flex-wrap: wrap; gap: var(--s4); font-size: var(--fs-xs); color: var(--faint); }
+    /* The chat's branch, under the model; where the keys leave it no room, on a line of its own, and cut short only there. */
+    .keys { flex-wrap: wrap; row-gap: var(--s1); }
+    .branch { flex: 0 1 auto; min-width: 0; margin-left: auto; display: inline-flex; align-items: center; gap: 5px; font-family: var(--mono); font-size: var(--fs-sm); line-height: 1.5; color: var(--muted); }
+    .branch app-icon { flex: none; color: var(--faint); }
     /* Claude Code's own colours for each mode: its dark theme as the terminal draws it, and its light theme. */
     .mode { --tone: var(--faint); flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; display: inline-block; padding: 2px 0; border: 0; background: none; font-family: var(--mono); font-size: var(--fs-sm); line-height: 1.5; color: var(--tone); white-space: nowrap; cursor: pointer; }
     .mode .hint { color: var(--faint); }
@@ -197,6 +210,8 @@ export class Composer {
   readonly mode = input<string | null>(null);
   /** The model and effort the chat runs on, at the end of the line under the box. */
   readonly engine = input<Engine | null>(null);
+  /** The branch of the chat's own worktree, under the model. */
+  readonly branch = input<string | null>(null);
   readonly send = output<string>();
   readonly interrupt = output<void>();
   readonly unqueue = output<number>();

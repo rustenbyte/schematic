@@ -89,11 +89,6 @@ function isTyping(target: EventTarget | null): boolean {
             <span class="sep" aria-hidden="true">/</span>
             <span class="ellipsis">{{ projectName() }}</span>
           }
-          @if (chat()?.branch; as branch) {
-            <span class="branch" [title]="'Works in its own worktree, on branch ' + branch">
-              <app-icon name="branch" [size]="12" [stroke]="2" /><span class="ellipsis">{{ branch }}</span>
-            </span>
-          }
         </span>
       </div>
       @if (context(); as ctx) {
@@ -269,6 +264,7 @@ function isTyping(target: EventTarget | null): boolean {
             (send)="send($event)"
             [mode]="chat()?.permissionMode ?? null"
             [engine]="engine()"
+            [branch]="chat()?.branch ?? null"
             (interrupt)="interrupt()"
             (unqueue)="unqueue($event)"
             (cycleMode)="cycleMode()"
@@ -291,7 +287,6 @@ function isTyping(target: EventTarget | null): boolean {
     .sub .status { gap: 6px; }
     .sub .status.attention { color: var(--waiting); font-weight: 500; }
     .sub .dot { width: 6px; height: 6px; }
-    .sub .branch { display: inline-flex; align-items: center; gap: 4px; min-width: 0; font-family: var(--mono); color: var(--text); }
     .sep { color: var(--border-strong); }
     .ctx { display: flex; align-items: center; gap: var(--s2); font-size: var(--fs-sm); color: var(--muted); }
     .ctx .meter { width: 56px; height: 5px; }

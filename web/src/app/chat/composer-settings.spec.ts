@@ -96,6 +96,17 @@ describe('Composer: what the chat runs on', () => {
     expect(line?.querySelector('.engine')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('Opus 5.5 · high');
   });
 
+  it('says the branch under it, on the line of the keys', async () => {
+    const { fixture, element } = await mount();
+    fixture.componentRef.setInput('engine', { model: 'Opus 5.5', effort: null, own: false, title: 'Your defaults' });
+    fixture.componentRef.setInput('branch', 'chat/fix-the-header');
+    await fixture.whenStable();
+    const lines = element.querySelectorAll('.foot .line');
+    expect(lines[0]?.querySelector('.engine')).not.toBeNull();
+    expect(lines[1]?.querySelector('.tips')).not.toBeNull();
+    expect(lines[1]?.querySelector('.branch')?.textContent?.trim()).toBe('chat/fix-the-header');
+  });
+
   it('a click on it puts /model in the box with its values listed', async () => {
     const { fixture, element, area, listed } = await mount();
     fixture.componentRef.setInput('engine', { model: 'Default model', effort: null, own: false, title: 'Your defaults' });
