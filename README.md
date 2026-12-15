@@ -49,9 +49,13 @@ hub ─ Unix socket ~/.schematic/run/schematic.sock (0600)
   beside the map or the files it is the **chat at hand**: the project's chat you last opened, which goes along from one
   surface to the next (pick another in the dock, or start one there). `]` shows or hides the dock, and `A` puts what is
   selected on the surface into the chat's box. On the phone, the surface and each part of the dock are tabs.
+- **Claude points, and sees what you point at**, on each surface. It shows you parts of the map (`map_show`) and the
+  lines of a file it means (`files_show`): a surface that is open shows them at once, and a card in the chat shows them
+  again. It asks what you have in sight with `map_view` and `files_view`. It never changes which surface is open.
 - **Files**: browse a project's code (read only), with the chat at hand beside it, or in a chat's dock. ⌘P goes to a
   file by name (`:12` for a line), ⇧⌘F searches the files, and each file Claude read or changed opens there from the
-  chat. `A` asks the chat about the open file, at the line marked.
+  chat. `A` asks the chat about the open file, at the line marked. Claude sees the file you have open and the lines in
+  sight, and marks the lines it shows you.
 - **Notifications**: turn them on per device (Settings on the phone's home page, the sidebar's foot on the Mac). When
   Claude finishes a turn, each device gets the chat's title and the start of the answer, and a tap opens the chat. None
   comes for a chat you are using right then: a window in front, showing it, with a key, click, touch or scroll in the

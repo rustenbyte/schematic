@@ -5,7 +5,9 @@ import type { Server } from 'node:http'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { serveLink } from './link.ts'
-import type { ShowEvent } from './maps.ts'
+import type { FilesShow } from './files.ts'
+import type { MapShow } from './maps.ts'
+import type { ShowEvent } from './surfaces.ts'
 import { fakeBrowser, fakeSchematic, png, type Rig, rig } from './testing.ts'
 import { Web } from './web.ts'
 
@@ -14,8 +16,8 @@ let web: Server
 let link: Server
 beforeEach(async () => {
   r = await rig()
-  web = await new Web(r.chats, r.store, r.config, r.push, r.maps).listen()
-  link = await serveLink(r.chats, r.maps)
+  web = await new Web(r.chats, r.store, r.config, r.push, r.maps, r.surfaces).listen()
+  link = await serveLink(r.chats, r.surfaces)
 })
 afterEach(async () => {
   web.closeAllConnections()
@@ -229,6 +231,7 @@ test('the app says which chat someone is using, and when nobody is', async () =>
   assert.equal((await call({ method: 'POST', path: '/api/presence', body: { client: 'w1', chat: 'c1' } })).status, 403)
 })
 
+// The paths without a surface are the map's, as the plugin of a chat started before the other surfaces asks.
 test('Claude shows the person parts of the map, and asks what they have in sight', async () => {
   r.config.schematicBin = await fakeSchematic(r.dir)
   const [alpha] = (await call({ path: '/api/projects' })).body as { id: string; path: string }[]
@@ -238,7 +241,7 @@ test('Claude shows the person parts of the map, and asks what they have in sight
   assert.match((none.body as { text: string }).text, /does not have the map open/)
 
   const shown: ShowEvent[] = []
-  r.maps.on('show', (event) => shown.push(event))
+  r.surfaces.on('show', (event) => shown.push(event))
   const show = await call({
     ...link,
     method: 'POST',
@@ -252,8 +255,10 @@ test('Claude shows the person parts of the map, and asks what they have in sight
   assert.match(said, /The map is not open now/)
   assert.equal(shown.length, 1)
   assert.equal(shown[0]!.projectPath, chat.projectPath)
+  assert.equal(shown[0]!.surface, 'map')
+  const first = shown[0]!.show as MapShow
   assert.deepEqual(
-    { chatId: shown[0]!.show.chatId, sheet: shown[0]!.show.sheet, parts: shown[0]!.show.parts, wires: shown[0]!.show.wires, note: shown[0]!.show.note },
+    { chatId: first.chatId, sheet: first.sheet, parts: first.parts, wires: first.wires, note: first.note },
     { chatId: chat.id, sheet: 'shop', parts: ['shop.orders'], wires: [['shop.orders', 'shop.store']], note: 'Where an order goes' },
   )
 
@@ -290,4 +295,60 @@ test('Claude shows the person parts of the map, and asks what they have in sight
   assert.doesNotMatch((again.body as { text: string }).text, /not open/)
   assert.equal((await call({ method: 'DELETE', path: `/api/projects/${alpha!.id}/map/sight`, headers: app })).status, 200)
   assert.match(((await call({ ...link, path: `/link/${chat.id}/sight` })).body as { text: string }).text, /does not have the map open/)
+})
+
+test('each surface has its own show and sight: the map by name, and the files', async () => {
+  r.config.schematicBin = await fakeSchematic(r.dir)
+  const [alpha] = (await call({ path: '/api/projects' })).body as { id: string; path: string }[]
+  await mkdir(join(alpha!.path, 'src'), { recursive: true })
+  await writeFile(join(alpha!.path, 'src', 'orders.ts'), Array.from({ length: 20 }, (_, index) => `// line ${index + 1}`).join('\n') + '\n')
+  const chat = (await call({ method: 'POST', path: `/api/projects/${alpha!.id}/chats`, headers: app, body: {} })).body as { id: string; projectPath: string }
+  const link = { socketPath: r.chats.socketPath, headers: { 'x-ci-secret': r.store.chat(chat.id)!.secret } }
+  const shown: ShowEvent[] = []
+  r.surfaces.on('show', (event) => shown.push(event))
+
+  // The map, named.
+  const map = await call({ ...link, method: 'POST', path: `/link/${chat.id}/map/show`, body: { parts: ['orders'] } })
+  assert.match((map.body as { text: string }).text, /^Shown on the map: the sheet `shop`/)
+  assert.match(((await call({ ...link, path: `/link/${chat.id}/map/sight` })).body as { text: string }).text, /does not have the map open/)
+
+  // The files: nothing open, then a file open with lines in sight and one marked.
+  assert.equal(
+    ((await call({ ...link, path: `/link/${chat.id}/files/sight` })).body as { text: string }).text,
+    "The person does not have the project's files open. Show them something there with files_show.",
+  )
+  const sight = (body: unknown) => call({ method: 'PUT', path: `/api/projects/${alpha!.id}/files/sight`, headers: app, body })
+  assert.equal((await sight({ path: null })).status, 200)
+  assert.equal(((await call({ ...link, path: `/link/${chat.id}/files/sight` })).body as { text: string }).text, "The person has the project's files open, with no file open in them.")
+  await sight({ path: 'src/orders.ts', line: 4, end: null, visible: [1, 18] })
+  assert.equal(
+    ((await call({ ...link, path: `/link/${chat.id}/files/sight` })).body as { text: string }).text,
+    'The person has `src/orders.ts` open in the files, lines 1–18 in sight. Line 4 is marked.',
+  )
+  assert.deepEqual(await sight({ path: 3 }), { status: 400, body: { error: 'path must be text, or null' } })
+
+  // Claude shows lines of a file, by its path in the project or in full; what is past the end is not there.
+  const lines = await call({ ...link, method: 'POST', path: `/link/${chat.id}/files/show`, body: { path: join(alpha!.path, 'src/orders.ts'), line: 7, end: 40, note: 'The total' } })
+  assert.equal((lines.body as { text: string }).text, 'Shown in the files: `src/orders.ts`, lines 7–20 marked.')
+  assert.equal(shown.at(-1)!.surface, 'files')
+  const told = shown.at(-1)!.show as FilesShow
+  assert.deepEqual({ chatId: told.chatId, path: told.path, line: told.line, end: told.end, note: told.note }, { chatId: chat.id, path: 'src/orders.ts', line: 7, end: 20, note: 'The total' })
+  const bad = async (body: unknown) => (await call({ ...link, method: 'POST', path: `/link/${chat.id}/files/show`, body })).body
+  assert.deepEqual(await bad({ path: 'src/orders.ts', line: 21 }), { error: 'src/orders.ts has 20 lines' })
+  assert.deepEqual(await bad({ path: 'src/nope.ts' }), { error: 'src/nope.ts is not there' })
+  assert.deepEqual(await bad({ path: '/etc/hosts' }), { error: '/etc/hosts is not in this project' })
+  assert.deepEqual(await bad({ path: '../outside' }), { error: '../outside is outside the project' })
+  assert.deepEqual(await bad({ path: 'src', line: 1 }), { error: 'src is a folder' })
+  assert.deepEqual(await bad({ line: 1 }), { error: 'path names the file to show' })
+
+  // Once the person leaves the files, Claude hears that its show waits for them.
+  assert.equal((await call({ method: 'DELETE', path: `/api/projects/${alpha!.id}/files/sight`, headers: app })).status, 200)
+  const later = await call({ ...link, method: 'POST', path: `/link/${chat.id}/files/show`, body: { path: 'src/orders.ts' } })
+  assert.equal((later.body as { text: string }).text, 'Shown in the files: `src/orders.ts`.\nThe files are not open now: the person sees this when they open it from your message.')
+
+  // A surface there is not, and paths that are not a surface's.
+  assert.deepEqual(await call({ ...link, path: `/link/${chat.id}/nowhere/sight` }), { status: 400, body: { error: 'no surface nowhere' } })
+  assert.equal((await call({ method: 'PUT', path: `/api/projects/${alpha!.id}/nowhere/sight`, headers: app, body: {} })).status, 400)
+  assert.equal((await call({ ...link, method: 'POST', path: `/link/${chat.id}/files/events`, body: [] })).status, 404)
+  assert.equal((await call({ ...link, method: 'POST', path: `/link/${chat.id}/files/sight` })).status, 405)
 })

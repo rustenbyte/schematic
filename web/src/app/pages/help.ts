@@ -216,6 +216,11 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               <kbd>A</kbd> puts what is selected (a part of the map, the open file at its line) into the box of the chat at hand; your question
               follows.
             </li>
+            <li>
+              Claude sees what you have in sight on the map and in the files, and <strong>points</strong> at what it talks about: it lights parts of
+              the map and marks the lines of a file. A map or files you have open show it at once, with what Claude says of it; each show also
+              stays in the chat as a card that shows it again. Claude never changes what is in the middle: that is yours.
+            </li>
           </ul>
         </section>
 
@@ -230,8 +235,9 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
             </li>
             <li>
               <strong>Files</strong>: the project's code, read only. Browse the tree or search it. <kbd>⌘P</kbd> goes to a file by name
-              (<code>:12</code> for a line) and <kbd>⇧⌘F</kbd> searches the files. A file Claude read or changed opens here from the chat. The project's
-              files also open in the middle, with the chat at hand beside them: Files under the project in the sidebar.
+              (<code>:12</code> for a line) and <kbd>⇧⌘F</kbd> searches the files. A file Claude read or changed opens here from the chat, and so do the
+              lines Claude marks for you (Open the file, on its card). The project's files also open in the middle, with the chat at hand beside
+              them: Files under the project in the sidebar.
             </li>
           </ul>
         </section>

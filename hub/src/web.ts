@@ -6,10 +6,11 @@ import { type Chats, type HubEvent, UserError } from './chats.ts'
 import type { Config } from './config.ts'
 import { ProjectFiles } from './files.ts'
 import { readJson } from './link.ts'
-import { type MapEvent, type Maps, readSight, type ShowEvent } from './maps.ts'
+import type { MapEvent, Maps } from './maps.ts'
 import { type Project, scanProjects } from './projects.ts'
 import type { Push } from './push.ts'
 import type { Store } from './store.ts'
+import type { ShowEvent, Surfaces } from './surfaces.ts'
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -61,13 +62,15 @@ export class Web {
   private readonly push: Push
   private readonly files = new ProjectFiles()
   private readonly maps: Maps
+  private readonly surfaces: Surfaces
 
-  constructor(chats: Chats, store: Store, config: Config, push: Push, maps: Maps) {
+  constructor(chats: Chats, store: Store, config: Config, push: Push, maps: Maps, surfaces: Surfaces) {
     this.chats = chats
     this.store = store
     this.config = config
     this.push = push
     this.maps = maps
+    this.surfaces = surfaces
     this.define()
   }
 
@@ -183,14 +186,14 @@ export class Web {
       this.maps.stopScan(project.path)
       return this.maps.view(project.path)
     })
-    // What the person has in sight on the map, for Claude to ask about; none once they leave it.
-    this.route('PUT', '/api/projects/:id/map/sight', async (context) => {
+    // What the person has in sight on a surface (the map, the files), for Claude to ask about; none once they leave it.
+    this.route('PUT', '/api/projects/:id/:surface/sight', async (context) => {
       const project = await this.project(param(context, 0))
-      this.maps.setSight(project.path, readSight(await this.body(context)))
+      this.surfaces.setSight(project.path, param(context, 1), await this.body(context))
       return {}
     })
-    this.route('DELETE', '/api/projects/:id/map/sight', async (context) => {
-      this.maps.setSight((await this.project(param(context, 0))).path, null)
+    this.route('DELETE', '/api/projects/:id/:surface/sight', async (context) => {
+      this.surfaces.setSight((await this.project(param(context, 0))).path, param(context, 1), null)
       return {}
     })
     this.route('GET', '/api/chats', async (context) => chats.list(undefined, context.url.searchParams.get('archived') === '1'))
@@ -381,7 +384,7 @@ export class Web {
     const mapped = (event: MapEvent) => write('map', event)
     this.maps.on('map', mapped)
     const shown = (event: ShowEvent) => write('show', event)
-    this.maps.on('show', shown)
+    this.surfaces.on('show', shown)
     if (chatId !== null) {
       try {
         for (const event of this.chats.events(chatId, sent)) deliver({ kind: 'event', event })
@@ -397,7 +400,7 @@ export class Web {
       clearInterval(ping)
       this.chats.off('hub', listener)
       this.maps.off('map', mapped)
-      this.maps.off('show', shown)
+      this.surfaces.off('show', shown)
     })
   }
 

@@ -29,8 +29,8 @@ import { StepsLine } from '../chat/steps';
 import { TerminalWait } from '../chat/terminal-wait';
 import { Icon } from '../icon';
 import { ToolRow } from '../chat/tool-row';
-import { MapCard } from '../chat/map-card';
-import { ChatModel, isMapShow, quiet, type Entry, type Item } from '../chat-model';
+import { ShowCard } from '../chat/show-card';
+import { ChatModel, isShow, quiet, type Entry, type Item } from '../chat-model';
 import { ChatActions } from '../chat-actions';
 import { ContextMenu } from '../context-menu';
 import { addToDraft, draftKey } from '../drafts';
@@ -56,7 +56,7 @@ function isTyping(target: EventTarget | null): boolean {
 
 @Component({
   selector: 'app-chat',
-  imports: [NgTemplateOutlet, RouterLink, Workbench, DockTabBody, Markdown, ToolRow, MapCard, AskCard, QuestionCard, Composer, Changes, Console, StepsLine, TerminalWait, FileBrowser, Icon],
+  imports: [NgTemplateOutlet, RouterLink, Workbench, DockTabBody, Markdown, ToolRow, ShowCard, AskCard, QuestionCard, Composer, Changes, Console, StepsLine, TerminalWait, FileBrowser, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'onKey($event)', '[class.embedded]': 'embedded()' },
   providers: [FileOpener],
@@ -154,7 +154,7 @@ function isTyping(target: EventTarget | null): boolean {
       <ng-template dockTab="console"><app-console [chatId]="chatId()" [running]="running()" /></ng-template>
       <ng-template dockTab="files" fill>
         @if (chat(); as c) {
-          <app-files [projectId]="c.projectId" [path]="openFile()?.path ?? null" [line]="openFile()?.line ?? null" [stamp]="toolStamp()" (go)="showFile(c.projectId, $event)" />
+          <app-files [projectId]="c.projectId" [path]="openFile()?.path ?? null" [line]="openFile()?.line ?? null" [end]="openFile()?.end ?? null" [stamp]="toolStamp()" (go)="showFile(c.projectId, $event)" />
         }
       </ng-template>
     </app-workbench>
@@ -189,8 +189,8 @@ function isTyping(target: EventTarget | null): boolean {
                   <div class="think-text">{{ item.text }}</div>
                 </details>
               } @else if (item.kind === 'tool') {
-                @if (isMapShow(item.tool)) {
-                  <app-map-card [item]="item" [projectId]="chat()?.projectId ?? ''" />
+                @if (isShow(item.tool); as surface) {
+                  <app-show-card [item]="item" [surface]="surface" [projectId]="chat()?.projectId ?? ''" />
                 } @else {
                   <app-tool [item]="item" [root]="root()" />
                 }
@@ -370,7 +370,7 @@ export class ChatPage implements OnDestroy {
   /** What the empty chat says when docked beside a surface. */
   readonly intro = input<DockIntro | null>(null);
   private readonly host: ElementRef<HTMLElement> = inject(ElementRef);
-  protected readonly isMapShow = isMapShow;
+  protected readonly isShow = isShow;
   private readonly api = inject(Api);
   private readonly live = inject(Live);
   private readonly router = inject(Router);
@@ -395,6 +395,8 @@ export class ChatPage implements OnDestroy {
   protected readonly side = computed(() => this.bench()?.shown() ?? null);
   /** The file open in the Files panel; switching to another chat of the same project keeps it. */
   private readonly file = signal<(FileTarget & { projectId: string }) | null>(null);
+  /** The last show the stream told of: the one before the page opened is not shown again. */
+  private lastTold: object | null = inject(Live).shown()?.show ?? null;
   private readonly browser = viewChild(FileBrowser);
   private readonly injector = inject(Injector);
   /** The folded runs of steps unfolded here, by key. */
@@ -521,17 +523,26 @@ export class ChatPage implements OnDestroy {
   });
 
   constructor() {
-    inject(FileOpener).handle((path, line) => {
+    inject(FileOpener).handle((path, line, end) => {
       const chat = this.chat();
       const relative = chat === null ? null : inProject(path, chat.projectPath);
       if (chat === null || relative === null) return;
-      // Beside the map there is no Files panel: the file opens on the project's Files page.
+      // Docked beside a surface there is no Files tab: the file opens in the middle, in the project's files.
       if (this.embedded()) {
-        void this.router.navigate(['/p', chat.projectId, 'files'], { queryParams: { path: relative, line } });
+        void this.router.navigate(['/p', chat.projectId, 'files'], { queryParams: { path: relative, line, end } });
         return;
       }
-      this.showFile(chat.projectId, { path: relative, line });
+      this.showFile(chat.projectId, { path: relative, line, end });
       this.showSide('files');
+    });
+    // What a chat's Claude shows in the project's files, in the Files tab while it is open: it never opens the tab.
+    effect(() => {
+      const told = this.live.shown();
+      const chat = this.chat();
+      if (told === null || told.surface !== 'files' || told.show === this.lastTold || chat === null || told.projectPath !== chat.projectPath) return;
+      this.lastTold = told.show;
+      if (this.embedded() || this.side() !== 'files') return;
+      untracked(() => this.showFile(chat.projectId, { path: told.show.path, line: told.show.line, end: told.show.end }));
     });
     effect(() => {
       const id = this.chatId();

@@ -10,8 +10,9 @@ import type { EngineInterface, Register } from 'claude-code'
  * - long-polls the hub for requests (usage, commands, a sync after the hub restarts);
  * - puts permission requests and Claude's questions (AskUserQuestion) to the chat, while the terminal dialog stays
  *   open: whichever answers first wins;
- * - with `CI_SCHEMATIC` set, gives Claude schematic's read-only queries as tools, and the project's map in the app
- *   beside the chat: `map_show` shows the person parts of it, `map_view` tells what they have in sight there.
+ * - gives Claude the workbench beside the chat in the app: `files_show` opens a file at the lines it means,
+ *   `files_view` tells what the person has open there; with `CI_SCHEMATIC` set, schematic's read-only queries, and
+ *   the project's map: `map_show` shows the person parts of it, `map_view` tells what they have in sight there.
  *
  * Prompts and slash commands do not come through here: the hub types them into the terminal, so they are the
  * person's own input, as at the keyboard.
@@ -120,12 +121,17 @@ const SCHEMATIC_TOOLS = [
   },
 ] as const
 
-/** The map beside the chat, as tools: the hub places what Claude names and the app shows it. */
-const MAP_TOOLS = [
+/**
+ * The workbench beside the chat, as tools: the surfaces in the middle of the app (the map, the files). `_show` shows the
+ * person what Claude names there, and `_view` tells what they have in sight; the hub answers both.
+ */
+const SURFACE_TOOLS = [
   {
+    surface: 'map',
     name: 'map_show',
     description:
-      "Shows the person what you are talking about on this project's architecture map, which the schematic app draws beside this chat: its sheets, each folder drawn as a C4 diagram of its parts and the calls between them. It opens the sheet of the nearest folder that holds everything you name and lights those parts and calls. Use it whenever you explain how the code is built, where a change goes or went, or how a call travels: point at the parts instead of only naming them, one sheet for each point you make. Name a part by its element id (as map_view and schematic's tools give them, such as `hub.chats`), its file or folder path, or a class or function name. It answers with what it showed and what it could not find.",
+      "Shows the person what you are talking about on this project's architecture map, on the workbench of the schematic app beside this chat: its sheets, each folder drawn as a C4 diagram of its parts and the calls between them. It opens the sheet of the nearest folder that holds everything you name and lights those parts and calls. Use it whenever you explain how the code is built, where a change goes or went, or how a call travels: point at the parts instead of only naming them, one sheet for each point you make. Name a part by its element id (as map_view and schematic's tools give them, such as `hub.chats`), its file or folder path, or a class or function name. It answers with what it showed and what it could not find.",
+    searchHint: 'architecture map sheet show highlight point',
     inputSchema: {
       type: 'object',
       properties: {
@@ -159,16 +165,45 @@ const MAP_TOOLS = [
     },
   },
   {
+    surface: 'map',
     name: 'map_view',
     description:
-      "What the person has in sight on this project's architecture map beside the chat: the sheet and its level, the part or call they selected, and every part on the sheet with its element id. Call it before you answer when they refer to the map: \"this\", \"here\", \"the selected part\", \"what I'm looking at\".",
+      "What the person has in sight on this project's architecture map, on the workbench beside the chat: the sheet and its level, the part or call they selected, and every part on the sheet with its element id. Call it before you answer when they refer to the map: \"this\", \"here\", \"the selected part\", \"what I'm looking at\".",
+    searchHint: 'architecture map sheet selected sight',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    surface: 'files',
+    name: 'files_show',
+    description:
+      "Shows the person a place in this project's code, in the files on the workbench of the schematic app beside this chat: it opens the file there, scrolls to the lines you name and marks them. Use it when you point at code (where a bug is, what to read, what you changed) instead of quoting it at length: one place for each point you make, with its lines rather than the whole file. It answers with what it showed.",
+    searchHint: 'code file lines show open point highlight',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'The file: its path in the project, such as `src/app/chat.ts`, or in full.' },
+        line: { type: 'integer', minimum: 1, description: 'The line to scroll to and mark.' },
+        end: { type: 'integer', minimum: 1, description: 'With line: the last line of the lines to mark.' },
+        note: { type: 'string', description: 'One sentence the person reads with it: what to look at.' },
+      },
+      required: ['path'],
+      additionalProperties: false,
+    },
+  },
+  {
+    surface: 'files',
+    name: 'files_view',
+    description:
+      "What the person has open in this project's files, on the workbench beside the chat: the file, the lines in sight, and the line or lines marked. Call it before you answer when they refer to the code in front of them: \"this file\", \"this line\", \"here\", \"what I have open\".",
+    searchHint: 'code file open line sight',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
 ] as const
 
 let schematicBin: string | undefined
-let mapping = false
-/** What each map_show call showed, by its tool call: it goes to the hub with the call's result, for the chat. */
+/** The surfaces whose tools are registered. */
+const surfaced = new Set<string>()
+/** What each `_show` call showed, by its tool call: it goes to the hub with the call's result, for the chat. */
 const shownBy = new Map<string, unknown>()
 
 function linked(): boolean {
@@ -312,27 +347,34 @@ async function registerSchematic($: EngineInterface, bin: string): Promise<void>
   }
 }
 
-async function registerMap($: EngineInterface): Promise<void> {
-  for (const spec of MAP_TOOLS) {
+/** Gives Claude a surface's tools, once. */
+async function registerSurface($: EngineInterface, surface: string): Promise<void> {
+  if (surfaced.has(surface)) return
+  surfaced.add(surface)
+  for (const spec of SURFACE_TOOLS) {
+    if (spec.surface !== surface) continue
     await $.tool.register({
       name: spec.name,
       description: spec.description,
       inputSchema: spec.inputSchema,
       isReadOnly: true,
       isConcurrencySafe: true,
-      searchHint: 'architecture map sheet show highlight point',
+      searchHint: spec.searchHint,
     })
   }
 }
 
-/** Shows the person parts of the map, or tells what they have in sight on it: the hub answers both. */
-async function map($: EngineInterface, name: string, input: Record<string, unknown>) {
-  if (!linked()) return { deny: 'the map is in the schematic app, which this session is not linked to' }
-  const show = name.endsWith('map_show')
-  const asked = Object.fromEntries(['parts', 'wires', 'sheet', 'level', 'note'].filter((key) => input[key] !== undefined).map((key) => [key, input[key]]))
+/** Shows the person something on a surface of the workbench, or tells what they have in sight there: the hub answers. */
+async function surfaceTool($: EngineInterface, name: string, input: Record<string, unknown>) {
+  const spec = SURFACE_TOOLS.find((tool) => name === tool.name || name.endsWith(`__${tool.name}`))
+  if (spec === undefined) return { deny: `no such tool: ${name}` }
+  if (!linked()) return { deny: 'the workbench is in the schematic app, which this session is not linked to' }
+  const show = spec.name.endsWith('_show')
+  const keys = Object.keys(spec.inputSchema.properties)
+  const asked = Object.fromEntries(keys.filter((key) => input[key] !== undefined).map((key) => [key, input[key]]))
   let response: { ok: boolean; status: number; text: string }
   try {
-    response = await $.http.fetch(`http://hub/link/${chat}/${show ? 'show' : 'sight'}`, {
+    response = await $.http.fetch(`http://hub/link/${chat}/${spec.surface}/${show ? 'show' : 'sight'}`, {
       method: show ? 'POST' : 'GET',
       socketPath: socket,
       headers: { 'content-type': 'application/json', 'x-ci-secret': secret as string },
@@ -500,10 +542,8 @@ export const register: Register = (on) => {
       await registerSchematic($, bin)
     }
     if (!linked()) return result
-    if (schematicBin !== undefined && !mapping) {
-      mapping = true
-      await registerMap($)
-    }
+    await registerSurface($, 'files')
+    if (schematicBin !== undefined) await registerSurface($, 'map')
     await hello($)
     if (!polling) {
       polling = true
@@ -516,7 +556,7 @@ export const register: Register = (on) => {
   on('tool.run', { tool: /^(mcp__hub-link__)?schematic_(routes|trace|chip|flows|flow)$/ }, async ($, e) =>
     schematic($, e.tool, e as Record<string, unknown>),
   ).catch(($, e, next) => next(e))
-  on('tool.run', { tool: /^(mcp__hub-link__)?map_(show|view)$/ }, async ($, e) => map($, e.tool, e as Record<string, unknown>)).catch(
+  on('tool.run', { tool: /^(mcp__hub-link__)?(map|files)_(show|view)$/ }, async ($, e) => surfaceTool($, e.tool, e as Record<string, unknown>)).catch(
     ($, e, next) => next(e),
   )
 
@@ -611,7 +651,7 @@ export const register: Register = (on) => {
     } finally {
       if (id) running.delete(id)
     }
-    // What map_show showed, for the chat to show it again.
+    // What a `_show` tool showed, for the chat to show it again.
     const shown = id === undefined ? undefined : shownBy.get(id)
     if (id !== undefined) shownBy.delete(id)
     // A screenshot or an image file read: the hub keeps the bytes, and the result names them.

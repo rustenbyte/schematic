@@ -10,6 +10,19 @@ const LINE = 20;
 const PAD = 12;
 const PREVIEW_KEY = 'ci.files.preview';
 
+/** The lines in sight in a scrolled box of code lines `count` long: the first and the last, at least partly shown. */
+export function visibleLines(scrollTop: number, height: number, count: number): [number, number] | null {
+  if (count === 0 || height <= 0) return null;
+  const first = Math.min(count, Math.max(1, Math.floor((scrollTop - PAD) / LINE) + 1));
+  const last = Math.min(count, Math.max(first, Math.ceil((scrollTop + height - PAD) / LINE)));
+  return [first, last];
+}
+
+/** The lines marked, for the person: "Line 7", "Lines 7–12". */
+export function markedLabel(line: number, end: number | null): string {
+  return end === null || end <= line ? `Line ${line}` : `Lines ${line}–${end}`;
+}
+
 /** One file of a project, read only: its text with line numbers and colours, a preview of Markdown and SVG, an image. */
 @Component({
   selector: 'app-file-view',
@@ -33,7 +46,7 @@ const PREVIEW_KEY = 'ci.files.preview';
           <button [class.on]="showPreview()" [attr.aria-pressed]="showPreview()" (click)="setPreview(true)">Preview</button>
         </div>
       }
-      <button class="icon-btn" [class.on]="copied()" (click)="copyPath()" [title]="copied() ? 'Copied' : 'Copy the path' + (line() ? ' and line' : '')" [attr.aria-label]="copied() ? 'Copied' : 'Copy the path'">
+      <button class="icon-btn" [class.on]="copied()" (click)="copyPath()" [title]="copied() ? 'Copied' : 'Copy the path' + (line() ? (markedEnd() ? ' and lines' : ' and line') : '')" [attr.aria-label]="copied() ? 'Copied' : 'Copy the path'">
         <app-icon [name]="copied() ? 'check' : 'copy'" [size]="15" />
       </button>
     </header>
@@ -50,11 +63,11 @@ const PREVIEW_KEY = 'ci.files.preview';
           }
         }
         @if (line(); as l) {
-          <span class="at">Line {{ l }}</span>
+          <span class="at">{{ marked(l) }}</span>
         }
       </div>
     }
-    <div class="body" #body>
+    <div class="body" #body (scroll)="reportVisible()">
       @if (error()) {
         <div class="empty-state">
           <span class="glyph"><app-icon name="alert" [size]="20" /></span>
@@ -76,7 +89,7 @@ const PREVIEW_KEY = 'ci.files.preview';
           <div class="code">
             <pre class="gutter" aria-hidden="true" (click)="pick($event)" title="Click a number to mark its line">{{ numbers() }}</pre>
             @if (line(); as l) {
-              <div class="mark" [style.top.px]="top(l)"></div>
+              <div class="mark" [style.top.px]="top(l)" [style.height.px]="markHeight(l)"></div>
             }
             @if (html(); as h) {
               <pre class="text"><code class="hljs" [innerHTML]="h"></code></pre>
@@ -131,6 +144,8 @@ export class FileView {
   readonly path = input.required<string>();
   /** The marked line, scrolled to. */
   readonly line = input<number | null>(null);
+  /** With `line`, the last of the lines marked: Claude marks a range. */
+  readonly end = input<number | null>(null);
   /** Changes when the file may have changed on disk: it is read again, keeping the scroll. */
   readonly stamp = input(0);
   /** Shows a back button (the stacked layout). */
@@ -139,6 +154,8 @@ export class FileView {
   /** A folder of the path was clicked. */
   readonly folder = output<string>();
   readonly closed = output<void>();
+  /** The first and the last line in sight, as they change; null for a preview, an image, or nothing. */
+  readonly visible = output<[number, number] | null>();
 
   private readonly api = inject(Api);
   private readonly body = viewChild<ElementRef<HTMLElement>>('body');
@@ -149,6 +166,7 @@ export class FileView {
   private readonly preview = signal(localStorage.getItem(PREVIEW_KEY) !== 'code');
   private seq = 0;
   private scrolledFor = '';
+  private visibleSaid = '';
 
   protected readonly name = computed(() => baseName(this.path()));
   protected readonly crumbs = computed(() => ancestors(this.path()).map((path) => ({ path, name: baseName(path) })));
@@ -167,6 +185,12 @@ export class FileView {
     return text.endsWith('\n') ? count - 1 : count;
   });
   protected readonly numbers = computed(() => Array.from({ length: this.lineCount() }, (_, index) => index + 1).join('\n'));
+  /** The last line marked, past the first: a range. */
+  protected readonly markedEnd = computed(() => {
+    const line = this.line();
+    const end = this.end();
+    return line !== null && end !== null && end > line ? Math.min(end, this.lineCount() || end) : null;
+  });
 
   constructor() {
     effect(() => {
@@ -186,6 +210,35 @@ export class FileView {
       this.scrolledFor = key;
       body.scrollTop = line === null ? 0 : Math.max(0, this.top(line) - body.clientHeight / 3);
     });
+    // The lines in sight, once the file is shown and as it is shown otherwise.
+    afterRenderEffect(() => {
+      this.file();
+      this.showPreview();
+      this.line();
+      this.reportVisible();
+    });
+  }
+
+  protected marked(line: number): string {
+    return markedLabel(line, this.markedEnd());
+  }
+
+  protected markHeight(line: number): number {
+    return ((this.markedEnd() ?? line) - line + 1) * LINE;
+  }
+
+  /** Says which lines are in sight, when that changed. */
+  protected reportVisible(): void {
+    const body = this.body()?.nativeElement;
+    const file = this.file();
+    const lines =
+      body === undefined || file === null || file.kind !== 'text' || this.showPreview() || file.path !== this.path()
+        ? null
+        : visibleLines(body.scrollTop, body.clientHeight, this.lineCount());
+    const said = JSON.stringify(lines);
+    if (said === this.visibleSaid) return;
+    this.visibleSaid = said;
+    this.visible.emit(lines);
   }
 
   protected top(line: number): number {
@@ -236,7 +289,8 @@ export class FileView {
 
   protected async copyPath(): Promise<void> {
     const line = this.line();
-    const text = line === null ? this.path() : `${this.path()}:${line}`;
+    const end = this.markedEnd();
+    const text = line === null ? this.path() : `${this.path()}:${line}${end === null ? '' : `-${end}`}`;
     try {
       await navigator.clipboard.writeText(text);
       this.copied.set(true);

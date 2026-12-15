@@ -135,6 +135,18 @@ export type MapSight = {
   flow: string | null;
 };
 
+/** The surfaces of the workbench Claude shows the person things on, and asks what they have in sight there. */
+export type SurfaceName = 'map' | 'files';
+
+/** What a chat's Claude showed the person in the project's files: a file, and the lines it marked there. */
+export type FilesShow = { chatId: string; path: string; line: number | null; end: number | null; note: string; at: number };
+
+/** What the person has in sight in a project's files, for Claude to ask about: the file open, its marked lines, the lines in sight. */
+export type FilesSight = { path: string | null; line: number | null; end: number | null; visible: [number, number] | null };
+
+/** What a chat's Claude showed, as the stream tells it: on which surface, in which project. */
+export type Shown = { projectPath: string } & ({ surface: 'map'; show: MapShow } | { surface: 'files'; show: FilesShow });
+
 export class ApiError extends Error {}
 
 /** The hub's API. Every change carries `X-CI`, which another site's page cannot send. */
@@ -177,11 +189,11 @@ export class Api {
   stopScan(projectId: string) {
     return this.call<MapView>('POST', `/api/projects/${projectId}/map/scan/stop`, {});
   }
-  /** Tells the hub what the person has in sight on the map; null once they leave it. */
-  setSight(projectId: string, sight: MapSight | null) {
+  /** Tells the hub what the person has in sight on a surface (the map, the files); null once they leave it. */
+  setSight(projectId: string, surface: SurfaceName, sight: MapSight | FilesSight | null) {
     return sight === null
-      ? this.call<object>('DELETE', `/api/projects/${projectId}/map/sight`)
-      : this.call<object>('PUT', `/api/projects/${projectId}/map/sight`, sight);
+      ? this.call<object>('DELETE', `/api/projects/${projectId}/${surface}/sight`)
+      : this.call<object>('PUT', `/api/projects/${projectId}/${surface}/sight`, sight);
   }
   chats(projectId: string, archived = false) {
     return this.call<Chat[]>('GET', `/api/projects/${projectId}/chats${archived ? '?archived=1' : ''}`);

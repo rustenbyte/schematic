@@ -1,12 +1,14 @@
 import { afterNextRender, ChangeDetectionStrategy, Component, DestroyRef, effect, ElementRef, inject, Injector, input, output, signal, untracked, viewChild } from '@angular/core';
 import { Icon } from '../icon';
+import { Sight } from '../workbench/sight';
 import { rememberFile } from './paths';
 import { type Pick, QuickOpen } from './quick-open';
 import { FileSearch } from './search';
 import { FileTree } from './tree';
 import { FileView } from './viewer';
 
-export type FileTarget = { path: string; line: number | null };
+/** A file to open, at a line, or at lines from `line` to `end` (as Claude marks them). */
+export type FileTarget = { path: string; line: number | null; end?: number | null };
 
 /** True for ⌘P (Ctrl+P elsewhere): Go to file. */
 export function isGoToFile(event: KeyboardEvent): boolean {
@@ -57,11 +59,13 @@ const NAV_WIDTH_KEY = 'ci.files.nav';
             [projectId]="projectId()"
             [path]="open"
             [line]="line()"
+            [end]="end()"
             [stamp]="settled()"
             [back]="!split()"
             (lineChange)="go.emit({ path: open, line: $event })"
             (folder)="showFolder($event)"
             (closed)="showing.set('nav')"
+            (visible)="visible.set($event)"
           />
         } @else {
           <div class="empty-state">
@@ -101,6 +105,8 @@ export class FileBrowser {
   readonly projectId = input.required<string>();
   readonly path = input<string | null>(null);
   readonly line = input<number | null>(null);
+  /** With `line`, the last of the lines marked. */
+  readonly end = input<number | null>(null);
   /** Changes when files may have changed (Claude wrote some): what is shown is read again, a moment later. */
   readonly stamp = input(0);
   readonly go = output<FileTarget>();
@@ -119,13 +125,31 @@ export class FileBrowser {
   protected readonly settled = signal(0);
   private opener: HTMLElement | null = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  /** The lines of the open file in sight. */
+  protected readonly visible = signal<[number, number] | null>(null);
+  private readonly sight = inject(Sight);
 
   constructor() {
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(([entry]) => this.split.set((entry?.contentRect.width ?? 0) >= SPLIT_WIDTH));
     observer?.observe(this.host.nativeElement);
+    // Claude asks what the person has open in the files (files_view): the file, its marked lines, the lines in sight.
+    let told: string | null = null;
+    effect(() => {
+      const projectId = this.projectId();
+      const path = this.path();
+      const line = this.line();
+      const end = this.end();
+      const sight = { path, line, end: line !== null && end !== null && end > line ? end : null, visible: path === null ? null : this.visible() };
+      untracked(() => {
+        if (told !== null && told !== projectId) this.sight.publish(told, 'files', null);
+        told = projectId;
+        this.sight.publish(projectId, 'files', sight);
+      });
+    });
     inject(DestroyRef).onDestroy(() => {
       observer?.disconnect();
       clearTimeout(this.timer);
+      if (told !== null) this.sight.publish(told, 'files', null);
     });
     // Opening a file shows it, and remembers it for Go to file.
     effect(() => {

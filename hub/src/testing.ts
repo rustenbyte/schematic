@@ -4,7 +4,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Chats } from './chats.ts'
 import type { Config } from './config.ts'
-import { Maps } from './maps.ts'
+import { filesSurface, ProjectFiles } from './files.ts'
+import { Maps, mapSurface } from './maps.ts'
+import { Surfaces } from './surfaces.ts'
 import { Push } from './push.ts'
 import { Store } from './store.ts'
 import type { Terminal } from './tmux.ts'
@@ -79,6 +81,7 @@ export type Rig = {
   push: Push
   pushService: FakePushService
   maps: Maps
+  surfaces: Surfaces
   done: () => Promise<void>
 }
 
@@ -108,6 +111,9 @@ export async function rig(overrides: Partial<Config> = {}): Promise<Rig> {
   const pushService = new FakePushService()
   const push = new Push(store, config.pushSubject, pushService.send)
   const maps = new Maps(store, config)
+  const surfaces = new Surfaces()
+  surfaces.register(mapSurface(maps))
+  surfaces.register(filesSurface(new ProjectFiles()))
   return {
     dir,
     config,
@@ -117,6 +123,7 @@ export async function rig(overrides: Partial<Config> = {}): Promise<Rig> {
     push,
     pushService,
     maps,
+    surfaces,
     done: async () => {
       chats.close()
       maps.close()
