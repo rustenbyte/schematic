@@ -366,7 +366,8 @@ kbd {
   border: 1px solid var(--border);
 }
 
-.seg button {
+.seg :is(button, a) {
+  text-decoration: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -384,11 +385,11 @@ kbd {
     color var(--t-fast) var(--ease);
 }
 
-.seg button:hover {
+.seg :is(button, a):hover {
   color: var(--text);
 }
 
-.seg button.on {
+.seg :is(button, a).on {
   background: var(--surface);
   color: var(--text-strong);
   box-shadow: var(--shadow-sm), 0 0 0 1px var(--border);
@@ -405,7 +406,7 @@ kbd {
   font-variant-numeric: tabular-nums;
 }
 
-.seg button.on .count {
+.seg :is(button, a).on .count {
   background: var(--accent-soft);
   color: var(--accent);
 }

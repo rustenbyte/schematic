@@ -1,5 +1,6 @@
 import { afterNextRender, ChangeDetectionStrategy, Component, computed, effect, inject, Injector, input, signal, untracked, viewChild } from '@angular/core';
-import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { ActivatedRoute, Router } from '@angular/router';
 import type { FilesShow } from '../api';
 import { linesOf } from '../chat/show-card';
 import { type FileTarget, FileBrowser, isGoToFile, isSearchFiles } from '../files/browser';
@@ -28,28 +29,19 @@ function typing(target: EventTarget | null): boolean {
 }
 
 /**
- * A project's code as a surface of the workbench, with the chat at hand docked beside it; the open file and line are
- * in the URL. A file Claude read or changed opens here from the chat, and A asks about the open file at its line.
+ * The code, as a view of the workbench: a workflow's own worktree with its chat docked beside it, or a project's main
+ * checkout. The open file and line are in the address. A file Claude read, changed or showed opens here from the
+ * chat, and A asks about the open file at its line (beside a project's files, in a new workflow).
  */
 @Component({
   selector: 'app-files-page',
-  imports: [RouterLink, Icon, FileBrowser, Workbench, DockTabBody, DockedChat],
+  imports: [Icon, FileBrowser, Workbench, DockTabBody, DockedChat],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'onKey($event)' },
   template: `
-    <app-workbench surface="files" surfaceLabel="Files" surfaceIcon="code" initial="chat" [tabs]="tabs" [back]="['/p', projectId()]">
-      <ng-container ngProjectAs="[workbenchHead]">
-        @if (layout.wide()) {
-          <nav class="crumbs title pad" aria-label="Breadcrumb">
-            <a routerLink="/">Overview</a>
-            <app-icon name="chevron-right" [size]="12" />
-            <a [routerLink]="['/p', projectId()]">{{ project()?.name ?? '…' }}</a>
-            <app-icon name="chevron-right" [size]="12" />
-            <span aria-current="page">Files</span>
-          </nav>
-        } @else {
-          <span class="title">{{ project()?.name ?? 'Files' }}<span class="sub">Files</span></span>
-        }
+    <app-workbench surface="files" surfaceLabel="Files" surfaceIcon="code" initial="chat" [projectId]="projectId()" [chatId]="chatId()" [tabs]="tabs()" [back]="['/p', projectId()]">
+      <ng-container ngProjectAs="[surfaceBar]">
+        <span class="where ellipsis">{{ chat() ? 'Its worktree' : 'The main checkout' }}<span class="branch">{{ branch() }}</span></span>
         <button class="btn small" (click)="browser().openQuickOpen()">
           <app-icon name="goto" [size]="14" /> Go to file
           @if (layout.desktop()) {
@@ -73,20 +65,17 @@ function typing(target: EventTarget | null): boolean {
           </button>
         </div>
       }
-      <app-files [projectId]="projectId()" [path]="path() || null" [line]="lineNumber()" [end]="endNumber()" [stamp]="stamp()" (go)="go($event)" />
+      <app-files [projectId]="filesId()" [path]="path() || null" [line]="lineNumber()" [end]="endNumber()" [stamp]="stamp()" (go)="go($event)" />
       </div>
       <ng-template dockTab="chat" fill>
-        <app-docked-chat [projectId]="projectId()" [selection]="opened()" [intro]="intro" (ask)="askAbout()" />
+        <app-docked-chat [projectId]="projectId()" [chatId]="chatId()" view="files" [selection]="opened()" [intro]="intro()" (ask)="askAbout()" />
       </ng-template>
     </app-workbench>
   `,
   styles: `
     :host { display: flex; flex-direction: column; height: 100dvh; }
-    .title.pad { padding-left: var(--s2); }
-    .crumbs { display: flex; align-items: center; gap: 6px; font-weight: 500; }
-    .crumbs a { color: var(--muted); text-decoration: none; border-radius: var(--r-sm); }
-    .crumbs a:hover { color: var(--text); }
-    .crumbs app-icon { color: var(--faint); }
+    .where { flex: 1; min-width: 0; font-size: var(--fs-sm); color: var(--muted); }
+    .where .branch { margin-left: var(--s2); font-family: var(--mono); font-size: var(--fs-xs); color: var(--faint); }
     .code-surface { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
     app-files { flex: 1; min-height: 0; }
     .pointer { display: flex; align-items: flex-start; gap: 10px; flex: none; padding: var(--s2) var(--s2) var(--s2) var(--s3); border-bottom: 1px solid var(--border); background: var(--surface); font-size: var(--fs-ui); line-height: 1.45; }
@@ -100,14 +89,17 @@ function typing(target: EventTarget | null): boolean {
 })
 export class FilesPage {
   readonly projectId = input.required<string>();
-  /** `?path=`: the open file. */
-  readonly path = input<string>();
-  /** `?line=`: its marked line. */
-  readonly line = input<string>();
-  /** `?end=`: with a line, the last of the lines marked (as Claude marks them). */
-  readonly end = input<string>();
+  /** The workflow's chat, whose worktree this is; null for the project's own files. */
+  readonly chatId = input<string | null>(null);
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
+  private readonly query = toSignal(this.route.queryParamMap, { requireSync: true });
+  /** `?path=`: the open file. */
+  readonly path = computed(() => this.query().get('path') ?? undefined);
+  /** `?line=`: its marked line. */
+  readonly line = computed(() => this.query().get('line') ?? undefined);
+  /** `?end=`: with a line, the last of the lines marked (as Claude marks them). */
+  readonly end = computed(() => this.query().get('end') ?? undefined);
   private readonly workspace = inject(Workspace);
   private readonly live = inject(Live);
   protected readonly layout = inject(Layout);
@@ -115,15 +107,25 @@ export class FilesPage {
   private readonly bench = viewChild.required(Workbench);
   private readonly docked = viewChild(DockedChat);
   private readonly injector = inject(Injector);
-  protected readonly tabs: readonly DockTab[] = [{ id: 'chat', label: 'Chat', icon: 'chat', title: 'The chat at hand: A asks it about the open file' }];
-  protected readonly intro: DockIntro = {
-    icon: 'code',
-    title: 'Talk about the code',
-    text: 'The chat at hand, beside the files. Files Claude reads or changes open here.',
-    hint: 'Press A to ask about the open file, at the line marked.',
-  };
+  protected readonly tabs = computed<DockTab[]>(() => [
+    this.chatId() === null
+      ? { id: 'chat', label: 'Ask', icon: 'chat', title: 'A starts a workflow about the open file' }
+      : { id: 'chat', label: 'Chat', icon: 'chat', title: "The workflow's chat: A asks it about the open file" },
+  ]);
+  protected readonly intro = computed<DockIntro>(() =>
+    this.chatId() === null
+      ? { icon: 'code', title: 'Ask about the code', text: 'Press A to start a workflow about the open file, at the line marked.' }
+      : { icon: 'code', title: 'Talk about the code', text: 'The workflow\'s chat, beside its files. Files Claude reads, changes or shows open here.', hint: 'Press A to ask about the open file, at the line marked.' },
+  );
 
   protected readonly project = computed(() => this.workspace.project(this.projectId()));
+  protected readonly chat = computed(() => {
+    const id = this.chatId();
+    return id === null ? null : (this.workspace.chat(id) ?? null);
+  });
+  /** Whose files: the workflow's worktree, by its own id, or the project's. */
+  protected readonly filesId = computed(() => this.chat()?.workdirId ?? this.projectId());
+  protected readonly branch = computed(() => (this.chatId() === null ? (this.project()?.branch ?? '') : (this.chat()?.branch ?? '')));
   protected readonly lineNumber = computed(() => lineParam(this.line()));
   protected readonly endNumber = computed(() => {
     const line = this.lineNumber();
@@ -155,11 +157,12 @@ export class FilesPage {
   );
 
   constructor() {
-    // What a chat's Claude shows in this project's files opens here, in place, and says so.
+    // What the workflow's Claude shows in its files opens here, in place, and says so.
     effect(() => {
       const told = this.live.shown();
       const path = this.project()?.path;
       if (told === null || told.surface !== 'files' || path === undefined || told.projectPath !== path || told.show === this.lastTold) return;
+      if (told.show.chatId !== this.chatId()) return;
       this.lastTold = told.show;
       const show = told.show;
       untracked(() => {
@@ -167,6 +170,9 @@ export class FilesPage {
         this.go({ path: show.path, line: show.line, end: show.end });
       });
     });
+    // ⌘P or ⇧⌘F pressed in the chat opened this view to find a file in.
+    const find = (this.router.currentNavigation()?.extras.state ?? history.state)?.['find'] as unknown;
+    if (find === 'file' || find === 'search') afterNextRender(() => (find === 'file' ? this.browser().openQuickOpen() : this.browser().openSearch()));
     effect(() => {
       const name = this.project()?.name ?? 'Files';
       const path = this.path();
@@ -183,7 +189,7 @@ export class FilesPage {
     });
   }
 
-  /** Puts the open file, at its line, into the box of the chat at hand, in the dock. */
+  /** Puts the open file, at its line, into the box of the workflow's chat; beside a project's files, a new workflow's. */
   protected askAbout(): void {
     const path = this.path();
     if (!path) return;

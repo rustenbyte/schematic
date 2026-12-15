@@ -8,7 +8,6 @@ import { FileOpener } from '../files/opener';
 import { Icon, type IconName } from '../icon';
 import { marksLine, marksOf } from '../map/proposal';
 import { Shows } from '../map/shows';
-import { ChatAtHand } from '../workbench/at-hand';
 
 type ToolItem = Extract<Item, { kind: 'tool' }>;
 
@@ -197,7 +196,6 @@ export class ShowCard {
   readonly surface = input.required<SurfaceName>();
   private readonly shows = inject(Shows);
   private readonly router = inject(Router);
-  private readonly atHand = inject(ChatAtHand);
   /** Opens a file beside the chat, or in the middle: none outside a chat. */
   protected readonly opener = inject(FileOpener, { optional: true });
 
@@ -244,32 +242,28 @@ export class ShowCard {
 
   protected showOnMap(): void {
     const show = this.mapShow();
-    const projectId = this.projectId();
-    if (show === null || projectId === '') return;
-    this.atHand.set(projectId, show.chatId);
-    this.shows.ask(projectId, show);
-    const map = `/p/${projectId}/map`;
-    if (this.router.url.split('#')[0] !== map) void this.router.navigate(['/p', projectId, 'map']);
+    if (show === null) return;
+    this.shows.ask(show);
+    this.open(show.chatId, 'schema');
   }
 
   protected showOnGitHub(): void {
     const show = this.githubShow();
-    const projectId = this.projectId();
-    if (show === null || projectId === '') return;
-    this.atHand.set(projectId, show.chatId);
-    this.shows.askGitHub(projectId, show);
-    const github = `/p/${projectId}/github`;
-    if (this.router.url.split('?')[0] !== github) void this.router.navigate(['/p', projectId, 'github']);
+    if (show === null) return;
+    this.shows.askGitHub(show);
+    this.open(show.chatId, 'github');
   }
 
   protected showOnApp(): void {
     const show = this.appShow();
-    const projectId = this.projectId();
-    if (show === null || projectId === '') return;
-    this.atHand.set(projectId, show.chatId);
-    this.shows.askApp(projectId, show);
-    const app = `/p/${projectId}/app`;
-    if (this.router.url.split('?')[0] !== app) void this.router.navigate(['/p', projectId, 'app']);
+    if (show === null) return;
+    this.shows.askApp(show);
+    this.open(show.chatId, 'app');
+  }
+
+  /** Opens the view of the workflow whose Claude showed it, unless it is open: it then takes the show at once. */
+  private open(chatId: string, view: string): void {
+    if (this.router.url.split(/[?#]/)[0] !== `/c/${chatId}/${view}`) void this.router.navigate(['/c', chatId, view]);
   }
 
   protected openFile(): void {

@@ -196,6 +196,10 @@ test("a chat in its own worktree has its files read from there, by the worktree'
   assert.equal((file.body as { text: string }).text, 'on the branch\n')
   assert.equal((await call({ path: `/api/projects/${alpha!.id}/file?path=notes.md` })).status, 400)
   assert.equal((await call({ path: '/api/projects/nothing/tree?path=' })).status, 400)
+  // What the person has open in those files is in sight in the project, for the chat's Claude.
+  const put = await call({ method: 'PUT', path: `/api/projects/${seen.workdirId}/files/sight`, headers: app, body: { path: 'notes.md', line: 1, end: null, visible: [1, 1] } })
+  assert.equal(put.status, 200)
+  assert.match(r.surfaces.sight(((await call({ path: `/api/projects/${alpha!.id}` })).body as { path: string }).path, 'files', chat.id).text, /`notes\.md` open/)
 })
 
 test('an image is sent sandboxed, so an SVG opened on its own runs nothing', async () => {

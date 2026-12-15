@@ -143,6 +143,9 @@ test("a chat's app runs every server of its launch file, on ports of their own, 
   const said = await until(() => r.apps.running(chatId)?.servers[0]?.output.find((line) => line.startsWith('listening')), 'the server to say its ports')
   assert.equal(said, `listening on ${webServer!.port}, the api on ${apiServer!.port}, argv --port ${webServer!.port}`)
 
+  // A page that opens is told of it first, as it runs.
+  assert.deepEqual(r.apps.runningEvents().map((event) => [event.chatId, event.app.run?.slot]), [[chatId, slot]])
+
   // Started again while it runs, it is the same run; another server can be shown on the slot.
   assert.equal((await r.apps.start(path, chatId)).run?.startedAt, running.startedAt)
   await r.apps.choose(path, chatId, 'api')
@@ -154,6 +157,7 @@ test("a chat's app runs every server of its launch file, on ports of their own, 
   assert.equal(r.apps.running(chatId), null)
   assert.equal(r.apps.target(slot), null)
   assert.equal(told.at(-1)?.run, null)
+  assert.deepEqual(r.apps.runningEvents(), [])
   await until(async () => !(await answers(webServer!.port)) || undefined, 'the web server to stop')
   await until(async () => !(await answers(apiServer!.port)) || undefined, 'the api server to stop')
 })

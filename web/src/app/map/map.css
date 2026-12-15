@@ -345,17 +345,16 @@
 
 
   /* The header: the sheet's path as the title, and under it the state and the scan. */
-  .topbar .title { display: flex; flex-direction: column; gap: 1px; overflow: visible; }
-  .topbar .title.pad { padding-left: var(--s2); }
+  .map-title { flex: 1; display: flex; flex-direction: column; gap: 1px; min-width: 0; }
   .where { display: flex; align-items: baseline; gap: 6px; min-width: 0; font-size: var(--fs-md); }
   .where button { flex: none; border: 0; background: none; padding: 0; border-radius: var(--r-sm); color: var(--muted); font-weight: 500; }
   .where button:hover { color: var(--accent); }
   .where .here { color: var(--text-strong); font-weight: 650; font-stretch: 112%; letter-spacing: -0.01em; }
-  .where .sep, .topbar .sub .sep { color: var(--border-strong); }
-  .topbar .sub { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; }
+  .where .sep, .map-title .sub .sep { color: var(--border-strong); }
+  .map-title .sub { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; }
   .inline-select { max-width: 180px; height: 20px; padding: 0 2px; border: 0; border-radius: var(--r-sm); background: none; color: var(--text); font-size: var(--fs-sm); font-weight: 550; cursor: pointer; }
   .inline-select:hover { background: var(--surface-2); }
-  .topbar .scan-state { font-size: var(--fs-sm); }
+  .map-title .scan-state { font-size: var(--fs-sm); }
   /* The sheets on a phone, where there is no sidebar to list them. */
   .phone-sheets { display: flex; flex-direction: column; gap: 1px; padding: var(--s2); }
   .phone-sheets button { display: flex; align-items: center; gap: var(--s2); height: 40px; padding: 0 var(--s3) 0 calc(var(--s3) + var(--depth, 0) * 16px); border: 0; border-radius: var(--r); background: none; color: var(--text); font-size: var(--fs-md); text-align: left; }

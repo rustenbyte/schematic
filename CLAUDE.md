@@ -87,10 +87,14 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
   - `context-menu.ts`: the app's one menu (right-click, the menu key, a ⋯ button); `chat-actions.ts` is a chat's.
   - `pages/help.ts`: the in-app help, for the person using the app. Change it with any feature or key it describes:
     its `SHORTCUTS` must list every key the app answers.
-  - `workbench/*`: the frame every page in the middle is built on: a surface (the chat, the map, GitHub, the files) with the
-    dock beside it (`frame.ts`), the chat at hand in each project (`at-hand.ts`), that chat docked (`docked-chat.ts`)
-    and what the person has in sight on each surface, for Claude (`sight.ts`). A new view of a project is another
-    surface on the frame, not a page with a side panel of its own; Claude's shows on it offer, and never switch.
+  - `workbench/*`: the frame every page in the middle is built on (`frame.ts`): a view in the middle with the dock
+    beside it, in one of two scopes. A workflow (`/c/:chatId`, `workflow-page.ts`; a chat is a workflow to the person)
+    has its Chat, App, Schema, Files (its worktree) and GitHub; a project (`/p/:projectId`) its Workflows and its own
+    Schema, Files and GitHub. The top bar holds the scope's title and its views (`views.ts`: ⌥1 and on, the view each
+    workflow had open last, a dot where Claude showed something unseen); a view's own controls are in its toolbar row
+    (`[surfaceBar]`). The workflow's chat is docked beside its other views (`docked-chat.ts`; on a project's, A starts
+    a workflow), and `sight.ts` keeps what the person has in sight, for Claude. A new view is another view on the
+    frame, not a page with a side panel of its own; Claude's shows on it offer, and never switch.
   - `app-surface/*`: the app surface (`app-page.ts`: the app framed from its slot, the Element and Log tabs, Claude's
     options), its pure logic in `model.ts`. What comes from the app's page is checked and cut to size there.
   - `../overlay/overlay.ts`: the script the slots add to the app's pages, plain TypeScript with no imports (the hub

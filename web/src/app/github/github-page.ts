@@ -15,7 +15,8 @@ import {
   viewChild,
 } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
-import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { ActivatedRoute, Router } from '@angular/router';
 import { Api, type GitHubEdit, type GitHubItem, type GitHubShow, type GitHubSight, type GitHubView } from '../api';
 import { ago } from '../format';
 import { Icon } from '../icon';
@@ -70,23 +71,12 @@ function byOpenThenRecent(a: GitHubItem, b: GitHubItem): number {
  */
 @Component({
   selector: 'app-github-page',
-  imports: [NgTemplateOutlet, RouterLink, Icon, Workbench, DockTabBody, DockedChat, GitHubItemView, GitHubLabelChip],
+  imports: [NgTemplateOutlet, Icon, Workbench, DockTabBody, DockedChat, GitHubItemView, GitHubLabelChip],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'onKey($event)', '(window:focus)': 'load(projectId())' },
   template: `
-    <app-workbench surface="github" surfaceLabel="GitHub" surfaceIcon="board" initial="chat" [tabs]="tabs" [back]="['/p', projectId()]">
-      <ng-container ngProjectAs="[workbenchHead]">
-        @if (layout.wide()) {
-          <nav class="crumbs title pad" aria-label="Breadcrumb">
-            <a routerLink="/">Overview</a>
-            <app-icon name="chevron-right" [size]="12" />
-            <a [routerLink]="['/p', projectId()]">{{ project()?.name ?? '…' }}</a>
-            <app-icon name="chevron-right" [size]="12" />
-            <span aria-current="page">GitHub</span>
-          </nav>
-        } @else {
-          <span class="title">{{ project()?.name ?? 'GitHub' }}<span class="sub">GitHub</span></span>
-        }
+    <app-workbench surface="github" surfaceLabel="GitHub" surfaceIcon="board" initial="chat" [projectId]="projectId()" [chatId]="chatId()" [tabs]="tabs()" [back]="['/p', projectId()]">
+      <ng-container ngProjectAs="[surfaceBar]">
         @if (layout.wide()) {
           <span class="read" [title]="readTitle()">{{ readLabel() }}</span>
         }
@@ -410,7 +400,7 @@ function byOpenThenRecent(a: GitHubItem, b: GitHubItem): number {
         </div>
       </div>
       <ng-template dockTab="chat" fill>
-        <app-docked-chat [projectId]="projectId()" [selection]="selectedLabel()" [intro]="intro" (ask)="askAbout()" />
+        <app-docked-chat [projectId]="projectId()" [chatId]="chatId()" view="github" [selection]="selectedLabel()" [intro]="intro()" (ask)="askAbout()" />
       </ng-template>
       <ng-template dockTab="item">
         <app-github-item [projectId]="projectId()" [number]="selectedNumber()" [item]="selected()" [github]="github()" (select)="pick($event)" (change)="change($event.number, $event.change)" />
@@ -465,11 +455,6 @@ function byOpenThenRecent(a: GitHubItem, b: GitHubItem): number {
   `,
   styles: `
     :host { display: flex; flex-direction: column; height: 100dvh; }
-    .title.pad { padding-left: var(--s2); }
-    .crumbs { display: flex; align-items: center; gap: 6px; font-weight: 500; }
-    .crumbs a { color: var(--muted); text-decoration: none; border-radius: var(--r-sm); }
-    .crumbs a:hover { color: var(--text); }
-    .crumbs app-icon { color: var(--faint); }
     .gh-surface { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
     .toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); flex: none; padding: var(--s2) var(--s3); border-bottom: 1px solid var(--border); }
     .filter { flex: 1 1 200px; max-width: 360px; min-width: 150px; }
@@ -621,20 +606,26 @@ function byOpenThenRecent(a: GitHubItem, b: GitHubItem): number {
 })
 export class GitHubPage implements OnDestroy {
   readonly projectId = input.required<string>();
+  /** The workflow whose Claude shows things here; null on the project's own GitHub. */
+  readonly chatId = input<string | null>(null);
+  private readonly address = toSignal(inject(ActivatedRoute).queryParamMap, { requireSync: true });
+  private param(name: string): string | undefined {
+    return this.address().get(name) ?? undefined;
+  }
   /** `?view=`: milestones, board or issues. */
-  readonly view = input<string>();
+  readonly view = computed(() => this.param('view'));
   /** `?milestone=`: the milestone open, by number (and the list's filter). */
-  readonly milestoneParam = input<string>(undefined, { alias: 'milestone' });
+  readonly milestoneParam = computed(() => this.param('milestone'));
   /** `?project=`: the Project whose board is open, by number. */
-  readonly projectParam = input<string>(undefined, { alias: 'project' });
+  readonly projectParam = computed(() => this.param('project'));
   /** `?item=`: the issue or pull request selected. */
-  readonly item = input<string>();
+  readonly item = computed(() => this.param('item'));
   /** `?q=`: the filter. */
-  readonly q = input<string>();
+  readonly q = computed(() => this.param('q'));
   /** `?state=`: the list's open (the default), closed or all. */
-  readonly state = input<string>();
+  readonly state = computed(() => this.param('state'));
   /** `?kind=`: the list's issues or pull requests (both by default). */
-  readonly kind = input<string>();
+  readonly kind = computed(() => this.param('kind'));
 
   private readonly api = inject(Api);
   private readonly router = inject(Router);
@@ -658,16 +649,22 @@ export class GitHubPage implements OnDestroy {
     { id: 'closed', label: 'Closed' },
     { id: 'all', label: 'All' },
   ] as const;
-  protected readonly tabs: readonly DockTab[] = [
-    { id: 'chat', label: 'Chat', icon: 'chat', title: 'The chat at hand: A asks it about the selected issue' },
+  protected readonly tabs = computed<DockTab[]>(() => [
+    this.chatId() === null
+      ? { id: 'chat', label: 'Ask', icon: 'chat', title: 'A starts a workflow about the selected issue' }
+      : { id: 'chat', label: 'Chat', icon: 'chat', title: "The workflow's chat: A asks it about the selected issue" },
     { id: 'item', label: 'Item', icon: 'issue', title: 'The selected issue or pull request in full (Enter)' },
-  ];
-  protected readonly intro: DockIntro = {
-    icon: 'board',
-    title: 'Plan with Claude',
-    text: 'The chat at hand, beside the project’s GitHub. Claude can show you issues here, and change them with gh; this reads GitHub again when it is done.',
-    hint: 'Select an issue and press A to ask about it.',
-  };
+  ]);
+  protected readonly intro = computed<DockIntro>(() =>
+    this.chatId() === null
+      ? { icon: 'board', title: 'Plan with Claude', text: 'Select an issue and press A to start a workflow about it.' }
+      : {
+          icon: 'board',
+          title: 'Plan with Claude',
+          text: 'The workflow’s chat, beside the project’s GitHub. Claude can show you issues here, and change them with gh; this reads GitHub again when it is done.',
+          hint: 'Select an issue and press A to ask about it.',
+        },
+  );
   protected readonly ago = ago;
   protected readonly since = since;
   protected readonly initials = initials;
@@ -820,12 +817,12 @@ export class GitHubPage implements OnDestroy {
       const told = path === undefined ? undefined : this.live.github().get(path);
       if (told !== undefined) untracked(() => this.loaded.set(this.withPending(told)));
     });
-    // A show asked for from a chat's card, once GitHub is read.
+    // A show asked for from this workflow's card, once GitHub is read.
     effect(() => {
-      const projectId = this.projectId();
-      if (this.github()?.fetchedAt == null || this.shows.askedGitHub() === null) return;
+      const chatId = this.chatId();
+      if (chatId === null || this.github()?.fetchedAt == null || this.shows.askedGitHub() === null) return;
       untracked(() => {
-        const show = this.shows.takeGitHub(projectId);
+        const show = this.shows.takeGitHub(chatId);
         if (show !== null) this.apply(show);
       });
     });
@@ -845,11 +842,12 @@ export class GitHubPage implements OnDestroy {
         );
       });
     });
-    // What a chat's Claude shows on this project's GitHub, while it is open: here, in place.
+    // What the workflow's Claude shows on GitHub, while it is open: here, in place.
     effect(() => {
       const told = this.live.shown();
       const path = this.project()?.path;
       if (told === null || told.surface !== 'github' || path === undefined || told.projectPath !== path || told.show === this.lastTold) return;
+      if (told.show.chatId !== this.chatId()) return;
       this.lastTold = told.show;
       const show = told.show;
       untracked(() => this.apply(show));
@@ -1058,7 +1056,7 @@ export class GitHubPage implements OnDestroy {
     afterNextRender(() => this.bodyEl()?.nativeElement.querySelector(`[data-number="${number}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }), { injector: this.injector });
   }
 
-  /** Puts the selected issue or pull request into the box of the chat at hand, in the dock. */
+  /** Puts the selected issue or pull request into the box of the workflow's chat; on the project's, a new workflow's. */
   protected askAbout(): void {
     const item = this.selected();
     if (item === null) return;

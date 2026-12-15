@@ -13,7 +13,7 @@ import {
   untracked,
   viewChild,
 } from '@angular/core';
-import { Router, RouterLink } from '@angular/router';
+import { Router } from '@angular/router';
 import type { OverlayComponent, OverlaySelection, ToOverlay } from '../../overlay/overlay';
 import { Api, type AppShow, type AppView } from '../api';
 import { ContextMenu, type MenuEntry } from '../context-menu';
@@ -21,7 +21,6 @@ import { Icon } from '../icon';
 import { Layout } from '../layout';
 import { Live } from '../live';
 import { Shows } from '../map/shows';
-import { atHand, ChatAtHand } from '../workbench/at-hand';
 import { DockedChat, type DockIntro } from '../workbench/docked-chat';
 import { DockTabBody, Workbench, type DockTab } from '../workbench/frame';
 import { Sight } from '../workbench/sight';
@@ -48,34 +47,23 @@ function typing(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
 }
 
-/** What the chat at hand is asked when its project has no launch file. */
+/** What the workflow's chat is asked when its project has no launch file. */
 export const WRITE_LAUNCH =
   'Write a `.claude/launch.json` for this project, so schematic can run its app on the workbench (app_show says how), and show me the app.';
 
 /**
- * The project's running app as a surface of the workbench: the chat at hand's app, run from its own worktree by the
- * hub and shown on a port of its own, with that chat docked beside it. Alt+click selects an element for Claude, and A
+ * A workflow's running app, as its view on the workbench: run from the workflow's own worktree by the hub and shown on
+ * a port of its own, with the workflow's chat docked beside it. Alt+click selects an element for Claude, and A
  * asks about it; Claude opens pages, outlines elements and offers CSS options to try here.
  */
 @Component({
   selector: 'app-app-page',
-  imports: [RouterLink, Icon, Workbench, DockTabBody, DockedChat, AppElement, AppLog],
+  imports: [Icon, Workbench, DockTabBody, DockedChat, AppElement, AppLog],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'onKey($event)', '(window:message)': 'onMessage($event)' },
   template: `
-    <app-workbench surface="app" surfaceLabel="App" surfaceIcon="monitor" initial="chat" [tabs]="tabs()" [back]="['/p', projectId()]">
-      <ng-container ngProjectAs="[workbenchHead]">
-        @if (layout.wide()) {
-          <nav class="crumbs title pad" aria-label="Breadcrumb">
-            <a routerLink="/">Overview</a>
-            <app-icon name="chevron-right" [size]="12" />
-            <a [routerLink]="['/p', projectId()]">{{ project()?.name ?? '…' }}</a>
-            <app-icon name="chevron-right" [size]="12" />
-            <span aria-current="page">App</span>
-          </nav>
-        } @else if (!origin()) {
-          <span class="title">{{ project()?.name ?? 'App' }}<span class="sub">App</span></span>
-        }
+    <app-workbench surface="app" surfaceLabel="App" surfaceIcon="monitor" initial="chat" [projectId]="projectId()" [chatId]="chatId()" [tabs]="tabs()" [back]="['/p', projectId()]">
+      <ng-container ngProjectAs="[surfaceBar]">
         @if (view(); as v) {
           @if (layout.wide() && v.servers.length > 1 && v.run) {
             <select class="input server" [value]="v.run.shown" (change)="showServer($any($event.target).value)" aria-label="The server shown" title="The server shown">
@@ -151,14 +139,7 @@ export const WRITE_LAUNCH =
             <button type="button" class="btn small primary" [disabled]="chosen() === null" (click)="build()">Build this</button>
           </div>
         }
-        @if (!chat()) {
-          <div class="state empty-state">
-            <span class="glyph"><app-icon name="monitor" [size]="20" /></span>
-            <h2>No chat to run it for</h2>
-            <p>The app runs in a chat's own worktree, so what Claude changes shows here. Start a chat to run it.</p>
-            <button type="button" class="btn primary" (click)="docked()?.start()"><app-icon name="plus" [size]="14" /> New chat</button>
-          </div>
-        } @else if (failure()) {
+        @if (failure()) {
           <div class="state empty-state">
             <span class="glyph fault"><app-icon name="alert" [size]="20" /></span>
             <h2>The app could not be reached</h2>
@@ -208,13 +189,13 @@ export const WRITE_LAUNCH =
           <div class="state empty-state">
             <span class="glyph"><app-icon name="monitor" [size]="20" /></span>
             <h2>The app is not running</h2>
-            <p>{{ chat()?.title }}: its servers start in the chat's worktree.</p>
+            <p>Its servers start in the workflow's worktree.</p>
             <button type="button" class="btn primary" (click)="start()"><app-icon name="play" [size]="14" /> Start</button>
           </div>
         }
       </div>
       <ng-template dockTab="chat" fill>
-        <app-docked-chat [projectId]="projectId()" [selection]="selectionName()" [intro]="intro" (ask)="askAbout()" />
+        <app-docked-chat [projectId]="projectId()" [chatId]="chatId()" view="app" [selection]="selectionName()" [intro]="intro" (ask)="askAbout()" />
       </ng-template>
       <ng-template dockTab="element">
         <app-app-element [selection]="selection()" [touch]="!layout.desktop()" (openFile)="openFile($event)" (onMap)="showOnMap($event)" (ask)="askAbout()" />
@@ -229,7 +210,6 @@ export const WRITE_LAUNCH =
   `,
   styles: `
     :host { display: flex; flex-direction: column; height: 100dvh; }
-    .title.pad { padding-left: var(--s2); }
     .crumbs { display: flex; align-items: center; gap: 6px; font-weight: 500; }
     .crumbs a { color: var(--muted); text-decoration: none; border-radius: var(--r-sm); }
     .crumbs a:hover { color: var(--text); }
@@ -263,11 +243,12 @@ export const WRITE_LAUNCH =
 })
 export class AppPage implements OnDestroy {
   readonly projectId = input.required<string>();
+  /** The workflow whose app this is. */
+  readonly chatId = input.required<string>();
   private readonly api = inject(Api);
   private readonly live = inject(Live);
   private readonly router = inject(Router);
   private readonly workspace = inject(Workspace);
-  private readonly atHand = inject(ChatAtHand);
   private readonly shows = inject(Shows);
   private readonly sight = inject(Sight);
   private readonly injector = inject(Injector);
@@ -282,25 +263,17 @@ export class AppPage implements OnDestroy {
   protected readonly intro: DockIntro = {
     icon: 'monitor',
     title: 'Talk about the app',
-    text: 'The chat at hand, beside its app: the app runs from its worktree, so what Claude changes shows here.',
+    text: 'The workflow’s chat, beside its app: the app runs from its worktree, so what Claude changes shows here.',
     hint: 'Alt+click an element to select it; Claude sees it, and A asks about it.',
   };
 
   protected readonly project = computed(() => this.workspace.project(this.projectId()));
-  /** The chat whose app this is: the chat at hand. */
-  protected readonly chat = computed(() =>
-    atHand(
-      this.workspace.chats().filter((chat) => chat.projectId === this.projectId()),
-      this.atHand.chosen(this.projectId()),
-    ),
-  );
-  private readonly chatId = computed(() => this.chat()?.id ?? null);
   /** The chat's app as the hub last told: loaded as it opens, then from the stream. */
   private readonly loaded = signal<AppView | null>(null);
   protected readonly view = computed(() => {
     const chatId = this.chatId();
     const loaded = this.loaded();
-    return chatId === null || loaded?.chatId !== chatId ? null : loaded;
+    return loaded?.chatId !== chatId ? null : loaded;
   });
   protected readonly failure = signal('');
   protected readonly server = computed(() => shownServer(this.view()?.run ?? null));
@@ -338,7 +311,7 @@ export class AppPage implements OnDestroy {
   protected readonly tabs = computed<readonly DockTab[]>(() => {
     const problems = this.view()?.run?.problems.length ?? 0;
     return [
-      { id: 'chat', label: 'Chat', icon: 'chat', title: 'The chat at hand: A asks it about the selected element' },
+      { id: 'chat', label: 'Chat', icon: 'chat', title: "The workflow's chat: A asks it about the selected element" },
       { id: 'element', label: 'Element', icon: 'pointer', title: 'The element selected in the app, and the components it is in' },
       { id: 'log', label: 'Log', icon: 'terminal', count: problems || undefined, title: "What went wrong in the app, and its servers' output" },
     ];
@@ -354,18 +327,17 @@ export class AppPage implements OnDestroy {
   private told: string | null = null;
 
   constructor() {
-    // The chat at hand's app: its launch file and its run, and the app started if it is not running.
+    // The workflow's app: its launch file and its run, and the app started if it is not running.
     effect(() => {
       const projectId = this.projectId();
       const chatId = this.chatId();
       untracked(() => {
         this.reset();
-        if (chatId !== null) void this.load(projectId, chatId);
+        void this.load(projectId, chatId);
       });
     });
     effect(() => {
-      const chatId = this.chatId();
-      const told = chatId === null ? undefined : this.live.apps().get(chatId);
+      const told = this.live.apps().get(this.chatId());
       if (told !== undefined) untracked(() => this.loaded.set(told));
     });
     // The frame loads the page wanted once the app is shown on a port.
@@ -378,7 +350,7 @@ export class AppPage implements OnDestroy {
         frame.src = `${origin}${this.wanted}`;
       });
     });
-    // What the chat at hand's Claude shows on its app, here in place.
+    // What the workflow's Claude shows on its app, here in place.
     effect(() => {
       const told = this.live.shown();
       const path = this.project()?.path;
@@ -390,9 +362,10 @@ export class AppPage implements OnDestroy {
     });
     // A show asked for from a chat (a click on its card).
     effect(() => {
-      if (this.shows.askedApp() === null || this.chatId() === null) return;
+      const chatId = this.chatId();
+      if (this.shows.askedApp() === null) return;
       untracked(() => {
-        const show = this.shows.takeApp(this.projectId());
+        const show = this.shows.takeApp(chatId);
         if (show !== null) {
           this.bench().showSurface();
           this.apply(show);
@@ -415,10 +388,7 @@ export class AppPage implements OnDestroy {
     effect(() => {
       const projectId = this.projectId();
       const chatId = this.chatId();
-      const sight =
-        chatId === null
-          ? null
-          : { chatId, server: this.view()?.run?.shown ?? '', path: this.path(), title: this.title(), selection: this.selection(), frame: this.frameSize() };
+      const sight = { chatId, server: this.view()?.run?.shown ?? '', path: this.path(), title: this.title(), selection: this.selection(), frame: this.frameSize() };
       untracked(() => {
         if (this.told !== null && this.told !== projectId) this.sight.publish(this.told, 'app', null);
         this.told = projectId;
@@ -464,7 +434,6 @@ export class AppPage implements OnDestroy {
 
   private async act(call: (projectId: string, chatId: string) => Promise<AppView>): Promise<void> {
     const chatId = this.chatId();
-    if (chatId === null) return;
     try {
       this.failure.set('');
       this.started.add(chatId);
@@ -620,7 +589,7 @@ export class AppPage implements OnDestroy {
     this.post({ source: 'schematic', kind: 'css', css: option?.css ?? null, component: option?.component ?? null });
   }
 
-  /** Asks the chat at hand to build the option on. */
+  /** Asks the workflow's chat to build the option on. */
   protected build(): void {
     const show = this.shown();
     const index = this.chosen();
@@ -637,7 +606,7 @@ export class AppPage implements OnDestroy {
     this.draft(WRITE_LAUNCH);
   }
 
-  /** Puts the selected element into the box of the chat at hand, in the dock. */
+  /** Puts the selected element into the box of the workflow's chat, in the dock. */
   protected askAbout(): void {
     const picked = this.selection();
     if (picked === null) return;
@@ -651,16 +620,16 @@ export class AppPage implements OnDestroy {
     else afterNextRender(() => this.docked()?.draft(text), { injector: this.injector });
   }
 
-  /** A component's file in the project's files, at its line. */
+  /** A component's file in the workflow's files, at its line. */
   protected openFile(component: OverlayComponent): void {
     if (component.file === null) return;
-    void this.router.navigate(['/p', this.projectId(), 'files'], { queryParams: { path: component.file, line: component.line } });
+    void this.router.navigate(['/c', this.chatId(), 'files'], { queryParams: { path: component.file, line: component.line } });
   }
 
   /** A component's file on the map: the sheet that holds it, with its part lit. */
   protected async showOnMap(component: OverlayComponent): Promise<void> {
     const chatId = this.chatId();
-    if (component.file === null || chatId === null) return;
+    if (component.file === null) return;
     const base = `/api/projects/${this.projectId()}/map/`;
     try {
       const states = (await (await fetch(`${base}states`)).json()) as { current?: string };
@@ -671,8 +640,8 @@ export class AppPage implements OnDestroy {
         this.notice.set(`${component.file} is not on the map: scan the project, or look for its folder there.`);
         return;
       }
-      this.shows.ask(this.projectId(), show);
-      void this.router.navigate(['/p', this.projectId(), 'map']);
+      this.shows.ask(show);
+      void this.router.navigate(['/c', chatId, 'schema']);
     } catch {
       this.notice.set('The map could not be reached.');
     }

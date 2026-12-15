@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { extname, join, normalize, sep } from 'node:path'
 import type { AppEvent, Apps } from './apps.ts'
 import { access, fromApp } from './auth.ts'
-import { type Chats, type HubEvent, UserError } from './chats.ts'
+import { type Chats, type ChatView, type HubEvent, UserError } from './chats.ts'
 import type { Config } from './config.ts'
 import { ProjectFiles } from './files.ts'
 import { type GitHub, type GitHubEvent, readGitHubEdit } from './github.ts'
@@ -107,9 +107,14 @@ export class Web {
     return found
   }
 
+  /** The chat whose own worktree a `workdirId` names, if it names one. */
+  private worktreeOf(id: string): ChatView | undefined {
+    return [...this.chats.list(), ...this.chats.list(undefined, true)].find((found) => found.worktree !== null && found.workdirId === id)
+  }
+
   /** The folder whose files are read: a project's, or a chat's own worktree of one (its `workdirId`). */
   private async folder(id: string): Promise<string> {
-    const chat = [...this.chats.list(), ...this.chats.list(undefined, true)].find((found) => found.worktree !== null && found.workdirId === id)
+    const chat = this.worktreeOf(id)
     if (chat !== undefined) {
       await this.project(chat.projectId)
       return chat.workdir
@@ -271,13 +276,15 @@ export class Web {
       return this.apps.choose(project.path, text(body.chat, 'chat'), text(body.server, 'server'))
     })
     // What the person has in sight on a surface (the map, the files), for Claude to ask about; none once they leave it.
+    // A workflow's files are seen by its worktree's id: the sight is its project's.
+    const seenIn = (id: string) => this.project(this.worktreeOf(id)?.projectId ?? id)
     this.route('PUT', '/api/projects/:id/:surface/sight', async (context) => {
-      const project = await this.project(param(context, 0))
+      const project = await seenIn(param(context, 0))
       this.surfaces.setSight(project.path, param(context, 1), await this.body(context))
       return {}
     })
     this.route('DELETE', '/api/projects/:id/:surface/sight', async (context) => {
-      this.surfaces.setSight((await this.project(param(context, 0))).path, param(context, 1), null)
+      this.surfaces.setSight((await seenIn(param(context, 0))).path, param(context, 1), null)
       return {}
     })
     this.route('GET', '/api/chats', async (context) => chats.list(undefined, context.url.searchParams.get('archived') === '1'))
@@ -482,6 +489,8 @@ export class Web {
     this.github.on('github', github)
     const app = (event: AppEvent) => write('app', event)
     this.apps.on('app', app)
+    // The apps running already: the sidebar marks their workflows.
+    for (const running of this.apps.runningEvents()) app(running)
     if (chatId !== null) {
       try {
         for (const event of this.chats.events(chatId, sent)) deliver({ kind: 'event', event })

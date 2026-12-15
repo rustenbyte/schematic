@@ -20,6 +20,8 @@ export class Live {
   readonly apps = signal<ReadonlyMap<string, AppView>>(new Map());
   /** The latest thing a chat's Claude showed on a surface of a project (its map, its files), with the project's folder. */
   readonly shown = signal<Shown | null>(null);
+  /** When each chat's Claude last showed something on each surface (`chatId surface`), as this device heard it. */
+  readonly lastShows = signal<ReadonlyMap<string, number>>(new Map());
   readonly connected = signal(false);
 
   private source: EventSource | null = null;
@@ -64,6 +66,7 @@ export class Live {
     source.addEventListener('show', (message) => {
       const { projectPath, surface, show } = JSON.parse((message as MessageEvent).data) as Shown;
       this.shown.set({ projectPath, surface, show } as Shown);
+      this.lastShows.update((last) => new Map(last).set(`${show.chatId} ${surface}`, Date.now()));
     });
     source.addEventListener('event', (message) => {
       if (this.source === source) this.listener?.onEvent(JSON.parse((message as MessageEvent).data) as ChatEvent);

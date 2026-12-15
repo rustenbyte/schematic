@@ -152,11 +152,13 @@ function part(value: string): string {
       surfaceIcon="sheet"
       initial="chat"
       [defaultWidth]="400"
+      [projectId]="projectId()"
+      [chatId]="chatId()"
       [tabs]="tabs()"
       [back]="['/p', projectId()]"
     >
-      <ng-container ngProjectAs="[workbenchHead]">
-      <div class="title" [class.pad]="layout.wide()">
+      <ng-container ngProjectAs="[surfaceBar]">
+      <div class="map-title">
         <nav class="where" aria-label="Sheet path">
           @for (step of crumbs(); track step.id; let first = $first; let last = $last) {
             @if (!first) {
@@ -351,8 +353,10 @@ function part(value: string): string {
       <ng-template dockTab="chat" fill>
         <app-docked-chat
           [projectId]="projectId()"
+          [chatId]="chatId()"
+          view="map"
           [selection]="selection()"
-          [intro]="intro"
+          [intro]="intro()"
           (ask)="askAbout(subject())"
           (failed)="notice.set($event)"
         />
@@ -467,6 +471,8 @@ function part(value: string): string {
 })
 export class MapPage implements OnDestroy {
   readonly projectId = input.required<string>();
+  /** The workflow whose Claude shows things here; null on the project's own schema. */
+  readonly chatId = input<string | null>(null);
 
   private readonly api = inject(Api);
   private readonly sight = inject(Sight);
@@ -657,19 +663,25 @@ export class MapPage implements OnDestroy {
   });
 
   protected readonly flowCount = computed(() => this.flows().flows.length);
-  /** The dock beside the drawing: the chat at hand, the sheets (on a phone), the details of what is selected, the flows. */
+  /** The dock beside the drawing: the workflow's chat, the sheets, the details of what is selected, the flows. */
   protected readonly tabs = computed<DockTab[]>(() => [
-    { id: 'chat', label: 'Chat', icon: 'chat', title: 'The chat at hand: Claude sees what you select here, and shows you the parts it talks about' },
-    { id: 'sheets', label: 'Sheets', icon: 'folder', phoneOnly: true },
+    this.chatId() === null
+      ? { id: 'chat', label: 'Ask', icon: 'chat', title: 'A starts a workflow about what is selected' }
+      : { id: 'chat', label: 'Chat', icon: 'chat', title: "The workflow's chat: Claude sees what you select here, and shows you the parts it talks about" },
+    { id: 'sheets', label: 'Sheets', icon: 'folder', title: 'Every sheet' },
     { id: 'details', label: 'Details', icon: 'info', title: 'What is selected' },
     { id: 'flows', label: 'Flows', icon: 'branch', count: this.flowCount() },
   ]);
-  protected readonly intro: DockIntro = {
-    icon: 'sheet',
-    title: 'Talk about the map',
-    text: 'Claude sees what you select on it, and shows you the parts it talks about.',
-    hint: 'Press A on the map to ask about what is selected.',
-  };
+  protected readonly intro = computed<DockIntro>(() =>
+    this.chatId() === null
+      ? { icon: 'sheet', title: 'Ask about the map', text: 'Select a part and press A to start a workflow about it.' }
+      : {
+          icon: 'sheet',
+          title: 'Talk about the map',
+          text: 'Claude sees what you select on it, and shows you the parts it talks about.',
+          hint: 'Press A on the map to ask about what is selected.',
+        },
+  );
 
   protected readonly flowGroups = computed<FlowGroup[]>(() => {
     const query = this.filter().trim().toLowerCase();
@@ -761,31 +773,23 @@ export class MapPage implements OnDestroy {
       const id = this.projectId();
       if (untracked(() => this.mounted)) untracked(() => this.go(this.start(id)));
     });
-    // A chat asked to be beside this map (from its menu or its Map button) is the chat at hand: the dock shows it.
-    effect(() => {
-      const asked = this.shows.beside();
-      if (asked === null || asked.projectId !== this.projectId()) return;
-      untracked(() => {
-        this.shows.beside.set(null);
-        this.bench().show('chat');
-      });
-    });
-    // What a chat's Claude shows on this project's map, as it shows it.
+    // What the workflow's Claude shows on the map, as it shows it.
     effect(() => {
       const told = this.live.shown();
       const path = this.project()?.path;
       if (told === null || told.surface !== 'map' || path === undefined || told.projectPath !== path) return;
-      if (told.show === this.lastTold) return;
+      if (told.show === this.lastTold || told.show.chatId !== this.chatId()) return;
       this.lastTold = told.show;
       untracked(() => this.go(this.showOnMap(told.show, false)));
     });
-    // A map card clicked in a chat: once the map is drawn.
+    // A map card clicked in the workflow's chat: once the map is drawn.
     effect(() => {
       const asked = this.shows.asked();
-      if (asked === null || asked.projectId !== this.projectId()) return;
+      const chatId = this.chatId();
+      if (asked === null || chatId === null || asked.chatId !== chatId) return;
       untracked(() => {
         if (this.phase() !== 'ready') return;
-        const show = this.shows.take(this.projectId());
+        const show = this.shows.take(chatId);
         if (show !== null) this.go(this.showOnMap(show, true));
       });
     });
@@ -933,7 +937,8 @@ export class MapPage implements OnDestroy {
         nearestSheet(this.nodes(), hash.get('sheet') ?? this.index()?.top ?? ''),
         hash,
       );
-      const asked = this.shows.take(projectId);
+      const chatId = this.chatId();
+      const asked = chatId === null ? null : this.shows.take(chatId);
       const pending = asked === null ? this.pendingShow : { show: asked, reveal: true };
       this.pendingShow = null;
       if (pending !== null) await this.showOnMap(pending.show, pending.reveal);
@@ -1117,7 +1122,7 @@ export class MapPage implements OnDestroy {
     return aboutSheet(drawn.sheet.id, drawn.sheet.level);
   }
 
-  /** Puts what is asked about into the box of the chat at hand, in the dock, starting one when there is none. */
+  /** Puts what is asked about into the box of the workflow's chat; on the project's map, a new workflow's. */
   protected askAbout(about: string | null): void {
     if (about === null) return;
     this.scanOpen.set(false);
