@@ -215,13 +215,62 @@ function item(raw: RawItem, kind: 'issue' | 'pr'): GitHubItem {
   }
 }
 
-type Cached = { repo: string; view: GitHubView; running?: Promise<GitHubView> }
+/**
+ * What the hub holds of a project's GitHub. `writes` counts the edits made: a read that began before the last of them
+ * is dropped and made again, so an older read never undoes a change the person just saw.
+ */
+type Cached = { repo: string; view: GitHubView; running?: Promise<GitHubView>; writes: number; settle?: ReturnType<typeof setTimeout> }
+
+/**
+ * A change the person makes on the GitHub surface, one of a short list: an item's Status on a Project's board (null
+ * for none), its milestone (null for none), open or closed. Nothing else is written.
+ */
+export type GitHubEdit = { project: number; status: string | null } | { milestone: number | null } | { state: 'open' | 'closed' }
+
+/** A change as the app sends it, checked for its shape; `edit` checks it against what was read. */
+export function readGitHubEdit(given: Record<string, unknown>): GitHubEdit {
+  const keys = Object.keys(given).sort().join(',')
+  if (keys === 'project,status') {
+    if (!Number.isInteger(given.project)) throw new UserError('project is the number of a GitHub Project')
+    if (given.status !== null && typeof given.status !== 'string') throw new UserError('status is the name of one, or null for none')
+    return { project: given.project as number, status: given.status as string | null }
+  }
+  if (keys === 'milestone') {
+    if (given.milestone !== null && !Number.isInteger(given.milestone)) throw new UserError('milestone is a number, or null for none')
+    return { milestone: given.milestone as number | null }
+  }
+  if (keys === 'state') {
+    if (given.state !== 'open' && given.state !== 'closed') throw new UserError('state is open or closed')
+    return { state: given.state }
+  }
+  throw new UserError('a change is {project, status}, {milestone} or {state}')
+}
+
+const SET_STATUS = `mutation($project: ID!, $item: ID!, $field: ID!, $option: String!) {
+  updateProjectV2ItemFieldValue(input: { projectId: $project, itemId: $item, fieldId: $field, value: { singleSelectOptionId: $option } }) { projectV2Item { id } }
+}`
+const CLEAR_STATUS = `mutation($project: ID!, $item: ID!, $field: ID!) {
+  clearProjectV2ItemFieldValue(input: { projectId: $project, itemId: $item, fieldId: $field }) { projectV2Item { id } }
+}`
+/** How long GitHub is given to settle after a change before it is read again. */
+const SETTLE_MS = 1500
 
 /**
  * Each project's GitHub, read with `gh` (the person's own login) and kept a while. It is read when the surface
  * opens, when asked, when a chat of the project ends a turn while the surface is in sight, and every two minutes while
  * it is. Webhooks cannot reach a hub on the tailnet. No avatar or other picture of GitHub's is fetched.
  */
+/** A milestone's counts after an item changed: out of the old milestone or state, into the new. */
+export function recount(milestones: readonly GitHubMilestone[], before: GitHubItem, after: GitHubItem): GitHubMilestone[] {
+  const side = (item: GitHubItem) => (item.state === 'open' ? 'open' : 'closed')
+  return milestones.map((milestone) => {
+    let { open, closed } = milestone
+    if (before.milestone === milestone.number) side(before) === 'open' ? open-- : closed--
+    if (after.milestone === milestone.number) side(after) === 'open' ? open++ : closed++
+    return open === milestone.open && closed === milestone.closed ? milestone : { ...milestone, open: Math.max(0, open), closed: Math.max(0, closed) }
+  })
+}
+
 export class GitHub extends EventEmitter<{ github: [GitHubEvent] }> {
   private readonly config: Config
   private readonly cache = new Map<string, Cached>()
@@ -268,11 +317,12 @@ export class GitHub extends EventEmitter<{ github: [GitHubEvent] }> {
     const repo = (await githubRepo(projectPath)) as string
     let cached = this.cache.get(projectPath)
     if (cached === undefined || cached.repo !== repo) {
-      cached = { repo, view: empty(repo) }
+      cached = { repo, view: empty(repo), writes: 0 }
       this.cache.set(projectPath, cached)
     }
     if (cached.running !== undefined) return cached.running
     const entry = cached
+    const writes = entry.writes
     entry.view = { ...entry.view, refreshing: true }
     this.emit('github', { kind: 'github', projectPath, github: entry.view })
     entry.running = this.read(repo)
@@ -281,12 +331,73 @@ export class GitHub extends EventEmitter<{ github: [GitHubEvent] }> {
         (error: unknown) => ({ ...entry.view, refreshing: false, error: (error as Error).message }),
       )
       .then((view) => {
+        if (entry.writes !== writes) {
+          // Read before a change the person made meanwhile: it would undo it on the surface. Read again.
+          entry.running = undefined
+          return this.refresh(projectPath)
+        }
         entry.view = view
         entry.running = undefined
         this.emit('github', { kind: 'github', projectPath, github: view })
         return view
       })
     return entry.running
+  }
+
+  /**
+   * Changes an issue or pull request as the person asks on the surface: only the changes `GitHubEdit` lists, each
+   * checked against what was read (the board, its Status, the milestone must be there). What GitHub refuses comes back
+   * as it says it. The change shows at once, and GitHub is read again a moment later.
+   */
+  async edit(projectPath: string, number: number, change: GitHubEdit): Promise<GitHubView> {
+    const view = await this.view(projectPath)
+    if (!view.enabled) throw new UserError(view.reason ?? 'there is no GitHub here')
+    const entry = this.cache.get(projectPath) as Cached
+    const item = view.items.find((found) => found.number === number)
+    if (item === undefined) throw new UserError(`#${number} is not among the open or recently closed items`)
+    const [owner, name] = entry.repo.split('/') as [string, string]
+    let changed: GitHubItem
+    if ('status' in change) {
+      const project = view.projects.find((found) => found.number === change.project && !found.closed)
+      if (project === undefined || project.statusField === null) throw new UserError(`there is no board ${change.project} with a Status`)
+      const placed = item.projects.find((found) => found.project === project.number)
+      if (placed === undefined) throw new UserError(`#${number} is not on the board “${project.title}”`)
+      const option = change.status === null ? null : project.statuses.find((found) => found.name === change.status)
+      if (option === undefined) throw new UserError(`“${project.title}” has no status “${change.status}”: ${project.statuses.map((found) => found.name).join(', ')}`)
+      if (placed.status === change.status) return view
+      const field = project.statusField
+      await this.write(() =>
+        option === null
+          ? this.graphql(CLEAR_STATUS, { project: project.id, item: placed.item, field })
+          : this.graphql(SET_STATUS, { project: project.id, item: placed.item, field, option: option.id }),
+      )
+      changed = { ...item, projects: item.projects.map((found) => (found.project === project.number ? { ...found, status: change.status } : found)) }
+    } else if ('milestone' in change) {
+      if (change.milestone !== null && !view.milestones.some((found) => found.number === change.milestone)) throw new UserError(`there is no milestone ${change.milestone}`)
+      if (item.milestone === change.milestone) return view
+      await this.write(() => this.rest('PATCH', `repos/${owner}/${name}/issues/${number}`, { milestone: change.milestone }))
+      changed = { ...item, milestone: change.milestone }
+    } else {
+      if (item.state === 'merged') throw new UserError(`#${number} is merged, and stays so`)
+      if (item.state === change.state) return view
+      await this.write(() => this.rest('PATCH', `repos/${owner}/${name}/${item.kind === 'pr' ? 'pulls' : 'issues'}/${number}`, { state: change.state }))
+      changed = { ...item, state: change.state }
+    }
+    entry.writes++
+    entry.view = { ...entry.view, items: entry.view.items.map((found) => (found.number === number ? changed : found)), milestones: recount(entry.view.milestones, item, changed) }
+    this.emit('github', { kind: 'github', projectPath, github: entry.view })
+    clearTimeout(entry.settle)
+    entry.settle = setTimeout(() => void this.refresh(projectPath).catch(() => undefined), SETTLE_MS)
+    return entry.view
+  }
+
+  /** Runs a change on GitHub: what it refuses is the person's to read. */
+  private async write(change: () => Promise<unknown>): Promise<void> {
+    try {
+      await change()
+    } catch (error) {
+      throw new UserError(`GitHub refused it: ${(error as Error).message.replace(/^gh: /, '')}`)
+    }
   }
 
   /** One issue or pull request in full. */
@@ -331,6 +442,7 @@ export class GitHub extends EventEmitter<{ github: [GitHubEvent] }> {
 
   close(): void {
     clearInterval(this.ticking)
+    for (const entry of this.cache.values()) clearTimeout(entry.settle)
   }
 
   private async unavailable(projectPath: string): Promise<GitHubView | null> {
@@ -418,6 +530,24 @@ export class GitHub extends EventEmitter<{ github: [GitHubEvent] }> {
   }
 
   /** One GraphQL request through `gh api graphql`: no shell, the query and variables as arguments. */
+  /** A REST call through gh (`gh api -X <method> <path>`), its fields as JSON: numbers, null, text. */
+  private rest(method: 'PATCH', path: string, fields: Record<string, string | number | null>): Promise<unknown> {
+    const args = ['api', '-X', method, path]
+    for (const [key, value] of Object.entries(fields)) args.push(typeof value === 'string' ? '-f' : '-F', `${key}=${value === null ? 'null' : value}`)
+    return new Promise((resolvePromise, reject) => {
+      execFile(this.config.ghBin, args, { timeout: 60_000 }, (error, stdout, stderr) => {
+        if (error === null) return resolvePromise(stdout === '' ? null : JSON.parse(stdout))
+        let said = ''
+        try {
+          said = (JSON.parse(stdout) as { message?: string }).message ?? ''
+        } catch {
+          said = ''
+        }
+        reject(new Error(said || stderr.trim().split('\n').at(-1) || error.message))
+      })
+    })
+  }
+
   private graphql<T>(query: string, variables: Record<string, string | number | boolean>): Promise<T> {
     const args = ['api', 'graphql', '-f', `query=${query}`]
     for (const [key, value] of Object.entries(variables)) args.push(typeof value === 'string' ? '-f' : '-F', `${key}=${value}`)

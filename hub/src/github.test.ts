@@ -280,6 +280,87 @@ test('the app is watched while a stream of it is open: a sight left by a closed 
   assert.equal(site.watched(), false)
 })
 
+test('the person moves an item on the board, sets its milestone and closes it: checked, written with gh, shown at once', async () => {
+  await call({ path: `/api/projects/${alpha.id}/github` })
+  const change = (number: number | string, body: unknown) => call({ method: 'POST', path: `/api/projects/${alpha.id}/github/items/${number}`, headers: app, body })
+  const told: GitHubView[] = []
+  r.github.on('github', (event) => told.push(event.github))
+  const written = async () => (await calls()).filter((made) => made.kind === 'set' || made.kind === 'clear' || made.kind === 'rest').map(({ kind, ...rest }) => ({ kind, ...rest }))
+
+  const moved = await change(2, { project: 3, status: 'Done' })
+  assert.equal(moved.status, 200)
+  assert.deepEqual((moved.body as GitHubView).items.find((item) => item.number === 2)!.projects, [{ project: 3, item: 'I2', status: 'Done' }])
+  assert.deepEqual(told.at(-1)!.items.find((item) => item.number === 2)!.projects[0]!.status, 'Done')
+  await change(2, { project: 3, status: null })
+  const before = (moved.body as GitHubView).milestones.map((milestone) => [milestone.number, milestone.open, milestone.closed])
+  assert.deepEqual(before, [
+    [1, 4, 2],
+    [2, 0, 0],
+    [3, 0, 4],
+  ])
+  const into = (await change(1, { milestone: 2 })).body as GitHubView
+  assert.equal(into.items.find((item) => item.number === 1)!.milestone, 2)
+  assert.deepEqual(
+    into.milestones.map((milestone) => [milestone.number, milestone.open, milestone.closed]),
+    [
+      [1, 3, 2],
+      [2, 1, 0],
+      [3, 0, 4],
+    ],
+  )
+  await change(1, { milestone: null })
+  const closed = (await change(5, { state: 'closed' })).body as GitHubView
+  assert.equal(closed.items.find((item) => item.number === 5)!.state, 'closed')
+  assert.deepEqual(await written(), [
+    { kind: 'set', project: 'P1', item: 'I2', field: 'F1', option: 'o3' },
+    { kind: 'clear', project: 'P1', item: 'I2', field: 'F1' },
+    { kind: 'rest', method: 'PATCH', path: 'repos/acme/shop/issues/1', milestone: 2 },
+    { kind: 'rest', method: 'PATCH', path: 'repos/acme/shop/issues/1', milestone: null },
+    { kind: 'rest', method: 'PATCH', path: 'repos/acme/shop/pulls/5', state: 'closed' },
+  ])
+
+  // Nothing else is written, and only what was read: each of these is refused before gh is asked.
+  for (const [number, body, error] of [
+    [2, { project: 3, status: 'Shipped' }, '“Shop” has no status “Shipped”: Todo, In progress, Done'],
+    [3, { project: 3, status: 'Done' }, '#3 is not on the board “Shop”'],
+    [2, { project: 9, status: 'Done' }, 'there is no board 9 with a Status'],
+    [1, { milestone: 9 }, 'there is no milestone 9'],
+    [6, { state: 'open' }, '#6 is merged, and stays so'],
+    [99, { state: 'closed' }, '#99 is not among the open or recently closed items'],
+    [1, { title: 'Renamed' }, 'a change is {project, status}, {milestone} or {state}'],
+    [1, { state: 'deleted' }, 'state is open or closed'],
+  ] as const) {
+    assert.deepEqual(await change(number, body), { status: 400, body: { error } })
+  }
+  assert.equal((await written()).length, 5)
+  // What is already so asks GitHub nothing.
+  assert.equal((await change(2, { project: 3, status: null })).status, 200)
+  assert.equal((await written()).length, 5)
+
+  // What GitHub refuses comes back as it says it, and nothing changes.
+  assert.deepEqual(await change(3, { state: 'closed' }), { status: 400, body: { error: 'GitHub refused it: Resource not accessible by integration' } })
+  assert.equal(r.github.cached(alpha.path)!.items.find((item) => item.number === 3)!.state, 'open')
+})
+
+test('GitHub is read again after a change, and a read that began before it never undoes it', async () => {
+  await call({ path: `/api/projects/${alpha.id}/github` })
+  const told: GitHubView[] = []
+  r.github.on('github', (event) => told.push(event.github))
+  const statusOf = (view: GitHubView) => view.items.find((item) => item.number === 2)!.projects[0]!.status
+  await writeFile(join(r.dir, 'gh-slow'), '')
+  const reading = call({ method: 'POST', path: `/api/projects/${alpha.id}/github/refresh`, headers: app })
+  await new Promise((resolve) => setTimeout(resolve, 150))
+  await call({ method: 'POST', path: `/api/projects/${alpha.id}/github/items/2`, headers: app, body: { project: 3, status: 'Done' } })
+  await reading
+  await new Promise((resolve) => setTimeout(resolve, 4500))
+  // Every view told after the change has it: the read begun before it was dropped, and read again.
+  const after = told.slice(told.findIndex((view) => statusOf(view) === 'Done'))
+  assert.ok(after.length >= 2, `told ${told.length}`)
+  assert.deepEqual([...new Set(after.map(statusOf))], ['Done'])
+  assert.equal(after.at(-1)!.refreshing, false)
+  assert.equal(statusOf(r.github.cached(alpha.path)!), 'Done')
+})
+
 test('a chat of a project on GitHub gets the GitHub tools, allowed, with gh set up', async () => {
   await call({ method: 'POST', path: `/api/projects/${alpha.id}/chats`, headers: app, body: {} })
   const script = await readFile(r.terminal.started[0]!.script, 'utf8')

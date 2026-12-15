@@ -88,6 +88,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
     rows: [
       { keys: ['↑', '↓'], what: 'The next or previous issue in the list, or in the board’s column' },
       { keys: ['←', '→'], what: 'The next column of the board, or the next milestone' },
+      { keys: ['Shift+←', 'Shift+→'], what: 'Move the selected card to the Status before or after, on GitHub' },
       { keys: ['Enter', 'Double-click'], what: 'The selected issue or pull request in full, in the dock' },
       { keys: ['A'], what: 'Ask the chat at hand about the selected issue or pull request' },
       { keys: ['/'], what: 'Filter: words, a label, a person, or #12' },
@@ -306,14 +307,19 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               <strong>Milestones</strong>: each with how much of it is done, when it is due (late in amber) and its issues and pull requests. While
               GitHub is open, the sidebar lists the open milestones under it.
             </li>
-            <li><strong>Board</strong>: the GitHub Project the repository's issues are on, a column for each Status. Choose another Project above it.</li>
+            <li>
+              <strong>Board</strong>: the GitHub Project the repository's issues are on, a column for each Status. Choose another Project above it.
+              Drag a card to another column, or press <kbd>Shift+←</kbd> or <kbd>Shift+→</kbd>, to change its Status on GitHub.
+            </li>
             <li><strong>Issues &amp; PRs</strong>: all the open ones and the recently closed, to filter by state, kind, milestone and words.</li>
             <li>
               Select an issue to have Claude see it; <kbd>Enter</kbd> shows it in full in the dock's Item tab, with its description, linked pull
-              requests and comments. <kbd>A</kbd> asks the chat at hand about it.
+              requests and comments. There you change its milestone and its Status on each board, and close or reopen it. <kbd>A</kbd> asks the
+              chat at hand about it.
             </li>
             <li>
-              Claude changes GitHub with <code>gh</code> in the chat, asking you first as for any command. When a chat of the project ends a turn,
+              A change shows at once and goes to GitHub as you; if GitHub refuses it, the surface says why and puts it back. Claude changes GitHub
+              with <code>gh</code> in the chat, asking you first as for any command. When a chat of the project ends a turn,
               GitHub is read again while you have it open, and every two minutes too; <app-icon class="inline" name="refresh" [size]="13" /> reads it
               now.
             </li>

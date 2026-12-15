@@ -48,8 +48,9 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
     surface (the lines Claude shows, the file the person has open).
   - `github.ts`: each project's GitHub, read with `gh api graphql` (`ghBin`): milestones, open and recently closed
     issues and pull requests, the Projects they are on, one item in full; read again on a turn's end while in sight. And
-    GitHub as a surface (the items Claude lights, what the person has in sight). It only reads: Claude changes GitHub
-    with `gh` in Bash. The repository comes from the git remotes (`githubRepo` in `projects.ts`).
+    GitHub as a surface (the items Claude lights, what the person has in sight). The person's changes are a short list
+    (`GitHubEdit`: a Status, a milestone, open or closed), checked against what was read; keep it short. Claude changes
+    GitHub with `gh` in Bash. The repository comes from the git remotes (`githubRepo` in `projects.ts`).
   - `worktrees.ts`: each chat's own git worktree and branch: made from the remote's default branch, named after the
     chat, put away when it is archived (if nothing would be lost) and made again when it is opened.
   - `images.ts`: the images tool results held (screenshots), known by their bytes: PNG, JPEG, GIF, WebP only.

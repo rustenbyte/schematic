@@ -16,7 +16,7 @@ import {
 } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { Api, type GitHubItem, type GitHubShow, type GitHubSight, type GitHubView } from '../api';
+import { Api, type GitHubEdit, type GitHubItem, type GitHubShow, type GitHubSight, type GitHubView } from '../api';
 import { ago } from '../format';
 import { Icon } from '../icon';
 import { Layout } from '../layout';
@@ -27,16 +27,17 @@ import { DockTabBody, Workbench, type DockTab } from '../workbench/frame';
 import { Sight } from '../workbench/sight';
 import { Workspace } from '../workspace';
 import { GitHubItemView, standing } from './item';
+import { GitHubLabelChip } from './label';
 import {
   aboutItem,
+  applyEdit,
   boardStep,
   columns,
   due,
   filterItems,
   initials,
   isView,
-  labelColor,
-  labelInk,
+  moveStatus,
   progress,
   since,
   step,
@@ -68,7 +69,7 @@ function byOpenThenRecent(a: GitHubItem, b: GitHubItem): number {
  */
 @Component({
   selector: 'app-github-page',
-  imports: [NgTemplateOutlet, RouterLink, Icon, Workbench, DockTabBody, DockedChat, GitHubItemView],
+  imports: [NgTemplateOutlet, RouterLink, Icon, Workbench, DockTabBody, DockedChat, GitHubItemView, GitHubLabelChip],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'onKey($event)', '(window:focus)': 'load(projectId())' },
   template: `
@@ -127,31 +128,37 @@ function byOpenThenRecent(a: GitHubItem, b: GitHubItem): number {
               <kbd>/</kbd>
             }
           </div>
-          @if (viewName() === 'issues') {
-            <div class="seg" role="group" aria-label="State">
-              @for (one of states; track one.id) {
-                <button type="button" [class.on]="filter().state === one.id" [attr.aria-pressed]="filter().state === one.id" (click)="setParam('state', one.id === 'open' ? null : one.id)">
-                  {{ one.label }}
-                </button>
-              }
-            </div>
-            <select class="pick" aria-label="Kind" (change)="setParam('kind', $any($event.target).value || null)">
-              <option value="" [selected]="filter().kind === 'all'">Issues and PRs</option>
-              <option value="issue" [selected]="filter().kind === 'issue'">Issues</option>
-              <option value="pr" [selected]="filter().kind === 'pr'">Pull requests</option>
-            </select>
-            <select class="pick" aria-label="Milestone" (change)="setParam('milestone', $any($event.target).value || null)">
-              <option value="" [selected]="filter().milestone === null">Any milestone</option>
-              @for (one of github()?.milestones ?? []; track one.number) {
-                <option [value]="one.number" [selected]="filter().milestone === one.number">{{ one.title }}</option>
-              }
-            </select>
-          } @else if (viewName() === 'board' && openProjects().length > 1) {
+          @if (viewName() === 'board' && openProjects().length > 1) {
             <select class="pick" aria-label="Project" (change)="setParam('project', $any($event.target).value)">
               @for (one of openProjects(); track one.number) {
                 <option [value]="one.number" [selected]="board()?.number === one.number">{{ one.title }}</option>
               }
             </select>
+          }
+          @if (viewName() === 'issues') {
+            <div class="filters">
+              <div class="seg compact" role="group" aria-label="State">
+                @for (one of states; track one.id) {
+                  <button type="button" [class.on]="filter().state === one.id" [attr.aria-pressed]="filter().state === one.id" (click)="setParam('state', one.id === 'open' ? null : one.id)">
+                    {{ one.label }}
+                  </button>
+                }
+              </div>
+              <select class="pick" aria-label="Kind" (change)="setParam('kind', $any($event.target).value || null)">
+                <option value="" [selected]="filter().kind === 'all'">Issues and PRs</option>
+                <option value="issue" [selected]="filter().kind === 'issue'">Issues</option>
+                <option value="pr" [selected]="filter().kind === 'pr'">Pull requests</option>
+              </select>
+              <select class="pick" aria-label="Milestone" (change)="setParam('milestone', $any($event.target).value || null)">
+                <option value="" [selected]="filter().milestone === null">Any milestone</option>
+                @for (one of github()?.milestones ?? []; track one.number) {
+                  <option [value]="one.number" [selected]="filter().milestone === one.number">{{ one.title }}</option>
+                }
+              </select>
+              @if (github()?.fetchedAt) {
+                <span class="tally" role="status">{{ listed().length }} {{ listed().length === 1 ? 'item' : 'items' }}</span>
+              }
+            </div>
           }
         </div>
         @if (pointer(); as p) {
@@ -168,6 +175,12 @@ function byOpenThenRecent(a: GitHubItem, b: GitHubItem): number {
               <app-icon name="x" [size]="14" />
             </button>
           </div>
+        }
+        @if (editError(); as e) {
+          <p class="warn" role="alert">
+            <app-icon name="alert" [size]="14" /><span class="grow">{{ e }}</span>
+            <button type="button" class="icon-btn" (click)="editError.set(null)" title="Dismiss" aria-label="Dismiss"><app-icon name="x" [size]="13" /></button>
+          </p>
         }
         @if (github(); as g) {
           @if (g.error && g.fetchedAt !== null) {
@@ -200,8 +213,13 @@ function byOpenThenRecent(a: GitHubItem, b: GitHubItem): number {
                     <ul class="ms-list" aria-label="Milestones">
                       @for (m of milestoneRows(); track m.number) {
                         @if (m.firstClosed) {
-                          <li class="divider">Closed</li>
+                          <li class="divider">
+                            <button type="button" class="fold" [attr.aria-expanded]="showClosed()" (click)="closedShown.set(!showClosed())">
+                              <app-icon [name]="showClosed() ? 'chevron-down' : 'chevron-right'" [size]="12" />Closed <span class="count">{{ milestoneRows().length - (milestoneRows().indexOf(m)) }}</span>
+                            </button>
+                          </li>
                         }
+                        @if (m.state === 'open' || showClosed()) {
                         <li>
                           <button type="button" class="ms" [class.on]="m.number === milestone()?.number" [class.closed]="m.state === 'closed'" (click)="openMilestone(m.number)" [attr.aria-pressed]="m.number === milestone()?.number">
                             <span class="ms-top">
@@ -209,36 +227,72 @@ function byOpenThenRecent(a: GitHubItem, b: GitHubItem): number {
                               <span class="pct">{{ m.percent }}%</span>
                             </span>
                             <span class="meter"><span [style.width.%]="m.percent"></span></span>
-                            <span class="ms-facts">
-                              @if (m.due; as d) {
-                                <span [class.late]="d.late">{{ d.text }}</span>
-                              }
-                              <span>{{ m.open }} open · {{ m.closed }} closed</span>
-                            </span>
+                            @if (m.open || m.due) {
+                              <span class="ms-facts">
+                                @if (m.open) {
+                                  <span>{{ m.open }} open</span>
+                                }
+                                @if (m.due; as d) {
+                                  <span [class.late]="d.late">{{ d.text }}</span>
+                                }
+                              </span>
+                            }
                           </button>
                         </li>
+                        }
                       } @empty {
                         <li class="none">This repository has no milestones.</li>
                       }
                     </ul>
-                    <section class="ms-items">
-                      @if (milestone(); as m) {
+                    <section class="ms-items" #msItems>
+                      @if (milestoneOpen(); as m) {
                         <header class="ms-head">
-                          <h2>{{ m.title }}</h2>
-                          <a class="icon-btn" [href]="m.url" target="_blank" rel="noopener noreferrer" title="Open the milestone on GitHub" aria-label="Open the milestone on GitHub"><app-icon name="open" [size]="14" /></a>
-                        </header>
-                        @if (m.description) {
-                          <p class="ms-description">{{ m.description }}</p>
-                        }
-                        <ul class="rows" role="listbox" aria-label="Its issues and pull requests">
-                          @for (it of listed(); track it.number) {
-                            <ng-container *ngTemplateOutlet="row; context: { $implicit: it }" />
-                          } @empty {
-                            <li class="none">{{ query() ? 'Nothing matches the filter.' : 'Nothing open or recently closed in it.' }}</li>
+                          <div class="ms-head-top">
+                            <h2>{{ m.title }}</h2>
+                            <span [class]="'pill ' + (m.state === 'open' ? 'open' : 'done')">{{ m.state === 'open' ? 'Open' : 'Closed' }}</span>
+                            <a class="icon-btn" [href]="m.url" target="_blank" rel="noopener noreferrer" title="Open the milestone on GitHub" aria-label="Open the milestone on GitHub"><app-icon name="open" [size]="14" /></a>
+                          </div>
+                          <div class="ms-progress">
+                            <span class="meter" role="img" [attr.aria-label]="m.percent + '% closed'"><span [style.width.%]="m.percent"></span></span>
+                            <span class="ms-sum">
+                              <b>{{ m.percent }}%</b> · {{ m.closed }} of {{ m.open + m.closed }} closed
+                              @if (m.due; as d) {
+                                · <span [class.late]="d.late">{{ d.text }}</span>
+                              }
+                            </span>
+                          </div>
+                          @if (m.description) {
+                            <p class="ms-description">{{ m.description }}</p>
                           }
-                        </ul>
-                        @if (closedHidden() > 0) {
-                          <p class="faint">And {{ closedHidden() }} closed earlier, on GitHub.</p>
+                        </header>
+                        @if (listedOpen().length) {
+                          <h3 class="group">Open <span class="count">{{ listedOpen().length }}</span></h3>
+                          <ul class="rows" role="listbox" aria-label="Its open issues and pull requests">
+                            @for (it of listedOpen(); track it.number) {
+                              <ng-container *ngTemplateOutlet="row; context: { $implicit: it }" />
+                            }
+                          </ul>
+                        }
+                        @if (listedClosed().length) {
+                          <h3 class="group">Closed recently <span class="count">{{ listedClosed().length }}</span></h3>
+                          <ul class="rows" role="listbox" aria-label="Its recently closed issues and pull requests">
+                            @for (it of listedClosed(); track it.number) {
+                              <ng-container *ngTemplateOutlet="row; context: { $implicit: it }" />
+                            }
+                          </ul>
+                        }
+                        @if (!listed().length) {
+                          <p class="none">
+                            @if (query()) {
+                              Nothing in it matches the filter.
+                            } @else if (closedHidden() > 0) {
+                              All {{ closedHidden() }} were closed a while ago: they are <a [href]="m.url" target="_blank" rel="noopener noreferrer">on GitHub</a>.
+                            } @else {
+                              Nothing in it yet.
+                            }
+                          </p>
+                        } @else if (closedHidden() > 0) {
+                          <p class="faint">And {{ closedHidden() }} closed a while ago, <a [href]="m.url" target="_blank" rel="noopener noreferrer">on GitHub</a>.</p>
                         }
                       } @else {
                         <p class="none">Choose a milestone.</p>
@@ -250,11 +304,19 @@ function byOpenThenRecent(a: GitHubItem, b: GitHubItem): number {
                   @if (board(); as b) {
                     <div class="board" role="list" [attr.aria-label]="'The board of ' + b.title">
                       @for (column of boardColumns(); track column.status) {
-                        <section class="column" role="listitem" [attr.aria-label]="column.status ?? 'No status'">
+                        <section
+                          class="column"
+                          role="listitem"
+                          [attr.aria-label]="column.status ?? 'No status'"
+                          [class.drop]="dropOn() === column.status"
+                          (dragover)="dragOver($event, column.status)"
+                          (dragleave)="dragLeave($event, column.status)"
+                          (drop)="dropped($event, column.status)"
+                        >
                           <header>
                             <span [class]="'tone ' + column.tone" aria-hidden="true"></span>
                             <span class="ellipsis">{{ column.status ?? 'No status' }}</span>
-                            <span class="count">{{ column.items.length }}</span>
+                            <span class="count" [attr.aria-label]="column.items.length + (column.items.length === 1 ? ' item' : ' items')">{{ column.items.length }}</span>
                           </header>
                           <ul class="cards" role="listbox" [attr.aria-label]="column.status ?? 'No status'">
                             @for (it of column.items; track it.number) {
@@ -267,27 +329,38 @@ function byOpenThenRecent(a: GitHubItem, b: GitHubItem): number {
                                 [class.on]="it.number === selectedNumber()"
                                 [class.lit]="lit().has(it.number)"
                                 [class.closed]="it.state !== 'open'"
+                                [class.dragged]="dragging() === it.number"
+                                draggable="true"
+                                (dragstart)="dragStart($event, it.number)"
+                                (dragend)="dragEnd()"
                                 (click)="pick(it.number)"
                                 (dblclick)="openItem(it.number)"
                               >
-                                <span class="card-top">
-                                  <app-icon [class]="'kind ' + standing(it).tone" [name]="it.kind === 'pr' ? 'pull' : 'issue'" [size]="13" />
-                                  <span class="num">#{{ it.number }}</span>
-                                  @if (milestoneTitle(it.milestone); as title) {
-                                    <span class="ms-chip ellipsis" [title]="'Milestone: ' + title"><app-icon name="milestone" [size]="11" />{{ title }}</span>
-                                  }
-                                </span>
                                 <span class="card-title">{{ it.title }}</span>
-                                @if (it.labels.length || it.assignees.length) {
-                                  <span class="card-foot">
-                                    @for (label of it.labels.slice(0, 3); track label.name) {
-                                      <span class="label" [style.background]="labelColor(label.color)" [style.color]="labelInk(label.color)">{{ label.name }}</span>
-                                    }
+                                <span class="card-meta">
+                                  <span class="ref" [title]="standing(it).label + (it.kind === 'pr' ? ' pull request' : ' issue')">
+                                    <app-icon [class]="'kind ' + standing(it).tone" [name]="it.kind === 'pr' ? 'pull' : 'issue'" [size]="12" />
+                                    <span class="num">#{{ it.number }}</span>
+                                  </span>
+                                  @if (milestoneTitle(it.milestone); as title) {
+                                    <span class="ms-chip" [title]="'Milestone: ' + title"><app-icon name="milestone" [size]="11" /><span class="ellipsis">{{ title }}</span></span>
+                                  }
+                                  @if (it.assignees.length) {
                                     <span class="people">
                                       @for (login of it.assignees.slice(0, 3); track login) {
                                         <span class="initials" [title]="login">{{ initials(login) }}</span>
                                       }
                                     </span>
+                                  }
+                                </span>
+                                @if (it.labels.length) {
+                                  <span class="card-labels">
+                                    @for (label of it.labels.slice(0, 3); track label.name) {
+                                      <app-gh-label [label]="label" />
+                                    }
+                                    @if (it.labels.length > 3) {
+                                      <span class="more" [title]="labelNames(it.labels.slice(3))">+{{ it.labels.length - 3 }}</span>
+                                    }
                                   </span>
                                 }
                               </li>
@@ -336,7 +409,7 @@ function byOpenThenRecent(a: GitHubItem, b: GitHubItem): number {
         <app-docked-chat [projectId]="projectId()" [selection]="selectedLabel()" [intro]="intro" (ask)="askAbout()" />
       </ng-template>
       <ng-template dockTab="item">
-        <app-github-item [projectId]="projectId()" [item]="selected()" [github]="github()" (select)="pick($event)" />
+        <app-github-item [projectId]="projectId()" [item]="selected()" [github]="github()" (select)="pick($event)" (change)="change($event.number, $event.change)" />
       </ng-template>
     </app-workbench>
     <ng-template #row let-it>
@@ -355,20 +428,29 @@ function byOpenThenRecent(a: GitHubItem, b: GitHubItem): number {
         <app-icon [class]="'kind ' + standing(it).tone" [name]="it.kind === 'pr' ? 'pull' : 'issue'" [size]="14" [attr.title]="standing(it).label" />
         <span class="num">#{{ it.number }}</span>
         <span class="row-title">
-          <span class="ellipsis">{{ it.title }}</span>
-          @for (label of it.labels.slice(0, 3); track label.name) {
-            <span class="label" [style.background]="labelColor(label.color)" [style.color]="labelInk(label.color)">{{ label.name }}</span>
+          <span class="ellipsis" [title]="it.title">{{ it.title }}</span>
+          @for (label of it.labels.slice(0, 2); track label.name) {
+            <app-gh-label [label]="label" />
+          }
+          @if (it.labels.length > 2) {
+            <span class="more" [title]="labelNames(it.labels.slice(2))">+{{ it.labels.length - 2 }}</span>
           }
         </span>
         @if (layout.wide()) {
           @if (viewName() === 'issues') {
-            <span class="row-ms ellipsis">{{ milestoneTitle(it.milestone) ?? '' }}</span>
+            <span class="row-ms">
+              @if (milestoneTitle(it.milestone); as title) {
+                <app-icon name="milestone" [size]="11" /><span class="ellipsis" [title]="'Milestone: ' + title">{{ title }}</span>
+              }
+            </span>
           }
-          <span class="people">
-            @for (login of it.assignees.slice(0, 2); track login) {
-              <span class="initials" [title]="login">{{ initials(login) }}</span>
-            }
-          </span>
+          @if (anyAssigned()) {
+            <span class="people">
+              @for (login of it.assignees.slice(0, 2); track login) {
+                <span class="initials" [title]="login">{{ initials(login) }}</span>
+              }
+            </span>
+          }
           <span class="when">{{ since(it.updatedAt, now()) }}</span>
         }
       </li>
@@ -383,9 +465,15 @@ function byOpenThenRecent(a: GitHubItem, b: GitHubItem): number {
     .crumbs app-icon { color: var(--faint); }
     .gh-surface { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
     .toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); flex: none; padding: var(--s2) var(--s3); border-bottom: 1px solid var(--border); }
-    .filter { flex: 1 1 200px; max-width: 320px; min-width: 150px; }
+    .filter { flex: 1 1 200px; max-width: 360px; min-width: 150px; }
     .filter input { height: 30px; }
+    /* The list's own filters: a row of their own under the views, not wherever the wrap puts them. */
+    .filters { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); flex-basis: 100%; min-width: 0; }
+    .seg.compact button { height: 22px; padding: 0 9px; font-size: var(--fs-sm); }
+    .filters .pick { height: 28px; }
+    .tally { margin-left: auto; color: var(--faint); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
     .pick { height: 30px; max-width: 200px; padding: 0 26px 0 var(--s2); border: 1px solid var(--border); border-radius: var(--r); background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E") no-repeat right 8px center / 12px; color: var(--text); font-size: var(--fs-sm); appearance: none; }
+    .pick:hover { border-color: var(--border-strong); }
     .pick:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
     .read { color: var(--faint); font-size: var(--fs-xs); white-space: nowrap; margin-left: auto; }
     .turning app-icon { animation: spin 1s linear infinite; }
@@ -397,46 +485,76 @@ function byOpenThenRecent(a: GitHubItem, b: GitHubItem): number {
     .pointer-what { color: var(--muted); font-size: var(--fs-sm); overflow-wrap: anywhere; }
     .pointer .icon-btn { flex: none; width: 26px; height: 26px; }
     .warn { display: flex; align-items: center; gap: var(--s2); flex: none; margin: 0; padding: 6px var(--s3); background: var(--waiting-soft); color: var(--waiting); font-size: var(--fs-sm); border-bottom: 1px solid var(--waiting-line); }
-    .body { flex: 1; min-height: 0; overflow: auto; }
+    .warn .icon-btn { width: 22px; height: 22px; color: inherit; }
+    .grow { flex: 1; min-width: 0; }
+    /* The views scroll here; the board fills it, and scrolls inside its columns. */
+    .body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
+    .body > * { flex-shrink: 0; }
+    .body > .board { flex: 1 1 0; min-height: 0; }
     .loading, .none, .faint { color: var(--faint); font-size: var(--fs-sm); }
     .loading { padding: var(--s6) var(--s4); text-align: center; }
-    .none { list-style: none; padding: var(--s3); }
-    .faint { padding: 0 var(--s3); }
+    .none { list-style: none; margin: 0; padding: var(--s2) 0; }
+    .none a, .faint a { color: var(--accent); }
+    .faint { margin: var(--s2) 0 0; }
+    .late { color: var(--waiting); font-weight: 600; }
+    .pill { display: inline-flex; align-items: center; flex: none; height: 20px; padding: 0 8px; border-radius: 999px; font-size: var(--fs-xs); font-weight: 600; }
+    .pill.open { background: var(--added-soft); color: var(--add-text); }
+    .pill.done { background: var(--accent-soft); color: var(--accent-strong); }
+    .count { min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--surface-3); color: var(--muted); font-size: var(--fs-xs); font-weight: 500; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; letter-spacing: 0; text-transform: none; }
 
-    .milestones { display: grid; grid-template-columns: minmax(200px, 280px) 1fr; min-height: 100%; }
+    /* Milestones: the list of them, and the one open beside it. */
+    .milestones { display: grid; grid-template-columns: minmax(220px, 280px) minmax(0, 1fr); flex: 1 0 auto; }
     .ms-list { list-style: none; margin: 0; padding: var(--s2); border-right: 1px solid var(--border); display: flex; flex-direction: column; gap: 2px; }
-    .ms-list .divider { padding: var(--s3) var(--s2) var(--s1); color: var(--faint); font-size: var(--fs-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
-    .ms { display: flex; flex-direction: column; gap: 6px; width: 100%; padding: var(--s2) var(--s3); border: 1px solid transparent; border-radius: var(--r); background: none; color: var(--text); text-align: left; }
+    .ms-list .divider { padding: var(--s2) 0 0; }
+    .fold { display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 10px; border: 0; border-radius: var(--r-sm); background: none; color: var(--faint); font-size: var(--fs-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; text-align: left; }
+    .fold:hover { background: var(--surface-2); color: var(--muted); }
+    .ms-list .none { padding: var(--s2); }
+    .ms { display: flex; flex-direction: column; gap: 5px; width: 100%; padding: 7px 10px 8px; border: 1px solid transparent; border-radius: var(--r); background: none; color: var(--text); text-align: left; font-size: var(--fs-ui); transition: background var(--t-fast) var(--ease); }
     .ms:hover { background: var(--surface-2); }
     .ms.on { background: var(--surface); border-color: var(--border); box-shadow: var(--shadow-sm); }
-    .ms.closed { color: var(--muted); }
+    .ms.closed .ms-title { color: var(--muted); font-weight: 500; }
+    .ms.closed .meter > span { background: var(--ink-3); }
     .ms-top { display: flex; align-items: baseline; gap: var(--s2); }
-    .ms-title { flex: 1; min-width: 0; font-weight: 600; }
+    .ms-title { flex: 1; min-width: 0; font-weight: 600; color: var(--text-strong); }
     .pct { color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
-    .ms .meter { display: block; }
+    .ms .meter { display: block; height: 4px; }
     .ms-facts { display: flex; flex-wrap: wrap; gap: 2px var(--s2); color: var(--muted); font-size: var(--fs-xs); }
-    .ms-facts .late { color: var(--waiting); font-weight: 600; }
-    .ms-items { min-width: 0; padding: var(--s3) 0 var(--s5); }
-    .ms-head { display: flex; align-items: center; gap: var(--s2); padding: 0 var(--s3); }
-    .ms-head h2 { margin: 0; font-size: var(--fs-lg); }
-    .ms-description { margin: var(--s1) 0 var(--s2); padding: 0 var(--s3); color: var(--muted); font-size: var(--fs-sm); white-space: pre-line; }
+    .ms-items { min-width: 0; max-width: 1040px; padding: var(--s4) var(--s5) var(--s6); }
+    .ms-head { display: flex; flex-direction: column; gap: 10px; padding-bottom: var(--s2); }
+    .ms-head-top { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .ms-head h2 { margin: 0; min-width: 0; font-size: var(--fs-xl); font-weight: 650; letter-spacing: -0.01em; line-height: 1.2; overflow-wrap: anywhere; }
+    .ms-head-top .icon-btn { margin-left: auto; }
+    .ms-progress { display: flex; flex-direction: column; gap: 6px; }
+    .ms-progress .meter { display: block; max-width: 440px; }
+    .ms-sum { color: var(--muted); font-size: var(--fs-sm); }
+    .ms-sum b { color: var(--text-strong); font-weight: 650; }
+    .ms-description { margin: 0; max-width: 72ch; color: var(--muted); font-size: var(--fs-ui); line-height: 1.5; white-space: pre-line; }
+    .group { display: flex; align-items: center; gap: 6px; margin: var(--s4) 0 var(--s2); color: var(--muted); font-size: var(--fs-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
 
-    .rows { list-style: none; margin: 0; padding: var(--s1) var(--s2); display: flex; flex-direction: column; container-type: inline-size; }
-    .row { display: flex; align-items: center; gap: var(--s2); min-height: 34px; padding: 4px var(--s2); border-radius: var(--r-sm); cursor: default; font-size: var(--fs-ui); outline: none; }
+    /* A list of items: the app's card of rows. */
+    .rows { list-style: none; margin: 0; padding: 0; container-type: inline-size; }
+    .rows.table { margin: var(--s3); }
+    .rows .none { padding: var(--s3); }
+    .rows.table + .faint { margin: 0 var(--s3) var(--s4); }
+    .row { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 6px var(--s3); cursor: default; font-size: var(--fs-ui); outline: none; transition: background var(--t-fast) var(--ease); }
     .row:hover { background: var(--surface-2); }
     .row.on { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
     .row.lit { box-shadow: inset 2px 0 0 var(--current); background: var(--current-soft); }
     .row.on.lit { box-shadow: inset 2px 0 0 var(--accent); }
-    .row.closed .row-title { color: var(--muted); }
+    .row.closed .row-title > .ellipsis { color: var(--muted); }
     .num { color: var(--muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; flex: none; }
     .row .num { width: 44px; }
     .row-title { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; }
-    .row-title .ellipsis { min-width: 0; flex: 0 1 auto; }
-    .row-ms { flex: none; width: 140px; color: var(--muted); font-size: var(--fs-sm); }
+    .row-title > .ellipsis { min-width: 0; flex: 0 1 auto; color: var(--text-strong); }
+    /* Labels stay whole: the title gives way, and a narrow list drops them (below). */
+    .row-title app-gh-label { flex: none; }
+    .row-ms { flex: none; display: inline-flex; align-items: center; gap: 4px; width: 132px; min-width: 0; color: var(--muted); font-size: var(--fs-sm); }
+    .row-ms app-icon { flex: none; color: var(--faint); }
     .row .people { flex: none; width: 46px; justify-content: flex-end; }
+    .more { flex: none; color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
     /* A narrow list keeps the titles: labels, people and the milestone give way first. */
     @container (max-width: 620px) {
-      .row .label, .row .people, .row-ms { display: none; }
+      .row app-gh-label, .row .more, .row .people, .row-ms { display: none; }
     }
     @container (max-width: 380px) {
       .row .when { display: none; }
@@ -446,38 +564,50 @@ function byOpenThenRecent(a: GitHubItem, b: GitHubItem): number {
     .kind.open { color: var(--added); }
     .kind.merged, .kind.done { color: var(--accent); }
     .kind.shut, .kind.draft { color: var(--faint); }
-    .label { display: inline-flex; align-items: center; flex: none; height: 18px; max-width: 140px; padding: 0 7px; border-radius: 999px; font-size: 11px; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .people { display: inline-flex; gap: 2px; }
     .initials { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--surface-3); color: var(--text); font-size: 9px; font-weight: 650; letter-spacing: 0.02em; flex: none; }
 
-    .board { display: flex; align-items: flex-start; gap: var(--s3); min-height: 100%; padding: var(--s3); overflow-x: auto; }
-    .column { flex: 0 0 272px; display: flex; flex-direction: column; max-height: 100%; border-radius: var(--r-lg); background: var(--surface-2); border: 1px solid var(--border); }
-    .column header { display: flex; align-items: center; gap: var(--s2); padding: var(--s2) var(--s3); font-weight: 600; font-size: var(--fs-ui); }
-    .column .count { margin-left: auto; color: var(--muted); font-size: var(--fs-xs); font-weight: 500; font-variant-numeric: tabular-nums; }
-    .tone { width: 10px; height: 10px; border-radius: 50%; flex: none; border: 1.5px solid currentColor; color: var(--faint); }
-    .tone.green { color: var(--added); }
-    .tone.yellow, .tone.orange { color: var(--waiting); }
-    .tone.blue { color: var(--accent); }
-    .tone.purple, .tone.pink { color: var(--current); }
-    .tone.red { color: var(--danger); }
-    .cards { list-style: none; margin: 0; padding: 0 var(--s2) var(--s2); display: flex; flex-direction: column; gap: 6px; overflow-y: auto; }
-    .card { display: flex; flex-direction: column; gap: 6px; padding: var(--s2) var(--s3); border: 1px solid var(--border); border-radius: var(--r); background: var(--surface); box-shadow: var(--shadow-sm); cursor: default; outline: none; font-size: var(--fs-ui); }
+    /* The board: columns that share the width, each scrolling its own cards. */
+    .board { display: flex; gap: var(--s3); padding: var(--s3); overflow-x: auto; }
+    .column { flex: 1 0 248px; max-width: 360px; display: flex; flex-direction: column; min-height: 0; border-radius: var(--r-lg); background: var(--surface-2); transition: background var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease); }
+    .column header { display: flex; align-items: center; gap: var(--s2); flex: none; padding: 10px var(--s3) var(--s2); font-weight: 600; font-size: var(--fs-ui); color: var(--text-strong); }
+    .column header .count { margin-left: auto; }
+    .tone { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--faint); }
+    .tone.green { background: var(--added); }
+    .tone.yellow, .tone.orange { background: var(--waiting); }
+    .tone.blue { background: var(--accent); }
+    .tone.purple, .tone.pink { background: var(--current); }
+    .tone.red { background: var(--danger); }
+    .cards { list-style: none; flex: 1; min-height: 0; margin: 0; padding: 2px var(--s2) var(--s2); display: flex; flex-direction: column; gap: 6px; overflow-y: auto; }
+    .cards .none { padding: var(--s1) var(--s1) var(--s2); }
+    .card { display: flex; flex-direction: column; gap: 6px; flex: none; padding: 9px 11px 10px; border: 1px solid var(--border); border-radius: var(--r); background: var(--surface); box-shadow: var(--shadow-sm); cursor: default; outline: none; font-size: var(--fs-ui); transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease); }
     .card:hover { border-color: var(--border-strong); }
     .card.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
     .card.lit { border-left: 3px solid var(--current); background: linear-gradient(var(--current-soft), var(--current-soft)), var(--surface); }
     .card.closed .card-title { color: var(--muted); }
-    .card-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
-    .ms-chip { display: inline-flex; align-items: center; gap: 3px; margin-left: auto; max-width: 60%; color: var(--muted); font-size: var(--fs-xs); }
-    .card-title { line-height: 1.35; overflow-wrap: anywhere; }
-    .card-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-    .card-foot .people { margin-left: auto; }
+    .card[draggable='true'] { cursor: grab; }
+    .card.dragged { opacity: 0.45; }
+    .column.drop { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent-line); }
+    .card-title { color: var(--text-strong); font-weight: 500; line-height: 1.4; overflow-wrap: anywhere; }
+    .card-meta { display: flex; align-items: center; gap: 10px; min-width: 0; color: var(--muted); font-size: var(--fs-xs); }
+    .ref { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+    .card-meta .num { font-size: var(--fs-xs); }
+    .ms-chip { display: inline-flex; align-items: center; gap: 3px; min-width: 0; }
+    .ms-chip app-icon { flex: none; color: var(--faint); }
+    .card-meta .people { margin-left: auto; }
+    .card-labels { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 
     @media (max-width: 999px) {
       .toolbar { padding: var(--s2); }
-      .filter { flex: 1 1 100%; order: 5; }
-      .milestones { grid-template-columns: 1fr; }
+      .filter { flex: 1 1 100%; max-width: none; order: 5; }
+      .filters { order: 6; }
+      .milestones { grid-template-columns: minmax(0, 1fr); }
       .ms-list { border-right: 0; border-bottom: 1px solid var(--border); }
-      .column { flex-basis: 84vw; }
+      .ms-items { padding: var(--s3) var(--s3) var(--s5); }
+      .rows.table { margin: var(--s2); }
+      .column { flex: 0 0 84vw; max-width: none; }
+      .board { scroll-snap-type: x mandatory; scroll-padding: var(--s3); }
+      .column { scroll-snap-align: start; }
     }
   `,
 })
@@ -511,6 +641,7 @@ export class GitHubPage implements OnDestroy {
   private readonly docked = viewChild(DockedChat);
   private readonly filterBox = viewChild<ElementRef<HTMLInputElement>>('filterBox');
   private readonly bodyEl = viewChild<ElementRef<HTMLElement>>('body');
+  private readonly msItems = viewChild<ElementRef<HTMLElement>>('msItems');
 
   protected readonly views = VIEWS;
   protected readonly states = [
@@ -531,9 +662,8 @@ export class GitHubPage implements OnDestroy {
   protected readonly ago = ago;
   protected readonly since = since;
   protected readonly initials = initials;
-  protected readonly labelColor = labelColor;
-  protected readonly labelInk = labelInk;
   protected readonly standing = standing;
+  protected readonly labelNames = (labels: readonly { name: string }[]): string => labels.map((label) => label.name).join(', ');
 
   protected readonly project = computed(() => this.workspace.project(this.projectId()));
   /** The project's GitHub: as read when the page opened, then as the stream tells it. */
@@ -609,6 +739,16 @@ export class GitHubPage implements OnDestroy {
     }
     return filterItems(items, this.filter()).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   });
+  /** The closed milestones shown or folded, as the person chose; else shown only while one of them is open. */
+  protected readonly closedShown = signal<boolean | null>(null);
+  protected readonly showClosed = computed(() => this.closedShown() ?? (this.milestone()?.state === 'closed' || !this.milestoneRows().some((row) => row.firstClosed)));
+  /** Whether anyone listed is assigned: else the list has no column of people, and the titles get the room. */
+  protected readonly anyAssigned = computed(() => this.listed().some((item) => item.assignees.length > 0));
+  /** The milestone open as its row shows it: how far it is and when it is due. */
+  protected readonly milestoneOpen = computed(() => this.milestoneRows().find((row) => row.number === this.milestone()?.number) ?? null);
+  /** The rows of the milestone open, the open apart from the closed (in that order, as ↑ ↓ go). */
+  protected readonly listedOpen = computed(() => this.listed().filter((item) => item.state === 'open'));
+  protected readonly listedClosed = computed(() => this.listed().filter((item) => item.state !== 'open'));
   /** The closed of the milestone open that are not among those read (the recently closed only). */
   protected readonly closedHidden = computed(() => {
     const milestone = this.milestone();
@@ -647,6 +787,13 @@ export class GitHubPage implements OnDestroy {
   private lastTold: object | null = inject(Live).shown()?.show ?? null;
   private told: string | null = null;
   private readonly clock = setInterval(() => this.now.set(Date.now()), 30_000);
+  /** What GitHub refused of the person's last change, for them to read. */
+  protected readonly editError = signal<string | null>(null);
+  /** The changes made and not yet answered: laid over whatever the stream tells meanwhile, so nothing jumps back. */
+  private pending: { number: number; change: GitHubEdit }[] = [];
+  /** The card being dragged, and the column it is over (null: No status; undefined: none). */
+  protected readonly dragging = signal<number | null>(null);
+  protected readonly dropOn = signal<string | null | undefined>(undefined);
   private typed: ReturnType<typeof setTimeout> | undefined;
 
   constructor() {
@@ -662,7 +809,7 @@ export class GitHubPage implements OnDestroy {
     effect(() => {
       const path = this.project()?.path;
       const told = path === undefined ? undefined : this.live.github().get(path);
-      if (told !== undefined) untracked(() => this.loaded.set(told));
+      if (told !== undefined) untracked(() => this.loaded.set(this.withPending(told)));
     });
     // A show asked for from a chat's card, once GitHub is read.
     effect(() => {
@@ -727,10 +874,95 @@ export class GitHubPage implements OnDestroy {
       if (projectId !== this.projectId()) return;
       // The stream may have told of a newer read meanwhile.
       const current = this.loaded();
-      if (current === null || (current.fetchedAt ?? 0) <= (github.fetchedAt ?? 0)) this.loaded.set(github);
+      if (current === null || (current.fetchedAt ?? 0) <= (github.fetchedAt ?? 0)) this.loaded.set(this.withPending(github));
     } catch (error) {
       if (projectId === this.projectId()) this.loadError.set(error instanceof Error ? error.message : String(error));
     }
+  }
+
+  private withPending(view: GitHubView): GitHubView {
+    return this.pending.reduce((shown, made) => applyEdit(shown, made.number, made.change), view);
+  }
+
+  /**
+   * Changes an item on GitHub: at once on the surface, then as the hub answers. What GitHub refuses is said, and the
+   * surface goes back to what the hub has.
+   */
+  async change(number: number, change: GitHubEdit): Promise<void> {
+    const before = this.loaded();
+    if (before === null || applyEdit(before, number, change) === before) return;
+    const made = { number, change };
+    this.pending.push(made);
+    this.loaded.set(applyEdit(before, number, change));
+    this.editError.set(null);
+    const projectId = this.projectId();
+    try {
+      const answered = await this.api.editGitHub(projectId, number, change);
+      this.pending = this.pending.filter((one) => one !== made);
+      if (projectId === this.projectId()) this.loaded.set(this.withPending(answered));
+    } catch (error) {
+      this.pending = this.pending.filter((one) => one !== made);
+      if (projectId !== this.projectId()) return;
+      this.editError.set(`#${number}: ${error instanceof Error ? error.message : String(error)}`);
+      try {
+        this.loaded.set(this.withPending(await this.api.github(projectId)));
+      } catch {
+        this.loaded.set(this.withPending(before));
+      }
+    }
+  }
+
+  protected dragStart(event: DragEvent, number: number): void {
+    this.dragging.set(number);
+    event.dataTransfer?.setData('text/plain', `#${number}`);
+    if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+  }
+
+  protected dragEnd(): void {
+    this.dragging.set(null);
+    this.dropOn.set(undefined);
+  }
+
+  /** A column takes a card that is not in it already. */
+  protected dragOver(event: DragEvent, status: string | null): void {
+    const number = this.dragging();
+    const board = this.board();
+    if (number === null || board === null) return;
+    const placed = this.github()?.items.find((item) => item.number === number)?.projects.find((found) => found.project === board.number);
+    if (placed === undefined || placed.status === status) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+    this.dropOn.set(status);
+  }
+
+  protected dragLeave(event: DragEvent, status: string | null): void {
+    const into = event.relatedTarget;
+    if (into instanceof Node && (event.currentTarget as HTMLElement).contains(into)) return;
+    if (this.dropOn() === status) this.dropOn.set(undefined);
+  }
+
+  protected dropped(event: DragEvent, status: string | null): void {
+    event.preventDefault();
+    const number = this.dragging();
+    const board = this.board();
+    this.dragEnd();
+    if (number === null || board === null) return;
+    void this.change(number, { project: board.number, status });
+    this.pick(number);
+  }
+
+  /** Shift+← or Shift+→: the selected card to the Status before or after. */
+  private shift(delta: number): boolean {
+    const board = this.board();
+    const item = this.selected();
+    if (this.viewName() !== 'board' || board === null || item === null) return false;
+    const placed = item.projects.find((found) => found.project === board.number);
+    if (placed === undefined) return false;
+    const status = moveStatus(board.statuses.map((found) => found.name), placed.status, delta);
+    if (status === undefined) return true;
+    void this.change(item.number, { project: board.number, status });
+    this.reveal(item.number);
+    return true;
   }
 
   protected refresh(): void {
@@ -774,8 +1006,11 @@ export class GitHubPage implements OnDestroy {
     this.typed = setTimeout(() => this.setParam('q', value || null), 400);
   }
 
+  /** Opens a milestone; on a phone, where it shows under the list, it is brought into sight. */
   protected openMilestone(number: number): void {
-    void this.router.navigate([], { relativeTo: this.route, queryParams: { view: 'milestones', milestone: number }, queryParamsHandling: 'merge' });
+    void this.router.navigate([], { relativeTo: this.route, queryParams: { view: 'milestones', milestone: number }, queryParamsHandling: 'merge' }).then(() => {
+      if (!this.layout.wide()) afterNextRender(() => this.msItems()?.nativeElement.scrollIntoView({ block: 'start' }), { injector: this.injector });
+    });
   }
 
   /** Selects an item; on a phone, where nothing is beside the surface, it opens too. */
@@ -824,6 +1059,7 @@ export class GitHubPage implements OnDestroy {
       const at = milestones.findIndex((milestone) => milestone.number === this.milestone()?.number);
       const milestone = milestones[Math.min(milestones.length - 1, Math.max(0, at + delta))];
       if (milestone === undefined) return false;
+      if (milestone.state === 'closed' && this.closedShown() === false) this.closedShown.set(true);
       void this.router.navigate([], { relativeTo: this.route, queryParams: { view: 'milestones', milestone: milestone.number, item: null }, queryParamsHandling: 'merge', replaceUrl: true });
       return true;
     } else return false;
@@ -852,6 +1088,9 @@ export class GitHubPage implements OnDestroy {
       if (this.selectedNumber() === null) return;
       event.preventDefault();
       this.pick(null);
+    } else if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && event.shiftKey) {
+      if (event.target instanceof HTMLElement && event.target.closest('.dock, [role="menu"]')) return;
+      if (this.shift(event.key === 'ArrowLeft' ? -1 : 1)) event.preventDefault();
     } else if ((event.key === 'ArrowUp' || event.key === 'ArrowDown' || event.key === 'ArrowLeft' || event.key === 'ArrowRight') && !event.shiftKey) {
       if (event.target instanceof HTMLElement && event.target.closest('.dock, [role="menu"]')) return;
       if (this.move(event.key)) event.preventDefault();

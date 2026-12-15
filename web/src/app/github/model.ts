@@ -1,4 +1,4 @@
-import type { GitHubItem, GitHubMilestone, GitHubProject } from '../api';
+import type { GitHubEdit, GitHubItem, GitHubMilestone, GitHubProject, GitHubView } from '../api';
 
 export type GitHubViewName = 'milestones' | 'board' | 'issues';
 export const VIEWS: readonly { id: GitHubViewName; label: string; icon: 'milestone' | 'board' | 'issue' }[] = [
@@ -87,14 +87,6 @@ export function initials(login: string): string {
   return letters.toUpperCase();
 }
 
-/** Text that reads on a label's colour (GitHub's hex, without `#`): dark on light, light on dark. */
-export function labelInk(color: string): string {
-  const hex = /^[0-9a-f]{6}$/i.test(color) ? color : '888888';
-  const [r, g, b] = [0, 2, 4].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255) as [number, number, number];
-  const light = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  return light > 0.55 ? '#1f2328' : '#ffffff';
-}
-
 /** A label's colour as CSS: the hex GitHub keeps, checked, so nothing but a colour reaches the style. */
 export function labelColor(color: string): string {
   return /^[0-9a-f]{6}$/i.test(color) ? `#${color}` : '#888888';
@@ -136,4 +128,45 @@ export function since(iso: string, now: number): string {
   if (seconds < 30 * 86400) return `${Math.floor(seconds / 86400)} d ago`;
   const date = new Date(iso);
   return `${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]} ${date.getUTCFullYear()}`;
+}
+
+/** A milestone's counts after an item changed: out of its old milestone or state, into the new. */
+export function recount(milestones: readonly GitHubMilestone[], before: GitHubItem, after: GitHubItem): GitHubMilestone[] {
+  const open = (item: GitHubItem) => item.state === 'open';
+  return milestones.map((milestone) => {
+    let [opened, closed] = [milestone.open, milestone.closed];
+    if (before.milestone === milestone.number) open(before) ? opened-- : closed--;
+    if (after.milestone === milestone.number) open(after) ? opened++ : closed++;
+    return opened === milestone.open && closed === milestone.closed ? milestone : { ...milestone, open: Math.max(0, opened), closed: Math.max(0, closed) };
+  });
+}
+
+/**
+ * The project's GitHub with a change made, as the surface shows it at once (the hub's answer and its next read follow).
+ * Unchanged when the item is not there, or the change cannot be made: off the board, merged.
+ */
+export function applyEdit(view: GitHubView, number: number, change: GitHubEdit): GitHubView {
+  const item = view.items.find((found) => found.number === number);
+  if (item === undefined) return view;
+  let changed: GitHubItem;
+  if ('status' in change) {
+    if (!item.projects.some((found) => found.project === change.project)) return view;
+    changed = { ...item, projects: item.projects.map((found) => (found.project === change.project ? { ...found, status: change.status } : found)) };
+  } else if ('milestone' in change) {
+    changed = { ...item, milestone: change.milestone };
+  } else {
+    if (item.state === 'merged') return view;
+    changed = { ...item, state: change.state };
+  }
+  return { ...view, items: view.items.map((found) => (found.number === number ? changed : found)), milestones: recount(view.milestones, item, changed) };
+}
+
+/**
+ * The Status a card moves to with Shift+← or Shift+→: the one before or after on the board. A card with none goes to
+ * the first with →. Undefined where it goes nowhere.
+ */
+export function moveStatus(statuses: readonly string[], current: string | null, delta: number): string | undefined {
+  if (current === null || !statuses.includes(current)) return delta > 0 ? statuses[0] : undefined;
+  const next = statuses[statuses.indexOf(current) + delta];
+  return next;
 }

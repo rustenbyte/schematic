@@ -1,9 +1,10 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
-import { Api, type GitHubDetail, type GitHubItem, type GitHubView } from '../api';
+import { Api, type GitHubDetail, type GitHubEdit, type GitHubItem, type GitHubView } from '../api';
 import { ago } from '../format';
 import { Icon } from '../icon';
 import { Markdown } from '../markdown';
-import { initials, labelColor, labelInk } from './model';
+import { GitHubLabelChip } from './label';
+import { initials } from './model';
 
 /** How an item stands, in a word, and the tone it is shown in. */
 export function standing(item: Pick<GitHubItem, 'kind' | 'state' | 'draft'>, reason: string | null = null): { label: string; tone: string } {
@@ -21,7 +22,7 @@ const REVIEW: Readonly<Record<string, string>> = { APPROVED: 'Approved', CHANGES
  */
 @Component({
   selector: 'app-github-item',
-  imports: [Icon, Markdown],
+  imports: [Icon, Markdown, GitHubLabelChip],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (item(); as it) {
@@ -36,11 +37,29 @@ const REVIEW: Readonly<Record<string, string>> = { APPROVED: 'Approved', CHANGES
         </div>
         <h2>{{ it.title }}</h2>
         <dl class="facts">
-          <dt>Milestone</dt>
-          <dd>{{ milestone() ?? 'None' }}</dd>
-          @for (placed of boards(); track placed.title) {
-            <dt class="ellipsis" [title]="placed.title">{{ placed.title }}</dt>
-            <dd>{{ placed.status ?? 'No status' }}</dd>
+          <dt><label [for]="'milestone-' + it.number">Milestone</label></dt>
+          <dd>
+            <select class="pick" [id]="'milestone-' + it.number" (change)="setMilestone(it.number, $any($event.target).value)">
+              <option value="" [selected]="it.milestone === null">None</option>
+              @for (one of milestones(); track one.number) {
+                <option [value]="one.number" [selected]="one.number === it.milestone">{{ one.title }}{{ one.state === 'closed' ? ' (closed)' : '' }}</option>
+              }
+            </select>
+          </dd>
+          @for (placed of boards(); track placed.project) {
+            <dt class="ellipsis" [title]="'Its Status on the board “' + placed.title + '”'"><label [for]="'status-' + placed.project">{{ boards().length > 1 ? placed.title : 'Status' }}</label></dt>
+            <dd>
+              @if (placed.statuses.length) {
+                <select class="pick" [id]="'status-' + placed.project" (change)="setStatus(it.number, placed.project, $any($event.target).value)">
+                  <option value="" [selected]="placed.status === null">No status</option>
+                  @for (status of placed.statuses; track status) {
+                    <option [value]="status" [selected]="status === placed.status">{{ status }}</option>
+                  }
+                </select>
+              } @else {
+                {{ placed.status ?? 'No status' }}
+              }
+            </dd>
           }
           @if (it.assignees.length) {
             <dt>Assignees</dt>
@@ -54,7 +73,7 @@ const REVIEW: Readonly<Record<string, string>> = { APPROVED: 'Approved', CHANGES
             <dt>Labels</dt>
             <dd class="labels">
               @for (label of it.labels; track label.name) {
-                <span class="label" [style.background]="labelColor(label.color)" [style.color]="labelInk(label.color)">{{ label.name }}</span>
+                <app-gh-label [label]="label" />
               }
             </dd>
           }
@@ -74,6 +93,14 @@ const REVIEW: Readonly<Record<string, string>> = { APPROVED: 'Approved', CHANGES
             }
           }
         </dl>
+        @if (it.state !== 'merged') {
+          <div class="acts">
+            <button type="button" class="btn small" (click)="change.emit({ number: it.number, change: { state: it.state === 'open' ? 'closed' : 'open' } })">
+              <app-icon [name]="it.state === 'open' ? 'check-circle' : 'refresh'" [size]="14" />
+              {{ it.state === 'open' ? (it.kind === 'pr' ? 'Close the pull request' : 'Close the issue') : 'Reopen' }}
+            </button>
+          </div>
+        }
         @if (error(); as e) {
           <p class="error"><app-icon name="alert" [size]="15" />{{ e }}</p>
         } @else if (detail(); as d) {
@@ -137,21 +164,27 @@ const REVIEW: Readonly<Record<string, string>> = { APPROVED: 'Approved', CHANGES
     .top .who { color: var(--muted); font-size: var(--fs-sm); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .top .icon-btn { margin-left: auto; }
     .num { color: var(--muted); font-variant-numeric: tabular-nums; font-size: var(--fs-sm); }
-    h2 { margin: 0; font-size: var(--fs-lg); line-height: 1.3; overflow-wrap: anywhere; }
+    h2 { margin: 0; color: var(--text-strong); font-size: var(--fs-lg); font-weight: 650; line-height: 1.3; letter-spacing: -0.005em; overflow-wrap: anywhere; text-wrap: balance; }
     h3 { display: flex; align-items: center; gap: 6px; margin: 0 0 var(--s2); font-size: var(--fs-sm); color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
     h3 .count { font-weight: 500; }
     .state { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: 999px; font-size: var(--fs-xs); font-weight: 600; }
-    .state.open { background: var(--added-soft); color: var(--added); }
+    .state.open { background: var(--added-soft); color: var(--add-text); }
     .state.draft { background: var(--surface-2); color: var(--muted); border: 1px solid var(--border); }
-    .state.merged, .state.done { background: var(--accent-soft); color: var(--accent); }
+    .state.merged, .state.done { background: var(--accent-soft); color: var(--accent-strong); }
     .state.shut { background: var(--surface-2); color: var(--muted); }
-    .facts { display: grid; grid-template-columns: minmax(80px, max-content) 1fr; gap: 6px var(--s3); margin: 0; font-size: var(--fs-sm); }
+    .facts { display: grid; grid-template-columns: 88px minmax(0, 1fr); align-items: center; gap: 8px var(--s3); margin: 0; font-size: var(--fs-sm); }
+    .facts .pick { min-width: 160px; }
     .facts dt { color: var(--muted); }
     .facts dd { margin: 0; min-width: 0; }
-    .people, .labels { display: flex; flex-wrap: wrap; gap: 4px 8px; }
+    .facts dt { align-self: center; }
+    .facts label { cursor: default; }
+    .pick { height: 28px; max-width: 100%; padding: 0 26px 0 var(--s2); border: 1px solid var(--border); border-radius: var(--r); background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E") no-repeat right 8px center / 12px; color: var(--text); font-size: var(--fs-sm); appearance: none; }
+    .pick:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+    .acts { display: flex; gap: var(--s2); }
+    .people { display: flex; flex-wrap: wrap; gap: 4px 8px; }
+    .labels { display: flex; flex-wrap: wrap; gap: 4px; }
     .person { display: inline-flex; align-items: center; gap: 5px; }
     .initials { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--surface-3); color: var(--text); font-size: 9px; font-weight: 650; letter-spacing: 0.02em; flex: none; }
-    .label { display: inline-flex; align-items: center; height: 19px; padding: 0 7px; border-radius: 999px; font-size: var(--fs-xs); font-weight: 550; }
     .mono { font-family: var(--mono); font-size: var(--fs-xs); }
     .add { color: var(--add-text); font-variant-numeric: tabular-nums; }
     .del { color: var(--del-text); font-variant-numeric: tabular-nums; }
@@ -176,6 +209,8 @@ export class GitHubItemView {
   readonly github = input.required<GitHubView | null>();
   /** A linked issue or pull request was chosen: select it on the surface. */
   readonly select = output<number>();
+  /** The person changed the item: its milestone, a Status, open or closed. */
+  readonly change = output<{ number: number; change: GitHubEdit }>();
 
   protected readonly detail = signal<GitHubDetail | null>(null);
   protected readonly error = signal<string | null>(null);
@@ -183,23 +218,28 @@ export class GitHubItemView {
     const item = this.item();
     return item === null ? { label: '', tone: '' } : standing(item, this.detail()?.stateReason ?? null);
   });
-  protected readonly milestone = computed(() => {
-    const number = this.item()?.milestone ?? null;
-    return number === null ? null : (this.github()?.milestones.find((milestone) => milestone.number === number)?.title ?? `#${number}`);
-  });
   protected readonly boards = computed(() =>
-    (this.item()?.projects ?? []).map((placed) => ({
-      title: this.github()?.projects.find((project) => project.number === placed.project)?.title ?? `Project ${placed.project}`,
-      status: placed.status,
-    })),
+    (this.item()?.projects ?? []).map((placed) => {
+      const project = this.github()?.projects.find((found) => found.number === placed.project);
+      return {
+        project: placed.project,
+        title: project?.title ?? `Project ${placed.project}`,
+        status: placed.status,
+        // A closed Project, or one without a Status field, is not changed from here.
+        statuses: project !== undefined && !project.closed && project.statusField !== null ? project.statuses.map((status) => status.name) : [],
+      };
+    }),
   );
+  /** The milestones to choose from: the open ones, and the item's own though it be closed. */
+  protected readonly milestones = computed(() => {
+    const current = this.item()?.milestone ?? null;
+    return (this.github()?.milestones ?? []).filter((milestone) => milestone.state === 'open' || milestone.number === current);
+  });
   protected readonly review = computed(() => {
     const decision = this.detail()?.reviewDecision;
     return decision ? (REVIEW[decision] ?? null) : null;
   });
   protected readonly initials = initials;
-  protected readonly labelColor = labelColor;
-  protected readonly labelInk = labelInk;
   private asked = 0;
 
   constructor() {
@@ -228,6 +268,14 @@ export class GitHubItemView {
       if (asked !== this.asked) return;
       this.error.set(error instanceof Error ? error.message : String(error));
     }
+  }
+
+  protected setMilestone(number: number, value: string): void {
+    this.change.emit({ number, change: { milestone: value === '' ? null : Number(value) } });
+  }
+
+  protected setStatus(number: number, project: number, value: string): void {
+    this.change.emit({ number, change: { project, status: value === '' ? null : value } });
   }
 
   protected when(iso: string): string {
