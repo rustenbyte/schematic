@@ -356,6 +356,10 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
           <ul>
             <li>The phone reaches the Mac over your tailnet. Add the app to the Home Screen.</li>
             <li>
+              A new version of the app comes in by itself: while you are away from it, or with Reload when it says it was updated. What you
+              were typing stays.
+            </li>
+            <li>
               Pages stack: the Overview, then a project, then a chat. A chat has tabs for Changes, Console and Files; the map has tabs for its
               drawing, the chat at hand, its sheets, Details and Flows; GitHub has tabs for itself, the chat at hand and the Item selected (a tap
               selects and opens it); the files have tabs for themselves and the chat at hand.
