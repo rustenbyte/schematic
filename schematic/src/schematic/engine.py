@@ -70,7 +70,7 @@ class Engine:
         with self._lock:
             found = self._projects.get(project)
             if found is None or found[0] != stamp:
-                found = (stamp, States(results=results))
+                found = (stamp, States(results=results, root=project))
                 self._projects[project] = found
             self._projects.move_to_end(project)
             while len(self._projects) > self._kept:

@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import { RouterLink, RouterLinkActive } from '@angular/router';
+import { needsYou } from './format';
 import { Icon, type IconName } from './icon';
 import { Workspace } from './workspace';
 
@@ -19,7 +20,7 @@ export function isSection(url: string): boolean {
   return PHONE_TABS.some((tab) => tab.link === path);
 }
 
-/** The phone's tab bar, at the foot of its sections: the way between them, and how many workflows wait for you. */
+/** The phone's tab bar, at the foot of its sections: the way between them, and how many workflows wait for you (an answer, work to accept). */
 @Component({
   selector: 'app-phone-tabs',
   imports: [RouterLink, RouterLinkActive, Icon],
@@ -61,5 +62,5 @@ export function isSection(url: string): boolean {
 export class PhoneTabs {
   private readonly workspace = inject(Workspace);
   protected readonly tabs = PHONE_TABS;
-  protected readonly waiting = computed(() => this.workspace.chats().filter((chat) => chat.status === 'waiting' || chat.asks.length > 0).length);
+  protected readonly waiting = computed(() => this.workspace.chats().filter(needsYou).length);
 }

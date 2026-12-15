@@ -7,10 +7,13 @@ import type { EngineInterface, Register } from 'claude-code'
  * does nothing. What it does:
  * - posts what the session does (its state, prompts, the turn's text as it streams, tool calls with their diffs, the
  *   turn's end and usage) to the hub over the Unix socket;
- * - long-polls the hub for requests (usage, commands, a sync after the hub restarts);
+ * - long-polls the hub for requests (usage, commands, a sync after the hub restarts, a few words to name a new
+ *   workflow by, from a small model through the session's own client);
  * - puts permission requests, Claude's questions (AskUserQuestion) and its plan (ExitPlanMode, whole) to the chat,
  *   while the terminal dialog stays open: whichever answers first wins; its own tools never ask;
- * - with `CI_PROJECT` set, tells Claude it works in a worktree of its own, apart from that project folder;
+ * - with `CI_PROJECT` set, tells Claude it works in a worktree of its own, apart from that project folder; with
+ *   `CI_GITHUB` too, that finished work is put to the person with `work_ready`, who accepts it in the app (the hub
+ *   merges it) or sends it back;
  * - gives Claude the workbench beside the chat in the app: `files_show` opens a file at the lines it means,
  *   `files_view` tells what the person has open there; with `CI_SCHEMATIC` set, schematic's read-only queries, and
  *   the project's schema (its map): `map_show` shows the person parts of it, `map_view` tells what they have in sight; with
@@ -45,7 +48,7 @@ const PLAN_LIMIT = 100_000
  * person at something, so they never ask, in any permission mode. The plugin answers them at `tool.call`, before the
  * permission check: plan mode holds a registered tool as a write, whatever `--allowedTools` or a hook's allow says.
  */
-const OWN_TOOL = /^(mcp__hub-link__)?(schematic_(routes|trace|chip|flows|flow)|(map|files|github|app)_(show|view))$/
+const OWN_TOOL = /^(mcp__hub-link__)?(schematic_(routes|trace|chip|flows|flow)|(map|files|github|app)_(show|view)|work_ready)$/
 
 /** The tool calls running now, by id, each with its tool and its input as `canonical` writes it. */
 const running = new Map<string, { tool: string; input: string }>()
@@ -110,16 +113,48 @@ const WALK_THE_PLAN =
 const WALK_THE_PLAN_SHORT =
   'Before ExitPlanMode, walk the plan on the schema with map_show: what each step adds, changes and removes.'
 
-/** What Claude learns at each session start in a chat that has a worktree of its own (`CI_PROJECT`). */
-function inWorktree(project: string): string {
+/**
+ * What Claude learns at each session start in a chat that has a worktree of its own (`CI_PROJECT`): to work there, and
+ * how its work goes in. On GitHub (`gate`) the person accepts it in the app, which merges it; elsewhere it is theirs.
+ */
+function inWorktree(project: string, gate: boolean): string {
+  const finish = gate
+    ? 'Commit to this branch. When the work is done and checked: push it, open its pull request into the default ' +
+      'branch (`gh pr create`), show the person what to look at (app_show on the page where a UI change shows, ' +
+      'files_show for the code that matters), then put it to them with work_ready and end your turn. The person ' +
+      'accepts the work in schematic, which merges it, or sends it back with what to change. Never merge it yourself, ' +
+      'and do not tell them that merging is theirs. '
+    : 'Commit to this branch; when the work is ready, push it and open a pull request into the default branch, and ' +
+      'leave merging to the person. '
   return (
     `This chat works in its own git worktree of the project, on a branch of its own, so that other chats and the ` +
     `project's own folder (${project}) are not touched by your work. Make every change here, never in ${project}. ` +
-    'Commit to this branch; when the work is ready, push it and open a pull request into the default branch, and ' +
-    'leave merging to the person. A new worktree has no installed dependencies (node_modules, virtual environments): ' +
-    'install them before you run what needs them.'
+    finish +
+    'A new worktree has no installed dependencies (node_modules, virtual environments): install them before you run ' +
+    'what needs them.'
   )
 }
+
+/** The gate: Claude puts its finished work to the person, who accepts it (the hub merges it) or sends it back. */
+const WORK_TOOL = {
+  name: 'work_ready',
+  description:
+    "Puts your finished work to the person to accept, in the schematic app beside this chat: a card with your summary, the commits and files, the change drawn on the project's schema (the default branch compared with your branch), and what you showed them right before (app_show, files_show, map_show). Accepting merges the pull request; sending it back reaches you as their message, saying what to change. Call it when the work is done and checked: committed, pushed, with its pull request open into the default branch. Right before it, show what they should look at: the page where a UI change shows (app_show), the code that matters (files_show). It refuses work that is not whole yet, and says what to do first. After it, end your turn with one short line at most: the card shows your summary, so do not repeat it. Never merge the pull request yourself.",
+  searchHint: 'finished work done accept review pull request merge present',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      title: { type: 'string', description: 'What the work does, in a few words: as its pull request is titled, or shorter.' },
+      summary: {
+        type: 'string',
+        description:
+          'For the person deciding, in Markdown: what changed and why, how you checked it, and what they should know before accepting (what is left out, what to try). A few short paragraphs or a list.',
+      },
+    },
+    required: ['title', 'summary'],
+    additionalProperties: false,
+  },
+} as const
 
 /** What Claude learns with a message the person spoke in voice mode: how it was heard, and that the answer is heard. */
 const SPOKEN =
@@ -341,6 +376,8 @@ const SURFACE_TOOLS = [
 let schematicBin: string | undefined
 /** The surfaces whose tools are registered. */
 const surfaced = new Set<string>()
+/** Whether work_ready is registered. */
+let gated = false
 /** What each `_show` call showed, by its tool call: it goes to the hub with the call's result, for the chat. */
 const shownBy = new Map<string, unknown>()
 
@@ -417,8 +454,29 @@ async function usage($: EngineInterface): Promise<void> {
   await post($, { type: 'usage', usage: { startedAt, context, rateLimits, cost } })
 }
 
+/** How a workflow is named: its first message, said in a few words. */
+const NAMING =
+  'You name a piece of software work after the message that starts it. Reply with the name alone: 2 to 5 words, at ' +
+  'most 40 characters, in the language of the message, in sentence case, with no quotes and no full stop. Name the ' +
+  'work itself (what is built, changed, fixed or looked into), not how the message puts it.'
+
+/** The few words a small model says the first message in, through the session's own client; null when it gave none. */
+async function shortTitle($: EngineInterface, text: string): Promise<string | null> {
+  try {
+    const reply = await $.model.complete({ model: 'haiku', system: NAMING, prompt: `<message>\n${text}\n</message>`, maxTokens: 60, effort: 'low', timeoutMs: 30_000 })
+    return reply.isAnswered && reply.text.trim() !== '' ? reply.text.trim() : null
+  } catch {
+    return null
+  }
+}
+
 async function answer($: EngineInterface, message: Record<string, unknown>): Promise<void> {
   switch (message.type) {
+    case 'title': {
+      const text = typeof message.text === 'string' ? message.text : ''
+      await post($, { type: 'title', provisional: message.provisional, title: text === '' ? null : await shortTitle($, text) })
+      return
+    }
     case 'sync':
       await hello($)
       await usage($)
@@ -507,7 +565,11 @@ async function registerSurface($: EngineInterface, surface: string): Promise<voi
  * `tool.call`, where a hook's answer is the result alone (`content` is `tool.run`'s); the model reads it as text.
  */
 async function ownTool($: EngineInterface, name: string, input: Record<string, unknown>): Promise<{ deny: string } | { result: string }> {
-  const answered = /(^|__)schematic_/.test(name) ? await schematic($, name, input) : await surfaceTool($, name, input)
+  const answered = /(^|__)schematic_/.test(name)
+    ? await schematic($, name, input)
+    : /(^|__)work_ready$/.test(name)
+      ? await presentWork($, input)
+      : await surfaceTool($, name, input)
   return answered.deny === undefined ? { result: answered.result } : { deny: answered.deny }
 }
 
@@ -526,6 +588,28 @@ async function spokenPrompt($: EngineInterface, prompt: string): Promise<boolean
     // The hub is away: the prompt goes on as typed.
     return false
   }
+}
+
+/** Puts the chat's finished work to the person: the hub checks it is whole, and says what Claude is to do next. */
+async function presentWork($: EngineInterface, input: Record<string, unknown>) {
+  if (!linked()) return { deny: 'the gate is in the schematic app, which this session is not linked to' }
+  const asked = { title: input.title, summary: input.summary, ...(typeof input.tool_use_id === 'string' ? { toolUseId: input.tool_use_id } : {}) }
+  let response: { ok: boolean; status: number; text: string }
+  try {
+    response = await $.http.fetch(`http://hub/link/${chat}/work`, {
+      method: 'POST',
+      socketPath: socket,
+      headers: { 'content-type': 'application/json', 'x-ci-secret': secret as string },
+      body: JSON.stringify(asked),
+      timeoutMs: 120_000,
+    })
+  } catch (error) {
+    return { deny: `the schematic app did not answer: ${(error as Error).message}` }
+  }
+  const answered = JSON.parse(response.text || '{}') as { text?: string; error?: string }
+  if (!response.ok) return { deny: answered.error ?? `the schematic app answered ${response.status}` }
+  const text = answered.text ?? ''
+  return { result: text, content: [{ type: 'text' as const, text }] }
 }
 
 /** Shows the person something on a surface of the workbench, or tells what they have in sight there: the hub answers. */
@@ -734,7 +818,13 @@ export const register: Register = (on) => {
     await registerSurface($, 'files')
     await registerSurface($, 'app')
     if (schematicBin !== undefined) await registerSurface($, 'map')
-    if (await $.env.get('CI_GITHUB')) await registerSurface($, 'github')
+    const github = await $.env.get('CI_GITHUB')
+    if (github) await registerSurface($, 'github')
+    // A chat in a worktree of its own, on GitHub: its work goes in through the gate.
+    if (github && (await $.env.get('CI_PROJECT')) && !gated) {
+      gated = true
+      await $.tool.register({ ...WORK_TOOL, isReadOnly: true, isConcurrencySafe: false })
+    }
     await hello($)
     if (!polling) {
       polling = true
@@ -747,6 +837,7 @@ export const register: Register = (on) => {
   on('tool.run', { tool: /^(mcp__hub-link__)?schematic_(routes|trace|chip|flows|flow)$/ }, async ($, e) =>
     schematic($, e.tool, e as Record<string, unknown>),
   ).catch(($, e, next) => next(e))
+  on('tool.run', { tool: /^(mcp__hub-link__)?work_ready$/ }, async ($, e) => presentWork($, e as Record<string, unknown>)).catch(($, e, next) => next(e))
   on('tool.run', { tool: /^(mcp__hub-link__)?(map|files|github|app)_(show|view)$/ }, async ($, e) => surfaceTool($, e.tool, e as Record<string, unknown>)).catch(
     ($, e, next) => next(e),
   )
@@ -869,7 +960,7 @@ export const register: Register = (on) => {
     // It may come before `session.start` has read the environment.
     if (!linked() && !(await $.env.get('CI_CHAT'))) return result
     const project = await $.env.get('CI_PROJECT')
-    const told = project ? [SHOWING_IMAGES, inWorktree(project)] : [SHOWING_IMAGES]
+    const told = project ? [SHOWING_IMAGES, inWorktree(project, Boolean(await $.env.get('CI_GITHUB')))] : [SHOWING_IMAGES]
     return { ...result, additionalContext: [...(result.additionalContext ?? []), ...told] }
   }).catch(($, e, next) => next(e))
 

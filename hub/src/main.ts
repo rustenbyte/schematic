@@ -1,5 +1,6 @@
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { Acceptance } from './accept.ts'
 import { AppProxy } from './app-proxy.ts'
 import { Apps, appSurface } from './apps.ts'
 import { Chats } from './chats.ts'
@@ -33,11 +34,14 @@ apps.follow(chats)
 surfaces.register(appSurface(apps))
 const proxy = new AppProxy(config, apps)
 apps.useSlots(await proxy.listen())
-const link = await serveLink(chats, surfaces)
+// The gate a chat's finished work passes: the person accepts it (the hub merges it) or sends it back.
+const acceptance = new Acceptance(store, chats, github, maps)
+acceptance.open()
+const link = await serveLink(chats, surfaces, acceptance)
 const push = new Push(store, config.pushSubject)
 push.listen(chats)
 const speech = new Speech(config)
-const site = new Web(chats, store, config, push, maps, surfaces, github, speech, apps)
+const site = new Web(chats, store, config, push, maps, surfaces, github, speech, apps, acceptance)
 const web = await site.listen()
 // GitHub in sight is read again after a turn and every two minutes: only while the app is open somewhere.
 github.follow(chats, (path) => site.watched() && surfaces.open(path, 'github'))

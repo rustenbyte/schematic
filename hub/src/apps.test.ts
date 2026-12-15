@@ -300,7 +300,7 @@ function call(method: string, path: string, body?: unknown): Promise<{ status: n
 }
 
 test('the web app reads, starts and stops a chat’s app', async () => {
-  web = await new Web(r.chats, r.store, r.config, r.push, r.maps, r.surfaces, r.github, r.speech, r.apps).listen()
+  web = await new Web(r.chats, r.store, r.config, r.push, r.maps, r.surfaces, r.github, r.speech, r.apps, r.acceptance).listen()
   const { path, chatId } = await project({ configurations: [{ name: 'web', program: 'server.js' }] })
   const [alpha] = (await call('GET', '/api/projects')).body as { id: string; path: string }[]
   assert.equal(alpha!.path, path)

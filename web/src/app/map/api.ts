@@ -141,6 +141,8 @@ export interface SheetComparison {
   readonly sheet: Sheet;
   readonly parts: readonly PartChange[];
   readonly calls: readonly Status[];
+  /** The sheet's modules whose own code changed where no part stands for the module, only its classes. */
+  readonly loose?: readonly string[];
 }
 
 export interface SheetChanges {

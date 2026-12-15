@@ -275,3 +275,8 @@ def test_a_scan_written_before_there_was_a_choice_of_language_is_of_python(scan:
 def test_a_scan_is_drawn_by_the_conventions_of_its_language(rust_board: Board) -> None:
     assert rust_board.languages == (CONVENTIONS[Language.RUST],)
     assert rust_board.conventions("rust_sample.orders.service") is CONVENTIONS[Language.RUST]
+
+
+def test_a_function_runs_from_its_name_to_its_last_line(rust_scan: StaticScan) -> None:
+    lines = {function.fullname: (function.line, function.end) for function in rust_scan.functions}
+    assert (lines["rust_sample.app"], lines["rust_sample.main"]) == ((22, 28), (30, 34))

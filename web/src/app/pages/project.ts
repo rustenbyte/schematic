@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { Api, type Chat } from '../api';
-import { ago, plain, STATUS_LABEL } from '../format';
+import { ago, asksYou, needsYou, plain, STATUS_LABEL } from '../format';
 import { Icon } from '../icon';
 import { Layout } from '../layout';
 import { Limits } from '../limits';
@@ -72,13 +72,13 @@ import { FilesPage } from './files';
                 <div class="rows">
                   @for (chat of shown(); track chat.id) {
                     <a class="row" [routerLink]="link(chat.id)">
-                      <span class="dot" [class]="chat.status" [class.waiting]="chat.asks.length > 0"></span>
+                      <span class="dot" [class]="chat.status" [class.waiting]="asksYou(chat)"></span>
                       <span class="grow">
                         <span class="name ellipsis">{{ chat.title || 'New workflow' }}</span>
                         <span class="meta ellipsis">{{ plain(chat.lastText) || 'Nothing said yet' }}</span>
                       </span>
                       <span class="side">
-                        @if (chat.asks.length || chat.status === 'waiting') {
+                        @if (needsYou(chat)) {
                           <span class="badge waiting">Needs you</span>
                         } @else {
                           <span class="state" [class]="chat.status">{{ label[chat.status] }}</span>
@@ -150,6 +150,8 @@ export class ProjectPage {
   protected readonly label = STATUS_LABEL;
   protected readonly ago = ago;
   protected readonly plain = plain;
+  protected readonly asksYou = asksYou;
+  protected readonly needsYou = needsYou;
 
   private readonly live = inject(Live);
   private readonly router = inject(Router);
