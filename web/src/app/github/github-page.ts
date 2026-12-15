@@ -655,16 +655,22 @@ export class GitHubPage implements OnDestroy {
       : { id: 'chat', label: 'Chat', icon: 'chat', title: "The workflow's chat: A asks it about the selected issue" },
     { id: 'item', label: 'Item', icon: 'issue', title: 'The selected issue or pull request in full (Enter)' },
   ]);
-  protected readonly intro = computed<DockIntro>(() =>
-    this.chatId() === null
-      ? { icon: 'board', title: 'Plan with Claude', text: 'Select an issue and press A to start a workflow about it.' }
+  /** Without a keyboard there is no A: a tapped issue is offered at the top of this tab. */
+  protected readonly intro = computed<DockIntro>(() => {
+    const keys = this.layout.desktop();
+    return this.chatId() === null
+      ? {
+          icon: 'board',
+          title: 'Plan with Claude',
+          text: keys ? 'Select an issue and press A to start a workflow about it.' : 'Tap an issue, then Start a workflow about it here.',
+        }
       : {
           icon: 'board',
           title: 'Plan with Claude',
           text: 'The workflow’s chat, beside the project’s GitHub. Claude can show you issues here, and change them with gh; this reads GitHub again when it is done.',
-          hint: 'Select an issue and press A to ask about it.',
-        },
-  );
+          hint: keys ? 'Select an issue and press A to ask about it.' : 'Tap an issue, then Ask about it here.',
+        };
+  });
   protected readonly ago = ago;
   protected readonly since = since;
   protected readonly initials = initials;

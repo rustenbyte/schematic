@@ -16,6 +16,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NavigationStart, Router } from '@angular/router';
 import { filter } from 'rxjs';
 import { Icon, type IconName } from './icon';
+import { Layout } from './layout';
 
 /** One action of a menu. */
 export interface MenuItem {
@@ -153,7 +154,7 @@ export class ContextMenu {
               @if (entry.checked) {
                 <app-icon class="tick" name="check" [stroke]="2.4" />
               }
-              @if (entry.keys) {
+              @if (entry.keys && layout.desktop()) {
                 <kbd>{{ entry.keys }}</kbd>
               }
             </button>
@@ -165,6 +166,8 @@ export class ContextMenu {
 })
 export class ContextMenuHost {
   protected readonly menu = inject(ContextMenu);
+  /** Keys are shown only where there is a keyboard at hand. */
+  protected readonly layout = inject(Layout);
   private readonly box = viewChild<ElementRef<HTMLElement>>('box');
 
   constructor() {

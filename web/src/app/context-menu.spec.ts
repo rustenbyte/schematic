@@ -3,6 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ContextMenu, ContextMenuHost, MenuTrigger, place, type MenuEntry } from './context-menu';
+import { Layout } from './layout';
 
 @Component({
   imports: [ContextMenuHost, MenuTrigger],
@@ -18,8 +19,11 @@ class Harness {
   readonly items = signal<readonly MenuEntry[]>([]);
 }
 
-async function mount(items: (ran: string[]) => readonly MenuEntry[]) {
-  TestBed.configureTestingModule({ imports: [Harness], providers: [provideRouter([])] });
+async function mount(items: (ran: string[]) => readonly MenuEntry[], desktop = true) {
+  TestBed.configureTestingModule({
+    imports: [Harness],
+    providers: [provideRouter([]), { provide: Layout, useValue: { wide: signal(desktop), desktop: signal(desktop) } }],
+  });
   const fixture = TestBed.createComponent(Harness);
   const ran: string[] = [];
   fixture.componentInstance.items.set(items(ran));
@@ -195,5 +199,18 @@ describe('the app’s menu', () => {
     menu.toggle(actions(ran), more);
     await fixture.whenStable();
     expect(box()).toBeNull();
+  });
+
+  it('shows an item’s keys only where there is a keyboard', async () => {
+    const keyed = (): readonly MenuEntry[] => [{ label: 'Ask about this', keys: 'A', run: () => undefined }];
+    const desk = await mount(keyed);
+    await desk.rightClick(desk.find('#row'));
+    expect(desk.box()?.querySelector('kbd')?.textContent).toBe('A');
+    desk.fixture.destroy();
+    TestBed.resetTestingModule();
+    const phone = await mount(keyed, false);
+    await phone.rightClick(phone.find('#row'));
+    expect(phone.labels()).toEqual(['Ask about this']);
+    expect(phone.box()?.querySelector('kbd')).toBeNull();
   });
 });

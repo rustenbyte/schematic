@@ -61,12 +61,24 @@ import { elementName, fileOf } from './model';
         <h3>HTML</h3>
         <pre>{{ picked.html }}</pre>
       }
-      <button type="button" class="btn small" (click)="ask.emit()">Ask about it <kbd>A</kbd></button>
+      <button type="button" class="btn small" (click)="ask.emit()">
+        Ask about it
+        @if (!touch()) {
+          <kbd>A</kbd>
+        }
+      </button>
     } @else {
       <div class="empty-state">
         <span class="glyph"><app-icon name="monitor" [size]="20" /></span>
         <h2>Nothing selected</h2>
-        <p>{{ hint() }} Claude sees what you select, and <kbd>A</kbd> asks the workflow's chat about it.</p>
+        <p>
+          {{ hint() }} Claude sees what you select, and
+          @if (touch()) {
+            Ask about it asks the workflow's chat about it.
+          } @else {
+            <kbd>A</kbd> asks the workflow's chat about it.
+          }
+        </p>
       </div>
     }
   `,
@@ -90,7 +102,7 @@ import { elementName, fileOf } from './model';
 })
 export class AppElement {
   readonly selection = input.required<OverlaySelection | null>();
-  /** On a phone there is no Alt: the hint says to tap with Select on. */
+  /** On a phone there is no Alt or A: the hint says to tap with Select on, and to ask with the button. */
   readonly touch = input(false);
   readonly openFile = output<OverlayComponent>();
   readonly onMap = output<OverlayComponent>();

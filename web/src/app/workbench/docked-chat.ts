@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, input, output, vi
 import { Router } from '@angular/router';
 import { addToDraft } from '../drafts';
 import { Icon, type IconName } from '../icon';
+import { Layout } from '../layout';
 import { ChatPage } from '../pages/chat';
 import { Workspace } from '../workspace';
 import { type ViewId, views } from './views';
@@ -28,7 +29,12 @@ export type DockIntro = { icon: IconName; title: string; text: string; hint?: st
             <b>{{ picked }}</b>
           }
         </span>
-        <button type="button" class="btn small ghost" (click)="ask.emit()">{{ chat() === null ? 'Start a workflow about it' : 'Ask about it' }} <kbd>A</kbd></button>
+        <button type="button" class="btn small ghost" (click)="ask.emit()">
+          {{ chat() === null ? 'Start a workflow about it' : 'Ask about it' }}
+          @if (layout.desktop()) {
+            <kbd>A</kbd>
+          }
+        </button>
       </div>
     }
     @if (chat(); as c) {
@@ -72,6 +78,8 @@ export class DockedChat {
   readonly failed = output<string>();
 
   protected readonly workspace = inject(Workspace);
+  /** A keyboard at hand: A asks. Without one the button says it alone. */
+  protected readonly layout = inject(Layout);
   private readonly router = inject(Router);
   private readonly page = viewChild(ChatPage);
 
