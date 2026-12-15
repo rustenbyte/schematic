@@ -64,6 +64,7 @@ const ICONS: Record<IconName, readonly string[]> = {
   monitor: ['M4 4h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z', 'M8 20h8', 'M12 16v4'],
   pointer: ['M5 4l13 5.5-5.5 2-2 5.5z', 'M13 14l5 5'],
   sidebar: ['M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z', 'M9 3v18'],
+  settings: ['M21 4h-7', 'M10 4H3', 'M21 12h-9', 'M8 12H3', 'M21 20h-5', 'M12 20H3', 'M14 2v4', 'M8 10v4', 'M16 18v4'],
 };
 
 export type IconName =
@@ -71,7 +72,7 @@ export type IconName =
   | 'terminal' | 'diff' | 'file' | 'pencil' | 'globe' | 'bolt' | 'list' | 'agent' | 'sparkle' | 'shield' | 'alert'
   | 'info' | 'x-circle' | 'check-circle' | 'question' | 'folder' | 'branch' | 'chat' | 'grid' | 'gauge' | 'copy' | 'archive'
   | 'play' | 'power' | 'stop' | 'logo' | 'panel' | 'sun' | 'moon' | 'monitor' | 'folder-open' | 'code' | 'goto'
-  | 'refresh' | 'sheet' | 'open' | 'issue' | 'pull' | 'milestone' | 'board' | 'mic' | 'pointer' | 'sidebar';
+  | 'refresh' | 'sheet' | 'open' | 'issue' | 'pull' | 'milestone' | 'board' | 'mic' | 'pointer' | 'sidebar' | 'settings';
 
 /** Which icon each of Claude's tools gets in a tool row. */
 export function toolIcon(tool: string): IconName {
