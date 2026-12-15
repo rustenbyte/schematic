@@ -68,6 +68,14 @@ hub ─ Unix socket ~/.schematic/run/schematic.sock (0600)
   last two minutes. A Mac left alone with the chat open lets the phone hear. A turn you interrupted, a subagent's, or
   one with more messages queued sends nothing. On the iPhone they need iOS 16.4 or later and the app added to the
   Home Screen.
+- **Each chat has its own worktree.** A new chat in a git project works in its own worktree
+  (`.claude/worktrees/<chat id>`, where `claude --worktree` puts them) on its own branch, made from the remote's
+  default branch as fetched just then. Chats then work side by side without touching each other's files or the
+  project's own folder, and each one's work goes in as a pull request. The branch takes the chat's name from its first
+  message (`chat/fix-the-toolbar`) and shows under the chat's title. The worktree shares the project's local Claude
+  settings and copies what `.worktreeinclude` names (an `.env`, say); dependencies are installed in it as needed. The
+  chat's Files panel reads the worktree. Archiving a chat puts its worktree away if nothing would be lost, and its
+  branch too when all of it is merged; opening the chat again brings the worktree back.
 - **Stopped chats** resume with `claude --resume`. Chats left idle for an hour are stopped to save memory, and your next
   message starts them again.
 - **Menus**: right-click a chat or a project in the sidebar, or a part of the map (Shift+F10 or the menu key from the
@@ -145,6 +153,7 @@ All settings live in `~/.schematic/config.json`. Everything is optional:
 | `schematicBin` | `schematic/.venv/bin/schematic` of this repository | `""` turns maps and schematic's tools off |
 | `ghBin` | `/opt/homebrew/bin/gh` | the GitHub CLI, logged in (`gh auth login`), that reads each project's GitHub; `""` turns GitHub off |
 | `pushSubject` | `mailto:schematic@example.com` | the contact in each notification's VAPID signature, which push services ask for; a plain `mailto:` or `https:` URL |
+| `worktrees` | `true` | each new chat in a git project works in a worktree of its own; `false` runs new chats in the project folder |
 
 New chat opens a chat at once, with nothing to fill in: its first message names it. The chat's header shows the model
 and effort it runs on. `/model opus` or `/effort high` (or `default`) changes them for that chat alone: the hub restarts
