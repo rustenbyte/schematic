@@ -22,7 +22,7 @@ test('only the hub frames an app: on this machine, and on the tailnet name a req
   assert.equal(frameAncestors({ host: 'evil host', 'tailscale-user-login': 'me@example.com' }, 4400), 'frame-ancestors http://127.0.0.1:4400 http://localhost:4400')
 })
 
-test("a request reaches the app's server as if asked on its own address, without the person's identity", () => {
+test("a request reaches the app's server as if asked on its own address, without the person's identity or the hop it came by", () => {
   const headers: IncomingHttpHeaders = {
     host: 'mac.tail1.ts.net:4410',
     origin: 'https://mac.tail1.ts.net:4410',
@@ -30,6 +30,10 @@ test("a request reaches the app's server as if asked on its own address, without
     'tailscale-user-login': 'me@example.com',
     'tailscale-user-name': 'Me',
     'x-forwarded-host': 'mac.tail1.ts.net',
+    'x-forwarded-for': '100.64.0.5',
+    'x-forwarded-proto': 'https',
+    forwarded: 'for=100.64.0.5',
+    'x-real-ip': '100.64.0.5',
     cookie: 'a=1',
   }
   assert.deepEqual(upstreamHeaders(headers, 51000), { host: 'localhost:51000', origin: 'http://localhost:51000', 'accept-encoding': 'identity', cookie: 'a=1' })

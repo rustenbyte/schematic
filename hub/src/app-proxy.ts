@@ -14,8 +14,12 @@ const OWN = '/__schematic/'
 /** A page larger than this goes through as it is, without the overlay. */
 const PAGE_LIMIT = 8 * 1024 * 1024
 
-/** The headers the person's tailnet identity comes in: the app has no need of them. */
-const TAILSCALE = /^tailscale-/
+/**
+ * The headers left out on the way to the app's server: the person's tailnet identity, which the app has no need of,
+ * and what Tailscale Serve says of the hop it made (`X-Forwarded-*`). The slot has checked the person already; with
+ * those the app would take the request for one from a proxy it does not know, and schematic's own hub refuses that.
+ */
+const DROPPED = /^(tailscale-|x-forwarded-|forwarded$|x-real-ip$)/
 
 /** A page's HTML with the overlay script added, before its head ends (else at the top of its body, else first). */
 export function inject(html: string): string {
@@ -42,7 +46,7 @@ export function frameAncestors(headers: IncomingHttpHeaders, hubPort: number): s
 export function upstreamHeaders(headers: IncomingHttpHeaders, port: number): IncomingHttpHeaders {
   const out: IncomingHttpHeaders = {}
   for (const [name, value] of Object.entries(headers)) {
-    if (TAILSCALE.test(name) || name === 'x-forwarded-host') continue
+    if (DROPPED.test(name)) continue
     out[name] = value
   }
   out.host = `localhost:${port}`
