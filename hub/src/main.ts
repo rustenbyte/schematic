@@ -24,11 +24,13 @@ surfaces.register(mapSurface(maps))
 surfaces.register(filesSurface(new ProjectFiles()))
 const github = new GitHub(config)
 surfaces.register(githubSurface(github))
-github.follow(chats, (path) => surfaces.open(path, 'github'))
 const link = await serveLink(chats, surfaces)
 const push = new Push(store, config.pushSubject)
 push.listen(chats)
-const web = await new Web(chats, store, config, push, maps, surfaces, github).listen()
+const site = new Web(chats, store, config, push, maps, surfaces, github)
+const web = await site.listen()
+// GitHub in sight is read again after a turn and every two minutes: only while the app is open somewhere.
+github.follow(chats, (path) => site.watched() && surfaces.open(path, 'github'))
 console.log(`schematic hub on http://127.0.0.1:${config.port} (plugin link ${chats.socketPath})`)
 
 // The chats keep running in tmux when the hub stops; the next hub finds them again.

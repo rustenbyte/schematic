@@ -70,7 +70,7 @@ function byOpenThenRecent(a: GitHubItem, b: GitHubItem): number {
   selector: 'app-github-page',
   imports: [NgTemplateOutlet, RouterLink, Icon, Workbench, DockTabBody, DockedChat, GitHubItemView],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { '(document:keydown)': 'onKey($event)' },
+  host: { '(document:keydown)': 'onKey($event)', '(window:focus)': 'load(projectId())' },
   template: `
     <app-workbench surface="github" surfaceLabel="GitHub" surfaceIcon="board" initial="chat" [tabs]="tabs" [back]="['/p', projectId()]">
       <ng-container ngProjectAs="[workbenchHead]">

@@ -11,6 +11,7 @@ import { fakeGh, type Rig, rig } from './testing.ts'
 import { Web } from './web.ts'
 
 let r: Rig
+let site: Web
 let web: Server
 let link: Server
 let alpha: { id: string; path: string; github: string | null }
@@ -19,7 +20,8 @@ beforeEach(async () => {
   r = await rig()
   r.config.ghBin = await fakeGh(r.dir)
   await writeFile(join(r.dir, 'projects', 'alpha', '.git', 'config'), '[core]\n\tbare = false\n[remote "origin"]\n\turl = git@github.com:acme/shop.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n')
-  web = await new Web(r.chats, r.store, r.config, r.push, r.maps, r.surfaces, r.github).listen()
+  site = new Web(r.chats, r.store, r.config, r.push, r.maps, r.surfaces, r.github)
+  web = await site.listen()
   link = await serveLink(r.chats, r.surfaces)
   alpha = ((await call({ path: '/api/projects' })).body as (typeof alpha)[])[0]!
 })
@@ -261,6 +263,21 @@ test('while the surface is in sight, a chat of the project ending a turn reads G
   await call({ method: 'PUT', path: `/api/projects/${alpha.id}/github/sight`, headers: app, body: { view: 'issues' } })
   await ended()
   assert.equal((await calls()).length, 6)
+})
+
+test('the app is watched while a stream of it is open: a sight left by a closed window keeps nothing polling', async () => {
+  assert.equal(site.watched(), false)
+  const opened = await new Promise<import('node:http').ClientRequest>((resolve, reject) => {
+    const sent = request({ host: '127.0.0.1', port: r.config.port, path: '/api/stream' }, (response) => {
+      response.once('data', () => resolve(sent))
+    })
+    sent.on('error', reject)
+    sent.end()
+  })
+  assert.equal(site.watched(), true)
+  opened.destroy()
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  assert.equal(site.watched(), false)
 })
 
 test('a chat of a project on GitHub gets the GitHub tools, allowed, with gh set up', async () => {

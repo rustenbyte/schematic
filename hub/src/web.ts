@@ -65,6 +65,8 @@ export class Web {
   private readonly maps: Maps
   private readonly surfaces: Surfaces
   private readonly github: GitHub
+  /** The app's streams open now: none, and nobody is looking at anything. */
+  private streams = 0
 
   constructor(chats: Chats, store: Store, config: Config, push: Push, maps: Maps, surfaces: Surfaces, github: GitHub) {
     this.chats = chats
@@ -363,6 +365,14 @@ export class Web {
     response.end(reply.body)
   }
 
+  /**
+   * Whether the app is open anywhere, its stream connected. A sight outlives a window closed without a word (a phone
+   * asleep, a tab killed): what keeps a surface fresh asks this too.
+   */
+  watched(): boolean {
+    return this.streams > 0
+  }
+
   /** Server-sent events: every chat's changes and the account's limits, and one chat's events when `chat` names it. */
   private stream(request: IncomingMessage, response: ServerResponse, url: URL): void {
     const chatId = url.searchParams.get('chat')
@@ -411,7 +421,9 @@ export class Web {
     for (const hub of held.splice(0)) deliver(hub)
     write('ready', { chat: chatId, after: sent })
     const ping = setInterval(() => response.write(': ping\n\n'), 20_000)
+    this.streams++
     request.on('close', () => {
+      this.streams--
       clearInterval(ping)
       this.chats.off('hub', listener)
       this.maps.off('map', mapped)
