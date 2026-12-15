@@ -179,7 +179,7 @@ const REVIEW: Readonly<Record<string, string>> = { APPROVED: 'Approved', CHANGES
     .facts dt { align-self: center; }
     .facts label { cursor: default; }
     .pick { height: 28px; max-width: 100%; padding: 0 26px 0 var(--s2); border: 1px solid var(--border); border-radius: var(--r); background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E") no-repeat right 8px center / 12px; color: var(--text); font-size: var(--fs-sm); appearance: none; }
-    .pick:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+    .pick:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
     .acts { display: flex; gap: var(--s2); }
     .people { display: flex; flex-wrap: wrap; gap: 4px 8px; }
     .labels { display: flex; flex-wrap: wrap; gap: 4px; }

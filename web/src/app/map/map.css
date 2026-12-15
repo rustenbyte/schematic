@@ -44,7 +44,7 @@
   .flow-groups li { position: relative; }
   .flow-groups li button:hover { background: var(--current-soft); }
   .flow-groups li button[aria-pressed="true"] { color: var(--current); font-weight: 620; }
-  .flow-groups li button[aria-pressed="true"]::before { background: var(--current); box-shadow: 0 0 0 3px var(--current-halo); }
+  .flow-groups li button[aria-pressed="true"]::before { background: var(--current); }
   .flow-groups li button[aria-pressed="true"]::after {
     /* The selected flow lights its stretch of the group's guide line, as current lights a wire. */
     content: "";
@@ -255,7 +255,7 @@
   .inspector .call-head { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
   .inspector .wire-calls .routes { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; max-height: 14em; overflow-y: auto; }
   .inspector .wire-calls .routes li { display: block; padding: 0; border: 0; font-size: var(--t-sm); overflow-wrap: anywhere; }
-  .inspector .carries { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 7px 0 0; padding: 8px 10px; border-left: 2px solid var(--rule-strong); background: var(--raised); border-radius: 0 6px 6px 0; }
+  .inspector .carries { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 7px 0 0; padding: 8px 10px; border: 1px solid var(--rule); background: var(--raised); border-radius: 6px; }
   .inspector .carries dt { color: var(--ink-2); font-size: var(--t-sm); padding-top: 1px; }
   .inspector .carries dd { margin: 0; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
   .inspector .param b { font-weight: 650; }
@@ -279,7 +279,7 @@
   .inspector .fault-list li { color: var(--fault); }
   .inspector .quiet { color: var(--ink-2); margin: 0 0 6px; }
   .inspector > .quiet { padding: 14px 20px 0; }
-  .inspector .before { margin-top: 10px; padding: 9px 12px; border-left: 2px solid var(--changed); background: var(--changed-soft); border-radius: 0 6px 6px 0; }
+  .inspector .before { margin-top: 10px; padding: 9px 12px; border: 1px solid var(--rule); background: var(--raised); border-radius: 6px; }
   .inspector .before .doc { padding: 0; font-size: var(--t-md); }
   .inspector .actions { display: flex; gap: 8px; padding: 16px 20px 0; flex-wrap: wrap; }
   .inspector button.link { border: 0; background: none; padding: 0; color: var(--ink); text-align: left; }
@@ -325,8 +325,8 @@
   .junction.pointed { fill: var(--current); opacity: 1; }
   .part.pointed.selected .body { stroke-width: 2.8; }
   /* What Claude said of it, on the drawing above the zoom, until cleared or another sheet opens. */
-  .pointer { top: auto; bottom: 62px; left: 14px; width: min(380px, calc(100% - 28px)); align-items: flex-start; gap: 10px; padding: 10px 6px 10px 10px; border-color: var(--current); z-index: 3; animation: map-flash 900ms ease-out; }
-  .pointer-mark { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 7px; background: var(--current-soft); color: var(--current); }
+  .pointer { top: auto; bottom: 62px; left: 14px; width: min(380px, calc(100% - 28px)); align-items: flex-start; gap: 10px; padding: 10px 6px 10px 10px; z-index: 3; animation: map-flash 900ms ease-out; }
+  .pointer-mark { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 7px; background: var(--film); border: 1px solid var(--rule); color: var(--current); }
   .pointer-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
   .pointer-from { color: var(--ink-3); font-size: var(--t-xs); }
   .pointer-note { color: var(--ink); font-weight: 560; }
@@ -361,5 +361,5 @@
 }
 
 @keyframes map-travel { from { left: -30%; } to { left: 100%; } }
-@keyframes map-flash { 0% { box-shadow: 0 0 0 3px var(--current-halo); } 100% { box-shadow: 0 0 0 0 transparent; } }
+@keyframes map-flash { from { background-color: var(--current-soft); } }
 @keyframes map-spin { to { transform: rotate(360deg); } }

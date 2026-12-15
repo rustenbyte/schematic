@@ -91,7 +91,6 @@ export function linesOf(show: Pick<FilesShow, 'line' | 'end'>): string {
       width: 100%;
       padding: 6px var(--s3) 6px var(--s2);
       border: 1px solid var(--border);
-      border-left: 2px solid var(--current);
       border-radius: var(--r);
       background: var(--surface);
       font-size: var(--fs-ui);
@@ -106,14 +105,12 @@ export function linesOf(show: Pick<FilesShow, 'line' | 'end'>): string {
     button.card:hover {
       background: var(--surface-2);
       border-color: var(--border-strong);
-      border-left-color: var(--current);
     }
     .card.agent {
       margin-left: var(--s5);
       width: calc(100% - var(--s5));
     }
     .card.failed {
-      border-left-color: var(--fault);
       color: var(--muted);
     }
     .mark {
@@ -123,7 +120,8 @@ export function linesOf(show: Pick<FilesShow, 'line' | 'end'>): string {
       width: 24px;
       height: 24px;
       border-radius: var(--r-sm);
-      background: var(--current-soft);
+      background: var(--surface-2);
+      border: 1px solid var(--border);
       color: var(--current);
     }
     .mark.run {

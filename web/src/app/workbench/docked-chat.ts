@@ -67,7 +67,7 @@ export type DockIntro = { icon: IconName; title: string; text: string; hint?: st
     .pick:hover { background: var(--surface-2); }
     .title { flex: 1; font-weight: 600; font-size: var(--fs-ui); }
     .head .icon-btn { flex: none; width: 30px; height: 30px; }
-    .context { flex: none; display: flex; align-items: center; gap: var(--s2); padding: 6px var(--s2) 6px var(--s3); border-bottom: 1px solid var(--border); background: var(--current-soft); color: var(--muted); font-size: var(--fs-sm); }
+    .context { flex: none; display: flex; align-items: center; gap: var(--s2); padding: 6px var(--s2) 6px var(--s3); border-bottom: 1px solid var(--border); color: var(--muted); font-size: var(--fs-sm); }
     .context .ellipsis { flex: 1; min-width: 0; }
     .context b { color: var(--text); font-weight: 620; }
     .context kbd { margin-left: 4px; }

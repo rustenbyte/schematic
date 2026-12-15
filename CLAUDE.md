@@ -31,6 +31,9 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
   are the one exception: Web Push through the browser's push service, encrypted for the device (no push library).
 - Desktop is first-class: from 1000px wide there is a sidebar, the chat and a side panel. Keyboard first. The phone gets
   stacked pages.
+- Quiet emphasis: no coloured side stripes, glow rings or gradient washes on cards, rows or bars; they read as
+  generated. A state is said in words with one small coloured mark (an icon, a dot) on a plain card; a selection is a
+  quiet fill; keyboard focus is a crisp ring (`0 0 0 1px var(--accent)`), not a soft glow.
 
 ## Layout
 

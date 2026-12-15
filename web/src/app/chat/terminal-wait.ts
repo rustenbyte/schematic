@@ -109,11 +109,10 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
     }
   `,
   styles: `
-    .card { border: 1px solid var(--waiting-line); border-radius: var(--r-lg); padding: var(--s4); background: linear-gradient(180deg, var(--waiting-soft), transparent 140%), var(--surface); font-size: var(--fs-md); line-height: 1.5; box-shadow: 0 0 0 4px var(--waiting-soft); animation: rise var(--t) var(--ease-out); min-width: 0; }
-    .card.failed { border-color: color-mix(in srgb, var(--danger) 35%, transparent); background: linear-gradient(180deg, var(--danger-soft), transparent 140%), var(--surface); box-shadow: 0 0 0 4px var(--danger-soft); }
+    .card { border: 1px solid var(--border-strong); border-radius: var(--r-lg); padding: var(--s4); background: var(--surface); font-size: var(--fs-md); line-height: 1.5; box-shadow: var(--shadow-sm); animation: rise var(--t) var(--ease-out); min-width: 0; }
     .head { display: flex; align-items: flex-start; gap: var(--s3); }
-    .tile { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 30px; height: 30px; border-radius: var(--r); background: var(--waiting-soft); border: 1px solid var(--waiting-line); color: var(--waiting); }
-    .failed .tile { background: var(--danger-soft); border-color: color-mix(in srgb, var(--danger) 35%, transparent); color: var(--danger); }
+    .tile { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 30px; height: 30px; border-radius: var(--r); background: var(--surface-2); border: 1px solid var(--border); color: var(--waiting); }
+    .failed .tile { color: var(--danger); }
     .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; min-height: 30px; }
     .title { color: var(--text-strong); font-weight: 600; }
     .desc { font-size: var(--fs-ui); color: var(--muted); overflow-wrap: anywhere; }

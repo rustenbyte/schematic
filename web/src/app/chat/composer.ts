@@ -126,7 +126,7 @@ type Suggestion = { key: string; label: string; description: string; fill: strin
     .composer { position: relative; padding: 0 var(--s5) calc(var(--s3) + var(--bottom)); max-width: var(--measure); margin: 0 auto; width: 100%; }
     @media (max-width: 640px) { .composer { padding: 0 var(--s3) calc(var(--s3) + var(--bottom)); } }
     .box { display: flex; align-items: flex-end; gap: var(--s2); padding: var(--s2) var(--s2) var(--s2) var(--s4); border: 1px solid var(--border-strong); border-radius: var(--r-xl); background: var(--surface); box-shadow: 0 8px 24px rgb(0 0 0 / 12%), var(--shadow-sm); transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease); }
-    .box:focus-within { border-color: var(--accent-line); box-shadow: 0 0 0 3px var(--accent-soft), 0 8px 24px rgb(0 0 0 / 12%); }
+    .box:focus-within { border-color: var(--ink-3); }
     textarea { flex: 1; resize: none; border: 0; outline: 0; background: transparent; padding: 6px 0; min-height: 32px; max-height: 40vh; font-size: var(--fs-body); line-height: 1.5; }
     .actions { display: flex; align-items: center; gap: 6px; flex: none; }
     .send { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px; border-radius: var(--r); border: 0; background: var(--primary); color: var(--primary-text); transition: background-color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease), transform var(--t-fast) var(--ease); }

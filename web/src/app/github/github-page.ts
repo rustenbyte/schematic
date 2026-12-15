@@ -338,6 +338,9 @@ function byOpenThenRecent(a: GitHubItem, b: GitHubItem): number {
                               >
                                 <span class="card-title">{{ it.title }}</span>
                                 <span class="card-meta">
+                                  @if (lit().has(it.number)) {
+                                    <span class="lit-dot" role="img" aria-label="Claude showed you this" title="Claude showed you this"></span>
+                                  }
                                   <span class="ref" [title]="standing(it).label + (it.kind === 'pr' ? ' pull request' : ' issue')">
                                     <app-icon [class]="'kind ' + standing(it).tone" [name]="it.kind === 'pr' ? 'pull' : 'issue'" [size]="12" />
                                     <span class="num">#{{ it.number }}</span>
@@ -425,6 +428,9 @@ function byOpenThenRecent(a: GitHubItem, b: GitHubItem): number {
         (click)="pick(it.number)"
         (dblclick)="openItem(it.number)"
       >
+        @if (lit().has(it.number)) {
+          <span class="lit-dot" role="img" aria-label="Claude showed you this" title="Claude showed you this"></span>
+        }
         <app-icon [class]="'kind ' + standing(it).tone" [name]="it.kind === 'pr' ? 'pull' : 'issue'" [size]="14" [attr.title]="standing(it).label" />
         <span class="num">#{{ it.number }}</span>
         <span class="row-title">
@@ -474,11 +480,11 @@ function byOpenThenRecent(a: GitHubItem, b: GitHubItem): number {
     .tally { margin-left: auto; color: var(--faint); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
     .pick { height: 30px; max-width: 200px; padding: 0 26px 0 var(--s2); border: 1px solid var(--border); border-radius: var(--r); background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E") no-repeat right 8px center / 12px; color: var(--text); font-size: var(--fs-sm); appearance: none; }
     .pick:hover { border-color: var(--border-strong); }
-    .pick:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+    .pick:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
     .read { color: var(--faint); font-size: var(--fs-xs); white-space: nowrap; margin-left: auto; }
     .turning app-icon { animation: spin 1s linear infinite; }
-    .pointer { display: flex; align-items: flex-start; gap: 10px; flex: none; padding: var(--s2) var(--s2) var(--s2) var(--s3); border-bottom: 1px solid var(--border); border-left: 2px solid var(--current); background: var(--current-soft); font-size: var(--fs-ui); line-height: 1.45; }
-    .pointer-mark { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: var(--r-sm); background: var(--surface); color: var(--current); }
+    .pointer { display: flex; align-items: flex-start; gap: 10px; flex: none; padding: var(--s2) var(--s2) var(--s2) var(--s3); border-bottom: 1px solid var(--border); background: var(--surface); font-size: var(--fs-ui); line-height: 1.45; }
+    .pointer-mark { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: var(--r-sm); background: var(--surface-2); border: 1px solid var(--border); color: var(--current); }
     .pointer-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
     .pointer-from { color: var(--muted); font-size: var(--fs-xs); }
     .pointer-note { color: var(--text); font-weight: 560; overflow-wrap: anywhere; }
@@ -538,9 +544,11 @@ function byOpenThenRecent(a: GitHubItem, b: GitHubItem): number {
     .rows.table + .faint { margin: 0 var(--s3) var(--s4); }
     .row { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 6px var(--s3); cursor: default; font-size: var(--fs-ui); outline: none; transition: background var(--t-fast) var(--ease); }
     .row:hover { background: var(--surface-2); }
-    .row.on { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
-    .row.lit { box-shadow: inset 2px 0 0 var(--current); background: var(--current-soft); }
-    .row.on.lit { box-shadow: inset 2px 0 0 var(--accent); }
+    .row { position: relative; }
+    .row.on { background: var(--accent-soft); }
+    /* What Claude showed: a dot in its colour, by the item (the bar above says what and why). */
+    .lit-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--current); }
+    .row .lit-dot { position: absolute; left: 4px; top: calc(50% - 3px); }
     .row.closed .row-title > .ellipsis { color: var(--muted); }
     .num { color: var(--muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; flex: none; }
     .row .num { width: 44px; }
@@ -582,12 +590,11 @@ function byOpenThenRecent(a: GitHubItem, b: GitHubItem): number {
     .cards .none { padding: var(--s1) var(--s1) var(--s2); }
     .card { display: flex; flex-direction: column; gap: 6px; flex: none; padding: 9px 11px 10px; border: 1px solid var(--border); border-radius: var(--r); background: var(--surface); box-shadow: var(--shadow-sm); cursor: default; outline: none; font-size: var(--fs-ui); transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease); }
     .card:hover { border-color: var(--border-strong); }
-    .card.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
-    .card.lit { border-left: 3px solid var(--current); background: linear-gradient(var(--current-soft), var(--current-soft)), var(--surface); }
+    .card.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
     .card.closed .card-title { color: var(--muted); }
     .card[draggable='true'] { cursor: grab; }
     .card.dragged { opacity: 0.45; }
-    .column.drop { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent-line); }
+    .column.drop { background: var(--accent-soft); }
     .card-title { color: var(--text-strong); font-weight: 500; line-height: 1.4; overflow-wrap: anywhere; }
     .card-meta { display: flex; align-items: center; gap: 10px; min-width: 0; color: var(--muted); font-size: var(--fs-xs); }
     .ref { display: inline-flex; align-items: center; gap: 4px; flex: none; }
