@@ -284,7 +284,8 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               link to it shows the same.
             </li>
             <li>Scroll or pinch to zoom, drag to move; Fit shows the whole sheet. The toolbar picks the level and how parts are grouped.</li>
-            <li>With more than one state scanned, the header compares two of them: a changed part gets a cloud and a Δ.</li>
+            <li>With more than one state scanned, the header compares two of them: a part is green where it was added, amber where it changed and dashed red where it was removed; a
+              method in it is marked +, Δ or −.</li>
           </ul>
           <h3>Talking about it with Claude</h3>
           <ul>
@@ -295,8 +296,8 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
             </li>
             <li>
               <strong>Claude's plan on the map</strong>: while planning, Claude draws what a step would do into the map as it is now, scanned
-              again first if the code changed. What it adds is marked + (green), what it changes gets a cloud and a Δ, and what it removes is a
-              dashed ghost with a −, as when two scans are compared. The bar says “Claude proposes this” with the list; the plan stays drawn on
+              again first if the code changed. What it adds, changes and removes is highlighted in green, amber and red (dashed), as when
+              two scans are compared, and a method in it is marked +, Δ or −. The bar says “Claude proposes this” with the list; the plan stays drawn on
               every sheet and level until you clear it with ×. A planned part has nothing to read yet: its details say so.
             </li>
             <li><kbd>A</kbd>, or Ask about this, puts what is selected into that chat's box, starting one if there is none; your question follows.</li>

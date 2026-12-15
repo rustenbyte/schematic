@@ -179,10 +179,9 @@
   .focusing .wire.near { stroke-width: 2; }
   .part.selected .body { stroke-width: 2.6; }
   .wire.selected { stroke-width: 2.6; opacity: 1; }
-  /* comparison: drafting revision marks */
-  .cloud { fill: var(--changed-soft); stroke: var(--changed); stroke-width: 1.4; }
-  .delta { fill: var(--changed); font-size: 13px; font-weight: 750; }
+  /* comparison: what changed is said by its colour, green added, amber changed, red removed (dashed) */
   .part.added .body { stroke: var(--added); stroke-width: 1.9; fill: var(--added-soft); }
+  .part.changed .body { stroke: var(--changed); stroke-width: 1.9; fill: var(--changed-soft); }
   .part.removed .body { stroke: var(--removed); stroke-dasharray: 5 3; fill: transparent; }
   .part.removed .title, .part.removed .row { fill: var(--removed); }
   .row.added { fill: var(--added); font-weight: 650; }
@@ -320,10 +319,19 @@
     .stage.split > .title-block { display: none; }
   }
 
-  /* What Claude showed: marked in current, as a flow is, and lit alone while nothing else is chosen. */
-  .part.pointed .body { stroke: var(--current); stroke-width: 2.4; filter: drop-shadow(0 0 5px var(--current-halo)); }
+  /*
+   * What Claude showed: marked in current, as a flow is, and lit alone while nothing else is chosen. What a
+   * comparison or a plan adds, changes or removes keeps its own colour, so the highlight says which.
+   */
+  .part.pointed .body { stroke: var(--current); stroke-width: 2.4; }
   .wire.pointed { stroke: var(--current); stroke-width: 2.2; opacity: 1; }
   .junction.pointed { fill: var(--current); opacity: 1; }
+  .part.pointed.added .body, .wire.pointed.added { stroke: var(--added); }
+  .part.pointed.changed .body, .wire.pointed.changed { stroke: var(--changed); }
+  .part.pointed.removed .body, .wire.pointed.removed { stroke: var(--removed); }
+  .junction.pointed.added { fill: var(--added); }
+  .junction.pointed.changed { fill: var(--changed); }
+  .junction.pointed.removed { fill: var(--removed); }
   .part.pointed.selected .body { stroke-width: 2.8; }
   /* What Claude said of it, on the drawing above the zoom, until cleared or another sheet opens. */
   .pointer { top: auto; bottom: 62px; left: 14px; width: min(380px, calc(100% - 28px)); align-items: flex-start; gap: 10px; padding: 10px 6px 10px 10px; z-index: 3; animation: map-flash 900ms ease-out; }

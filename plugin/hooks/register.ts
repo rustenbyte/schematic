@@ -104,7 +104,7 @@ const WALK_THE_PLAN =
   "In schematic, the person approves your plan beside the project's map. Once the plan is written, and before you " +
   'call ExitPlanMode, walk it on the map with map_show, one call for each step: name what the step adds (`added`, ' +
   'each { name, in }), changes (`changed`) and removes (`removed`), and the calls it adds or removes (`wires` with a ' +
-  '`status`), with a `note` on what the step does. Each is drawn on the code as it is now, marked + Δ −. Say what ' +
+  '`status`), with a `note` on what the step does. Each is drawn on the code as it is now: added in green, changed in amber, removed in red. Say what ' +
   'map_show could not place and why.'
 const WALK_THE_PLAN_SHORT =
   'Before ExitPlanMode, walk the plan on the map with map_show: what each step adds, changes and removes.'
@@ -166,7 +166,7 @@ const SURFACE_TOOLS = [
     surface: 'map',
     name: 'map_show',
     description:
-      "Shows the person what you are talking about on this project's architecture map, on the workbench of the schematic app beside this chat: its sheets, each folder drawn as a C4 diagram of its parts and the calls between them. It opens the sheet of the nearest folder that holds everything you name and lights those parts and calls. Use it whenever you explain how the code is built, where a change goes or went, or how a call travels: point at the parts instead of only naming them, one sheet for each point you make. Name a part by its element id (as map_view and schematic's tools give them, such as `hub.chats`), its file or folder path, or a class or function name. To propose a plan, name what it adds, changes and removes (`added`, `changed`, `removed`, and a wire's `status`): the sheet is drawn with the plan in it, marked + Δ −, on the code as it is now. It answers with what it showed and what it could not find.",
+      "Shows the person what you are talking about on this project's architecture map, on the workbench of the schematic app beside this chat: its sheets, each folder drawn as a C4 diagram of its parts and the calls between them. It opens the sheet of the nearest folder that holds everything you name and lights those parts and calls. Use it whenever you explain how the code is built, where a change goes or went, or how a call travels: point at the parts instead of only naming them, one sheet for each point you make. Name a part by its element id (as map_view and schematic's tools give them, such as `hub.chats`), its file or folder path, or a class or function name. To propose a plan, name what it adds, changes and removes (`added`, `changed`, `removed`, and a wire's `status`): the sheet is drawn with the plan in it, on the code as it is now: added in green, changed in amber, removed in red. It answers with what it showed and what it could not find.",
     searchHint: 'architecture map sheet show highlight point',
     inputSchema: {
       type: 'object',
@@ -206,10 +206,10 @@ const SURFACE_TOOLS = [
             required: ['name', 'in'],
             additionalProperties: false,
           },
-          description: 'What the plan adds, drawn added (+).',
+          description: 'What the plan adds, drawn in green.',
         },
-        changed: { type: 'array', items: { type: 'string' }, description: 'Parts or functions the plan changes, drawn changed (Δ).' },
-        removed: { type: 'array', items: { type: 'string' }, description: 'Parts or functions the plan removes, drawn removed (−).' },
+        changed: { type: 'array', items: { type: 'string' }, description: 'Parts or functions the plan changes, drawn in amber.' },
+        removed: { type: 'array', items: { type: 'string' }, description: 'Parts or functions the plan removes, drawn in red.' },
         sheet: {
           type: 'string',
           description: 'The folder whose sheet to open, by element id (`*` for the top). By default, the nearest folder that holds everything named.',

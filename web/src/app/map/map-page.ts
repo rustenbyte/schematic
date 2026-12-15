@@ -1024,15 +1024,26 @@ export class MapPage implements OnDestroy {
   /** The parts and wires of a drawing that what Claude showed stands for; null on another sheet. */
   private pointedOn(d: Drawing): Highlight | null {
     const show = this.shown();
-    if (show === null || show.sheet !== d.sheet.id) return null;
+    if (show === null) return null;
     const parts = new Set<number>();
     const wires = new Set<string>();
     const add = (lit: Highlight | null) => {
       lit?.parts.forEach((index) => parts.add(index));
       lit?.wires.forEach((key) => wires.add(key));
     };
-    show.parts.forEach((id) => add(highlight({ part: id }, d)));
-    show.wires.forEach((wire) => add(highlight({ wire }, d)));
+    // What a plan Claude proposed adds, changes and removes is what it points at, on every sheet: in its colour.
+    if (this.proposing && d.comparison !== null) {
+      d.comparison.parts.forEach((change, index) => {
+        if (change.status !== 'same') parts.add(index);
+      });
+      d.wires.forEach((wire) => {
+        if (wire.statuses.some((status) => status !== 'same')) wires.add(wireKey(wire));
+      });
+    }
+    if (show.sheet === d.sheet.id) {
+      show.parts.forEach((id) => add(highlight({ part: id }, d)));
+      show.wires.forEach((wire) => add(highlight({ wire }, d)));
+    }
     return parts.size + wires.size > 0 ? { parts: [...parts], wires: [...wires] } : null;
   }
 
