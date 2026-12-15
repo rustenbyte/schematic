@@ -20,7 +20,7 @@ import { Api, type Chat, type ChatEvent, type Delta } from '../api';
 import { AskCard } from '../chat/ask-card';
 import { QuestionCard } from '../chat/question-card';
 import { Changes, fileChanges } from '../chat/changes';
-import { Composer } from '../chat/composer';
+import { Composer, type Engine } from '../chat/composer';
 import { Console } from '../chat/console';
 import { FileBrowser, type FileTarget, isGoToFile, isSearchFiles } from '../files/browser';
 import { FileOpener } from '../files/opener';
@@ -93,21 +93,6 @@ function isTyping(target: EventTarget | null): boolean {
             <span class="branch" [title]="'Works in its own worktree, on branch ' + branch">
               <app-icon name="branch" [size]="12" [stroke]="2" /><span class="ellipsis">{{ branch }}</span>
             </span>
-          }
-          @if (engine(); as e) {
-            <button
-              type="button"
-              class="badge engine"
-              [class.own]="e.own"
-              (click)="pickModel()"
-              [title]="e.title"
-              [attr.aria-label]="'Model ' + e.model + (e.effort ? ', ' + e.effort + ' effort' : '') + '. Change it with /model or /effort'"
-            >
-              {{ e.model }}
-              @if (e.effort) {
-                <span class="effort">· {{ e.effort }}</span>
-              }
-            </button>
           }
         </span>
       </div>
@@ -283,6 +268,7 @@ function isTyping(target: EventTarget | null): boolean {
             [placeholder]="chat()?.status === 'busy' ? 'Queue a message' : 'Message Claude'"
             (send)="send($event)"
             [mode]="chat()?.permissionMode ?? null"
+            [engine]="engine()"
             (interrupt)="interrupt()"
             (unqueue)="unqueue($event)"
             (cycleMode)="cycleMode()"
@@ -307,11 +293,6 @@ function isTyping(target: EventTarget | null): boolean {
     .sub .dot { width: 6px; height: 6px; }
     .sub .branch { display: inline-flex; align-items: center; gap: 4px; min-width: 0; font-family: var(--mono); color: var(--text); }
     .sep { color: var(--border-strong); }
-    .engine { display: inline-block; height: 18px; line-height: 16px; padding: 0 7px; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease); }
-    @media (max-width: 640px) { .engine .effort { display: none; } }
-    .engine:hover { color: var(--accent); border-color: var(--accent-line); }
-    .engine.own { color: var(--text); }
-    .engine .effort { color: var(--faint); }
     .ctx { display: flex; align-items: center; gap: var(--s2); font-size: var(--fs-sm); color: var(--muted); }
     .ctx .meter { width: 56px; height: 5px; }
     .ctx-label { color: var(--faint); }
@@ -431,7 +412,7 @@ export class ChatPage implements OnDestroy {
   });
   protected readonly running = computed(() => (this.chat()?.status ?? 'stopped') !== 'stopped');
   /** The model and effort the chat runs on: as claude reports them, else as the chat sets them, else the defaults. */
-  protected readonly engine = computed(() => {
+  protected readonly engine = computed<Engine | null>(() => {
     const chat = this.chat();
     if (chat === null) return null;
     const model = chat.reported?.model ?? chat.model;
@@ -444,11 +425,6 @@ export class ChatPage implements OnDestroy {
       title: `${own ? 'Set for this chat' : 'Your defaults'}. /model and /effort change them for this chat alone.`,
     };
   });
-
-  /** The model chip: `/model ` in the box, its values listed. */
-  protected pickModel(): void {
-    this.composer()?.insert('/model ');
-  }
   protected readonly needsYou = computed(() => (this.chat()?.asks.length ?? 0) > 0);
   protected readonly statusLabel = computed(() => {
     const chat = this.chat();

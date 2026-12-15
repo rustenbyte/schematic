@@ -48,6 +48,9 @@ const VALUES: Record<string, { value: string; description: string }[]> = {
 /** A line of the list above the box: a command, or a value for the command typed. */
 type Suggestion = { key: string; label: string; description: string; fill: string };
 
+/** The model and effort a chat runs on, in words, and whether the chat set them itself or runs on the defaults. */
+export type Engine = { model: string; effort: string | null; own: boolean; title: string };
+
 /** The message box: Enter sends on a keyboard, `/` lists the chat's commands, Esc stops Claude. */
 @Component({
   selector: 'app-composer',
@@ -99,16 +102,32 @@ type Suggestion = { key: string; label: string; description: string; fill: strin
           </button>
         </div>
       </div>
-      @if (shownMode() || layout.desktop()) {
+      @if (shownMode() || engine() || layout.desktop()) {
         <div class="foot">
-          @if (shownMode(); as m) {
-            <!-- The terminal's footer line: manual mode in grey alone, any other in its colour with the hint after. -->
-            <button type="button" class="mode" [attr.data-mode]="m.id" (click)="cycleMode.emit()" title="Next permission mode">
-              <span class="on"><span aria-hidden="true">{{ m.glyph }} </span>{{ m.label }} on</span>
-              @if (m.id !== 'default' || !layout.desktop()) {
-                <span class="hint"> ({{ layout.desktop() ? 'shift+tab' : 'tap' }} to cycle)</span>
+          @if (shownMode() || engine()) {
+            <div class="line">
+              @if (shownMode(); as m) {
+                <!-- The terminal's footer line: manual mode in grey alone, any other in its colour with the hint after. -->
+                <button type="button" class="mode" [attr.data-mode]="m.id" (click)="cycleMode.emit()" title="Next permission mode">
+                  <span class="on"><span aria-hidden="true">{{ m.glyph }} </span>{{ m.label }} on</span>
+                  @if (m.id !== 'default' || !layout.desktop()) {
+                    <span class="hint"> ({{ layout.desktop() ? 'shift+tab' : 'tap' }} to cycle)</span>
+                  }
+                </button>
               }
-            </button>
+              @if (engine(); as e) {
+                <button
+                  type="button"
+                  class="engine"
+                  [class.own]="e.own"
+                  (click)="insert('/model ')"
+                  [title]="e.title"
+                  [attr.aria-label]="'Model ' + e.model + (e.effort ? ', ' + e.effort + ' effort' : '') + '. Change it with /model or /effort'"
+                >
+                  {{ e.model }}@if (e.effort) {<span class="effort"> · {{ e.effort }}</span>}
+                </button>
+              }
+            </div>
           }
           @if (layout.desktop()) {
             <div class="tips">
@@ -136,10 +155,17 @@ type Suggestion = { key: string; label: string; description: string; fill: strin
     .stop { height: 32px; border-radius: 10px; }
     @media (pointer: coarse) { .send, .stop { width: 40px; height: 40px; } .stop { width: auto; } }
     /* The mode on its own line under the box, as in the terminal, so the box keeps its place as the mode changes. */
-    .foot { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s1); padding: var(--s1) var(--s2) 0; }
+    .foot { display: flex; flex-direction: column; align-items: stretch; gap: var(--s1); padding: var(--s1) var(--s2) 0; }
+    .line { display: flex; align-items: center; gap: var(--s3); min-width: 0; }
+    /* What the chat runs on, at the line's end: a click puts /model in the box with its values listed. It stays whole; the mode's hint gives way. */
+    .engine { flex: none; margin-left: auto; padding: 2px 0; border: 0; background: none; font-family: var(--mono); font-size: var(--fs-sm); line-height: 1.5; color: var(--muted); white-space: nowrap; cursor: pointer; transition: color var(--t-fast) var(--ease); }
+    .engine.own { color: var(--text); }
+    .engine .effort { color: var(--faint); }
+    .engine:hover { color: var(--text-strong); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--border-strong); }
+    @media (pointer: coarse) { .engine { padding: 6px 0; } }
     .tips { display: flex; flex-wrap: wrap; gap: var(--s4); font-size: var(--fs-xs); color: var(--faint); }
     /* Claude Code's own colours for each mode: its dark theme as the terminal draws it, and its light theme. */
-    .mode { --tone: var(--faint); display: inline-block; padding: 2px 0; border: 0; background: none; font-family: var(--mono); font-size: var(--fs-sm); line-height: 1.5; color: var(--tone); white-space: nowrap; cursor: pointer; }
+    .mode { --tone: var(--faint); flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; display: inline-block; padding: 2px 0; border: 0; background: none; font-family: var(--mono); font-size: var(--fs-sm); line-height: 1.5; color: var(--tone); white-space: nowrap; cursor: pointer; }
     .mode .hint { color: var(--faint); }
     .mode:hover .on { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, var(--tone) 50%, transparent); }
     .mode[data-mode='acceptEdits'] { --tone: light-dark(#8700ff, #afafff); }
@@ -169,6 +195,8 @@ export class Composer {
   readonly placeholder = input('Message Claude');
   /** The chat's permission mode (`default`, `acceptEdits`, `plan`, …), once claude has said it. */
   readonly mode = input<string | null>(null);
+  /** The model and effort the chat runs on, at the end of the line under the box. */
+  readonly engine = input<Engine | null>(null);
   readonly send = output<string>();
   readonly interrupt = output<void>();
   readonly unqueue = output<number>();

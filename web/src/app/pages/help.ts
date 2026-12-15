@@ -164,9 +164,10 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               <code>/login</code> and <code>/logout</code> are refused: use a terminal on the Mac for those.
             </li>
             <li>
-              <strong>Model and effort</strong>: the chip in the chat's header shows what it runs on. <code>/model opus</code> or
-              <code>/effort high</code> changes it for this chat alone, and <code>default</code> goes back to your defaults. Claude restarts on the
-              new setting and the conversation goes on. <code>/model</code> on its own says what the chat runs on.
+              <strong>Model and effort</strong>: the end of the line under the box shows what the chat runs on, and a click there starts
+              <code>/model</code>. <code>/model opus</code> or <code>/effort high</code> changes it for this chat alone, and <code>default</code> goes
+              back to your defaults. Claude restarts on the new setting and the conversation goes on. <code>/model</code> on its own says what the
+              chat runs on.
             </li>
             <li>
               <strong>Permission mode</strong>: the line under the box shows it, as the terminal's footer does. <kbd>Shift+Tab</kbd> in the box, or a

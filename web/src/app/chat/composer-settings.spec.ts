@@ -84,3 +84,25 @@ describe('Composer: /model and /effort', () => {
     expect(listed()).toEqual(['low', 'medium', 'high', 'xhigh', 'max', 'default']);
   });
 });
+
+describe('Composer: what the chat runs on', () => {
+  it('says the model and effort at the end of the line under the box, beside the mode', async () => {
+    const { fixture, element } = await mount();
+    fixture.componentRef.setInput('mode', 'plan');
+    fixture.componentRef.setInput('engine', { model: 'Opus 5.5', effort: 'high', own: true, title: 'Set for this chat' });
+    await fixture.whenStable();
+    const line = element.querySelector('.foot .line');
+    expect(line?.querySelector('.mode')?.textContent).toContain('plan mode on');
+    expect(line?.querySelector('.engine')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('Opus 5.5 · high');
+  });
+
+  it('a click on it puts /model in the box with its values listed', async () => {
+    const { fixture, element, area, listed } = await mount();
+    fixture.componentRef.setInput('engine', { model: 'Default model', effort: null, own: false, title: 'Your defaults' });
+    await fixture.whenStable();
+    (element.querySelector('.engine') as HTMLButtonElement).click();
+    await fixture.whenStable();
+    expect(area.value).toBe('/model ');
+    expect(listed()).toEqual(['opus', 'sonnet', 'haiku', 'fable', 'default']);
+  });
+});
