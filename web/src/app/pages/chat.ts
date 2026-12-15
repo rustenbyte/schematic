@@ -40,7 +40,7 @@ import { ChatAtHand } from '../workbench/at-hand';
 import type { DockIntro } from '../workbench/docked-chat';
 import { DockTabBody, Workbench, type DockTab } from '../workbench/frame';
 import { modelName, seconds, STATUS_LABEL, tokens } from '../format';
-import { isWriting } from '../keys';
+import { isDictateKey, isWriting } from '../keys';
 import { Layout } from '../layout';
 import { Live } from '../live';
 import { Markdown } from '../markdown';
@@ -57,7 +57,7 @@ const FIRST_EVENTS = 800;
   selector: 'app-chat',
   imports: [NgTemplateOutlet, RouterLink, Workbench, DockTabBody, Markdown, ToolRow, ShowCard, AskCard, QuestionCard, PlanCard, Composer, Changes, Console, StepsLine, TerminalWait, FileBrowser, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { '(document:keydown)': 'onKey($event)', '[class.embedded]': 'embedded()' },
+  host: { '(document:keydown)': 'onKey($event)', '(document:keyup)': 'onKeyUp($event)', '[class.embedded]': 'embedded()' },
   providers: [FileOpener],
   template: `
     @if (embedded()) {
@@ -273,6 +273,8 @@ const FIRST_EVENTS = 800;
             [mode]="chat()?.permissionMode ?? null"
             [engine]="engine()"
             [branch]="chat()?.branch ?? null"
+            [projectId]="chat()?.projectId ?? null"
+            (failed)="error.set($event)"
             (interrupt)="interrupt()"
             (unqueue)="unqueue($event)"
             (cycleMode)="cycleMode()"
@@ -649,6 +651,17 @@ export class ChatPage implements OnDestroy {
       this.toggleVerbose();
       return;
     }
+    // Ctrl+M dictates into the box: held to talk, or tapped to start and stop. It works while typing too.
+    if (isDictateKey(event)) {
+      this.composer()?.dictateKeyDown(event);
+      return;
+    }
+    // Esc while dictating drops the recording; it does not stop Claude.
+    if (event.key === 'Escape' && this.composer()?.dictating()) {
+      event.preventDefault();
+      this.composer()?.cancelDictation();
+      return;
+    }
     if (event.key === 'Escape') {
       // Beside the map, Esc there is the map's.
       if (this.embedded() && !this.host.nativeElement.contains(event.target as Node | null)) return;
@@ -668,6 +681,11 @@ export class ChatPage implements OnDestroy {
         void this.answer(ask.askId, { allow: key !== 'n', always: key === 'a' });
       }
     }
+  }
+
+  /** A key let go: Ctrl or M ends a dictation held down with Ctrl+M. */
+  protected onKeyUp(event: KeyboardEvent): void {
+    if (event.key === 'Control' || event.key.toLowerCase() === 'm') this.composer()?.dictateKeyUp();
   }
 
   /** Whether a key is this chat's to take: y, a or n while a permission request waits and no text field has the keys. */

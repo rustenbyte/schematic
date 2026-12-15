@@ -6,11 +6,12 @@ import { type Chats, type HubEvent, UserError } from './chats.ts'
 import type { Config } from './config.ts'
 import { ProjectFiles } from './files.ts'
 import { type GitHub, type GitHubEvent, readGitHubEdit } from './github.ts'
-import { readJson } from './link.ts'
+import { readBytes, readJson } from './link.ts'
 import type { MapEvent, Maps } from './maps.ts'
 import { type Project, scanProjects } from './projects.ts'
 import type { Push } from './push.ts'
 import type { Store } from './store.ts'
+import { SPEECH_LIMIT, type Speech } from './speech.ts'
 import type { ShowEvent, Surfaces } from './surfaces.ts'
 
 const TYPES: Record<string, string> = {
@@ -65,10 +66,11 @@ export class Web {
   private readonly maps: Maps
   private readonly surfaces: Surfaces
   private readonly github: GitHub
+  private readonly speech: Speech
   /** The app's streams open now: none, and nobody is looking at anything. */
   private streams = 0
 
-  constructor(chats: Chats, store: Store, config: Config, push: Push, maps: Maps, surfaces: Surfaces, github: GitHub) {
+  constructor(chats: Chats, store: Store, config: Config, push: Push, maps: Maps, surfaces: Surfaces, github: GitHub, speech: Speech) {
     this.chats = chats
     this.store = store
     this.config = config
@@ -76,6 +78,7 @@ export class Web {
     this.maps = maps
     this.surfaces = surfaces
     this.github = github
+    this.speech = speech
     this.define()
   }
 
@@ -114,7 +117,24 @@ export class Web {
   private define(): void {
     const chats = this.chats
     const param = (context: Context, index: number) => context.params[index] as string
-    this.route('GET', '/api/me', async ({ login }) => ({ login, limits: chats.limits() }))
+    this.route('GET', '/api/me', async ({ login }) => ({ login, limits: chats.limits(), speech: (await this.speech.unavailable()) === undefined }))
+    // Speech to text, on this Mac: a recording in, what was said out. Off, it says why.
+    this.route('POST', '/api/speech', async (context) => {
+      const reason = await this.speech.unavailable()
+      if (reason !== undefined) return json(context.response, 409, { error: reason, kind: 'off' })
+      if (!(context.request.headers['content-type'] ?? '').startsWith('audio/wav')) throw new UserError('the recording must be sent as audio/wav')
+      const recording = await readBytes(context.request, SPEECH_LIMIT).catch(() => {
+        throw new UserError('the recording is too long: five minutes at most')
+      })
+      const project = context.url.searchParams.get('project')
+      return { text: await this.speech.transcribe(recording, project ? (await this.project(project)).name : undefined) }
+    })
+    this.route('POST', '/api/speech/warm', async (context) => {
+      const reason = await this.speech.unavailable()
+      if (reason !== undefined) return json(context.response, 409, { error: reason, kind: 'off' })
+      await this.speech.warm()
+      return {}
+    })
     this.route('GET', '/api/projects', async () => {
       const projects = await this.scan()
       const all = chats.list()

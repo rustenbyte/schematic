@@ -3,6 +3,10 @@ import { Api, type Command } from '../api';
 import { Icon } from '../icon';
 import { Layout } from '../layout';
 import { draftKey } from '../drafts';
+import { placeText, Speech } from '../speech';
+
+/** A Ctrl+M held at least this long (ms) is push-to-talk: letting go ends the dictation. A shorter one is a tap. */
+const HOLD_MS = 350;
 
 /** ⏸ as text: some systems draw it as an emoji otherwise. */
 const PAUSE = '⏸︎';
@@ -82,6 +86,26 @@ export type Engine = { model: string; effort: string | null; own: boolean; title
           }
         </ul>
       }
+      @if (speech.state() !== 'idle') {
+        <div class="rec" role="status">
+          @if (speech.state() === 'recording' && !speech.live()) {
+            <span class="spinner" aria-hidden="true"></span>
+            <span class="grow said">Opening the microphone…</span>
+            <button class="icon-btn small-x" (click)="cancelDictation()" aria-label="Cancel dictation"><app-icon name="x" [size]="14" /></button>
+          } @else if (speech.state() === 'recording') {
+            <span class="dot" aria-hidden="true"></span>
+            <span class="time">{{ clock(speech.elapsed()) }}</span>
+            <span class="meter" aria-hidden="true"><span [style.transform]="'scaleX(' + speech.level() + ')'"></span></span>
+            <span class="grow ellipsis said">Listening…{{ layout.desktop() ? ' Ctrl+M or Enter puts it in the box, Esc cancels' : '' }}</span>
+            <button class="icon-btn small-x" (click)="cancelDictation()" aria-label="Cancel dictation"><app-icon name="x" [size]="14" /></button>
+          } @else {
+            <span class="spinner" aria-hidden="true"></span>
+            <span class="grow said">Transcribing…</span>
+          }
+        </div>
+      } @else if (unheard()) {
+        <div class="rec" role="status"><span class="grow said">Nothing heard. Try again, a little closer to the microphone.</span></div>
+      }
       <div class="box" [class.busy]="busy()">
         <textarea
           #area
@@ -97,6 +121,18 @@ export type Engine = { model: string; effort: string | null; own: boolean; title
         <div class="actions">
           @if (busy()) {
             <button class="btn small stop" (click)="interrupt.emit()" title="Stop Claude (Esc)"><app-icon name="stop" [size]="10" /> Stop</button>
+          }
+          @if (canDictate()) {
+            <button
+              class="mic"
+              [class.on]="speech.state() === 'recording'"
+              [disabled]="speech.state() === 'transcribing'"
+              (click)="toggleDictation()"
+              [attr.aria-label]="speech.state() === 'recording' ? 'Stop and put it in the box' : 'Dictate'"
+              [title]="speech.state() === 'recording' ? 'Stop and put it in the box (Ctrl+M)' : 'Dictate (hold or tap Ctrl+M)'"
+            >
+              <app-icon [name]="speech.state() === 'recording' ? 'stop' : 'mic'" [size]="speech.state() === 'recording' ? 12 : 17" [stroke]="2" />
+            </button>
           }
           <button class="send" [disabled]="!text().trim()" (click)="submit()" [attr.aria-label]="busy() ? 'Queue' : 'Send'" [title]="busy() ? 'Queue (Enter)' : 'Send (Enter)'">
             <app-icon name="arrow-up" [size]="16" [stroke]="2.4" />
@@ -138,6 +174,9 @@ export type Engine = { model: string; effort: string | null; own: boolean; title
                   <span><kbd>⇧↵</kbd> new line</span>
                   <span><kbd>/</kbd> commands</span>
                   <span><kbd>esc</kbd> stop</span>
+                  @if (canDictate()) {
+                    <span><kbd>ctrl M</kbd> dictate</span>
+                  }
                 </div>
               }
               @if (branch(); as b) {
@@ -163,6 +202,23 @@ export type Engine = { model: string; effort: string | null; own: boolean; title
     .send:active:not(:disabled) { transform: scale(0.94); }
     .send:disabled { background: var(--surface-3); color: var(--faint); }
     .stop { height: 32px; border-radius: 10px; }
+    .mic { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px; border-radius: var(--r); border: 0; background: transparent; color: var(--muted); transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
+    .mic:hover:not(:disabled) { background: var(--surface-2); color: var(--text-strong); }
+    .mic.on { background: var(--danger); color: #fff; }
+    .mic.on:hover { background: var(--danger); color: #fff; filter: brightness(1.08); }
+    .mic:disabled { color: var(--faint); }
+    @media (pointer: coarse) { .mic { width: 40px; height: 40px; } }
+    /* Dictation under way: a red dot, the time, how loud the microphone is, and what to do next. */
+    .rec { display: flex; align-items: center; gap: 10px; margin-bottom: var(--s2); padding: 4px var(--s1) 4px var(--s3); border-radius: var(--r); background: var(--surface-2); font-size: var(--fs-ui); animation: rise var(--t) var(--ease-out); }
+    .rec .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--danger); animation: pulse 1.2s ease-in-out infinite; }
+    .rec .time { flex: none; font-family: var(--mono); font-size: var(--fs-sm); color: var(--text-strong); font-variant-numeric: tabular-nums; }
+    .rec .meter { flex: none; width: 48px; height: 4px; border-radius: 2px; background: var(--surface-3); overflow: hidden; }
+    .rec .meter span { display: block; height: 100%; background: var(--danger); transform-origin: left; transition: transform 80ms linear; }
+    .rec .said { color: var(--muted); min-height: 26px; display: inline-flex; align-items: center; }
+    .rec .spinner { flex: none; width: 12px; height: 12px; border: 2px solid var(--border-strong); border-top-color: var(--text-strong); border-radius: 50%; animation: spin 0.8s linear infinite; }
+    @keyframes pulse { 50% { opacity: 0.35; } }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { .rec .dot, .rec .spinner { animation: none; } }
     @media (pointer: coarse) { .send, .stop { width: 40px; height: 40px; } .stop { width: auto; } }
     /* The mode on its own line under the box, as in the terminal, so the box keeps its place as the mode changes. */
     .foot { display: flex; flex-direction: column; align-items: stretch; gap: var(--s1); padding: var(--s1) var(--s2) 0; }
@@ -213,7 +269,11 @@ export class Composer {
   readonly engine = input<Engine | null>(null);
   /** The branch of the chat's own worktree, under the model. */
   readonly branch = input<string | null>(null);
+  /** The chat's project: its name is among the words Whisper is told to expect. */
+  readonly projectId = input<string | null>(null);
   readonly send = output<string>();
+  /** What went wrong with dictation, for the chat to show: the microphone refused, speech off on the Mac. */
+  readonly failed = output<string>();
   readonly interrupt = output<void>();
   readonly unqueue = output<number>();
   /** Shift+Tab, or a click on the mode line: the next permission mode, as at the terminal. */
@@ -227,6 +287,18 @@ export class Composer {
   private commandsFor = '';
   protected readonly picked = signal(0);
   private readonly dismissed = signal(false);
+  protected readonly speech = inject(Speech);
+  /** Whether the mic is offered: the Mac has speech, and this browser can record. */
+  protected readonly canDictate = computed(() => this.speech.offered() && this.speech.supported);
+  /** A recording that held no speech, said for a moment. */
+  protected readonly unheard = signal(false);
+  private unheardTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Where dictated words go: the caret's place in the box when dictation began, or none for the end. */
+  private dictateAt: { start: number; end: number } | null = null;
+  /** When Ctrl+M went down to start dictation; 0 once it is up again or was a stop. */
+  private heldSince = 0;
+  /** Counts cancels, so that a transcription that comes back after one is dropped. */
+  private takes = 0;
 
   /**
    * While the box holds only `/word`, the commands that start with it, or else hold it; after `/model ` or
@@ -333,7 +405,105 @@ export class Composer {
     this.area().nativeElement.focus();
   }
 
+  protected clock(seconds: number): string {
+    return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+  }
+
+  /** Whether dictation is under way, recording or transcribing: Esc is then its, not Claude's. */
+  dictating(): boolean {
+    return this.speech.state() !== 'idle';
+  }
+
+  /** The mic button: starts dictation, or stops it and puts what was said in the box. */
+  protected toggleDictation(): void {
+    if (this.speech.state() === 'recording') void this.finishDictation();
+    else if (this.speech.state() === 'idle') void this.startDictation();
+  }
+
+  /**
+   * Ctrl+M down. Held, dictation runs until the keys are let go (`dictateKeyUp`); tapped, until the next Ctrl+M or
+   * Enter. Key repeats while it is held are ignored.
+   */
+  dictateKeyDown(event: KeyboardEvent): void {
+    event.preventDefault();
+    if (event.repeat || !this.canDictate()) return;
+    if (this.speech.state() === 'recording') {
+      this.heldSince = 0;
+      void this.finishDictation();
+    } else if (this.speech.state() === 'idle') {
+      this.heldSince = performance.now();
+      void this.startDictation();
+    }
+  }
+
+  /** Ctrl or M let go: a Ctrl+M held past a tap ends its dictation. */
+  dictateKeyUp(): void {
+    if (this.heldSince === 0) return;
+    const held = performance.now() - this.heldSince;
+    this.heldSince = 0;
+    if (held >= HOLD_MS && this.speech.state() === 'recording') void this.finishDictation();
+  }
+
+  cancelDictation(): void {
+    this.takes++;
+    this.heldSince = 0;
+    this.speech.cancel();
+  }
+
+  private async startDictation(): Promise<void> {
+    if (!this.canDictate() || this.speech.state() !== 'idle') return;
+    const area = this.area().nativeElement;
+    this.dictateAt = document.activeElement === area ? { start: area.selectionStart, end: area.selectionEnd } : null;
+    this.unheard.set(false);
+    try {
+      await this.speech.start(() => void this.finishDictation());
+    } catch (error) {
+      this.failed.emit((error as Error).message);
+    }
+  }
+
+  private async finishDictation(): Promise<void> {
+    if (this.speech.state() !== 'recording') return;
+    const chat = this.chatId();
+    const take = this.takes;
+    let said: string;
+    try {
+      said = await this.speech.stop(this.projectId());
+    } catch (error) {
+      if (take === this.takes) this.failed.emit((error as Error).message);
+      return;
+    }
+    if (take !== this.takes) return;
+    if (said === '') {
+      this.unheard.set(true);
+      clearTimeout(this.unheardTimer);
+      this.unheardTimer = setTimeout(() => this.unheard.set(false), 3000);
+      return;
+    }
+    if (this.chatId() !== chat) {
+      // Another chat was opened meanwhile: the words go into the draft of the chat they were said in.
+      localStorage.setItem(draftKey(chat), placeText(localStorage.getItem(draftKey(chat)) ?? '', said, null).value);
+      return;
+    }
+    const area = this.area().nativeElement;
+    const placed = placeText(this.text(), said, this.dictateAt);
+    this.dictateAt = null;
+    area.value = placed.value;
+    this.setText(placed.value);
+    // On a phone the keyboard stays down: the next tap is Send, or the mic again.
+    if (this.layout.desktop()) area.focus();
+    area.setSelectionRange(placed.caret, placed.caret);
+  }
+
   protected onKey(event: KeyboardEvent): void {
+    // While dictating, Enter puts what was said in the box and Esc drops it (neither sends nor stops Claude).
+    if (this.dictating() && (event.key === 'Escape' || (event.key === 'Enter' && !event.isComposing))) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === 'Escape') this.cancelDictation();
+      else void this.finishDictation();
+      return;
+    }
     // Shift+Tab steps through the permission modes, as at the terminal, rather than moving the focus back.
     if (event.key === 'Tab' && event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey && !event.isComposing) {
       event.preventDefault();

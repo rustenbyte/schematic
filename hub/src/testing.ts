@@ -9,6 +9,7 @@ import { GitHub, githubSurface } from './github.ts'
 import { Maps, mapSurface } from './maps.ts'
 import { Surfaces } from './surfaces.ts'
 import { Push } from './push.ts'
+import { Speech } from './speech.ts'
 import { Store } from './store.ts'
 import type { Terminal } from './tmux.ts'
 
@@ -84,6 +85,7 @@ export type Rig = {
   maps: Maps
   surfaces: Surfaces
   github: GitHub
+  speech: Speech
   done: () => Promise<void>
 }
 
@@ -107,6 +109,12 @@ export async function rig(overrides: Partial<Config> = {}): Promise<Rig> {
     permissionTimeoutSeconds: 540,
     pushSubject: 'mailto:test@example.com',
     worktrees: false,
+    whisperServer: '',
+    whisperModel: join(dir, 'model.bin'),
+    whisperVadModel: '',
+    speechLanguage: 'nl',
+    speechPrompt: 'Claude, tmux.',
+    speechIdleMinutes: 10,
     ...overrides,
   }
   const store = new Store(join(dir, 'hub.db'))
@@ -121,6 +129,7 @@ export async function rig(overrides: Partial<Config> = {}): Promise<Rig> {
   const github = new GitHub(config)
   surfaces.register(githubSurface(github))
   github.follow(chats, (path) => surfaces.open(path, 'github'), 60_000)
+  const speech = new Speech(config)
   return {
     dir,
     config,
@@ -132,7 +141,9 @@ export async function rig(overrides: Partial<Config> = {}): Promise<Rig> {
     maps,
     surfaces,
     github,
+    speech,
     done: async () => {
+      speech.close()
       chats.close()
       github.close()
       maps.close()
@@ -315,4 +326,70 @@ process.stdout.write(JSON.stringify({ data }))
     { mode: 0o755 },
   )
   return path
+}
+
+/**
+ * A stand-in for whisper.cpp's server, written into `dir`. It serves on the socket `--host` names, notes each start
+ * and its arguments in `whisper.log`, and answers `/inference` with the fields it was sent: what it "heard" is
+ * `Hallo <language>`, then the prompt in brackets. A recording of 3 seconds or more is "heard" as subtitle credits, as
+ * Whisper makes up on silence.
+ */
+export async function fakeWhisper(dir: string): Promise<string> {
+  const path = join(dir, 'whisper-server')
+  await writeFile(
+    path,
+    `#!${process.execPath}
+const fs = require('node:fs')
+const http = require('node:http')
+const args = process.argv.slice(2)
+fs.appendFileSync(${JSON.stringify(join(dir, 'whisper.log'))}, JSON.stringify(args) + '\\n')
+const socket = args[args.indexOf('--host') + 1]
+fs.rmSync(socket, { force: true })
+const server = http.createServer((request, response) => {
+  if (request.method === 'GET') return response.end('whisper')
+  const chunks = []
+  request.on('data', (chunk) => chunks.push(chunk))
+  request.on('end', () => {
+    const body = Buffer.concat(chunks).toString('latin1')
+    const fields = {}
+    for (const match of body.matchAll(/name="(\\w+)"\\r\\n\\r\\n([^\\r]*)\\r\\n/g)) fields[match[1]] = Buffer.from(match[2], 'latin1').toString('utf8')
+    const size = body.length
+    response.setHeader('content-type', 'application/json')
+    const text = size > 16000 * 2 * 3 ? ' Ondertiteld door de Amara.org gemeenschap' : ' Hallo ' + fields.language + ' [' + (fields.prompt || '') + '] ' + fields.response_format
+    response.end(JSON.stringify({ text }))
+  })
+})
+server.listen(socket)
+`,
+  )
+  await chmod(path, 0o755)
+  return path
+}
+
+/** A WAV recording as Whisper takes it: 16 kHz, 16-bit, mono, `seconds` long, with an extra chunk as `say` writes. */
+export function wav(seconds: number, format: { rate?: number; channels?: number; bits?: number } = {}): Buffer {
+  const rate = format.rate ?? 16_000
+  const channels = format.channels ?? 1
+  const bits = format.bits ?? 16
+  const data = Buffer.alloc(Math.round(seconds * rate) * channels * (bits / 8))
+  const fmt = Buffer.alloc(24)
+  fmt.write('fmt ', 0, 'latin1')
+  fmt.writeUInt32LE(16, 4)
+  fmt.writeUInt16LE(1, 8)
+  fmt.writeUInt16LE(channels, 10)
+  fmt.writeUInt32LE(rate, 12)
+  fmt.writeUInt32LE((rate * channels * bits) / 8, 16)
+  fmt.writeUInt16LE((channels * bits) / 8, 20)
+  fmt.writeUInt16LE(bits, 22)
+  const filler = Buffer.alloc(12)
+  filler.write('FLLR', 0, 'latin1')
+  filler.writeUInt32LE(4, 4)
+  const head = Buffer.alloc(8)
+  head.write('data', 0, 'latin1')
+  head.writeUInt32LE(data.length, 4)
+  const riff = Buffer.alloc(12)
+  riff.write('RIFF', 0, 'latin1')
+  riff.writeUInt32LE(4 + fmt.length + filler.length + head.length + data.length, 4)
+  riff.write('WAVE', 8, 'latin1')
+  return Buffer.concat([riff, fmt, filler, head, data])
 }

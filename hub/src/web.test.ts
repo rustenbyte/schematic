@@ -8,7 +8,7 @@ import { serveLink } from './link.ts'
 import type { FilesShow } from './files.ts'
 import type { MapShow } from './maps.ts'
 import type { ShowEvent } from './surfaces.ts'
-import { fakeBrowser, fakeSchematic, png, type Rig, rig } from './testing.ts'
+import { fakeBrowser, fakeSchematic, fakeWhisper, png, type Rig, rig, wav } from './testing.ts'
 import { Web } from './web.ts'
 
 let r: Rig
@@ -16,7 +16,7 @@ let web: Server
 let link: Server
 beforeEach(async () => {
   r = await rig()
-  web = await new Web(r.chats, r.store, r.config, r.push, r.maps, r.surfaces, r.github).listen()
+  web = await new Web(r.chats, r.store, r.config, r.push, r.maps, r.surfaces, r.github, r.speech).listen()
   link = await serveLink(r.chats, r.surfaces)
 })
 afterEach(async () => {
@@ -370,4 +370,32 @@ test('each surface has its own show and sight: the map by name, and the files', 
   assert.equal((await call({ method: 'PUT', path: `/api/projects/${alpha!.id}/nowhere/sight`, headers: app, body: {} })).status, 400)
   assert.equal((await call({ ...link, method: 'POST', path: `/link/${chat.id}/files/events`, body: [] })).status, 404)
   assert.equal((await call({ ...link, method: 'POST', path: `/link/${chat.id}/files/sight` })).status, 405)
+})
+
+test('speech off says so: the app hides the mic, and a recording is refused with the reason', async () => {
+  assert.equal(((await call({ path: '/api/me' })).body as { speech: boolean }).speech, false)
+  const sent = await bytes({ method: 'POST', path: '/api/speech', headers: { ...app, 'content-type': 'audio/wav' }, body: wav(1) })
+  assert.equal(sent.status, 409)
+  assert.deepEqual(JSON.parse(sent.body.toString()), { error: 'speech is turned off in config.json (whisperServer is empty)', kind: 'off' })
+  assert.equal((await call({ method: 'POST', path: '/api/speech/warm', headers: app })).status, 409)
+})
+
+test('a recording from the app comes back as what was said, told the project; another site cannot send one', async () => {
+  // The hub's speech reads the config it was given when asked: whisper.cpp is there from now on.
+  r.config.whisperServer = await fakeWhisper(r.dir)
+  await writeFile(join(r.dir, 'model.bin'), 'weights')
+  assert.equal(((await call({ path: '/api/me' })).body as { speech: boolean }).speech, true)
+  const [alpha] = (await call({ path: '/api/projects' })).body as { id: string }[]
+  const recording = { method: 'POST', path: `/api/speech?project=${alpha!.id}`, headers: { ...app, 'content-type': 'audio/wav' }, body: wav(1) }
+  assert.equal((await bytes({ ...recording, headers: { 'content-type': 'audio/wav' } })).status, 403)
+  const said = await bytes(recording)
+  assert.equal(said.status, 200)
+  assert.deepEqual(JSON.parse(said.body.toString()), { text: 'Hallo nl [alpha, Claude, tmux.] json' })
+  assert.deepEqual(await call({ method: 'POST', path: '/api/speech/warm', headers: app }), { status: 200, body: {} })
+  const json = await bytes({ ...recording, headers: { ...app, 'content-type': 'application/json' }, body: Buffer.from('{}') })
+  assert.equal(json.status, 400)
+  const noise = await bytes({ ...recording, body: Buffer.from('noise') })
+  assert.deepEqual(JSON.parse(noise.body.toString()), { error: 'the recording must be a WAV file' })
+  const long = await bytes({ ...recording, body: wav(330) })
+  assert.deepEqual(JSON.parse(long.body.toString()), { error: 'the recording is too long: five minutes at most' })
 })

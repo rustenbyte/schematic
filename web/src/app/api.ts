@@ -259,7 +259,20 @@ export class Api {
   }
 
   me() {
-    return this.call<{ login: string | null; limits: Limits | null }>('GET', '/api/me');
+    return this.call<{ login: string | null; limits: Limits | null; speech?: boolean }>('GET', '/api/me');
+  }
+  /** What was said in a recording (a 16 kHz mono WAV), transcribed on the Mac; `project` adds its name to the words expected. */
+  async transcribe(recording: Blob, project?: string): Promise<string> {
+    const query = project === undefined ? '' : `?project=${encodeURIComponent(project)}`;
+    const response = await fetch(`/api/speech${query}`, { method: 'POST', headers: { 'content-type': 'audio/wav', 'x-ci': '1' }, body: recording });
+    const text = await response.text();
+    const parsed = (text ? JSON.parse(text) : null) as { text?: string; error?: string } | null;
+    if (!response.ok) throw new ApiError(parsed?.error ?? `${response.status} ${response.statusText}`);
+    return parsed?.text ?? '';
+  }
+  /** Has the Mac load Whisper while a recording is under way. */
+  warmSpeech() {
+    return this.call<object>('POST', '/api/speech/warm');
   }
   projects() {
     return this.call<Project[]>('GET', '/api/projects');

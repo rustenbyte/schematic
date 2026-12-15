@@ -8,6 +8,7 @@ import { Live } from './live';
 import { Notify } from './notify';
 import { Presence } from './presence';
 import { Sidebar } from './sidebar';
+import { Speech } from './speech';
 import { Theme } from './theme';
 import { AppUpdates } from './updates';
 
@@ -50,6 +51,7 @@ export class App implements OnInit {
   private readonly notify = inject(Notify);
   private readonly presence = inject(Presence);
   private readonly router = inject(Router);
+  private readonly speech = inject(Speech);
   protected readonly updates = inject(AppUpdates);
 
   ngOnInit(): void {
@@ -60,6 +62,7 @@ export class App implements OnInit {
     this.api.me().then(
       (me) => {
         if (me.limits !== null && this.live.limits() === null) this.live.limits.set(me.limits);
+        this.speech.offered.set(me.speech === true);
       },
       () => undefined,
     );
