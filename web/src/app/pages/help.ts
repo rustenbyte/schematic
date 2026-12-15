@@ -369,8 +369,8 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
             </li>
             <li>Scroll or pinch to zoom, drag to move; Fit shows the whole sheet. The toolbar picks the level and how parts are grouped.</li>
             <li>With more than one state scanned, the row above it compares two of them: a part is green where it was added, amber where it changed and dashed red where it was removed; a
-              method in it is marked +, Δ or −. A part changed when any of its code did, not only its methods and calls: git tells which lines changed, and the
-              function, class or module that holds them is changed, and so is each folder above it.</li>
+              method in it is marked +, Δ or −. A part changed when any of its code did, not only its methods and calls: git tells which lines changed, and
+              whatever holds them is changed, its method, its component, its container and every box drawn round them, a neighbour's box too.</li>
           </ul>
           <h3>Talking about it with Claude</h3>
           <ul>

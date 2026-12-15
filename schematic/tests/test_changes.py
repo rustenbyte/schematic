@@ -353,6 +353,14 @@ def test_code_changed_in_a_typescript_method_changes_it_and_each_sheet_down_to_i
         "storefront.app.basket": Status.SAME,
         "storefront.app.orders": Status.CHANGED,
     }
+    # A neighbour holds the code it stands for: the basket's sheet shows the orders changed, but counts no change.
+    basket = comparison.sheet("storefront.app.basket", Level.COMPONENT)
+    assert {
+        part.title: change.status
+        for part, change in zip(basket.sheet.parts, basket.parts, strict=True)
+        if change.status is not Status.SAME
+    } == {"storefront.app.orders": Status.CHANGED}
+    assert all(part.outside for part, change in zip(basket.sheet.parts, basket.parts, strict=True) if change.changes)
     found = comparison.sheet("storefront.app.orders", Level.COMPONENT)
     api = next(
         change for part, change in zip(found.sheet.parts, found.parts, strict=True) if part.title == "HttpOrdersApi"

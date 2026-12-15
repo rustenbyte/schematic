@@ -123,13 +123,14 @@ export class SheetView {
     const wires = element('g', { class: 'fade' }, view);
     const parts = element('g', {}, view);
     const marks = element('g', { class: 'fade' }, view);
-    for (const group of layout.groups.values()) {
+    for (const [id, group] of layout.groups) {
+      const status = d.frames.get(id) ?? 'same';
       element(
         'rect',
-        { x: group.x, y: group.y, width: group.w, height: group.h, rx: 6, class: 'group' },
+        { x: group.x, y: group.y, width: group.w, height: group.h, rx: 6, class: `group ${status}` },
         groups,
       );
-      text(groups, group.x + 14, group.y + 23, group.title, 'group-title');
+      text(groups, group.x + 14, group.y + 23, group.title, `group-title ${status}`);
     }
     this.layers(groups, marks, d, layout);
     if (layout.rail !== null) {

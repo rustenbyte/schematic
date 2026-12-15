@@ -129,8 +129,9 @@ as a sheet at the four C4 levels, with the HTTP routes, the call paths and the f
   project's packages are passed as `--package` (`web`, `api=server/src`, …).
 - **Out of date**: the app tells when code files changed after the last scan.
 - **Comparing two states** of the code (two scanned commits, or one and the working tree) draws what was added, changed
-  and removed. A part changed when any of its code did: git tells which lines changed, and the function, class or
-  module that holds each one is changed, and every folder above it.
+  and removed. A part changed when any of its code did: git tells which lines changed, and whatever holds each one is
+  changed: its method, its component, its container, and every box drawn round them (the sheet's boundary, a group of
+  roles, files or services), a neighbour's box on another sheet too.
 - **In every workflow**, Claude has schematic's read-only queries as tools (`schematic_routes`, `schematic_trace`,
   `schematic_chip`, `schematic_flows`, `schematic_flow`), allowed without asking.
 - **Ask about this** (A, or a part's right-click menu) puts what is selected on the schema, a part, a wire, a flow or

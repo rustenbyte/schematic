@@ -36,7 +36,8 @@ class SheetComparison(BaseModel):
     """One sheet drawn for both states at once: the parts and calls of either, each with its status.
 
     `loose` names the modules of the folder whose own code changed (what runs as each is loaded) where no part
-    stands for that module at this level, only its classes: each counts as a change of the sheet.
+    stands for that module at this level, only its classes: each counts as a change of the sheet. A sheet's changes
+    are those inside it: a neighbour outside shows its own status, and counts on its own sheet.
     """
 
     model_config = FROZEN
@@ -49,7 +50,8 @@ class SheetComparison(BaseModel):
     loose: tuple[str, ...] = ()
 
     def changes(self) -> int:
-        statuses = (*(part.status for part in self.parts), *self.calls)
+        inside = (change.status for part, change in zip(self.sheet.parts, self.parts, strict=True) if not part.outside)
+        statuses = (*inside, *self.calls)
         return sum(1 for status in statuses if status is not Status.SAME) + len(self.loose)
 
 
@@ -210,15 +212,14 @@ class Comparison:
             method: status_of(method if method in base_methods else None, method if method in head_methods else None)
             for method in (*head_methods, *(m for m in base_methods if m not in head_methods))
         }
-        inside = base is not None and head is not None and not shown.outside
-        if inside and base is not None and head is not None:
+        if base is not None and head is not None:
             for method, found in methods.items():
                 if found is Status.SAME and self._method_touched(base.id, head.id, method):
                     methods[method] = Status.CHANGED
         doc = base is not None and head is not None and self._base.doc_of(base.id) != self._head.doc_of(head.id)
         changes = sum(1 for method in methods.values() if method is not Status.SAME) + int(doc)
-        # Code changed counts where it is drawn: a part outside the sheet's folder stands there for its neighbours.
-        own = inside and self._own_touched(shown, level, tuple(methods), drawn)
+        # A part holds the code of what it stands for, a neighbour outside the sheet too: changed code changes it.
+        own = base is not None and head is not None and self._own_touched(shown, level, tuple(methods), drawn)
         changes += int(own)
         code = own or any(
             found is Status.CHANGED and method in base_methods and method in head_methods
