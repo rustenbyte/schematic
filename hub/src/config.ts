@@ -32,6 +32,25 @@ export type Config = {
   pushSubject: string
   /** Whether each new chat in a git project works in a worktree of its own, on its own branch (worktrees.ts). */
   worktrees: boolean
+  /** whisper.cpp's server, which turns speech into text on this Mac (speech.ts). An empty string turns speech off. */
+  whisperServer: string
+  /** The Whisper model it loads (`ggml-large-v3-turbo.bin`). */
+  whisperModel: string
+  /** The voice-detection model that skips silence (`ggml-silero-v5.1.2.bin`); an empty string goes without. */
+  whisperVadModel: string
+  /** The language spoken, as Whisper names it (`nl`), or `auto` to detect it each time. */
+  speechLanguage: string
+  /** Words Whisper is told to expect, so code words come out as written; the project's name is added. */
+  speechPrompt: string
+  /** whisper.cpp unused this long is stopped, to give its memory back; the next recording starts it. 0 never stops. */
+  speechIdleMinutes: number
+  /**
+   * The ports a chat's app is shown on, on 127.0.0.1 only: each an origin of its own, apart from the hub's
+   * (app-proxy.ts). `ops/tailscale-serve.sh` puts them on the tailnet too, for the phone.
+   */
+  appPorts: number[]
+  /** The script the app proxy adds to an app's pages, for pointing at its elements (TypeScript, its types stripped). */
+  overlayFile: string
 }
 
 export function expandHome(path: string): string {
@@ -65,6 +84,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     permissionTimeoutSeconds: 540,
     pushSubject: 'mailto:schematic@example.com',
     worktrees: true,
+    whisperServer: '/opt/homebrew/bin/whisper-server',
+    whisperModel: '~/.schematic/models/ggml-large-v3-turbo.bin',
+    whisperVadModel: '~/.schematic/models/ggml-silero-v5.1.2.bin',
+    speechLanguage: 'nl',
+    speechPrompt: 'Claude, schematic, hub, tmux, composer, chat, branch, commit, pull request, worktree, Angular, TypeScript.',
+    speechIdleMinutes: 10,
+    appPorts: [4410, 4411, 4412, 4413, 4414, 4415, 4416, 4417, 4418, 4419],
+    overlayFile: join(repo, 'web/src/overlay/overlay.ts'),
     ...file,
   }
   if (env.CI_PORT !== undefined) config.port = Number(env.CI_PORT)
@@ -78,5 +105,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     webDir: expandHome(config.webDir),
     schematicBin: config.schematicBin === '' ? '' : expandHome(config.schematicBin),
     ghBin: config.ghBin === '' ? '' : expandHome(config.ghBin),
+    whisperServer: config.whisperServer === '' ? '' : expandHome(config.whisperServer),
+    whisperModel: expandHome(config.whisperModel),
+    whisperVadModel: config.whisperVadModel === '' ? '' : expandHome(config.whisperVadModel),
+    overlayFile: expandHome(config.overlayFile),
   }
 }

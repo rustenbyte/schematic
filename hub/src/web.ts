@@ -2,16 +2,18 @@ import { readFile, stat } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { extname, join, normalize, sep } from 'node:path'
 import type { Acceptance } from './accept.ts'
+import type { AppEvent, Apps } from './apps.ts'
 import { access, fromApp } from './auth.ts'
-import { type Chats, type HubEvent, UserError } from './chats.ts'
+import { type Chats, type ChatView, type HubEvent, UserError } from './chats.ts'
 import type { Config } from './config.ts'
 import { ProjectFiles } from './files.ts'
 import { type GitHub, type GitHubEvent, readGitHubEdit } from './github.ts'
-import { readJson } from './link.ts'
+import { readBytes, readJson } from './link.ts'
 import type { MapEvent, Maps } from './maps.ts'
 import { type Project, scanProjects } from './projects.ts'
 import type { Push } from './push.ts'
 import type { Store } from './store.ts'
+import { SPEECH_LIMIT, type Speech } from './speech.ts'
 import type { ShowEvent, Surfaces } from './surfaces.ts'
 
 const TYPES: Record<string, string> = {
@@ -66,11 +68,13 @@ export class Web {
   private readonly maps: Maps
   private readonly surfaces: Surfaces
   private readonly github: GitHub
+  private readonly speech: Speech
+  private readonly apps: Apps
   private readonly acceptance: Acceptance
   /** The app's streams open now: none, and nobody is looking at anything. */
   private streams = 0
 
-  constructor(chats: Chats, store: Store, config: Config, push: Push, maps: Maps, surfaces: Surfaces, github: GitHub, acceptance: Acceptance) {
+  constructor(chats: Chats, store: Store, config: Config, push: Push, maps: Maps, surfaces: Surfaces, github: GitHub, speech: Speech, apps: Apps, acceptance: Acceptance) {
     this.chats = chats
     this.store = store
     this.config = config
@@ -78,6 +82,8 @@ export class Web {
     this.maps = maps
     this.surfaces = surfaces
     this.github = github
+    this.speech = speech
+    this.apps = apps
     this.acceptance = acceptance
     this.define()
   }
@@ -104,9 +110,14 @@ export class Web {
     return found
   }
 
+  /** The chat whose own worktree a `workdirId` names, if it names one. */
+  private worktreeOf(id: string): ChatView | undefined {
+    return [...this.chats.list(), ...this.chats.list(undefined, true)].find((found) => found.worktree !== null && found.workdirId === id)
+  }
+
   /** The folder whose files are read: a project's, or a chat's own worktree of one (its `workdirId`). */
   private async folder(id: string): Promise<string> {
-    const chat = [...this.chats.list(), ...this.chats.list(undefined, true)].find((found) => found.worktree !== null && found.workdirId === id)
+    const chat = this.worktreeOf(id)
     if (chat !== undefined) {
       await this.project(chat.projectId)
       return chat.workdir
@@ -117,7 +128,24 @@ export class Web {
   private define(): void {
     const chats = this.chats
     const param = (context: Context, index: number) => context.params[index] as string
-    this.route('GET', '/api/me', async ({ login }) => ({ login, limits: chats.limits() }))
+    this.route('GET', '/api/me', async ({ login }) => ({ login, limits: chats.limits(), speech: (await this.speech.unavailable()) === undefined }))
+    // Speech to text, on this Mac: a recording in, what was said out. Off, it says why.
+    this.route('POST', '/api/speech', async (context) => {
+      const reason = await this.speech.unavailable()
+      if (reason !== undefined) return json(context.response, 409, { error: reason, kind: 'off' })
+      if (!(context.request.headers['content-type'] ?? '').startsWith('audio/wav')) throw new UserError('the recording must be sent as audio/wav')
+      const recording = await readBytes(context.request, SPEECH_LIMIT).catch(() => {
+        throw new UserError('the recording is too long: five minutes at most')
+      })
+      const project = context.url.searchParams.get('project')
+      return { text: await this.speech.transcribe(recording, project ? (await this.project(project)).name : undefined) }
+    })
+    this.route('POST', '/api/speech/warm', async (context) => {
+      const reason = await this.speech.unavailable()
+      if (reason !== undefined) return json(context.response, 409, { error: reason, kind: 'off' })
+      await this.speech.warm()
+      return {}
+    })
     this.route('GET', '/api/projects', async () => {
       const projects = await this.scan()
       const all = chats.list()
@@ -221,14 +249,45 @@ export class Web {
       const project = await this.project(param(context, 0))
       return this.github.edit(project.path, number, readGitHubEdit(await this.body(context)))
     })
-    // What the person has in sight on a surface (the map, the files), for Claude to ask about; none once they leave it.
-    this.route('PUT', '/api/projects/:id/:surface/sight', async (context) => {
+    // A chat's app: what its launch file names and how its servers are doing; started, stopped, another server shown.
+    const chatOf = async (context: Context) => {
       const project = await this.project(param(context, 0))
+      const chat = context.request.method === 'GET' ? context.url.searchParams.get('chat') : (await this.body(context)).chat
+      return { project, chat: text(chat, 'chat') }
+    }
+    this.route('GET', '/api/projects/:id/app', async (context) => {
+      const { project, chat } = await chatOf(context)
+      return this.apps.view(project.path, chat)
+    })
+    this.route('POST', '/api/projects/:id/app/start', async (context) => {
+      const { project, chat } = await chatOf(context)
+      return this.apps.start(project.path, chat)
+    })
+    this.route('POST', '/api/projects/:id/app/restart', async (context) => {
+      const { project, chat } = await chatOf(context)
+      return this.apps.restart(project.path, chat)
+    })
+    this.route('POST', '/api/projects/:id/app/stop', async (context) => {
+      const { project, chat } = await chatOf(context)
+      await this.apps.view(project.path, chat)
+      this.apps.stop(chat)
+      return this.apps.view(project.path, chat)
+    })
+    this.route('POST', '/api/projects/:id/app/server', async (context) => {
+      const project = await this.project(param(context, 0))
+      const body = await this.body(context)
+      return this.apps.choose(project.path, text(body.chat, 'chat'), text(body.server, 'server'))
+    })
+    // What the person has in sight on a surface (the map, the files), for Claude to ask about; none once they leave it.
+    // A workflow's files are seen by its worktree's id: the sight is its project's.
+    const seenIn = (id: string) => this.project(this.worktreeOf(id)?.projectId ?? id)
+    this.route('PUT', '/api/projects/:id/:surface/sight', async (context) => {
+      const project = await seenIn(param(context, 0))
       this.surfaces.setSight(project.path, param(context, 1), await this.body(context))
       return {}
     })
     this.route('DELETE', '/api/projects/:id/:surface/sight', async (context) => {
-      this.surfaces.setSight((await this.project(param(context, 0))).path, param(context, 1), null)
+      this.surfaces.setSight((await seenIn(param(context, 0))).path, param(context, 1), null)
       return {}
     })
     this.route('GET', '/api/chats', async (context) => chats.list(undefined, context.url.searchParams.get('archived') === '1'))
@@ -250,7 +309,7 @@ export class Web {
     this.route('GET', '/api/chats/:id/screen', async (context) => ({ text: await chats.screen(param(context, 0)) }))
     this.route('POST', '/api/chats/:id/send', async (context) => {
       const body = await this.body(context)
-      await chats.send(param(context, 0), text(body.text, 'text'))
+      await chats.send(param(context, 0), text(body.text, 'text'), body.spoken === true)
       return chats.get(param(context, 0))
     })
     this.route('POST', '/api/chats/:id/unqueue', async (context) => {
@@ -442,6 +501,10 @@ export class Web {
     this.surfaces.on('show', shown)
     const github = (event: GitHubEvent) => write('github', event)
     this.github.on('github', github)
+    const app = (event: AppEvent) => write('app', event)
+    this.apps.on('app', app)
+    // The apps running already: the sidebar marks their workflows.
+    for (const running of this.apps.runningEvents()) app(running)
     if (chatId !== null) {
       try {
         for (const event of this.chats.events(chatId, sent)) deliver({ kind: 'event', event })
@@ -461,6 +524,7 @@ export class Web {
       this.maps.off('map', mapped)
       this.surfaces.off('show', shown)
       this.github.off('github', github)
+      this.apps.off('app', app)
     })
   }
 

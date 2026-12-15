@@ -1,6 +1,5 @@
 import { NgTemplateOutlet } from '@angular/common';
 import {
-  afterNextRender,
   afterRenderEffect,
   ChangeDetectionStrategy,
   Component,
@@ -8,14 +7,13 @@ import {
   effect,
   ElementRef,
   inject,
-  Injector,
   input,
   OnDestroy,
   signal,
   untracked,
   viewChild,
 } from '@angular/core';
-import { Router, RouterLink } from '@angular/router';
+import { Router } from '@angular/router';
 import { Api, type Answer, type Chat, type ChatEvent, type Delta } from '../api';
 import { AskCard } from '../chat/ask-card';
 import { QuestionCard } from '../chat/question-card';
@@ -23,7 +21,7 @@ import { PlanCard } from '../chat/plan-card';
 import { Changes, fileChanges } from '../chat/changes';
 import { Composer, type Engine } from '../chat/composer';
 import { Console } from '../chat/console';
-import { FileBrowser, type FileTarget, isGoToFile, isSearchFiles } from '../files/browser';
+import { isGoToFile, isSearchFiles } from '../files/browser';
 import { FileOpener } from '../files/opener';
 import { inProject } from '../files/paths';
 import { StepsLine } from '../chat/steps';
@@ -35,18 +33,18 @@ import { ChatModel, isShow, quiet, type Entry, type Item } from '../chat-model';
 import { ChatActions } from '../chat-actions';
 import { ContextMenu } from '../context-menu';
 import { addToDraft, draftKey } from '../drafts';
-import { Shows } from '../map/shows';
-import { ChatAtHand } from '../workbench/at-hand';
+import { TitleEdit } from '../workbench/views';
 import type { DockIntro } from '../workbench/docked-chat';
 import { DockTabBody, Workbench, type DockTab } from '../workbench/frame';
-import { modelName, seconds, STATUS_LABEL, tokens } from '../format';
-import { isWriting } from '../keys';
+import { modelName, seconds, tokens } from '../format';
+import { isDictateKey, isWriting } from '../keys';
+import { readFor, Voice } from '../voice';
 import { Layout } from '../layout';
 import { Live } from '../live';
 import { Markdown } from '../markdown';
 import { Workspace } from '../workspace';
 
-type Panel = 'changes' | 'console' | 'files';
+type Panel = 'changes' | 'console';
 type EndItem = Extract<Item, { kind: 'end' }>;
 
 /** How many of a chat's latest events open with it; the rest on request. */
@@ -55,41 +53,16 @@ const FIRST_EVENTS = 800;
 
 @Component({
   selector: 'app-chat',
-  imports: [NgTemplateOutlet, RouterLink, Workbench, DockTabBody, Markdown, ToolRow, ShowCard, AskCard, QuestionCard, PlanCard, Composer, Changes, Console, StepsLine, TerminalWait, FileBrowser, Icon],
+  imports: [NgTemplateOutlet, Workbench, DockTabBody, Markdown, ToolRow, ShowCard, AskCard, QuestionCard, PlanCard, Composer, Changes, Console, StepsLine, TerminalWait, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { '(document:keydown)': 'onKey($event)', '[class.embedded]': 'embedded()' },
+  host: { '(document:keydown)': 'onKey($event)', '(document:keyup)': 'onKeyUp($event)', '[class.embedded]': 'embedded()' },
   providers: [FileOpener],
   template: `
     @if (embedded()) {
       <ng-container [ngTemplateOutlet]="conversation" />
     } @else {
-    <app-workbench surface="chat" surfaceLabel="Chat" surfaceIcon="chat" initial="changes" [defaultWidth]="460" [tabs]="tabs()" [back]="chat() ? ['/p', chat()!.projectId] : ['/']">
-      <ng-container ngProjectAs="[workbenchHead]">
-      <div class="title" [class.pad]="layout.wide()">
-        @if (renaming()) {
-          <input
-            class="rename"
-            #rename
-            [value]="chat()?.title ?? ''"
-            (keydown.enter)="saveTitle(rename.value)"
-            (keydown.escape)="renaming.set(false); $event.stopPropagation()"
-            (blur)="renaming.set(false)"
-            aria-label="Title"
-          />
-        } @else {
-          <button class="title-btn ellipsis" (click)="startRename()" title="Rename">{{ chat()?.title ?? '…' }}</button>
-        }
-        <span class="sub">
-          <span class="status" [class.attention]="needsYou()">
-            <span class="dot" [class]="chat()?.status ?? 'stopped'" [class.waiting]="needsYou()"></span>
-            {{ statusLabel() }}
-          </span>
-          @if (layout.wide() && projectName()) {
-            <span class="sep" aria-hidden="true">/</span>
-            <span class="ellipsis">{{ projectName() }}</span>
-          }
-        </span>
-      </div>
+    <app-workbench surface="chat" surfaceLabel="Chat" surfaceIcon="chat" initial="changes" [defaultWidth]="460" [projectId]="chat()?.projectId ?? ''" [chatId]="chatId()" [tabs]="tabs()" [back]="chat() ? ['/p', chat()!.projectId] : ['/']">
+      <ng-container ngProjectAs="[workbenchEnd]">
       @if (context(); as ctx) {
         <span class="ctx" [title]="ctx.title" role="meter" [attr.aria-valuenow]="ctx.percent" aria-valuemin="0" aria-valuemax="100" aria-label="Context used">
           @if (layout.wide()) {
@@ -103,11 +76,6 @@ const FIRST_EVENTS = 800;
         @if (cost(); as usd) {
           <span class="cost" title="What this session would cost on the API. Your subscription covers it.">{{ usd }}</span>
         }
-        @if (chat(); as c) {
-          <a class="btn small" [routerLink]="['/p', c.projectId, 'map']" (click)="besideMap()" title="The project's map, with this chat beside it: Claude shows you there what it talks about">
-            <app-icon name="sheet" [size]="14" /> Map
-          </a>
-        }
         <button
           class="icon-btn"
           [class.on]="verbose()"
@@ -119,10 +87,8 @@ const FIRST_EVENTS = 800;
           <app-icon name="list" [size]="16" />
         </button>
       }
-      </ng-container>
       <button
         #more
-        workbenchEnd
         type="button"
         class="icon-btn"
         [class.on]="contextMenu.isFrom(more)"
@@ -133,14 +99,10 @@ const FIRST_EVENTS = 800;
       >
         <app-icon name="more" [size]="18" />
       </button>
+      </ng-container>
       <ng-container [ngTemplateOutlet]="conversation" />
       <ng-template dockTab="changes"><app-changes [items]="items()" [root]="root()" /></ng-template>
       <ng-template dockTab="console"><app-console [chatId]="chatId()" [running]="running()" /></ng-template>
-      <ng-template dockTab="files" fill>
-        @if (chat(); as c) {
-          <app-files [projectId]="c.workdirId" [path]="openFile()?.path ?? null" [line]="openFile()?.line ?? null" [end]="openFile()?.end ?? null" [stamp]="toolStamp()" (go)="showFile(c.workdirId, $event)" />
-        }
-      </ng-template>
     </app-workbench>
     }
 
@@ -160,6 +122,9 @@ const FIRST_EVENTS = 800;
                     <div class="bubble"><app-icon name="terminal" [size]="13" /> {{ item.text }}</div>
                   } @else {
                     <div class="bubble">{{ item.text }}</div>
+                  }
+                  @if (item.spoken) {
+                    <span class="origin spoken"><app-icon name="mic" [size]="11" [stroke]="2" /> spoken</span>
                   }
                   @if (item.origin !== 'composer') {
                     <span class="origin">from {{ item.origin }}</span>
@@ -213,7 +178,7 @@ const FIRST_EVENTS = 800;
               @if (loaded() && embedded()) {
                 <div class="empty-state intro beside">
                   <span class="glyph"><app-icon [name]="intro()?.icon ?? 'chat'" [size]="20" /></span>
-                  <h2>{{ intro()?.title ?? 'New chat' }}</h2>
+                  <h2>{{ intro()?.title ?? 'New workflow' }}</h2>
                   <p>{{ intro()?.text }}</p>
                   @if (intro()?.hint; as hint) {
                     <p class="hint">{{ hint }}</p>
@@ -222,9 +187,9 @@ const FIRST_EVENTS = 800;
               } @else if (loaded()) {
                 <div class="empty-state intro">
                   <span class="glyph"><app-icon name="chat" [size]="20" /></span>
-                  <h2>New chat in {{ projectName() }}</h2>
+                  <h2>New workflow in {{ projectName() }}</h2>
                   <p>Its own claude session, in <code>{{ root() }}</code>.</p>
-                  <p class="hint">Your first message names the chat. <code>/model</code> and <code>/effort</code> set its model and effort; <kbd>/</kbd> lists every command.</p>
+                  <p class="hint">Your first message names the workflow. Its worktree, branch and app are its own. <code>/model</code> and <code>/effort</code> set its model and effort; <kbd>/</kbd> lists every command.</p>
                 </div>
               } @else {
                 <div class="skeleton" aria-hidden="true">
@@ -270,9 +235,14 @@ const FIRST_EVENTS = 800;
             [queue]="chat()?.queue ?? []"
             [placeholder]="chat()?.status === 'busy' ? 'Queue a message' : 'Message Claude'"
             (send)="send($event)"
+            (said)="send($event, true)"
+            [voiceMode]="voiceOn()"
+            (voiceOff)="voice.set(chatId(), false)"
             [mode]="chat()?.permissionMode ?? null"
             [engine]="engine()"
             [branch]="chat()?.branch ?? null"
+            [projectId]="chat()?.projectId ?? null"
+            (failed)="error.set($event)"
             (interrupt)="interrupt()"
             (unqueue)="unqueue($event)"
             (cycleMode)="cycleMode()"
@@ -286,16 +256,6 @@ const FIRST_EVENTS = 800;
     :host { display: flex; flex-direction: column; height: 100dvh; }
     :host(.embedded) { height: auto; flex: 1; min-height: 0; }
     .intro.beside { padding-top: 6vh; }
-    .title { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-    .title.pad { padding-left: var(--s2); }
-    .title-btn { border: 0; background: none; padding: 0; font-size: var(--fs-md); font-weight: 600; color: var(--text-strong); text-align: left; max-width: 100%; border-radius: var(--r-sm); }
-    .title-btn:hover { color: var(--accent); }
-    .rename { font-size: var(--fs-md); font-weight: 600; height: 24px; padding: 0 6px; margin-left: -7px; border: 1px solid var(--accent); border-radius: var(--r-sm); background: var(--surface); box-shadow: 0 0 0 1px var(--accent); outline: none; }
-    .sub { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; }
-    .sub .status { gap: 6px; }
-    .sub .status.attention { color: var(--waiting); font-weight: 500; }
-    .sub .dot { width: 6px; height: 6px; }
-    .sep { color: var(--border-strong); }
     .ctx { display: flex; align-items: center; gap: var(--s2); font-size: var(--fs-sm); color: var(--muted); }
     .ctx .meter { width: 56px; height: 5px; }
     .ctx-label { color: var(--faint); }
@@ -311,6 +271,7 @@ const FIRST_EVENTS = 800;
     .bubble { max-width: min(85%, 620px); padding: 10px var(--s4); border-radius: var(--r-xl) var(--r-xl) var(--r-sm) var(--r-xl); background: var(--surface-2); border: 1px solid var(--border); color: var(--text-strong); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; animation: rise var(--t) var(--ease-out); }
     .prompt.command .bubble { display: inline-flex; align-items: center; gap: var(--s2); padding: 6px var(--s3); font-family: var(--mono); font-size: var(--fs-ui); color: var(--muted); background: transparent; border-style: dashed; border-radius: var(--r); }
     .origin { margin-top: var(--s1); font-size: var(--fs-xs); color: var(--faint); }
+    .origin.spoken { display: inline-flex; align-items: center; gap: 4px; }
     .answer { color: var(--text); }
     .answer.agent, .thinking.agent { margin-left: var(--s5); padding-left: var(--s3); border-left: 2px solid var(--border-strong); font-size: var(--fs-md); }
     .answer.streaming ::ng-deep .md > :last-child::after { content: ''; display: inline-block; width: 7px; height: 1em; margin-left: 3px; border-radius: 1px; background: var(--accent); vertical-align: -0.15em; animation: pulse 1s infinite; }
@@ -368,9 +329,11 @@ export class ChatPage implements OnDestroy {
   private readonly router = inject(Router);
   private readonly workspace = inject(Workspace);
   private readonly actions = inject(ChatActions);
-  private readonly shows = inject(Shows);
+  protected readonly voice = inject(Voice);
+  /** Voice mode, for this chat on this device. */
+  protected readonly voiceOn = computed(() => this.voice.on(this.chatId()));
   protected readonly contextMenu = inject(ContextMenu);
-  private readonly atHand = inject(ChatAtHand);
+  private readonly titleEdit = inject(TitleEdit);
   protected readonly layout = inject(Layout);
   private readonly bench = viewChild(Workbench);
   private readonly scroller = viewChild<ElementRef<HTMLElement>>('scroller');
@@ -382,15 +345,8 @@ export class ChatPage implements OnDestroy {
   protected readonly loaded = signal(false);
   protected readonly partial = signal(false);
   protected readonly error = signal('');
-  protected readonly renaming = signal(false);
   /** The dock tab in sight: beside the chat, or on a phone in its place. */
   protected readonly side = computed(() => this.bench()?.shown() ?? null);
-  /** The file open in the Files panel; switching to another chat of the same project keeps it. */
-  private readonly file = signal<(FileTarget & { projectId: string }) | null>(null);
-  /** The last show the stream told of: the one before the page opened is not shown again. */
-  private lastTold: object | null = inject(Live).shown()?.show ?? null;
-  private readonly browser = viewChild(FileBrowser);
-  private readonly injector = inject(Injector);
   /** The folded runs of steps unfolded here, by key. */
   protected readonly unfolded = signal<ReadonlySet<string>>(new Set());
 
@@ -428,25 +384,12 @@ export class ChatPage implements OnDestroy {
       title: `${own ? 'Set for this chat' : 'Your defaults'}. /model and /effort change them for this chat alone.`,
     };
   });
-  protected readonly needsYou = computed(() => (this.chat()?.asks.length ?? 0) > 0);
-  protected readonly statusLabel = computed(() => {
-    const chat = this.chat();
-    if (chat === null) return '';
-    return chat.asks.length > 0 ? 'Needs your answer' : STATUS_LABEL[chat.status];
-  });
   protected readonly changeCount = computed(() => fileChanges(this.items()).length);
-  /** The dock beside the chat: what it did (its changes and its terminal), and the project's files. */
+  /** The dock beside the chat: what it did, its changes and its terminal. Its files are a view of their own. */
   protected readonly tabs = computed<DockTab[]>(() => [
     { id: 'changes', label: 'Changes', icon: 'diff', count: this.changeCount() },
     { id: 'console', label: 'Console', icon: 'terminal' },
-    { id: 'files', label: 'Files', icon: 'code', title: "The project's files (⌘P goes to one)" },
   ]);
-  protected readonly openFile = computed(() => {
-    const file = this.file();
-    return file !== null && file.projectId === this.chat()?.workdirId ? file : null;
-  });
-  /** Moves with each tool Claude finishes: files may have changed, so the Files panel reads them again. */
-  protected readonly toolStamp = computed(() => this.items().reduce((count, item) => count + (item.kind === 'tool' && item.result !== undefined ? 1 : 0), 0));
   /**
    * The newest request open in the chat, which the keys answer: a permission (Y, A, N, taken here), Claude's questions
    * or its plan (their cards take their own keys).
@@ -517,26 +460,12 @@ export class ChatPage implements OnDestroy {
   });
 
   constructor() {
+    // A file the chat names opens in the workflow's Files view, at its lines.
     inject(FileOpener).handle((path, line, end) => {
       const chat = this.chat();
       const relative = chat === null ? null : inProject(path, chat.workdir);
       if (chat === null || relative === null) return;
-      // Docked beside a surface there is no Files tab: the file opens in the middle, in the project's files.
-      if (this.embedded()) {
-        void this.router.navigate(['/p', chat.projectId, 'files'], { queryParams: { path: relative, line, end } });
-        return;
-      }
-      this.showFile(chat.workdirId, { path: relative, line, end });
-      this.showSide('files');
-    });
-    // What a chat's Claude shows in the project's files, in the Files tab while it is open: it never opens the tab.
-    effect(() => {
-      const told = this.live.shown();
-      const chat = this.chat();
-      if (told === null || told.surface !== 'files' || told.show === this.lastTold || chat === null || told.projectPath !== chat.projectPath) return;
-      this.lastTold = told.show;
-      if (this.embedded() || this.side() !== 'files') return;
-      untracked(() => this.showFile(chat.workdirId, { path: told.show.path, line: told.show.line, end: told.show.end }));
+      void this.router.navigate(['/c', chat.id, 'files'], { queryParams: { path: relative, line, end } });
     });
     effect(() => {
       const id = this.chatId();
@@ -569,6 +498,7 @@ export class ChatPage implements OnDestroy {
   ngOnDestroy(): void {
     clearTimeout(this.flushTimer);
     this.live.leave(this.listener);
+    this.voice.stop();
   }
 
   private async open(id: string, all = false): Promise<void> {
@@ -580,7 +510,6 @@ export class ChatPage implements OnDestroy {
     this.anchor = null;
     this.loaded.set(false);
     this.error.set('');
-    this.renaming.set(false);
     if (!all) {
       this.bench()?.showSurface();
       this.unfolded.set(new Set());
@@ -592,8 +521,6 @@ export class ChatPage implements OnDestroy {
       if (id !== this.chatId()) return;
       this.fetched.set(chat);
       this.live.remember(chat);
-      // A chat opened on its own page is the one at hand in its project, docked beside its other surfaces.
-      if (!this.embedded()) this.atHand.set(chat.projectId, chat.id);
       this.items.set(this.model.apply(events));
       this.partial.set(!all && events.length >= FIRST_EVENTS);
       this.loaded.set(true);
@@ -612,6 +539,7 @@ export class ChatPage implements OnDestroy {
   private onEvent(event: ChatEvent): void {
     if (event.chatId !== this.chatId()) return;
     this.streamed.push(event);
+    this.voiced(event);
     this.pending.push(event);
     // Events come in bursts (a catch-up, a turn's end): one update for a burst.
     if (this.flushTimer === undefined) {
@@ -634,19 +562,33 @@ export class ChatPage implements OnDestroy {
   }
 
   protected onKey(event: KeyboardEvent): void {
-    // ⌘P goes to a file, ⇧⌘F searches the files: in the Files panel, opened for it. They work while typing too.
-    // Beside the map there is no Files panel to open them in.
+    // ⌘P goes to a file, ⇧⌘F searches the files: in the workflow's Files view, opened for it. They work while typing.
+    // Docked beside another view, that view has the keys.
     if ((isGoToFile(event) || isSearchFiles(event)) && !this.embedded()) {
       event.preventDefault();
-      const goTo = isGoToFile(event);
-      this.showSide('files');
-      afterNextRender(() => (goTo ? this.browser()?.openQuickOpen() : this.browser()?.openSearch()), { injector: this.injector });
+      void this.router.navigate(['/c', this.chatId(), 'files'], { state: { find: isGoToFile(event) ? 'file' : 'search' } });
       return;
     }
     // Ctrl+O, as in Claude Code's own terminal: every step, or only what Claude says. It works while typing too.
     if (event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'o') {
       event.preventDefault();
       this.toggleVerbose();
+      return;
+    }
+    // Ctrl+M dictates into the box: held to talk, or tapped to start and stop. It works while typing too.
+    if (isDictateKey(event)) {
+      this.composer()?.dictateKeyDown(event);
+      return;
+    }
+    // Esc while dictating drops the recording, and while an answer is read it stops the reading: neither stops Claude.
+    if (event.key === 'Escape' && this.composer()?.dictating()) {
+      event.preventDefault();
+      this.composer()?.cancelDictation();
+      return;
+    }
+    if (event.key === 'Escape' && this.voice.speaking()) {
+      event.preventDefault();
+      this.voice.stop();
       return;
     }
     if (event.key === 'Escape') {
@@ -670,6 +612,11 @@ export class ChatPage implements OnDestroy {
     }
   }
 
+  /** A key let go: Ctrl or M ends a dictation held down with Ctrl+M. */
+  protected onKeyUp(event: KeyboardEvent): void {
+    if (event.key === 'Control' || event.key.toLowerCase() === 'm') this.composer()?.dictateKeyUp();
+  }
+
   /** Whether a key is this chat's to take: y, a or n while a permission request waits and no text field has the keys. */
   wantsKey(event: KeyboardEvent): boolean {
     const ask = this.openAsk();
@@ -684,12 +631,6 @@ export class ChatPage implements OnDestroy {
     this.composer()?.insert(localStorage.getItem(draftKey(this.chatId())) ?? text);
   }
 
-  /** The map opens with this chat beside it. */
-  protected besideMap(): void {
-    const chat = this.chat();
-    if (chat !== null) this.shows.putBeside(chat.projectId, chat.id);
-  }
-
   /** The ⋯ button: the chat's menu, the same as on its row in the sidebar. */
   protected openMore(button: HTMLElement): void {
     const chat = this.chat();
@@ -697,7 +638,7 @@ export class ChatPage implements OnDestroy {
     const items = this.actions.menu(chat, {
       page: true,
       act: (action) => void this.act(action),
-      rename: () => this.startRename(),
+      rename: () => this.titleEdit.start(chat.id),
       verbose: () => this.toggleVerbose(),
     });
     this.contextMenu.toggle(items, button);
@@ -708,9 +649,16 @@ export class ChatPage implements OnDestroy {
     this.composer()?.insert(localStorage.getItem(draftKey(this.chatId())) ?? '');
   }
 
-  protected async send(text: string): Promise<void> {
+  protected async send(text: string, spoken = false): Promise<void> {
     this.stick = true;
-    await this.act(() => this.api.send(this.chatId(), text));
+    await this.act(() => this.api.send(this.chatId(), text, spoken));
+  }
+
+  /** In voice mode, reads aloud what the stream brings for the person to hear: an answer, or that Claude waits. */
+  private voiced(event: ChatEvent): void {
+    if (!this.voiceOn()) return;
+    const pieces = readFor(event);
+    if (pieces.length > 0) this.voice.say(pieces);
   }
 
   protected interrupt(): void {
@@ -754,16 +702,6 @@ export class ChatPage implements OnDestroy {
     return askId === null ? '' : (this.answerErrors().get(askId) ?? '');
   }
 
-  protected startRename(): void {
-    this.renaming.set(true);
-    setTimeout(() => (document.querySelector('input.rename') as HTMLInputElement | null)?.select());
-  }
-
-  protected async saveTitle(title: string): Promise<void> {
-    this.renaming.set(false);
-    if (title.trim() && title !== this.chat()?.title) await this.act(() => this.api.rename(this.chatId(), title.trim()));
-  }
-
   /** Shows or folds away every step in this chat, on each device it is open on. What is in sight stays in sight. */
   protected toggleVerbose(): void {
     const chat = this.chat();
@@ -802,10 +740,6 @@ export class ChatPage implements OnDestroy {
 
   private showSide(panel: Panel): void {
     this.bench()?.show(panel);
-  }
-
-  protected showFile(projectId: string, target: FileTarget): void {
-    this.file.set({ projectId, ...target });
   }
 
   protected endLabel(item: EndItem): string {

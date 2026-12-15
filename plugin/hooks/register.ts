@@ -13,8 +13,9 @@ import type { EngineInterface, Register } from 'claude-code'
  * - with `CI_PROJECT` set, tells Claude it works in a worktree of its own, apart from that project folder;
  * - gives Claude the workbench beside the chat in the app: `files_show` opens a file at the lines it means,
  *   `files_view` tells what the person has open there; with `CI_SCHEMATIC` set, schematic's read-only queries, and
- *   the project's map: `map_show` shows the person parts of it, `map_view` tells what they have in sight there; with
- *   `CI_GITHUB` (the project's repository on GitHub), its issues: `github_show` and `github_view`.
+ *   the project's schema (its map): `map_show` shows the person parts of it, `map_view` tells what they have in sight; with
+ *   `CI_GITHUB` (the project's repository on GitHub), its issues: `github_show` and `github_view`; and the project's
+ *   running app (its `.claude/launch.json`, run in the chat's worktree): `app_show` and `app_view`.
  *
  * Prompts and slash commands do not come through here: the hub types them into the terminal, so they are the
  * person's own input, as at the keyboard.
@@ -44,7 +45,7 @@ const PLAN_LIMIT = 100_000
  * person at something, so they never ask, in any permission mode. The plugin answers them at `tool.call`, before the
  * permission check: plan mode holds a registered tool as a write, whatever `--allowedTools` or a hook's allow says.
  */
-const OWN_TOOL = /^(mcp__hub-link__)?(schematic_(routes|trace|chip|flows|flow)|(map|files|github)_(show|view))$/
+const OWN_TOOL = /^(mcp__hub-link__)?(schematic_(routes|trace|chip|flows|flow)|(map|files|github|app)_(show|view))$/
 
 /** The tool calls running now, by id, each with its tool and its input as `canonical` writes it. */
 const running = new Map<string, { tool: string; input: string }>()
@@ -96,6 +97,19 @@ const SHOWING_IMAGES =
   'the images your tool results hold: a Read of an image file, a screenshot tool\'s picture. To show them a screenshot ' +
   'or any other image, Read its file; a path alone shows them nothing.'
 
+/**
+ * What the plan-mode reminder gains where the schema is there: walk the plan on it before asking to leave plan mode. The
+ * whole of it where the engine gives its whole workflow (`full`), a line where it reminds (`sparse`).
+ */
+const WALK_THE_PLAN =
+  "In schematic, the person approves your plan beside the project's schema. Once the plan is written, and before you " +
+  'call ExitPlanMode, walk it on the schema with map_show, one call for each step: name what the step adds (`added`, ' +
+  'each { name, in }), changes (`changed`) and removes (`removed`), and the calls it adds or removes (`wires` with a ' +
+  '`status`), with a `note` on what the step does. Each is drawn on the code as it is now: added in green, changed in amber, removed in red. Say what ' +
+  'map_show could not place and why.'
+const WALK_THE_PLAN_SHORT =
+  'Before ExitPlanMode, walk the plan on the schema with map_show: what each step adds, changes and removes.'
+
 /** What Claude learns at each session start in a chat that has a worktree of its own (`CI_PROJECT`). */
 function inWorktree(project: string): string {
   return (
@@ -106,6 +120,13 @@ function inWorktree(project: string): string {
     'install them before you run what needs them.'
   )
 }
+
+/** What Claude learns with a message the person spoke in voice mode: how it was heard, and that the answer is heard. */
+const SPOKEN =
+  "The person said this message aloud in schematic's voice mode, and Whisper turned it into text: it may hold slips " +
+  '(a word heard wrong, a code word spelled out, missing punctuation), so read it for what they meant. Your answer is ' +
+  'read aloud to them: begin with the gist in a few plain spoken sentences, in the language they spoke, and keep code, ' +
+  'tables, lists and paths for after that, where they read them in the app.'
 
 const SCHEMATIC_LIMIT = 60_000
 
@@ -145,7 +166,7 @@ const SCHEMATIC_TOOLS = [
 ] as const
 
 /**
- * The workbench beside the chat, as tools: the surfaces in the middle of the app (the map, the files). `_show` shows the
+ * The workbench beside the chat, as tools: the surfaces in the middle of the app (the schema, the files). `_show` shows the
  * person what Claude names there, and `_view` tells what they have in sight; the hub answers both.
  */
 const SURFACE_TOOLS = [
@@ -153,8 +174,8 @@ const SURFACE_TOOLS = [
     surface: 'map',
     name: 'map_show',
     description:
-      "Shows the person what you are talking about on this project's architecture map, on the workbench of the schematic app beside this chat: its sheets, each folder drawn as a C4 diagram of its parts and the calls between them. It opens the sheet of the nearest folder that holds everything you name and lights those parts and calls. Use it whenever you explain how the code is built, where a change goes or went, or how a call travels: point at the parts instead of only naming them, one sheet for each point you make. Name a part by its element id (as map_view and schematic's tools give them, such as `hub.chats`), its file or folder path, or a class or function name. It answers with what it showed and what it could not find.",
-    searchHint: 'architecture map sheet show highlight point',
+      "Shows the person what you are talking about on this project's schema (its architecture, drawn), on the workbench of the schematic app beside this chat: its sheets, each folder drawn as a C4 diagram of its parts and the calls between them. It opens the sheet of the nearest folder that holds everything you name and lights those parts and calls. Use it whenever you explain how the code is built, where a change goes or went, or how a call travels: point at the parts instead of only naming them, one sheet for each point you make. Name a part by its element id (as map_view and schematic's tools give them, such as `hub.chats`), its file or folder path, or a class or function name. To propose a plan, name what it adds, changes and removes (`added`, `changed`, `removed`, and a wire's `status`): the sheet is drawn with the plan in it, on the code as it is now: added in green, changed in amber, removed in red. It answers with what it showed and what it could not find.",
+    searchHint: 'architecture schema map sheet show highlight point',
     inputSchema: {
       type: 'object',
       properties: {
@@ -167,12 +188,36 @@ const SURFACE_TOOLS = [
           type: 'array',
           items: {
             type: 'object',
-            properties: { from: { type: 'string' }, to: { type: 'string' } },
+            properties: {
+              from: { type: 'string' },
+              to: { type: 'string' },
+              status: {
+                type: 'string',
+                enum: ['added', 'changed', 'removed'],
+                description: 'For a call the plan adds, changes or removes; leave it out to light a call there is.',
+              },
+            },
             required: ['from', 'to'],
             additionalProperties: false,
           },
-          description: 'Calls to light, each from the part that calls to the part it calls.',
+          description: 'Calls to light, each from the part that calls to the part it calls; an end may be a part the plan adds.',
         },
+        added: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string', description: 'Its name: a file with its extension, a folder ending in /, a class or a function.' },
+              in: { type: 'string', description: 'The folder, file or class it goes in: a part there is, or one added before it here.' },
+              kind: { type: 'string', enum: ['folder', 'file', 'class', 'function'] },
+            },
+            required: ['name', 'in'],
+            additionalProperties: false,
+          },
+          description: 'What the plan adds, drawn in green.',
+        },
+        changed: { type: 'array', items: { type: 'string' }, description: 'Parts or functions the plan changes, drawn in amber.' },
+        removed: { type: 'array', items: { type: 'string' }, description: 'Parts or functions the plan removes, drawn in red.' },
         sheet: {
           type: 'string',
           description: 'The folder whose sheet to open, by element id (`*` for the top). By default, the nearest folder that holds everything named.',
@@ -191,8 +236,8 @@ const SURFACE_TOOLS = [
     surface: 'map',
     name: 'map_view',
     description:
-      "What the person has in sight on this project's architecture map, on the workbench beside the chat: the sheet and its level, the part or call they selected, and every part on the sheet with its element id. Call it before you answer when they refer to the map: \"this\", \"here\", \"the selected part\", \"what I'm looking at\".",
-    searchHint: 'architecture map sheet selected sight',
+      "What the person has in sight on this project's schema (its architecture, drawn), on the workbench beside the chat: the sheet and its level, the part or call they selected, and every part on the sheet with its element id. Call it before you answer when they refer to the schema: \"this\", \"here\", \"the selected part\", \"what I'm looking at\".",
+    searchHint: 'architecture schema map sheet selected sight',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
@@ -245,6 +290,50 @@ const SURFACE_TOOLS = [
     description:
       "What the person has in sight on this project's GitHub surface beside the chat: the view (the milestones, a Project's board, or the issues and pull requests), the milestone or project open, the filter, the item selected and the items in sight, by number and title. Call it before you answer when they refer to it: \"this issue\", \"these\", \"the selected one\", \"what I'm looking at\".",
     searchHint: 'github issue selected sight board milestone',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    surface: 'app',
+    name: 'app_show',
+    description:
+      "Shows the person this project's running app, on the workbench of the schematic app beside this chat: the app as its `.claude/launch.json` runs it (its dev servers), in this chat's own worktree, so your changes show as you make them. It opens a page of the app, outlines an element there with your note, and can put 2 to 4 CSS options on the page for the person to flip between before anything is built. Use it whenever you talk about the UI: point at the element instead of describing where it is; after a change, open the page where it shows; when there is more than one good way to style something, offer the ways as options instead of picking one. It starts the app when it is not running (installing its dependencies first in a new worktree), and answers with what it showed. Without a launch file it says how to write one.",
+    searchHint: 'app ui page element outline preview options css dev server',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'A page of the app to open, from its root: `/settings`.' },
+        selector: { type: 'string', description: 'A CSS selector of the element to outline, such as app_view gives for the selected one.' },
+        options: {
+          type: 'array',
+          minItems: 2,
+          maxItems: 4,
+          items: {
+            type: 'object',
+            properties: {
+              label: { type: 'string', description: 'A few words the person tells the option by: "Right-aligned".' },
+              css: { type: 'string', description: 'The CSS that makes the option, applied live on the page while the person looks at it.' },
+              component: {
+                type: 'string',
+                description: "The Angular component class the CSS is written for, as in its own stylesheet (`:host` is its host): it then reaches that component's elements only. Without it, the CSS applies to the whole page.",
+              },
+            },
+            required: ['label', 'css'],
+            additionalProperties: false,
+          },
+          description: 'Ways to style what you are talking about, to try on the page: the person flips between them, and picking one asks you to build it. CSS only: say what an option that also changes markup cannot show.',
+        },
+        restart: { type: 'boolean', description: "Restart the app's servers first: after changing its launch file, its dependencies, or code its dev server does not reload." },
+        note: { type: 'string', description: 'One sentence the person reads with it: what to look at.' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    surface: 'app',
+    name: 'app_view',
+    description:
+      "What the person has in sight in this project's running app, on the workbench beside the chat: the page, the element they selected with Alt+click (its selector, text, box, layout, HTML, and the Angular components it is in with their source files), how the app's servers are doing, and what went wrong lately (console errors, failed requests, the last lines of a server that stopped). Call it before you answer when they refer to the app: \"this\", \"this button\", \"here\", \"why does this fail\", \"what I'm looking at\". The source files it names go to files_show and map_show.",
+    searchHint: 'app ui selected element page console errors failed requests sight',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
 ] as const
@@ -377,7 +466,7 @@ function poll($: EngineInterface): void {
 /** What a tool's result says, and for a file edit its diff, small enough to send. */
 async function registerSchematic($: EngineInterface, bin: string): Promise<void> {
   // The schematic CLI is not on the PATH: it lives in the app's own folder (schematic/).
-  const rescan = `If it says the project has no scan, or the code changed since, the user scans it from the project's Map, or scan it with Bash: \`'${bin}' --project . scan\` (with \`--package <folder>\` for each package it cannot find).`
+  const rescan = `If it says the project has no scan, or the code changed since, the user scans it from the project's Schema, or scan it with Bash: \`'${bin}' --project . scan\` (with \`--package <folder>\` for each package it cannot find).`
   for (const spec of SCHEMATIC_TOOLS) {
     const argument = 'argument' in spec ? spec.argument : undefined
     await $.tool.register({
@@ -420,6 +509,23 @@ async function registerSurface($: EngineInterface, surface: string): Promise<voi
 async function ownTool($: EngineInterface, name: string, input: Record<string, unknown>): Promise<{ deny: string } | { result: string }> {
   const answered = /(^|__)schematic_/.test(name) ? await schematic($, name, input) : await surfaceTool($, name, input)
   return answered.deny === undefined ? { result: answered.result } : { deny: answered.deny }
+}
+
+/** Whether the hub typed this prompt for the person speaking it, in voice mode. */
+async function spokenPrompt($: EngineInterface, prompt: string): Promise<boolean> {
+  try {
+    const response = await $.http.fetch(`http://hub/link/${chat}/spoken`, {
+      method: 'POST',
+      socketPath: socket,
+      headers: { 'content-type': 'application/json', 'x-ci-secret': secret as string },
+      body: JSON.stringify({ prompt: trim(prompt, 20_000) }),
+      timeoutMs: 5_000,
+    })
+    return response.ok && (JSON.parse(response.text || '{}') as { spoken?: unknown }).spoken === true
+  } catch {
+    // The hub is away: the prompt goes on as typed.
+    return false
+  }
 }
 
 /** Shows the person something on a surface of the workbench, or tells what they have in sight there: the hub answers. */
@@ -614,6 +720,7 @@ export const register: Register = (on) => {
     }
     if (!linked()) return result
     await registerSurface($, 'files')
+    await registerSurface($, 'app')
     if (schematicBin !== undefined) await registerSurface($, 'map')
     if (await $.env.get('CI_GITHUB')) await registerSurface($, 'github')
     await hello($)
@@ -628,7 +735,7 @@ export const register: Register = (on) => {
   on('tool.run', { tool: /^(mcp__hub-link__)?schematic_(routes|trace|chip|flows|flow)$/ }, async ($, e) =>
     schematic($, e.tool, e as Record<string, unknown>),
   ).catch(($, e, next) => next(e))
-  on('tool.run', { tool: /^(mcp__hub-link__)?(map|files|github)_(show|view)$/ }, async ($, e) => surfaceTool($, e.tool, e as Record<string, unknown>)).catch(
+  on('tool.run', { tool: /^(mcp__hub-link__)?(map|files|github|app)_(show|view)$/ }, async ($, e) => surfaceTool($, e.tool, e as Record<string, unknown>)).catch(
     ($, e, next) => next(e),
   )
 
@@ -736,6 +843,14 @@ export const register: Register = (on) => {
     return result
   }).catch(($, e, next) => next(e))
 
+  // Plan mode's reminder: walk the plan on the schema before asking to leave it, where its tools are there.
+  on('prompt.attachment', { type: 'plan_mode' }, async ($, e, next) => {
+    const result = await next(e)
+    if (result.text === null || !surfaced.has('map')) return result
+    const rule = e.detail?.reminder === 'sparse' ? WALK_THE_PLAN_SHORT : WALK_THE_PLAN
+    return { text: `${result.text}\n\n${rule}` }
+  }).catch(($, e, next) => next(e))
+
   // So that Claude shows a screenshot by reading its file, which the chat then shows, rather than naming a path.
   on('classic.SessionStart', async ($, e, next) => {
     const result = await next(e)
@@ -744,6 +859,13 @@ export const register: Register = (on) => {
     const project = await $.env.get('CI_PROJECT')
     const told = project ? [SHOWING_IMAGES, inWorktree(project)] : [SHOWING_IMAGES]
     return { ...result, additionalContext: [...(result.additionalContext ?? []), ...told] }
+  }).catch(($, e, next) => next(e))
+
+  // A message the person spoke: Claude learns it was heard, not typed, and that its answer will be read aloud.
+  on('classic.UserPromptSubmit', async ($, e, next) => {
+    const result = await next(e)
+    if (!linked() || !(await spokenPrompt($, e.prompt))) return result
+    return { ...result, additionalContext: [...(result.additionalContext ?? []), SPOKEN] }
   }).catch(($, e, next) => next(e))
 
   // The terminal's dialog stays open meanwhile: whichever is answered first wins. Claude's questions come here too

@@ -17,3 +17,8 @@ export function isWriting(target: EventTarget | null): boolean {
 export function isHelpKey(event: KeyboardEvent): boolean {
   return event.key === '?' && !event.metaKey && !event.ctrlKey && !event.altKey && !event.defaultPrevented && !isTyping(event.target);
 }
+
+/** Ctrl+M: dictation in a chat, held to talk or tapped to start and stop. It works while typing too. */
+export function isDictateKey(event: KeyboardEvent): boolean {
+  return event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'm';
+}

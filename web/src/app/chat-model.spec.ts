@@ -19,6 +19,11 @@ describe('ChatModel', () => {
     expect(items.filter((item) => item.kind === 'text')[0]).toMatchObject({ text: 'Hello!' });
   });
 
+  it('marks a message the person spoke in voice mode', () => {
+    const items = new ChatModel().apply([event('prompt', { text: 'getypt', origin: { kind: 'composer' } }), event('prompt', { text: 'gezegd', origin: { kind: 'composer' }, spoken: true })]);
+    expect(items.map((item) => item.kind === 'prompt' && item.spoken)).toEqual([false, true]);
+  });
+
   it('joins a tool result to its call, and a permission answer to its request', () => {
     const model = new ChatModel();
     const items = model.apply([
@@ -198,11 +203,13 @@ describe('quiet', () => {
       ]),
     );
     expect(outline(quiet(items))).toEqual(['p', 'steps(1)', 'say:This is where it goes.', 'tool', 'steps(1)', 'say:Done.', 'end']);
-    expect(['mcp__hub-link__map_show', 'map_show', 'mcp__hub-link__files_show', 'mcp__hub-link__github_show', 'mcp__hub-link__map_view', 'github_view', 'xmap_show'].map(isShow)).toEqual([
+    expect(['mcp__hub-link__map_show', 'map_show', 'mcp__hub-link__files_show', 'mcp__hub-link__github_show', 'mcp__hub-link__app_show', 'mcp__hub-link__map_view', 'github_view', 'app_view', 'xmap_show'].map(isShow)).toEqual([
       'map',
       'map',
       'files',
       'github',
+      'app',
+      null,
       null,
       null,
       null,

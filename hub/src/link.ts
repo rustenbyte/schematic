@@ -8,7 +8,7 @@ import type { Surfaces } from './surfaces.ts'
 
 const MAX_BODY = 8 * 1024 * 1024
 
-async function readBytes(request: IncomingMessage, limit: number): Promise<Buffer> {
+export async function readBytes(request: IncomingMessage, limit: number): Promise<Buffer> {
   let size = 0
   const chunks: Buffer[] = []
   for await (const chunk of request) {
@@ -51,7 +51,7 @@ export async function serveLink(chats: Chats, surfaces: Surfaces, acceptance: Ac
 
 async function handle(chats: Chats, surfaces: Surfaces, acceptance: Acceptance, request: IncomingMessage, response: ServerResponse): Promise<void> {
   const pathname = new URL(request.url ?? '/', 'http://hub').pathname
-  const match = /^\/link\/([\w-]+)\/(?:(\w+)\/(?=show$|sight$))?(events|inbox|permission|images|show|sight|work)$/.exec(pathname)
+  const match = /^\/link\/([\w-]+)\/(?:(\w+)\/(?=show$|sight$))?(events|inbox|permission|images|show|sight|spoken|work)$/.exec(pathname)
   if (match === null) return send(response, 404, { error: 'not found' })
   const [, id, named, what] = match as unknown as [string, string, string | undefined, string]
   const secret = request.headers['x-ci-secret']
@@ -62,7 +62,7 @@ async function handle(chats: Chats, surfaces: Surfaces, acceptance: Acceptance, 
   if (what === 'show' || what === 'sight') {
     const surface = named ?? 'map'
     try {
-      if (what === 'sight' && request.method === 'GET') return send(response, 200, surfaces.sight(chat.projectPath, surface))
+      if (what === 'sight' && request.method === 'GET') return send(response, 200, surfaces.sight(chat.projectPath, surface, id))
       if (what === 'show' && request.method === 'POST') {
         const asked = await readJson(request)
         if (typeof asked !== 'object' || asked === null || Array.isArray(asked)) throw new UserError('ask with an object')
@@ -73,6 +73,12 @@ async function handle(chats: Chats, surfaces: Surfaces, acceptance: Acceptance, 
       throw error
     }
     return send(response, 405, { error: 'method not allowed' })
+  }
+  // Whether the prompt being submitted was spoken in voice mode, so that the plugin tells Claude.
+  if (what === 'spoken') {
+    if (request.method !== 'POST') return send(response, 405, { error: 'method not allowed' })
+    const asked = (await readJson(request)) as { prompt?: unknown } | null
+    return send(response, 200, { spoken: chats.wasSpoken(id, typeof asked?.prompt === 'string' ? asked.prompt : '') })
   }
   const closed = new AbortController()
   response.on('close', () => {

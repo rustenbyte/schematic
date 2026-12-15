@@ -1,4 +1,4 @@
-import type { ChatEvent, Delta, FilesShow, GitHubShow, MapShow, SurfaceName } from './api';
+import type { AppShow, ChatEvent, Delta, FilesShow, GitHubShow, MapShow, SurfaceName } from './api';
 
 export type Hunk = { oldStart: number; oldLines: number; newStart: number; newLines: number; lines: string[] };
 
@@ -15,8 +15,8 @@ export type ToolResult = {
   patch?: Hunk[];
   content?: string;
   truncated?: boolean;
-  /** What a `_show` tool showed: on the map (map_show), or in the files (files_show). */
-  show?: MapShow | FilesShow | GitHubShow;
+  /** What a `_show` tool showed: on the map (map_show), in the files (files_show), on GitHub, on the app. */
+  show?: MapShow | FilesShow | GitHubShow | AppShow;
 };
 
 /**
@@ -54,7 +54,7 @@ export type ToolItem = { kind: 'tool'; key: string; id: string; tool: string; in
 
 /** One thing the chat view shows. */
 export type Item =
-  | { kind: 'prompt'; key: string; text: string; command: boolean; origin: string; at: number }
+  | { kind: 'prompt'; key: string; text: string; command: boolean; origin: string; at: number; spoken: boolean }
   | { kind: 'text'; key: string; text: string; streaming: boolean; agent: boolean }
   | { kind: 'thinking'; key: string; text: string; agent: boolean }
   | ToolItem
@@ -249,7 +249,7 @@ export class ChatModel {
       case 'prompt': {
         const text = str(data['text']);
         const origin = str((data['origin'] as { kind?: string } | null)?.kind) || 'composer';
-        list.push({ kind: 'prompt', key: `p${event.seq}`, text, command: text.startsWith('/'), origin, at: event.at });
+        list.push({ kind: 'prompt', key: `p${event.seq}`, text, command: text.startsWith('/'), origin, at: event.at, spoken: data['spoken'] === true });
         return;
       }
       case 'text': {
@@ -399,7 +399,7 @@ export function imagesOf(item: Item): readonly ImageRef[] {
  * you is said to you, not work.
  */
 export function isShow(tool: string): SurfaceName | null {
-  const match = /(?:^|__)(map|files|github)_show$/.exec(tool);
+  const match = /(?:^|__)(map|files|github|app)_show$/.exec(tool);
   return match === null ? null : (match[1] as SurfaceName);
 }
 

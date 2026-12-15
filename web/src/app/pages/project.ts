@@ -1,108 +1,120 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal } from '@angular/core';
-import { RouterLink } from '@angular/router';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import { Router, RouterLink } from '@angular/router';
 import { Api, type Chat } from '../api';
 import { ago, plain, STATUS_LABEL } from '../format';
 import { Icon } from '../icon';
 import { Layout } from '../layout';
 import { Limits } from '../limits';
 import { Workspace } from '../workspace';
+import { GitHubPage } from '../github/github-page';
+import { Live } from '../live';
+import { MapPage } from '../map/map-page';
+import { Workbench } from '../workbench/frame';
+import { workflowLink } from '../workbench/views';
+import { FilesPage } from './files';
 
+/**
+ * A project (`/p/:projectId`, `…/schema`, `…/files`, `…/github`): its workflows, and its own schema, files (the main
+ * checkout) and GitHub, to look around without a workflow. Asking about something there starts a workflow.
+ */
 @Component({
   selector: 'app-project',
-  imports: [RouterLink, Limits, Icon],
+  imports: [RouterLink, Limits, Icon, Workbench, MapPage, FilesPage, GitHubPage],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <header class="topbar">
-      @if (!layout.wide()) {
-        <a class="back" routerLink="/"><app-icon name="chevron-left" [size]="20" /> Overview</a>
+    @switch (view()) {
+      @case ('schema') {
+        <app-map [projectId]="projectId()" />
       }
-      @if (layout.wide()) {
-        <nav class="crumbs title pad" aria-label="Breadcrumb">
-          <a routerLink="/">Overview</a>
-          <app-icon name="chevron-right" [size]="12" />
-          <span aria-current="page">{{ project()?.name ?? '…' }}</span>
-        </nav>
-      } @else {
-        <span class="title"></span>
+      @case ('files') {
+        <app-files-page [projectId]="projectId()" />
       }
-      @if (!layout.wide()) {
-        <app-limits />
+      @case ('github') {
+        <app-github-page [projectId]="projectId()" />
       }
-    </header>
-    <main class="page">
-      <div class="page-head">
-        <span class="folder"><app-icon name="folder" [size]="20" /></span>
-        <div class="grow">
-          <h1>{{ project()?.name ?? '…' }}</h1>
-          <p>
-            @if (project()?.branch) {
-              <span class="branch"><app-icon name="branch" [size]="12" /> {{ project()?.branch }}</span>
-            }
-            <span class="path">{{ project()?.path }}</span>
-          </p>
-        </div>
-        <a class="btn" [routerLink]="['/p', projectId(), 'map']"><app-icon name="sheet" [size]="15" /> Map</a>
-        <a class="btn" [routerLink]="['/p', projectId(), 'files']" title="Browse and search the project's code"><app-icon name="code" [size]="15" /> Files</a>
-        <button class="btn primary" [disabled]="starting()" (click)="newChat()">
-          @if (starting()) {
-            <span class="spin" aria-hidden="true"></span> Starting…
-          } @else {
-            <app-icon name="plus" [size]="15" [stroke]="2.2" /> New chat
+      @default {
+        <app-workbench surface="workflows" surfaceLabel="Workflows" surfaceIcon="chat" [projectId]="projectId()" [back]="['/']">
+          @if (!layout.wide()) {
+            <app-limits workbenchEnd />
           }
-        </button>
-      </div>
-      <div class="toolbar">
-        <div class="seg" role="group" aria-label="Which chats">
-          <button [class.on]="!archived()" [attr.aria-pressed]="!archived()" (click)="archived() && toggleArchived()">Current</button>
-          <button [class.on]="archived()" [attr.aria-pressed]="archived()" (click)="!archived() && toggleArchived()"><app-icon name="archive" [size]="13" /> Archived</button>
-        </div>
-        <span class="n">{{ shown().length }} {{ shown().length === 1 ? 'chat' : 'chats' }}</span>
-      </div>
-      @if (error() || workspace.startError()) {
-        <p class="error"><app-icon name="x-circle" [size]="15" /> {{ error() || 'The chat did not start: ' + workspace.startError() }}</p>
+          <div class="scroll">
+            <main class="page">
+              <div class="page-head">
+                <span class="folder"><app-icon name="folder" [size]="20" /></span>
+                <div class="grow">
+                  <h1>{{ project()?.name ?? '…' }}</h1>
+                  <p>
+                    @if (project()?.branch) {
+                      <span class="branch"><app-icon name="branch" [size]="12" /> {{ project()?.branch }}</span>
+                    }
+                    <span class="path">{{ project()?.path }}</span>
+                  </p>
+                </div>
+                <button class="btn primary" [disabled]="starting()" (click)="newChat()">
+                  @if (starting()) {
+                    <span class="spin" aria-hidden="true"></span> Starting…
+                  } @else {
+                    <app-icon name="plus" [size]="15" [stroke]="2.2" /> New workflow
+                  }
+                </button>
+              </div>
+              <div class="toolbar">
+                <div class="seg" role="group" aria-label="Which workflows">
+                  <button [class.on]="!archived()" [attr.aria-pressed]="!archived()" (click)="archived() && toggleArchived()">Current</button>
+                  <button [class.on]="archived()" [attr.aria-pressed]="archived()" (click)="!archived() && toggleArchived()"><app-icon name="archive" [size]="13" /> Archived</button>
+                </div>
+                <span class="n">{{ shown().length }} {{ shown().length === 1 ? 'workflow' : 'workflows' }}</span>
+              </div>
+              @if (error() || workspace.startError()) {
+                <p class="error"><app-icon name="x-circle" [size]="15" /> {{ error() || 'The workflow did not start: ' + workspace.startError() }}</p>
+              }
+              @if (shown().length) {
+                <div class="rows">
+                  @for (chat of shown(); track chat.id) {
+                    <a class="row" [routerLink]="link(chat.id)">
+                      <span class="dot" [class]="chat.status" [class.waiting]="chat.asks.length > 0"></span>
+                      <span class="grow">
+                        <span class="name ellipsis">{{ chat.title || 'New workflow' }}</span>
+                        <span class="meta ellipsis">{{ plain(chat.lastText) || 'Nothing said yet' }}</span>
+                      </span>
+                      <span class="side">
+                        @if (chat.asks.length || chat.status === 'waiting') {
+                          <span class="badge waiting">Needs you</span>
+                        } @else {
+                          <span class="state" [class]="chat.status">{{ label[chat.status] }}</span>
+                        }
+                        @if (appRunning(chat.id)) {
+                          <span class="app-on"><app-icon name="monitor" [size]="12" /> App running</span>
+                        }
+                        <span class="when">{{ ago(chat.updatedAt) }}</span>
+                      </span>
+                    </a>
+                  }
+                </div>
+              } @else {
+                <div class="empty-state">
+                  <span class="glyph"><app-icon [name]="archived() ? 'archive' : 'chat'" [size]="20" /></span>
+                  @if (archived()) {
+                    <h2>No archived workflows</h2>
+                    <p>Workflows you archive keep their history here.</p>
+                  } @else {
+                    <h2>No workflows yet</h2>
+                    <p>Each workflow is a claude session with a worktree and branch of its own, and its own app.</p>
+                    <button class="btn primary" [disabled]="starting()" (click)="newChat()"><app-icon name="plus" [size]="15" [stroke]="2.2" /> New workflow</button>
+                  }
+                </div>
+              }
+            </main>
+          </div>
+        </app-workbench>
       }
-      @if (shown().length) {
-        <div class="rows">
-          @for (chat of shown(); track chat.id) {
-            <a class="row" [routerLink]="['/c', chat.id]">
-              <span class="dot" [class]="chat.status" [class.waiting]="chat.asks.length > 0"></span>
-              <span class="grow">
-                <span class="name ellipsis">{{ chat.title }}</span>
-                <span class="meta ellipsis">{{ plain(chat.lastText) || 'Nothing said yet' }}</span>
-              </span>
-              <span class="side">
-                @if (chat.asks.length || chat.status === 'waiting') {
-                  <span class="badge waiting">Needs you</span>
-                } @else {
-                  <span class="state" [class]="chat.status">{{ label[chat.status] }}</span>
-                }
-                <span class="when">{{ ago(chat.updatedAt) }}</span>
-              </span>
-            </a>
-          }
-        </div>
-      } @else {
-        <div class="empty-state">
-          <span class="glyph"><app-icon [name]="archived() ? 'archive' : 'chat'" [size]="20" /></span>
-          @if (archived()) {
-            <h2>No archived chats</h2>
-            <p>Chats you archive keep their history here.</p>
-          } @else {
-            <h2>No chats yet</h2>
-            <p>Each chat is its own claude session in this project's folder.</p>
-            <button class="btn primary" [disabled]="starting()" (click)="newChat()"><app-icon name="plus" [size]="15" [stroke]="2.2" /> Start a chat</button>
-          }
-        </div>
-      }
-    </main>
+    }
   `,
   styles: `
-    .title.pad { padding-left: var(--s2); }
-    .back { display: inline-flex; align-items: center; gap: 2px; height: 40px; padding: 0 var(--s2) 0 2px; border-radius: var(--r); color: var(--accent); text-decoration: none; font-size: var(--fs-md); font-weight: 500; }
-    .crumbs { display: flex; align-items: center; gap: 6px; font-weight: 500; }
-    .crumbs a { color: var(--muted); text-decoration: none; border-radius: var(--r-sm); }
-    .crumbs a:hover { color: var(--text); }
-    .crumbs app-icon { color: var(--faint); }
+    :host { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+    :host > * { flex: 1; min-height: 0; }
+    .scroll { overflow-y: auto; min-height: 0; }
+    .app-on { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
     .page-head { align-items: center; gap: var(--s4); }
     .page-head .grow { flex: 1; min-width: 0; }
     .page-head p { display: flex; align-items: center; gap: var(--s3); min-width: 0; }
@@ -126,6 +138,9 @@ import { Workspace } from '../workspace';
 })
 export class ProjectPage {
   readonly projectId = input.required<string>();
+  /** The view's part of the address: none for the workflows. */
+  readonly at = input<string | undefined>(undefined, { alias: 'view' });
+  protected readonly view = computed(() => (['schema', 'files', 'github'].includes(this.at() ?? '') ? this.at() : null));
   private readonly api = inject(Api);
   protected readonly workspace = inject(Workspace);
   protected readonly layout = inject(Layout);
@@ -136,7 +151,10 @@ export class ProjectPage {
   protected readonly ago = ago;
   protected readonly plain = plain;
 
+  private readonly live = inject(Live);
+  private readonly router = inject(Router);
   protected readonly project = computed(() => this.workspace.project(this.projectId()));
+  protected readonly link = workflowLink;
   protected readonly starting = computed(() => this.workspace.starting() !== null);
   protected readonly shown = computed(() =>
     this.archived() ? this.archivedChats() : this.workspace.chats().filter((chat) => chat.projectId === this.projectId()),
@@ -145,11 +163,21 @@ export class ProjectPage {
   constructor() {
     effect(() => {
       const name = this.project()?.name;
-      if (name) document.title = name;
+      if (name && this.view() === null) document.title = name;
+    });
+    // An address with a view the project does not have opens its workflows.
+    effect(() => {
+      const at = this.at();
+      if (at !== undefined && this.view() === null) untracked(() => void this.router.navigate(['/p', this.projectId()], { replaceUrl: true }));
     });
   }
 
-  /** A new chat, open at once: its first message names it. */
+  /** Whether the workflow's app is running. */
+  protected appRunning(chatId: string): boolean {
+    return (this.live.apps().get(chatId)?.run ?? null) !== null;
+  }
+
+  /** A new workflow, open at once: its first message names it. */
   protected newChat(): void {
     void this.workspace.newChat(this.projectId());
   }

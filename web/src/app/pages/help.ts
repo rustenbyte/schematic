@@ -3,16 +3,20 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { Icon } from '../icon';
 import { Layout } from '../layout';
+import { SidebarToggle } from '../sidebar-toggle';
 
 /** A section of the help, as its contents list it. */
 export const SECTIONS: readonly { id: string; title: string }[] = [
   { id: 'start', title: 'Getting started' },
-  { id: 'chats', title: 'Chats' },
+  { id: 'workflows', title: 'Workflows' },
+  { id: 'chats', title: 'The chat' },
   { id: 'answers', title: 'Answering Claude' },
+  { id: 'speech', title: 'Speaking instead of typing' },
   { id: 'workbench', title: 'The workbench' },
   { id: 'panels', title: 'Changes, Console and Files' },
-  { id: 'map', title: 'The map' },
+  { id: 'schema', title: 'The schema' },
   { id: 'github', title: 'GitHub' },
+  { id: 'app', title: 'The app' },
   { id: 'menus', title: 'Menus' },
   { id: 'notifications', title: 'Notifications' },
   { id: 'phone', title: 'On the phone' },
@@ -28,10 +32,12 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
   {
     title: 'Anywhere',
     rows: [
-      { keys: ['⌘K'], what: 'Find a project or chat, in the sidebar' },
+      { keys: ['⌘K'], what: 'Find a project or workflow, in the sidebar' },
       { keys: ['?'], what: 'This help, at its keys' },
-      { keys: [']'], what: 'Show or hide the dock beside the chat, the map, GitHub or the files' },
-      { keys: ['Right-click', 'Shift+F10', 'Menu key'], what: 'The menu of a chat, a project, or a part of the map' },
+      { keys: ['['], what: 'Fold the sidebar away, or show it again' },
+      { keys: [']'], what: 'Show or hide the dock beside the view in the middle' },
+      { keys: ['⌥1–⌥5'], what: 'The views of a workflow (Chat, App, Schema, Files, GitHub) or of a project, in the order of its top bar; while typing too' },
+      { keys: ['Right-click', 'Shift+F10', 'Menu key'], what: 'The menu of a workflow, a project, or a part of the schema' },
       { keys: ['Shift+right-click'], what: 'The browser’s own menu instead' },
     ],
   },
@@ -49,15 +55,16 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
     rows: [
       { keys: ['Enter'], what: 'Send, or queue it while Claude works' },
       { keys: ['Shift+Enter'], what: 'A new line' },
-      { keys: ['Esc'], what: 'Stop Claude' },
+      { keys: ['Esc'], what: 'Stop Claude; while dictating, drop the recording; while an answer is read aloud, stop reading' },
       { keys: ['Shift+Tab'], what: 'The next permission mode, in the message box' },
       { keys: ['/'], what: 'Claude Code’s commands, at the start of a message: ↑ ↓ choose, Tab completes, Esc hides them' },
       { keys: ['Ctrl+O'], what: 'Verbose mode on or off' },
+      { keys: ['Ctrl+M'], what: 'Dictate into the message box (in voice mode: speak to Claude): hold it while you talk, or tap it to start and again (or Enter) to stop. Esc cancels' },
       { keys: ['Y', 'A', 'N'], what: 'Allow, always allow, or deny the newest permission request, while the message box is empty' },
       { keys: ['1–9'], what: 'Pick an option of Claude’s question, while the message box is empty; the number after the last option types your own. Enter sends' },
       { keys: ['Y', 'N'], what: 'Approve Claude’s plan, or keep planning: N opens a note for Claude, Enter sends it back, Esc cancels' },
-      { keys: ['⌘P'], what: 'Go to a file, in the Files panel' },
-      { keys: ['⇧⌘F'], what: 'Search the project’s files' },
+      { keys: ['⌘P'], what: 'Go to a file, in the Files view' },
+      { keys: ['⇧⌘F'], what: 'Search the workflow’s files' },
       { keys: ['←', '→'], what: 'The screenshots shown full size, one by one. Esc closes them' },
     ],
   },
@@ -71,14 +78,14 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
       { keys: ['→'], what: 'Open a folder' },
       { keys: ['←'], what: 'Close a folder, or go to the folder it is in' },
       { keys: ['Enter', 'Space'], what: 'Open a file' },
-      { keys: ['A'], what: 'Ask the chat at hand about the open file, at the line marked' },
+      { keys: ['A'], what: 'Ask the workflow’s chat about the open file, at the line marked; on a project, start a workflow about it' },
     ],
   },
   {
-    title: 'On the map',
+    title: 'On the schema',
     rows: [
       { keys: ['Click', 'Enter'], what: 'Select a part or a wire; Details shows it' },
-      { keys: ['A'], what: 'Ask the chat at hand about what is selected' },
+      { keys: ['A'], what: 'Ask the workflow’s chat about what is selected; on a project, start a workflow about it' },
       { keys: ['Backspace'], what: 'The sheet of the folder above' },
       { keys: ['Esc'], what: 'Clear the selection' },
       { keys: ['Scroll', 'Pinch'], what: 'Zoom; drag to move the sheet' },
@@ -91,9 +98,18 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
       { keys: ['←', '→'], what: 'The next column of the board, or the next milestone' },
       { keys: ['Shift+←', 'Shift+→'], what: 'Move the selected card to the Status before or after, on GitHub' },
       { keys: ['Enter', 'Double-click'], what: 'The selected issue or pull request in full, in the dock' },
-      { keys: ['A'], what: 'Ask the chat at hand about the selected issue or pull request' },
+      { keys: ['A'], what: 'Ask the workflow’s chat about the selected issue or pull request; on a project, start a workflow about it' },
       { keys: ['/'], what: 'Filter: words, a label, a person, or #12' },
       { keys: ['Esc'], what: 'Clear the selection; in the filter, clear it' },
+    ],
+  },
+  {
+    title: 'On the app',
+    rows: [
+      { keys: ['Alt+hover'], what: 'Outline an element of the app, with the component it is in' },
+      { keys: ['Alt+click'], what: 'Select it: Claude sees it, and Element shows its components and their files' },
+      { keys: ['A'], what: 'Ask the workflow’s chat about the selected element' },
+      { keys: ['Esc'], what: 'Clear the selection' },
     ],
   },
 ];
@@ -101,10 +117,11 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
 /** The app's help: how it works and every key, for the desktop and the phone. `?` opens it at the keys. */
 @Component({
   selector: 'app-help',
-  imports: [RouterLink, Icon],
+  imports: [RouterLink, Icon, SidebarToggle],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <header class="topbar">
+      <app-sidebar-toggle />
       @if (!layout.wide()) {
         <a class="icon-btn" routerLink="/" aria-label="Back"><app-icon name="chevron-left" [size]="20" /></a>
       }
@@ -137,24 +154,57 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
           <h2 id="start-title">Getting started</h2>
           <p>
             schematic runs Claude Code on your Mac, and you use it from the Mac or your phone. Each <strong>project</strong> is a git repository in one
-            of the folders the hub looks in (<code>roots</code> in its settings, <code>~/dev/projects</code> unless you change it). Each project has
-            its <strong>chats</strong> and a <strong>map</strong> of its architecture.
+            of the folders the hub looks in (<code>roots</code> in its settings, <code>~/dev/projects</code> unless you change it). You work on a
+            project in <strong>workflows</strong>, and each project has a <strong>schema</strong>: its architecture, drawn.
           </p>
           <ul>
             <li>
-              <strong>A new chat</strong>: the <app-icon class="inline" name="plus" [size]="13" /> beside a project in the sidebar, or New chat on the
-              project's page. It opens at once; your first message names it.
+              <strong>A new workflow</strong>: the <app-icon class="inline" name="plus" [size]="13" /> beside a project in the sidebar, or New workflow
+              on the project's page. It opens at once; your first message names it.
             </li>
             <li>
-              Every chat is an ordinary <code>claude</code> in its own terminal on the Mac, in the project's folder, on your own subscription. What
-              you send reaches it as if you had typed it there.
+              Every workflow's chat is an ordinary <code>claude</code> in its own terminal on the Mac, on your own subscription. What you send reaches
+              it as if you had typed it there.
             </li>
-            <li><strong>Overview</strong> shows what needs you, the latest chats and every project. <strong>Usage</strong> shows your subscription limits and tokens per day.</li>
+            <li><strong>Overview</strong> shows what needs you, the latest workflows and every project. <strong>Usage</strong> shows your subscription limits and tokens per day.</li>
+          </ul>
+        </section>
+
+        <section id="workflows" aria-labelledby="workflows-title">
+          <h2 id="workflows-title">Workflows</h2>
+          <p>
+            A workflow is one piece of work on a project: a chat with Claude, in a git <strong>worktree</strong> of its own on a branch of its own
+            (<code>chat/…</code>, made from the remote's default branch), with its own running <strong>app</strong>. Claude commits there and opens a
+            pull request from there; the project's own folder is not touched.
+          </p>
+          <ul>
+            <li>
+              The sidebar lists each project's workflows. A <app-icon class="inline" name="monitor" [size]="13" /> on a row says its app is running.
+              A workflow opens at the view you left it at.
+            </li>
+            <li>
+              Its <strong>views</strong> are in its top bar: <strong>Chat</strong>, <strong>App</strong>, <strong>Schema</strong>,
+              <strong>Files</strong> (its worktree's) and <strong>GitHub</strong> (with a GitHub remote). <kbd>⌥1</kbd> to <kbd>⌥5</kbd> switch
+              between them, also while you write. A dot on a view says Claude showed you something there that you have not seen yet.
+            </li>
+            <li>
+              A <strong>project</strong>'s page has views too: its <strong>Workflows</strong>, and its own Schema, Files (the project's folder) and
+              GitHub, to look around without a workflow. Asking about something there starts a workflow about it.
+            </li>
+            <li>
+              <strong>Rename</strong> a workflow by clicking its title in the top bar, or from its menu. <strong>Archive</strong> stops its Claude
+              and its app, puts its worktree away if nothing would be lost, and keeps its history under Archived on the project's page; opening
+              it or sending it a message brings it back.
+            </li>
+            <li>
+              <strong>Stopped</strong>: a workflow left alone for an hour stops its Claude, to save memory, and its app with it. Your next message
+              resumes it, or Start session in its menu does.
+            </li>
           </ul>
         </section>
 
         <section id="chats" aria-labelledby="chats-title">
-          <h2 id="chats-title">Chats</h2>
+          <h2 id="chats-title">The chat</h2>
           <ul>
             <li>
               <strong>Sending</strong>: <kbd>Enter</kbd> sends and <kbd>Shift+Enter</kbd> starts a new line. While Claude works, what you send waits in
@@ -166,33 +216,25 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
             </li>
             <li>
               <strong>Model and effort</strong>: the end of the line under the box shows what the chat runs on, and a click there starts
-              <code>/model</code>. <code>/model opus</code> or <code>/effort high</code> changes it for this chat alone, and <code>default</code> goes
+              <code>/model</code>. <code>/model opus</code> or <code>/effort high</code> changes it for this workflow alone, and <code>default</code> goes
               back to your defaults. Claude restarts on the new setting and the conversation goes on. <code>/model</code> on its own says what the
               chat runs on.
             </li>
             <li>
               <strong>Permission mode</strong>: the line under the box shows it, as the terminal's footer does. <kbd>Shift+Tab</kbd> in the box, or a
-              click on the line, goes to the next one: manual, accept edits, plan, auto. A chat keeps its mode when it stops and starts again.
+              click on the line, goes to the next one: manual, accept edits, plan, auto. A workflow keeps its mode when it stops and starts again.
             </li>
             <li>
               <strong>Quiet or verbose</strong>: each turn shows your message, one line saying what Claude did (“3 commands · 2 files edited”) and its
               answer. Click the line to see those steps. <strong>Verbose mode</strong> (the list button, the chat's menu, or <kbd>Ctrl+O</kbd>) shows
-              every step. Each chat keeps its own setting, the same on every device.
+              every step. Each workflow keeps its own setting, the same on every device.
             </li>
             <li>
               <strong>Screenshots</strong> and other images a tool brings back stay in sight under their step. Click one to see it full size.
             </li>
             <li>
-              <strong>Context and cost</strong>: the meter in the header is how much of the context window the chat has used. The amount beside it is
+              <strong>Context and cost</strong>: the meter in the top bar is how much of the context window the chat has used. The amount beside it is
               what the session would cost on the API; your subscription covers it.
-            </li>
-            <li>
-              <strong>Stopped chats</strong>: a chat left alone for an hour stops, to save memory. Your next message resumes it, or Start session in
-              its menu does.
-            </li>
-            <li>
-              <strong>Rename</strong> a chat by clicking its title, or from its menu. <strong>Archive</strong> stops its Claude and keeps its history
-              under Archived on the project's page; sending it a message brings it back.
             </li>
           </ul>
         </section>
@@ -204,76 +246,109 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               <strong>Permission requests</strong> show as a card in the chat: Allow <kbd>Y</kbd>, Always allow <kbd>A</kbd> (for this in this
               project), or Deny <kbd>N</kbd>. The keys work while nothing is typed in the message box. The terminal asks at the same time, and the
               first answer wins. With no answer from the app within nine minutes, the terminal's question stays open: answer it in the Console. If an
-              answer doesn't go through, the card says why. schematic's own tools (showing you the map, the files or GitHub, and the map's
-              queries) never ask.
+              answer doesn't go through, the card says why. schematic's own tools (showing you the schema, the files, GitHub or the app, and the
+              schema's queries) never ask.
             </li>
             <li>
               <strong>Claude's questions</strong> are a form: pick an option for each question, several where it asks for several, or type your own
               answer. Decline answers none. On the Mac, <kbd>1</kbd>–<kbd>9</kbd> pick an option and <kbd>Enter</kbd> sends.
             </li>
             <li>
-              <strong>Claude's plan</strong>, as it leaves plan mode, is a card of its own: the plan, and what Claude showed you on the map while
-              planning, each step there to show again. Approve <kbd>Y</kbd> lets Claude start, in the mode it was in before planning. Keep planning <kbd>N</kbd> sends it back, with a note
+              <strong>Claude's plan</strong>, as it leaves plan mode, is a card of its own: the plan, and what Claude showed you on the schema while
+              planning, each step there to show again. In plan mode Claude first walks the plan on the schema, step by step: what each step adds, changes and
+              removes. Approve <kbd>Y</kbd> lets Claude start, in the mode it was in before planning. Keep planning <kbd>N</kbd> sends it back, with a note
               for Claude if you write one (<kbd>Enter</kbd> sends it). The card stays in the chat with how it was answered.
             </li>
-            <li>The chats waiting for an answer are counted in the sidebar, and listed under Needs you on the Overview.</li>
+            <li>The workflows waiting for an answer are counted in the sidebar, and listed under Needs you on the Overview.</li>
+          </ul>
+        </section>
+
+        <section id="speech" aria-labelledby="speech-title">
+          <h2 id="speech-title">Speaking instead of typing</h2>
+          <ul>
+            <li>
+              The <app-icon class="inline" name="mic" [size]="13" /> button in the message box listens while you speak; tap it again when you are
+              done. On the Mac, hold <kbd>Ctrl+M</kbd> while you talk, or tap it to start and again (or <kbd>Enter</kbd>) to stop; <kbd>Esc</kbd>
+              cancels. What you said goes into the box where the cursor was, to check before you send it.
+            </li>
+            <li>
+              It listens for Dutch. Whisper turns your speech into text on the Mac itself, told the project's name and common code words so that
+              they come out as written. The recording goes over your tailnet to the Mac and is never kept; nothing reaches anyone else.
+            </li>
+            <li>
+              The first time, the browser asks for the microphone. An app on the iPhone's Home Screen may ask again after it has been closed.
+            </li>
+            <li>
+              <strong>Voice mode</strong> (a workflow's menu) is for talking with Claude: what you say is sent as soon as you stop, or queued while
+              Claude works, and Claude's answers are read aloud in a Dutch voice of the device, without the code and tables (they stay in the
+              chat). Claude is told your message was spoken, so it starts its answer with the gist. Asked for permission or a question, it
+              says so. The mic, or <kbd>Esc</kbd>, stops the reading. It is this device's: the phone in your hand talks, the Mac does not.
+              Pick the voice under Voice in Settings. Keep the phone's screen on: iOS stops the sound of an app in the background.
+            </li>
+            <li>
+              The button shows when the Mac has whisper.cpp and its models (see Speech in the README). <code>speechLanguage</code> in the hub's
+              settings sets the language, or <code>auto</code> to tell it each time.
+            </li>
           </ul>
         </section>
 
         <section id="workbench" aria-labelledby="workbench-title">
           <h2 id="workbench-title">The workbench</h2>
           <p>
-            The middle of the window holds one thing of a project to work on: a chat, its map, its GitHub or its files. Beside it on the right is the
-            <strong>dock</strong>, with what you work with.
+            The middle of the window holds one view of the workflow or project open, chosen in the top bar. Beside it on the right is the
+            <strong>dock</strong>, with what you work with; the view's own controls are in the row above it.
           </p>
           <ul>
-            <li>Beside a chat, the dock holds its Changes, Console and Files.</li>
+            <li>Beside the chat, the dock holds its Changes and Console.</li>
             <li>
-              Beside the map, GitHub or the files, the dock holds the <strong>chat at hand</strong>: the project's chat you opened last. It goes along
-              as you move between them. Pick another in the dock's list, start one with <app-icon class="inline" name="plus" [size]="13" />,
-              or open it on its own with <app-icon class="inline" name="open" [size]="13" />.
+              Beside a workflow's other views, the dock holds <strong>its chat</strong>, always this workflow's, with the view's own tabs (the
+              schema's Sheets, Details and Flows; GitHub's Item; the app's Element and Log). Beside a project's views it starts a new workflow.
             </li>
-            <li><kbd>]</kbd> shows or hides the dock; drag its edge to size it. The chat, the map, GitHub and the files each keep their own.</li>
+            <li><kbd>]</kbd> shows or hides the dock, as does its ×; drag its edge to size it. Each view keeps its own.</li>
             <li>
-              <kbd>A</kbd> puts what is selected (a part of the map, an issue, the open file at its line) into the box of the chat at hand; your question
-              follows.
+              <kbd>[</kbd> folds the sidebar away, to give the middle the whole width, as an app's desktop layout may need; the
+              <app-icon class="inline" name="sidebar" [size]="13" /> at the start of the top bar, or <kbd>[</kbd> again, shows it. This device
+              remembers it.
             </li>
             <li>
-              Claude sees what you have in sight on the map, on GitHub and in the files, and <strong>points</strong> at what it talks about: it lights
-              parts of the map and issues on GitHub, and marks the lines of a file. What you have open shows it at once, with what Claude says of it; each show also
-              stays in the chat as a card that shows it again. Claude never changes what is in the middle: that is yours.
+              <kbd>A</kbd> puts what is selected (a part of the schema, an issue, the open file at its line, an element of the app) into the box of
+              the workflow's chat; your question follows. On a project's view it starts a workflow with it.
+            </li>
+            <li>
+              Claude sees what you have in sight on the schema, on GitHub, in the files and in the app, and <strong>points</strong> at what it talks
+              about: it lights parts of the schema and issues on GitHub, marks the lines of a file, and outlines an element of the app. The workflow's
+              view shows it at once, with what Claude says of it, if you have it open; otherwise a dot marks the view. Each show also stays in the chat
+              as a card that opens it. Claude never switches the view: that is yours.
             </li>
           </ul>
         </section>
 
         <section id="panels" aria-labelledby="panels-title">
           <h2 id="panels-title">Changes, Console and Files</h2>
-          <p>On a wide screen these open in the dock beside the chat, from the header's buttons. On the phone they are tabs at the top of the chat.</p>
           <ul>
-            <li><strong>Changes</strong>: every file Claude changed in this chat, each with its diff.</li>
+            <li><strong>Changes</strong>, in the chat's dock: every file Claude changed in this workflow, each with its diff.</li>
             <li>
-              <strong>Console</strong>: the chat's live terminal, with the keys its dialogs need, such as the question whether to trust a folder.
-              Copy terminal attach command, in the chat's menu, gives the command that opens the same terminal on the Mac.
+              <strong>Console</strong>, in the chat's dock: the chat's live terminal, with the keys its dialogs need, such as the question whether to
+              trust a folder. Copy terminal attach command, in the workflow's menu, gives the command that opens the same terminal on the Mac.
             </li>
             <li>
-              <strong>Files</strong>: the project's code, read only. Browse the tree or search it. <kbd>⌘P</kbd> goes to a file by name
-              (<code>:12</code> for a line) and <kbd>⇧⌘F</kbd> searches the files. A file Claude read or changed opens here from the chat, and so do the
-              lines Claude marks for you (a click on its card). The project's files also open in the middle, with the chat at hand beside
-              them: Files under the project in the sidebar.
+              <strong>Files</strong>, a view of its own: the workflow's worktree, read only, as Claude changed it (a project's Files are its folder).
+              Browse the tree or search it. <kbd>⌘P</kbd> goes to a file by name (<code>:12</code> for a line) and <kbd>⇧⌘F</kbd> searches the
+              files, also from the chat. A file Claude read or changed opens here from the chat, and so do the lines Claude marks for you.
             </li>
           </ul>
         </section>
 
-        <section id="map" aria-labelledby="map-title">
-          <h2 id="map-title">The map</h2>
+        <section id="schema" aria-labelledby="schema-title">
+          <h2 id="schema-title">The schema</h2>
           <p>
-            Each project has a map: its architecture as schematic draws it from the code. Every folder is a <strong>sheet</strong>, drawn at four
+            Each project has a schema: its architecture as schematic draws it from the code. Every folder is a <strong>sheet</strong>, drawn at four
             levels (Context, Container, Component and Code), with the calls between its parts, its HTTP routes, and the flows its tests take. Open it
-            from Map under the project in the sidebar, where its sheets then list, or from a chat's Map button.
+            with Schema in a workflow's or a project's top bar; the dock's Sheets tab lists its sheets.
           </p>
           <h3>Getting around</h3>
           <ul>
-            <li>A click selects a part or a wire, and the Details panel tells about it. A click never opens anything.</li>
+            <li>A click selects a part or a wire, and the Details tab tells about it. A click never opens anything.</li>
             <li>
               Right-click a part for <strong>Go there</strong> (its own sheet), <strong>Open beside</strong> (its sheet in a second pane on the right),
               Show methods, and Ask about this.
@@ -283,38 +358,44 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               link to it shows the same.
             </li>
             <li>Scroll or pinch to zoom, drag to move; Fit shows the whole sheet. The toolbar picks the level and how parts are grouped.</li>
-            <li>With more than one state scanned, the header compares two of them: a changed part gets a cloud and a Δ.</li>
+            <li>With more than one state scanned, the row above it compares two of them: a part is green where it was added, amber where it changed and dashed red where it was removed; a
+              method in it is marked +, Δ or −.</li>
           </ul>
           <h3>Talking about it with Claude</h3>
           <ul>
             <li>
-              The dock holds the <strong>chat at hand</strong>, beside the map. Claude sees what you have in sight and what you selected, and shows you
-              what it talks about: the map opens that sheet and lights the parts and the calls between them. Each show stays in the chat as a card
-              that shows it again.
+              The dock holds the workflow's chat, beside the schema. Claude sees what you have in sight and what you selected, and shows you what it
+              talks about: the schema opens that sheet and lights the parts and the calls between them. Each show stays in the chat as a card that
+              shows it again.
             </li>
-            <li><kbd>A</kbd>, or Ask about this, puts what is selected into that chat's box, starting one if there is none; your question follows.</li>
-            <li>In any chat, Claude can look up the map's routes, call paths and flows itself.</li>
+            <li>
+              <strong>Claude's plan on the schema</strong>: while planning, Claude draws what a step would do into the schema as it is now, scanned
+              again first if the code changed. What it adds, changes and removes is highlighted in green, amber and red (dashed), as when
+              two scans are compared, and a method in it is marked +, Δ or −. The bar says “Claude proposes this” with the list; the plan stays drawn on
+              every sheet and level until you clear it with ×. A planned part has nothing to read yet: its details say so.
+            </li>
+            <li><kbd>A</kbd>, or Ask about this, puts what is selected into the chat's box (on a project's schema, a new workflow's); your question follows.</li>
+            <li>In any workflow, Claude can look up the schema's routes, call paths and flows itself.</li>
           </ul>
           <h3>Scans and flows</h3>
           <ul>
             <li>
-              <strong>Scan</strong> reads the code again; its output streams in. The header says when files changed since the last scan. A scan writes
-              only to <code>~/.cache/schematic</code>, never into the project.
+              <strong>Scan</strong> reads the code again; its output streams in. The row above the schema says when files changed since the last scan.
+              A scan writes only to <code>~/.cache/schematic</code>, never into the project.
             </li>
-            <li><strong>Flows</strong> lists the paths the tests take; pick one to light it on the map.</li>
+            <li><strong>Flows</strong> lists the paths the tests take; pick one to light it on the schema.</li>
           </ul>
         </section>
 
         <section id="github" aria-labelledby="github-title">
           <h2 id="github-title">GitHub</h2>
           <p>
-            A project whose git remote is on GitHub has <strong>GitHub</strong> under it in the sidebar: its planning, with the chat at hand beside
-            it. The hub reads it with <code>gh</code>, logged in on the Mac.
+            A project whose git remote is on GitHub has a <strong>GitHub</strong> view, in its workflows and on its page: its planning, with the
+            workflow's chat beside it. The hub reads it with <code>gh</code>, logged in on the Mac.
           </p>
           <ul>
             <li>
-              <strong>Milestones</strong>: each with how much of it is done, when it is due (late in amber) and its issues and pull requests. While
-              GitHub is open, the sidebar lists the open milestones under it.
+              <strong>Milestones</strong>: each with how much of it is done, when it is due (late in amber) and its issues and pull requests.
             </li>
             <li>
               <strong>Board</strong>: the GitHub Project the repository's issues are on, a column for each Status. Choose another Project above it.
@@ -324,27 +405,63 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
             <li>
               Select an issue to have Claude see it; <kbd>Enter</kbd> shows it in full in the dock's Item tab, with its description, linked pull
               requests and comments. There you change its milestone and its Status on each board, and close or reopen it. <kbd>A</kbd> asks the
-              chat at hand about it.
+              workflow's chat about it.
             </li>
             <li>
               A change shows at once and goes to GitHub as you; if GitHub refuses it, the surface says why and puts it back. Claude changes GitHub
-              with <code>gh</code> in the chat, asking you first as for any command. When a chat of the project ends a turn,
+              with <code>gh</code> in the chat, asking you first as for any command. When a workflow of the project ends a turn,
               GitHub is read again while you have it open, and every two minutes too; <app-icon class="inline" name="refresh" [size]="13" /> reads it
               now.
             </li>
             <li>
-              A link to the project's own issue, pull request or milestone, in a chat or in an item, opens here: an issue or pull request in the
+              A link to the project's own issue, pull request or milestone, in the chat or in an item, opens here: an issue or pull request in the
               Item tab, even one closed long ago. <kbd>⌘</kbd>-click it to open it on github.com.
             </li>
             <li>People show as their initials, and nothing loads from GitHub: Open on GitHub is a link for you to follow.</li>
           </ul>
         </section>
 
+        <section id="app" aria-labelledby="app-title">
+          <h2 id="app-title">The app</h2>
+          <p>
+            A workflow's <strong>App</strong> view runs the project's app from the workflow's own worktree and shows it, with the workflow's chat
+            beside it: what Claude changes shows as it changes it. Each workflow has its own.
+          </p>
+          <ul>
+            <li>
+              The hub runs what the project's <code>.claude/launch.json</code> names, the file Claude Code's desktop app reads: each server on a free
+              port of its own, given as <code>PORT</code> (and each other server's as <code>PORT_&lt;NAME&gt;</code>). A worktree without its
+              dependencies gets them first (<code>npm ci</code>, <code>uv sync</code>). Without the file, Ask Claude to write it.
+            </li>
+            <li>
+              The app stops when its workflow stops or is archived, and with the hub. Start, Restart and Stop are in the row above it; with several
+              servers, choose which to see there.
+            </li>
+            <li>
+              <kbd>Alt</kbd>+hover outlines an element with the component it is in; <kbd>Alt</kbd>+click selects it, and the app never hears that
+              click. Claude sees what you select. The <strong>Element</strong> tab shows its components, each file opening in the files or on the schema,
+              and how it is laid out. <kbd>A</kbd> asks the workflow's chat about it.
+            </li>
+            <li>
+              Claude opens pages and outlines elements here, and can offer ways to style something to <strong>try</strong> on the page: flip between
+              them, then Build this asks Claude to build the one on.
+            </li>
+            <li>
+              The <strong>Log</strong> tab has what went wrong lately (errors in the page's console, requests the server failed) and each server's
+              output. Claude reads the same.
+            </li>
+            <li>
+              The app is shown on a port of its own (4410 and up), never under the hub's address, so nothing in it can reach the hub or a workflow. Open
+              it in a tab of its own with <app-icon class="inline" name="open" [size]="13" />.
+            </li>
+          </ul>
+        </section>
+
         <section id="menus" aria-labelledby="menus-title">
           <h2 id="menus-title">Menus</h2>
           <p>
-            Right-click a chat or a project in the sidebar, or a part of the map, for what you can do with it. A chat's
-            <app-icon class="inline" name="more" [size]="13" /> button has the same menu as its row. From the keyboard, <kbd>Shift+F10</kbd> or the
+            Right-click a workflow or a project in the sidebar, or a part of the schema, for what you can do with it. A project's menu opens its
+            views. The <app-icon class="inline" name="more" [size]="13" /> button on a workflow's chat has the same menu as its row. From the keyboard, <kbd>Shift+F10</kbd> or the
             menu key opens the menu of what has the focus. <kbd>Shift</kbd> with a right-click gives the browser's own menu, to copy a link.
           </p>
         </section>
@@ -354,10 +471,10 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
           <ul>
             <li>
               Turn them on for each device: at the foot of the sidebar on the Mac, or on the phone's Overview. When Claude finishes a turn, the device
-              gets the chat's title and the start of the answer; a tap opens the chat.
+              gets the workflow's title and the start of the answer; a tap opens it.
             </li>
             <li>
-              None comes for the chat you are using: the window in front, showing it, used in the last two minutes. A turn you stopped, or one with
+              None comes for the workflow you are using, at any of its views: the window in front, showing it, used in the last two minutes. A turn you stopped, or one with
               more messages queued, sends nothing.
             </li>
             <li>On the iPhone they need iOS 16.4 or later, and the app added to the Home Screen.</li>
@@ -373,11 +490,14 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               were typing stays.
             </li>
             <li>
-              Pages stack: the Overview, then a project, then a chat. A chat has tabs for Changes, Console and Files; the map has tabs for its
-              drawing, the chat at hand, its sheets, Details and Flows; GitHub has tabs for itself, the chat at hand and the Item selected (a tap
-              selects and opens it); the files have tabs for themselves and the chat at hand.
+              Pages stack: the Overview, then a project, then a workflow; Back goes to the project. Under the top bar a row holds the views, then
+              the view's dock tabs (the chat, and the view's own: Changes and Console; Sheets, Details and Flows; the Item; Element and Log),
+              scrolling sideways.
             </li>
-            <li>Return adds a line: send with the button. A chat's <app-icon class="inline" name="more" [size]="13" /> button has its menu.</li>
+            <li>
+              On the app there is no Alt: turn on <strong>Select</strong> above it, and the next tap selects an element instead of pressing it.
+            </li>
+            <li>Return adds a line: send with the button. The <app-icon class="inline" name="more" [size]="13" /> button on the chat has the workflow's menu.</li>
           </ul>
         </section>
 
@@ -414,12 +534,13 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
             </li>
             <li>
               The hub's settings are in <code>~/.schematic/config.json</code>: <code>roots</code> and <code>pinned</code> for the projects,
-              <code>allowedLogins</code> for your phone, <code>idleStopMinutes</code>, <code>permissionTimeoutSeconds</code>, and <code>ghBin</code>
-              (gh for GitHub; <code>""</code> turns GitHub off). Restart the hub after changing them.
+              <code>allowedLogins</code> for your phone, <code>idleStopMinutes</code>, <code>permissionTimeoutSeconds</code>, <code>ghBin</code>
+              (gh for GitHub; <code>""</code> turns GitHub off), and <code>whisperServer</code> and <code>speechLanguage</code> for speech
+              (<code>""</code> turns it off). Restart the hub after changing them.
             </li>
             <li>
               Everything stays on the Mac, in <code>~/.schematic</code>. Nothing loads from elsewhere and nothing is tracked; GitHub is read by the
-              hub, with your gh. Claude's answers can't
+              hub, with your gh, and speech is turned into text on the Mac. Claude's answers can't
               load remote images or run HTML. Notifications are the one thing that leaves: encrypted for your device, through its browser's push
               service.
             </li>

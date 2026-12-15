@@ -1,5 +1,5 @@
 import { Injectable, signal } from '@angular/core';
-import type { Chat, ChatEvent, Delta, GitHubView, Limits, MapView, Shown } from './api';
+import type { AppView, Chat, ChatEvent, Delta, GitHubView, Limits, MapView, Shown } from './api';
 
 type Listener = { onEvent: (event: ChatEvent) => void; onDelta: (delta: Delta) => void };
 
@@ -16,8 +16,12 @@ export class Live {
   readonly maps = signal<ReadonlyMap<string, MapView>>(new Map());
   /** The latest of each project's GitHub the stream told of (as gh read it), by the project's folder. */
   readonly github = signal<ReadonlyMap<string, GitHubView>>(new Map());
+  /** The latest of each chat's app the stream told of: its servers starting, running, stopping, their output. */
+  readonly apps = signal<ReadonlyMap<string, AppView>>(new Map());
   /** The latest thing a chat's Claude showed on a surface of a project (its map, its files), with the project's folder. */
   readonly shown = signal<Shown | null>(null);
+  /** When each chat's Claude last showed something on each surface (`chatId surface`), as this device heard it. */
+  readonly lastShows = signal<ReadonlyMap<string, number>>(new Map());
   readonly connected = signal(false);
 
   private source: EventSource | null = null;
@@ -55,9 +59,14 @@ export class Live {
       const { projectPath, github } = JSON.parse((message as MessageEvent).data) as { projectPath: string; github: GitHubView };
       this.github.update((all) => new Map(all).set(projectPath, github));
     });
+    source.addEventListener('app', (message) => {
+      const { chatId, app } = JSON.parse((message as MessageEvent).data) as { chatId: string; app: AppView };
+      this.apps.update((all) => new Map(all).set(chatId, app));
+    });
     source.addEventListener('show', (message) => {
       const { projectPath, surface, show } = JSON.parse((message as MessageEvent).data) as Shown;
       this.shown.set({ projectPath, surface, show } as Shown);
+      this.lastShows.update((last) => new Map(last).set(`${show.chatId} ${surface}`, Date.now()));
     });
     source.addEventListener('event', (message) => {
       if (this.source === source) this.listener?.onEvent(JSON.parse((message as MessageEvent).data) as ChatEvent);

@@ -3,6 +3,9 @@
 A self-hosted web UI for Claude Code (desktop first, also a phone PWA), with each project's architecture map beside its
 chats. See README.md for what it does and docs/protocol.md for the messages.
 
+What the person reads, and what Claude says to them, names a chat a **workflow** (it has its own worktree, branch and
+app) and the map the **schema**. The code keeps its names: `chatId`, `/c/:id`, `maps.ts`, `map/*`, `map_show`.
+
 The app is called schematic: it supersedes the old standalone schematic, whose engine is `schematic/` here. Call it
 schematic wherever people or Claude read its name. Its data is in `~/.schematic`, its chats in `tmux -L schematic`, and
 launchd runs the hub as `com.schematic.hub`. A few internal abbreviations come from its first name, claude-interface:
@@ -45,7 +48,9 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
   - `surfaces.ts`: the workbench's surfaces as Claude meets them: what it shows the person on each (`<name>_show`) and
     what they have in sight there (`<name>_view`), by project. A surface registers its own; the hub keeps the sights.
   - `maps.ts`: each project's map: the schematic engine it asks for sheets, the scans it runs, and the map as a
-    surface (what Claude shows on it, what the person has in sight there).
+    surface (what Claude shows and proposes on it, what the person has in sight there). A proposal is a plan drawn on
+    the map as it is now (`schematic/src/schematic/proposals.py`): what it adds, changes and removes, marked as a
+    comparison is. In plan mode the plugin's reminder asks Claude to walk its plan on the map before ExitPlanMode.
   - `auth.ts`: Tailscale identity checks and CSRF.
   - `files.ts`: a project's files, read only and never outside it: folders, text, Go to file, search; and the files as a
     surface (the lines Claude shows, the file the person has open).
@@ -56,9 +61,18 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
     GitHub with `gh` in Bash. The repository comes from the git remotes (`githubRepo` in `projects.ts`).
   - `worktrees.ts`: each chat's own git worktree and branch: made from the remote's default branch, named after the
     chat, put away when it is archived (if nothing would be lost) and made again when it is opened.
+  - `apps.ts`: each chat's running app: the servers its `.claude/launch.json` names, run in the chat's worktree under a
+    watchdog (ports in `PORT` and `PORT_<NAME>`, dependencies installed first), stopped with the chat; and the app as
+    a surface (what Claude shows and offers on it, what the person selected there).
+  - `app-proxy.ts`: the slots a running app is shown on (`appPorts`), each an origin of its own so the app can never
+    reach the hub's API: it forwards to the app's server, lets only the hub frame it, adds the overlay to its pages and
+    keeps its failed requests and console errors.
   - `images.ts`: the images tool results held (screenshots), known by their bytes: PNG, JPEG, GIF, WebP only.
   - `push.ts`: notifications when a turn ends (Web Push: VAPID and aes128gcm with `node:crypto`), and who is using
     which chat.
+  - `speech.ts`: speech to text on the Mac: whisper.cpp's server on a socket in the run folder, started when a recording
+    begins and stopped when unused. It takes 16 kHz mono WAV only, keeps nothing, and drops what Whisper makes up on
+    silence.
 - `plugin/`: the `hub-link` mod (`hooks/register.ts`). `$` may be passed only to functions declared at the top level of
   the file, and never in a spread call. Test stand-ins return `{ value }`.
 - `schematic/`: the map engine, Python 3.15 with uv (its own README, `pyproject.toml` and strict ruff and mypy).
@@ -76,12 +90,26 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
   - `context-menu.ts`: the app's one menu (right-click, the menu key, a ⋯ button); `chat-actions.ts` is a chat's.
   - `pages/help.ts`: the in-app help, for the person using the app. Change it with any feature or key it describes:
     its `SHORTCUTS` must list every key the app answers.
-  - `workbench/*`: the frame every page in the middle is built on: a surface (the chat, the map, GitHub, the files) with the
-    dock beside it (`frame.ts`), the chat at hand in each project (`at-hand.ts`), that chat docked (`docked-chat.ts`)
-    and what the person has in sight on each surface, for Claude (`sight.ts`). A new view of a project is another
-    surface on the frame, not a page with a side panel of its own; Claude's shows on it offer, and never switch.
+  - `workbench/*`: the frame every page in the middle is built on (`frame.ts`): a view in the middle with the dock
+    beside it, in one of two scopes. A workflow (`/c/:chatId`, `workflow-page.ts`; a chat is a workflow to the person)
+    has its Chat, App, Schema, Files (its worktree) and GitHub; a project (`/p/:projectId`) its Workflows and its own
+    Schema, Files and GitHub. The top bar holds the scope's title and its views (`views.ts`: ⌥1 and on, the view each
+    workflow had open last, a dot where Claude showed something unseen); a view's own controls are in its toolbar row
+    (`[surfaceBar]`). The workflow's chat is docked beside its other views (`docked-chat.ts`; on a project's, A starts
+    a workflow), and `sight.ts` keeps what the person has in sight, for Claude. A new view is another view on the
+    frame, not a page with a side panel of its own; Claude's shows on it offer, and never switch.
+  - `app-surface/*`: the app surface (`app-page.ts`: the app framed from its slot, the Element and Log tabs, Claude's
+    options), its pure logic in `model.ts`. What comes from the app's page is checked and cut to size there.
+  - `../overlay/overlay.ts`: the script the slots add to the app's pages, plain TypeScript with no imports (the hub
+    serves it with its types stripped): Alt+click selects an element with its Angular components, Claude's outlines and
+    options show there. It talks to the workbench only, by `postMessage`, after its hello.
   - `notify.ts` (this device's push subscription, the Off/On switch) and `presence.ts` (tells the hub which chat
     someone is using). Angular's own service worker shows the notifications; there is no worker code of ours.
+  - `speech.ts`: dictation: this device's microphone (MediaRecorder), turned into the 16 kHz WAV the hub's
+    `/api/speech` takes, in the browser. The composer's mic and Ctrl+M use it.
+  - `voice.ts`: voice mode, per chat and per device: answers read aloud with the device's Dutch voice
+    (`speechSynthesis`), and spoken messages sent as `spoken`. The hub remembers which typed prompt was spoken, and the
+    plugin's `UserPromptSubmit` asks it (`/link/<chat>/spoken`) to tell Claude.
 
 ## Checks
 
@@ -94,3 +122,7 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
 To try a change against a real claude, run a second hub with its own data:
 `CI_DATA_DIR=<scratch> CI_PORT=4455 node hub/src/main.ts`, with a `config.json` there whose `roots` point at a scratch
 git project.
+
+schematic's own App surface runs it from a chat's worktree (`.claude/launch.json`): Angular's dev server, which reloads
+as you change the web app, with `/api` sent (`web/proxy.conf.mjs`) to a hub of its own (`hub/src/dev.ts`), whose data
+is in `.dev/hub/` of the worktree and shows no apps itself. Restart it after a change to the hub.

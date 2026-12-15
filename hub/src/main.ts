@@ -1,6 +1,8 @@
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Acceptance } from './accept.ts'
+import { AppProxy } from './app-proxy.ts'
+import { Apps, appSurface } from './apps.ts'
 import { Chats } from './chats.ts'
 import { loadConfig } from './config.ts'
 import { filesSurface, ProjectFiles } from './files.ts'
@@ -8,6 +10,7 @@ import { GitHub, githubSurface } from './github.ts'
 import { serveLink } from './link.ts'
 import { Maps, mapSurface } from './maps.ts'
 import { Push } from './push.ts'
+import { Speech } from './speech.ts'
 import { Store } from './store.ts'
 import { Surfaces } from './surfaces.ts'
 import { Tmux } from './tmux.ts'
@@ -19,19 +22,26 @@ const store = new Store(join(config.dataDir, 'hub.db'))
 const chats = new Chats(store, new Tmux(config.tmuxBin), config)
 await chats.open()
 const maps = new Maps(store, config)
-// The workbench's surfaces Claude points at and asks about: the map, and the project's files.
+// The workbench's surfaces Claude points at and asks about: the map, the project's files, its GitHub, its app.
 const surfaces = new Surfaces()
 surfaces.register(mapSurface(maps))
 surfaces.register(filesSurface(new ProjectFiles()))
 const github = new GitHub(config)
 surfaces.register(githubSurface(github))
+// Each chat's app, run in its worktree and shown on a port of its own (never the hub's origin).
+const apps = new Apps((id) => chats.get(id))
+apps.follow(chats)
+surfaces.register(appSurface(apps))
+const proxy = new AppProxy(config, apps)
+apps.useSlots(await proxy.listen())
 // The gate a chat's finished work passes: the person accepts it (the hub merges it) or sends it back.
 const acceptance = new Acceptance(store, chats, github, maps)
 acceptance.open()
 const link = await serveLink(chats, surfaces, acceptance)
 const push = new Push(store, config.pushSubject)
 push.listen(chats)
-const site = new Web(chats, store, config, push, maps, surfaces, github, acceptance)
+const speech = new Speech(config)
+const site = new Web(chats, store, config, push, maps, surfaces, github, speech, apps, acceptance)
 const web = await site.listen()
 // GitHub in sight is read again after a turn and every two minutes: only while the app is open somewhere.
 github.follow(chats, (path) => site.watched() && surfaces.open(path, 'github'))
@@ -41,7 +51,10 @@ console.log(`schematic hub on http://127.0.0.1:${config.port} (plugin link ${cha
 const shutdown = () => {
   chats.close()
   maps.close()
+  speech.close()
   github.close()
+  apps.close()
+  proxy.close()
   web.close()
   link.close()
   web.closeAllConnections()

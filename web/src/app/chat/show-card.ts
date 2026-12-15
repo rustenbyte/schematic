@@ -1,12 +1,13 @@
 import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 import { Router } from '@angular/router';
-import type { FilesShow, GitHubShow, MapShow, SurfaceName } from '../api';
+import type { AppShow, FilesShow, GitHubShow, MapShow, SurfaceName } from '../api';
+import { showWhat } from '../app-surface/model';
 import type { Item } from '../chat-model';
 import { FileOpener } from '../files/opener';
-import { Icon } from '../icon';
+import { Icon, type IconName } from '../icon';
+import { marksLine, marksOf } from '../map/proposal';
 import { Shows } from '../map/shows';
-import { ChatAtHand } from '../workbench/at-hand';
 
 type ToolItem = Extract<Item, { kind: 'tool' }>;
 
@@ -24,8 +25,16 @@ export function linesOf(show: Pick<FilesShow, 'line' | 'end'>): string {
 /**
  * What Claude showed on a surface of the workbench, in the conversation, and what it said of it: on the map the
  * sheet and the parts and calls it lit, in the files a file and its lines. A click on the card shows it there again:
- * the map, with this chat beside it; the file, in the Files beside the chat or in the middle.
+ * the workflow's schema, GitHub or app, with its chat beside it; the file, in its Files.
  */
+/** Each surface's mark on a card, and what the card says while Claude is showing it there. */
+const SURFACES: Record<SurfaceName, { icon: IconName; showing: string }> = {
+  map: { icon: 'sheet', showing: 'Showing you on the schema…' },
+  files: { icon: 'code', showing: 'Showing you in the files…' },
+  github: { icon: 'board', showing: 'Showing you on GitHub…' },
+  app: { icon: 'monitor', showing: 'Showing you on the app…' },
+};
+
 @Component({
   selector: 'app-show-card',
   imports: [Icon, NgTemplateOutlet],
@@ -39,9 +48,13 @@ export function linesOf(show: Pick<FilesShow, 'line' | 'end'>): string {
         }
         <span class="what">
           @if (mapShow(); as show) {
-            On the map: <b>{{ sheet() }}</b>
-            @if (lit()) {
-              — {{ lit() }}
+            @if (marks()) {
+              Proposed on the schema: <b>{{ sheet() }}</b> — {{ marks() }}
+            } @else {
+              On the schema: <b>{{ sheet() }}</b>
+              @if (lit()) {
+                — {{ lit() }}
+              }
             }
           } @else if (filesShow(); as show) {
             In the files: <b>{{ show.path }}</b>
@@ -53,8 +66,10 @@ export function linesOf(show: Pick<FilesShow, 'line' | 'end'>): string {
             @if (show.lit.length) {
               — {{ litItems() }}
             }
+          } @else if (appShow()) {
+            On the app: <b>{{ appWhat() || 'the page in sight' }}</b>
           } @else if (!item().result) {
-            {{ surface() === 'map' ? 'Showing you on the map…' : surface() === 'files' ? 'Showing you in the files…' : 'Showing you on GitHub…' }}
+            {{ showing() }}
           } @else {
             {{ item().result?.text }}
           }
@@ -63,7 +78,7 @@ export function linesOf(show: Pick<FilesShow, 'line' | 'end'>): string {
     </ng-template>
     @if (mapShow()) {
       <!-- The whole card shows it again: a wide target, and no line of its own for the button. -->
-      <button type="button" class="card" [class.agent]="item().agent" (click)="showOnMap()" title="Show this on the map, with this chat beside it">
+      <button type="button" class="card" [class.agent]="item().agent" (click)="showOnMap()" title="Show this on the schema, with this chat beside it">
         <ng-container [ngTemplateOutlet]="body" />
         <span class="go">Show <app-icon name="chevron-right" [size]="12" [stroke]="2.2" /></span>
       </button>
@@ -73,7 +88,12 @@ export function linesOf(show: Pick<FilesShow, 'line' | 'end'>): string {
         <span class="go">Open <app-icon name="chevron-right" [size]="12" [stroke]="2.2" /></span>
       </button>
     } @else if (githubShow()) {
-      <button type="button" class="card" [class.agent]="item().agent" (click)="showOnGitHub()" title="Show this on the project's GitHub, with this chat beside it">
+      <button type="button" class="card" [class.agent]="item().agent" (click)="showOnGitHub()" title="Show this on GitHub, with this chat beside it">
+        <ng-container [ngTemplateOutlet]="body" />
+        <span class="go">Show <app-icon name="chevron-right" [size]="12" [stroke]="2.2" /></span>
+      </button>
+    } @else if (appShow()) {
+      <button type="button" class="card" [class.agent]="item().agent" (click)="showOnApp()" title="Show this on the app, with this chat beside it">
         <ng-container [ngTemplateOutlet]="body" />
         <span class="go">Show <app-icon name="chevron-right" [size]="12" [stroke]="2.2" /></span>
       </button>
@@ -176,7 +196,6 @@ export class ShowCard {
   readonly surface = input.required<SurfaceName>();
   private readonly shows = inject(Shows);
   private readonly router = inject(Router);
-  private readonly atHand = inject(ChatAtHand);
   /** Opens a file beside the chat, or in the middle: none outside a chat. */
   protected readonly opener = inject(FileOpener, { optional: true });
 
@@ -184,7 +203,13 @@ export class ShowCard {
   protected readonly mapShow = computed(() => (this.surface() === 'map' ? (this.show() as MapShow | null) : null));
   protected readonly filesShow = computed(() => (this.surface() === 'files' ? (this.show() as FilesShow | null) : null));
   protected readonly githubShow = computed(() => (this.surface() === 'github' ? (this.show() as GitHubShow | null) : null));
-  protected readonly icon = computed(() => (this.surface() === 'map' ? 'sheet' : this.surface() === 'files' ? 'code' : 'board'));
+  protected readonly appShow = computed(() => (this.surface() === 'app' ? (this.show() as AppShow | null) : null));
+  protected readonly appWhat = computed(() => {
+    const show = this.appShow();
+    return show === null ? '' : showWhat(show);
+  });
+  protected readonly icon = computed(() => SURFACES[this.surface()].icon);
+  protected readonly showing = computed(() => SURFACES[this.surface()].showing);
   /** The issues and pull requests lit on GitHub, by number and title. */
   protected readonly litItems = computed(() => (this.githubShow()?.lit ?? []).map((item) => `#${item.number} ${item.title}`).join(', '));
   protected readonly failed = computed(() => this.item().result?.ok === false);
@@ -196,6 +221,12 @@ export class ShowCard {
   protected readonly note = computed(() => {
     const note = this.show()?.note ?? this.item().input['note'];
     return typeof note === 'string' ? note : '';
+  });
+  /** What a plan Claude proposed does, by the titles of what it touches: `+ notes, Δ Store, − app`. */
+  protected readonly marks = computed(() => {
+    const show = this.mapShow();
+    const marks = show === null ? null : marksOf(show);
+    return marks === null ? '' : marksLine(marks);
   });
   /** The parts and calls lit, by their titles. */
   protected readonly lit = computed(() => {
@@ -211,22 +242,28 @@ export class ShowCard {
 
   protected showOnMap(): void {
     const show = this.mapShow();
-    const projectId = this.projectId();
-    if (show === null || projectId === '') return;
-    this.atHand.set(projectId, show.chatId);
-    this.shows.ask(projectId, show);
-    const map = `/p/${projectId}/map`;
-    if (this.router.url.split('#')[0] !== map) void this.router.navigate(['/p', projectId, 'map']);
+    if (show === null) return;
+    this.shows.ask(show);
+    this.open(show.chatId, 'schema');
   }
 
   protected showOnGitHub(): void {
     const show = this.githubShow();
-    const projectId = this.projectId();
-    if (show === null || projectId === '') return;
-    this.atHand.set(projectId, show.chatId);
-    this.shows.askGitHub(projectId, show);
-    const github = `/p/${projectId}/github`;
-    if (this.router.url.split('?')[0] !== github) void this.router.navigate(['/p', projectId, 'github']);
+    if (show === null) return;
+    this.shows.askGitHub(show);
+    this.open(show.chatId, 'github');
+  }
+
+  protected showOnApp(): void {
+    const show = this.appShow();
+    if (show === null) return;
+    this.shows.askApp(show);
+    this.open(show.chatId, 'app');
+  }
+
+  /** Opens the view of the workflow whose Claude showed it, unless it is open: it then takes the show at once. */
+  private open(chatId: string, view: string): void {
+    if (this.router.url.split(/[?#]/)[0] !== `/c/${chatId}/${view}`) void this.router.navigate(['/c', chatId, view]);
   }
 
   protected openFile(): void {

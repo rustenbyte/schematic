@@ -1,4 +1,5 @@
 import { Injectable } from '@angular/core';
+import type { OverlaySelection } from '../overlay/overlay';
 
 export type ChatStatus = 'stopped' | 'starting' | 'idle' | 'busy' | 'waiting';
 
@@ -130,7 +131,21 @@ export type MapShow = {
   wires: [string, string][];
   note: string;
   elements: MapElement[];
+  /** What Claude's plan would add, change and remove, drawn on the sheet as a comparison; null (or absent) for none. */
+  proposal?: Proposal | null;
   at: number;
+};
+
+/**
+ * A plan placed on a project's sheets: the parts it adds, with the ids a scan would give them, the scanned parts it
+ * changes and removes, the functions it touches, and the calls.
+ */
+export type Proposal = {
+  added: { name: string; id: string; title: string; kind: string; holder: string; path: string }[];
+  changed: string[];
+  removed: string[];
+  members: { part: string; name: string; status: 'added' | 'changed' | 'removed' }[];
+  calls: { source: string; source_method: string; target: string; target_method: string; status: 'added' | 'changed' | 'removed' }[];
 };
 
 /** What the person has in sight on a project's map, for Claude to ask about. */
@@ -146,7 +161,7 @@ export type MapSight = {
 };
 
 /** The surfaces of the workbench Claude shows the person things on, and asks what they have in sight there. */
-export type SurfaceName = 'map' | 'files' | 'github';
+export type SurfaceName = 'map' | 'files' | 'github' | 'app';
 
 export type GitHubLabel = { name: string; color: string };
 /** Where an item stands on a GitHub Project: the project's number, its item there, its Status. */
@@ -233,8 +248,39 @@ export type FilesShow = { chatId: string; path: string; line: number | null; end
 /** What the person has in sight in a project's files, for Claude to ask about: the file open, its marked lines, the lines in sight. */
 export type FilesSight = { path: string | null; line: number | null; end: number | null; visible: [number, number] | null };
 
+export type AppServerState = 'installing' | 'starting' | 'running' | 'exited';
+/** One server of a chat's app, as its launch file names it: its port, how it is doing, its last lines. */
+export type AppServer = { name: string; cwd: string; port: number; state: AppServerState; code: number | null; output: string[] };
+/** Something that went wrong in the app: a console error in its page, or a request its server failed. */
+export type AppProblem = { at: number; kind: 'console' | 'request'; text: string };
+/** A chat's app while it runs: its servers, the one shown, and the hub's port it is shown on (null: none free). */
+export type AppRun = { servers: AppServer[]; shown: string; slot: number | null; problems: AppProblem[]; startedAt: number };
+/** A chat's app: the servers its `.claude/launch.json` names (or why it names none), and its run. */
+export type AppView = { chatId: string; workdir: string; servers: string[]; error: string | null; run: AppRun | null };
+/** CSS Claude offers to try on the app's page; `component` scopes it to that Angular component's elements. */
+export type AppOption = { label: string; css: string; component: string | null };
+/** What a chat's Claude showed on its app: a page to open, an element to outline, options to try. */
+export type AppShow = { chatId: string; path: string | null; selector: string | null; note: string; options: AppOption[]; at: number };
+/**
+ * What the person has in sight on the app, for Claude: whose app, which server and page, the element selected, and
+ * the frame's size in CSS pixels (the width the app lays itself out for).
+ */
+export type AppSight = {
+  chatId: string;
+  server: string;
+  path: string;
+  title: string;
+  selection: OverlaySelection | null;
+  frame: { width: number; height: number } | null;
+};
+
 /** What a chat's Claude showed, as the stream tells it: on which surface, in which project. */
-export type Shown = { projectPath: string } & ({ surface: 'map'; show: MapShow } | { surface: 'files'; show: FilesShow } | { surface: 'github'; show: GitHubShow });
+export type Shown = { projectPath: string } & (
+  | { surface: 'map'; show: MapShow }
+  | { surface: 'files'; show: FilesShow }
+  | { surface: 'github'; show: GitHubShow }
+  | { surface: 'app'; show: AppShow }
+);
 
 export class ApiError extends Error {}
 
@@ -261,7 +307,20 @@ export class Api {
   }
 
   me() {
-    return this.call<{ login: string | null; limits: Limits | null }>('GET', '/api/me');
+    return this.call<{ login: string | null; limits: Limits | null; speech?: boolean }>('GET', '/api/me');
+  }
+  /** What was said in a recording (a 16 kHz mono WAV), transcribed on the Mac; `project` adds its name to the words expected. */
+  async transcribe(recording: Blob, project?: string): Promise<string> {
+    const query = project === undefined ? '' : `?project=${encodeURIComponent(project)}`;
+    const response = await fetch(`/api/speech${query}`, { method: 'POST', headers: { 'content-type': 'audio/wav', 'x-ci': '1' }, body: recording });
+    const text = await response.text();
+    const parsed = (text ? JSON.parse(text) : null) as { text?: string; error?: string } | null;
+    if (!response.ok) throw new ApiError(parsed?.error ?? `${response.status} ${response.statusText}`);
+    return parsed?.text ?? '';
+  }
+  /** Has the Mac load Whisper while a recording is under way. */
+  warmSpeech() {
+    return this.call<object>('POST', '/api/speech/warm');
   }
   projects() {
     return this.call<Project[]>('GET', '/api/projects');
@@ -282,7 +341,7 @@ export class Api {
     return this.call<MapView>('POST', `/api/projects/${projectId}/map/scan/stop`, {});
   }
   /** Tells the hub what the person has in sight on a surface (the map, the files); null once they leave it. */
-  setSight(projectId: string, surface: SurfaceName, sight: MapSight | FilesSight | GitHubSight | null) {
+  setSight(projectId: string, surface: SurfaceName, sight: MapSight | FilesSight | GitHubSight | AppSight | null) {
     return sight === null
       ? this.call<object>('DELETE', `/api/projects/${projectId}/${surface}/sight`)
       : this.call<object>('PUT', `/api/projects/${projectId}/${surface}/sight`, sight);
@@ -300,6 +359,23 @@ export class Api {
   /** Changes an item on GitHub, as the person asks on the surface: answers the project's GitHub with the change. */
   editGitHub(projectId: string, number: number, change: GitHubEdit) {
     return this.call<GitHubView>('POST', `/api/projects/${projectId}/github/items/${number}`, change);
+  }
+  /** A chat's app: what its launch file names, and how its servers are doing (the stream brings the changes). */
+  app(projectId: string, chatId: string) {
+    return this.call<AppView>('GET', `/api/projects/${projectId}/app?chat=${encodeURIComponent(chatId)}`);
+  }
+  startApp(projectId: string, chatId: string) {
+    return this.call<AppView>('POST', `/api/projects/${projectId}/app/start`, { chat: chatId });
+  }
+  restartApp(projectId: string, chatId: string) {
+    return this.call<AppView>('POST', `/api/projects/${projectId}/app/restart`, { chat: chatId });
+  }
+  stopApp(projectId: string, chatId: string) {
+    return this.call<AppView>('POST', `/api/projects/${projectId}/app/stop`, { chat: chatId });
+  }
+  /** Shows another of the app's servers. */
+  showServer(projectId: string, chatId: string, server: string) {
+    return this.call<AppView>('POST', `/api/projects/${projectId}/app/server`, { chat: chatId, server });
   }
   chats(projectId: string, archived = false) {
     return this.call<Chat[]>('GET', `/api/projects/${projectId}/chats${archived ? '?archived=1' : ''}`);
@@ -331,8 +407,9 @@ export class Api {
   screen(id: string) {
     return this.call<{ text: string }>('GET', `/api/chats/${id}/screen`);
   }
-  send(id: string, text: string) {
-    return this.call<Chat>('POST', `/api/chats/${id}/send`, { text });
+  /** Sends a message, or queues it while Claude works; `spoken` when the person said it in voice mode. */
+  send(id: string, text: string, spoken = false) {
+    return this.call<Chat>('POST', `/api/chats/${id}/send`, spoken ? { text, spoken } : { text });
   }
   unqueue(id: string, index: number) {
     return this.call<Chat>('POST', `/api/chats/${id}/unqueue`, { index });

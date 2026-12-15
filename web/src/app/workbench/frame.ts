@@ -16,6 +16,8 @@ import {
 import { RouterLink } from '@angular/router';
 import { Icon, type IconName } from '../icon';
 import { Layout } from '../layout';
+import { SidebarToggle } from '../sidebar-toggle';
+import { ScopeTitle, type ViewId, ViewsBar } from './views';
 
 /** A tab of the dock: its button in the header (or the phone's tab row), and a body given by `dockTab`. */
 export type DockTab = {
@@ -24,8 +26,6 @@ export type DockTab = {
   icon: IconName;
   count?: number;
   title?: string;
-  /** Only on a phone, where there is no sidebar: the map's sheets. */
-  phoneOnly?: boolean;
 };
 
 const MIN_WIDTH = 300;
@@ -76,64 +76,85 @@ export class DockTabBody {
 }
 
 /**
- * The workbench: a surface in the middle (what you work on: the chat, the map, the files) and a dock beside it on the
- * right (what you work with: the chat at hand, or the chat's own changes, console and files).
+ * The workbench, of a workflow or of a project: a view in the middle (what you work on: the chat, the app, the schema,
+ * the files) and a dock beside it on the right (what you work with: the workflow's chat, or the chat's own changes and
+ * console). Its top bar says what it is of and holds the views (`views.ts`).
  *
- * The page gives its header (`ngProjectAs="[workbenchHead]"`, and `[workbenchEnd]` after the dock's tabs), the surface
- * as its content, and a `dockTab` template for each tab. Each kind of surface keeps its own open tab and width. `]`
- * shows or hides the dock. On a phone the surface and each tab are views of their own, chosen in a row of tabs.
+ * The page gives the view's own controls (`ngProjectAs="[surfaceBar]"`, a row over it), anything for the end of the
+ * top bar (`[workbenchEnd]`), the view as its content, and a `dockTab` template for each tab, whose buttons are in the
+ * dock's head. Each kind of view keeps its own open tab and width. `]` shows or hides the dock. On a phone the view and
+ * each tab are pages of their own, chosen in a row under the top bar.
  */
 @Component({
   selector: 'app-workbench',
-  imports: [NgTemplateOutlet, RouterLink, Icon],
+  imports: [NgTemplateOutlet, RouterLink, Icon, SidebarToggle, ScopeTitle, ViewsBar],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'onKey($event)' },
   template: `
     <header class="topbar">
+      <app-sidebar-toggle />
       @if (!layout.wide() && back(); as link) {
         <a class="icon-btn" [routerLink]="link" aria-label="Back"><app-icon name="chevron-left" [size]="20" /></a>
       }
-      <ng-content select="[workbenchHead]" />
-      @if (layout.wide() && wideTabs().length) {
-        <div class="seg" role="group" aria-label="Side panel">
-          @for (tab of wideTabs(); track tab.id) {
-            <button type="button" [class.on]="open() === tab.id" [attr.aria-pressed]="open() === tab.id" (click)="toggle(tab.id)" [title]="tab.title ?? ''">
-              <app-icon [name]="tab.icon" [size]="14" /> {{ tab.label }}
-              @if (tab.count) {
-                <span class="count">{{ tab.count }}</span>
-              }
-            </button>
-          }
-        </div>
+      <app-scope-title [projectId]="projectId()" [chatId]="chatId()" />
+      @if (layout.wide()) {
+        <app-views [projectId]="projectId()" [chatId]="chatId()" [current]="surface()" />
       }
+      <span class="spacer"></span>
       <ng-content select="[workbenchEnd]" />
+      @if (layout.wide() && wideTabs().length && open() === null) {
+        <button type="button" class="icon-btn" (click)="toggleDock()" title="Show the dock (])" aria-label="Show the dock">
+          <app-icon name="panel" [size]="16" />
+        </button>
+      }
     </header>
 
-    @if (!layout.wide() && tabs().length) {
+    @if (!layout.wide()) {
       <nav class="tabs" aria-label="View">
-        <div class="seg">
-          <button type="button" [class.on]="phoneView() === null" [attr.aria-pressed]="phoneView() === null" (click)="phoneView.set(null)">
-            <app-icon [name]="surfaceIcon()" [size]="14" /> {{ surfaceLabel() }}
-          </button>
-          @for (tab of tabs(); track tab.id) {
-            <button type="button" [class.on]="phoneView() === tab.id" [attr.aria-pressed]="phoneView() === tab.id" (click)="phoneView.set(tab.id)">
-              <app-icon [name]="tab.icon" [size]="14" /> {{ tab.label }}
-              @if (tab.count) {
-                <span class="count">{{ tab.count }}</span>
-              }
-            </button>
-          }
-        </div>
+        <app-views [projectId]="projectId()" [chatId]="chatId()" [current]="surface()" (again)="showSurface()" />
+        @if (tabs().length) {
+          <div class="seg" role="group" aria-label="Beside it">
+            @for (tab of tabs(); track tab.id) {
+              <button type="button" [class.on]="phoneView() === tab.id" [attr.aria-pressed]="phoneView() === tab.id" (click)="phoneView.set(phoneView() === tab.id ? null : tab.id)">
+                <app-icon [name]="tab.icon" [size]="14" /> {{ tab.label }}
+                @if (tab.count) {
+                  <span class="count">{{ tab.count }}</span>
+                }
+              </button>
+            }
+          </div>
+        }
       </nav>
     }
 
     <div class="work" [class.split]="layout.wide() && shown() !== null" [style.--dock-width.px]="width()">
       <section class="surface" [hidden]="!layout.wide() && phoneView() !== null" [attr.aria-label]="surfaceLabel()">
-        <ng-content />
+        <div class="surface-bar"><ng-content select="[surfaceBar]" /></div>
+        <div class="surface-body"><ng-content /></div>
       </section>
       <aside class="dock" [hidden]="shown() === null" [attr.aria-label]="shownLabel()">
         @if (layout.wide()) {
           <div class="resize" (pointerdown)="startResize($event)" title="Drag to resize" aria-hidden="true"></div>
+          <div class="dock-head">
+            @if (wideTabs().length > 1) {
+              <div class="seg" role="group" aria-label="Dock">
+                @for (tab of wideTabs(); track tab.id) {
+                  <button type="button" [class.on]="open() === tab.id" [attr.aria-pressed]="open() === tab.id" (click)="show(tab.id)" [title]="tab.title ?? ''">
+                    <app-icon [name]="tab.icon" [size]="14" /> {{ tab.label }}
+                    @if (tab.count) {
+                      <span class="count">{{ tab.count }}</span>
+                    }
+                  </button>
+                }
+              </div>
+            } @else if (wideTabs()[0]; as only) {
+              <span class="dock-title"><app-icon [name]="only.icon" [size]="14" /> {{ only.label }}</span>
+            }
+            <span class="spacer"></span>
+            <button type="button" class="icon-btn" (click)="toggleDock()" title="Hide the dock (])" aria-label="Hide the dock">
+              <app-icon name="x" [size]="15" />
+            </button>
+          </div>
         }
         @for (body of bodies(); track body) {
           @if (body.keep() || body.dockTab() === shown()) {
@@ -148,16 +169,23 @@ export class DockTabBody {
   styles: `
     :host { flex: 1; min-height: 0; display: flex; flex-direction: column; }
     .topbar { gap: var(--s3); }
-    .tabs { padding: var(--s2) var(--s3); border-bottom: 1px solid var(--border); background: var(--bg); }
-    .tabs .seg { display: flex; }
-    .tabs .seg button { flex: 1; min-width: 0; height: 32px; padding: 0 6px; font-size: var(--fs-ui); }
+    .spacer { flex: 1; }
+    .tabs { display: flex; align-items: center; gap: var(--s2); padding: var(--s2) var(--s3); overflow-x: auto; border-bottom: 1px solid var(--border); background: var(--bg); scrollbar-width: none; }
+    .tabs .seg { flex: none; }
+    .tabs .seg :is(button, a) { height: 32px; font-size: var(--fs-ui); }
     .work { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; }
     .work.split { grid-template-columns: minmax(0, 1fr) var(--dock-width, 440px); }
     .work > [hidden] { display: none; }
+    .surface { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+    /* The surface's own controls, in a row over it; none when the page gives none. */
+    .surface-bar { flex: none; display: flex; align-items: center; gap: var(--s2); min-height: 48px; padding: 0 var(--s3); border-bottom: 1px solid var(--border); background: var(--bg); }
+    .surface-bar:empty { display: none; }
     /* One cell: what the page puts on the surface fills it. */
-    .surface { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); min-width: 0; min-height: 0; }
-    .dock { position: relative; display: flex; min-width: 0; min-height: 0; border-left: 1px solid var(--border); background: var(--sidebar); }
-    .dock-body { flex: 1; min-width: 0; overflow-y: auto; }
+    .surface-body { flex: 1; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); min-width: 0; min-height: 0; }
+    .dock { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; border-left: 1px solid var(--border); background: var(--sidebar); }
+    .dock-head { flex: none; display: flex; align-items: center; gap: var(--s2); height: 48px; padding: 0 var(--s2) 0 var(--s3); border-bottom: 1px solid var(--border); }
+    .dock-title { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-ui); font-weight: 600; color: var(--text); }
+    .dock-body { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; }
     .dock-body[hidden] { display: none; }
     .dock-body.fill { display: flex; flex-direction: column; overflow: hidden; }
     .dock-body.fill > ::ng-deep * { flex: 1; min-height: 0; }
@@ -168,8 +196,11 @@ export class DockTabBody {
 })
 export class Workbench {
   protected readonly layout = inject(Layout);
-  /** The kind of surface (chat, map, files): each keeps its own open tab and width. */
-  readonly surface = input.required<string>();
+  /** The project, and the workflow's chat when the workbench is a workflow's: its top bar says which, with its views. */
+  readonly projectId = input.required<string>();
+  readonly chatId = input<string | null>(null);
+  /** The view in the middle (the chat, the schema, the files): each kind keeps its own open tab and width. */
+  readonly surface = input.required<ViewId>();
   readonly surfaceLabel = input.required<string>();
   readonly surfaceIcon = input.required<IconName>();
   readonly tabs = input<readonly DockTab[]>([]);
@@ -180,7 +211,7 @@ export class Workbench {
   readonly back = input<readonly unknown[] | null>(null);
 
   protected readonly bodies = contentChildren(DockTabBody);
-  protected readonly wideTabs = computed(() => this.tabs().filter((tab) => !tab.phoneOnly));
+  protected readonly wideTabs = this.tabs;
 
   /** The tab open in the dock on a wide screen; null when the dock is hidden. */
   readonly open = linkedSignal<string | null>(() => {

@@ -36,12 +36,12 @@ test('a new chat starts its own claude with a new session id, and its launcher h
 
 test("the workbench's tools are allowed at launch, and schematic's with schematic set up", async () => {
   const plain = await r.chats.create({ projectPath: project() })
-  assert.match(await readFile(r.terminal.started[0]!.script, 'utf8'), /'--allowedTools' 'mcp__hub-link__files_show,mcp__hub-link__files_view'/)
+  assert.match(await readFile(r.terminal.started[0]!.script, 'utf8'), /'--allowedTools' 'mcp__hub-link__files_show,mcp__hub-link__files_view,mcp__hub-link__app_show,mcp__hub-link__app_view'/)
   await r.done()
   r = await rig({ schematicBin: '/opt/schematic' })
   await r.chats.create({ projectPath: project() })
   const script = await readFile(r.terminal.started[0]!.script, 'utf8')
-  assert.match(script, /'--allowedTools' 'mcp__hub-link__schematic_routes,mcp__hub-link__schematic_trace,[a-z_,-]+,mcp__hub-link__map_show,mcp__hub-link__map_view,mcp__hub-link__files_show,mcp__hub-link__files_view'/)
+  assert.match(script, /'--allowedTools' 'mcp__hub-link__schematic_routes,mcp__hub-link__schematic_trace,[a-z_,-]+,mcp__hub-link__map_show,mcp__hub-link__map_view,mcp__hub-link__files_show,mcp__hub-link__files_view,mcp__hub-link__app_show,mcp__hub-link__app_view'/)
   assert.match(script, /export CI_SCHEMATIC='\/opt\/schematic'/)
   assert.ok(plain.id)
 })
@@ -62,6 +62,33 @@ test('a message waits until the plugin says the session is idle, then is typed i
   r.chats.receive(chat.id, [{ type: 'state', status: 'idle' }])
   await settle()
   assert.deepEqual(r.terminal.typed.map((typed) => typed.text), ['hello there', 'second'])
+})
+
+test('a spoken message is known as spoken while its turn runs, through the queue; a typed one is not', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  await r.chats.send(chat.id, 'getypt eerst')
+  await r.chats.send(chat.id, 'weg ermee', true)
+  await r.chats.send(chat.id, 'Leg   uit hoe de hub werkt', true)
+  // A spoken message taken back takes its flag with it.
+  r.chats.unqueue(chat.id, 1)
+  r.chats.receive(chat.id, [{ type: 'hello', sessionId: chat.sessionId, state: { status: 'idle' } }])
+  await settle()
+  assert.equal(r.chats.wasSpoken(chat.id, 'getypt eerst'), false)
+  r.chats.receive(chat.id, [{ type: 'prompt', text: 'getypt eerst', origin: { kind: 'composer' } }, { type: 'state', status: 'busy' }])
+  r.chats.receive(chat.id, [{ type: 'turn.end', turnId: 't1', answer: 'Klaar.' }, { type: 'state', status: 'idle' }])
+  await settle()
+  assert.deepEqual(r.terminal.typed.map((typed) => typed.text), ['getypt eerst', 'Leg   uit hoe de hub werkt'])
+  // Claude Code may hand the prompt back with its spaces evened out.
+  assert.equal(r.chats.wasSpoken(chat.id, 'Leg uit hoe de hub werkt'), true)
+  assert.equal(r.chats.wasSpoken(chat.id, 'iets anders'), false)
+  r.chats.receive(chat.id, [{ type: 'prompt', text: 'Leg uit hoe de hub werkt', origin: { kind: 'composer' } }])
+  const prompts = r.chats.events(chat.id).filter((event) => event.type === 'prompt')
+  assert.deepEqual(prompts.map((event) => event.data.spoken ?? false), [false, true])
+  // A subagent's turn ending leaves it; the chat's own ends it.
+  r.chats.receive(chat.id, [{ type: 'turn.end', turnId: 't2', agentId: 'a1' }])
+  assert.equal(r.chats.wasSpoken(chat.id, 'Leg uit hoe de hub werkt'), true)
+  r.chats.receive(chat.id, [{ type: 'turn.end', turnId: 't2', answer: 'Zo.' }])
+  assert.equal(r.chats.wasSpoken(chat.id, 'Leg uit hoe de hub werkt'), false)
 })
 
 test('/model and /effort are the chat’s own: claude restarts with them, resuming its conversation', async () => {
@@ -130,9 +157,9 @@ test('/model alone says what the chat runs on; a wrong value is refused', async 
 
 test('a new chat is named after its first message, unless it was named already', async () => {
   const chat = await r.chats.create({ projectPath: project() })
-  assert.equal(chat.title, 'New chat')
+  assert.equal(chat.title, 'New workflow')
   await r.chats.send(chat.id, '/clear')
-  assert.equal(r.chats.get(chat.id).title, 'New chat')
+  assert.equal(r.chats.get(chat.id).title, 'New workflow')
   await r.chats.send(chat.id, '\n## when starting a new chat, I don’t want the dialog and make a title and set model etc.\nMore.')
   assert.equal(r.chats.get(chat.id).title, 'When starting a new chat, I don’t want the dialog and make…')
   await r.chats.send(chat.id, 'something else')
@@ -145,6 +172,11 @@ test('a new chat is named after its first message, unless it was named already',
   const typed = await r.chats.create({ projectPath: project() })
   r.chats.receive(typed.id, [{ type: 'hello', sessionId: typed.sessionId, state: { status: 'idle' } }, { type: 'prompt', text: 'typed at the terminal' }])
   assert.equal(r.chats.get(typed.id).title, 'Typed at the terminal')
+
+  // One left untitled under the name it had before is named all the same.
+  const older = await r.chats.create({ projectPath: project(), title: 'New chat' })
+  await r.chats.send(older.id, 'rename the views')
+  assert.equal(r.chats.get(older.id).title, 'Rename the views')
 })
 
 test('what a stopped chat posts on its way out does not bring it back', async () => {

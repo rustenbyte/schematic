@@ -20,7 +20,7 @@ beforeEach(async () => {
   r = await rig()
   r.config.ghBin = await fakeGh(r.dir)
   await writeFile(join(r.dir, 'projects', 'alpha', '.git', 'config'), '[core]\n\tbare = false\n[remote "origin"]\n\turl = git@github.com:acme/shop.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n')
-  site = new Web(r.chats, r.store, r.config, r.push, r.maps, r.surfaces, r.github, r.acceptance)
+  site = new Web(r.chats, r.store, r.config, r.push, r.maps, r.surfaces, r.github, r.speech, r.apps, r.acceptance)
   web = await site.listen()
   link = await serveLink(r.chats, r.surfaces, r.acceptance)
   alpha = ((await call({ path: '/api/projects' })).body as (typeof alpha)[])[0]!

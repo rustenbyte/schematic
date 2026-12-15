@@ -48,6 +48,7 @@ import { aboutFlow, aboutPart, aboutSheet, aboutWire } from './ask';
 import { Inspector, type PanelContext, type WireData } from './inspector';
 import { LayoutEngine, type PlacedPart } from './layout';
 import { MapNav, type SheetLink } from './map-nav';
+import { isPlanned, marksLine, marksOf, proposalOf } from './proposal';
 import { Shows } from './shows';
 import {
   at,
@@ -147,15 +148,17 @@ function part(value: string): string {
   template: `
     <app-workbench
       surface="map"
-      surfaceLabel="Map"
+      surfaceLabel="Schema"
       surfaceIcon="sheet"
       initial="chat"
       [defaultWidth]="400"
+      [projectId]="projectId()"
+      [chatId]="chatId()"
       [tabs]="tabs()"
       [back]="['/p', projectId()]"
     >
-      <ng-container ngProjectAs="[workbenchHead]">
-      <div class="title" [class.pad]="layout.wide()">
+      <ng-container ngProjectAs="[surfaceBar]">
+      <div class="map-title">
         <nav class="where" aria-label="Sheet path">
           @for (step of crumbs(); track step.id; let first = $first; let last = $last) {
             @if (!first) {
@@ -167,11 +170,11 @@ function part(value: string): string {
               <button type="button" (click)="go(navigate(step.id))">{{ step.title }}</button>
             }
           } @empty {
-            <span class="here">Map</span>
+            <span class="here">Schema</span>
           }
         </nav>
         <span class="sub">
-          <span class="ellipsis">Map of {{ projectName() }}</span>
+          <span class="ellipsis">Schema of {{ projectName() }}</span>
           @if (states().states.length > 1) {
             <span class="sep" aria-hidden="true">/</span>
             <select
@@ -290,7 +293,7 @@ function part(value: string): string {
             <div class="card">
               @switch (phase()) {
                 @case ('missing') {
-                  <h1>No map of {{ project()?.name ?? 'this project' }} yet</h1>
+                  <h1>No schema of {{ project()?.name ?? 'this project' }} yet</h1>
                   <p>
                     A scan reads the code with the project's own tools (mypy, the TypeScript and
                     Angular compilers, rust-analyzer) and draws every folder as a sheet. It writes
@@ -298,11 +301,11 @@ function part(value: string): string {
                   </p>
                 }
                 @case ('off') {
-                  <h1>Maps are off</h1>
+                  <h1>The schema is off</h1>
                   <p>{{ map()?.reason ?? failure() }}</p>
                 }
                 @default {
-                  <h1>The map could not be drawn</h1>
+                  <h1>The schema could not be drawn</h1>
                   <p>{{ failure() }}</p>
                 }
               }
@@ -324,7 +327,8 @@ function part(value: string): string {
             /></span>
             <div class="pointer-text">
               <span class="pointer-from"
-                >Claude showed you this {{ p.from ? 'in ' + p.from : '' }}</span
+                >{{ p.proposes ? 'Claude proposes this' : 'Claude showed you this' }}
+                {{ p.from ? 'in ' + p.from : '' }}</span
               >
               @if (p.note) {
                 <span class="pointer-note">{{ p.note }}</span>
@@ -337,8 +341,8 @@ function part(value: string): string {
               type="button"
               class="icon-btn"
               (click)="clearShown()"
-              title="Clear what Claude showed"
-              aria-label="Clear what Claude showed"
+              [title]="p.proposes ? 'Clear what Claude proposed' : 'Clear what Claude showed'"
+              [attr.aria-label]="p.proposes ? 'Clear what Claude proposed' : 'Clear what Claude showed'"
             >
               <app-icon name="x" [size]="14" />
             </button>
@@ -349,8 +353,10 @@ function part(value: string): string {
       <ng-template dockTab="chat" fill>
         <app-docked-chat
           [projectId]="projectId()"
+          [chatId]="chatId()"
+          view="map"
           [selection]="selection()"
-          [intro]="intro"
+          [intro]="intro()"
           (ask)="askAbout(subject())"
           (failed)="notice.set($event)"
         />
@@ -465,6 +471,8 @@ function part(value: string): string {
 })
 export class MapPage implements OnDestroy {
   readonly projectId = input.required<string>();
+  /** The workflow whose Claude shows things here; null on the project's own schema. */
+  readonly chatId = input<string | null>(null);
 
   private readonly api = inject(Api);
   private readonly sight = inject(Sight);
@@ -511,20 +519,26 @@ export class MapPage implements OnDestroy {
   protected readonly selection = signal<string | null>(null);
   /** What a chat's Claude last showed on this map; it is lit while its sheet is open. */
   protected readonly shown = signal<MapShow | null>(null);
-  /** What Claude showed, told on the open sheet: from which chat, what it said, and what it lit. */
+  /**
+   * What Claude showed, told on the open sheet: from which chat, what it said, and what it lit. A plan it proposed is
+   * told on every sheet, as it is drawn on every sheet until it is cleared.
+   */
   protected readonly pointer = computed(() => {
     const show = this.shown();
-    if (show === null || show.sheet !== this.sheet()?.id) return null;
+    const marks = show === null ? null : marksOf(show);
+    if (show === null || (marks === null && show.sheet !== this.sheet()?.id)) return null;
     const title = new Map(show.elements.map((element) => [element.id, element.title]));
     const name = (id: string) => title.get(id) ?? id;
     const from = this.workspace.chat(show.chatId)?.title ?? '';
+    const lit = [
+      ...show.parts.map(name),
+      ...show.wires.map(([source, target]) => `${name(source)} → ${name(target)}`),
+    ].join(', ');
     return {
       from: from === '' ? '' : `“${from}”`,
       note: show.note,
-      what: [
-        ...show.parts.map(name),
-        ...show.wires.map(([source, target]) => `${name(source)} → ${name(target)}`),
-      ].join(', '),
+      proposes: marks !== null,
+      what: marks === null ? lit : [marksLine(marks), lit].filter((found) => found !== '').join(' · '),
     };
   });
   protected readonly projectName = computed(
@@ -649,19 +663,25 @@ export class MapPage implements OnDestroy {
   });
 
   protected readonly flowCount = computed(() => this.flows().flows.length);
-  /** The dock beside the drawing: the chat at hand, the sheets (on a phone), the details of what is selected, the flows. */
+  /** The dock beside the drawing: the workflow's chat, the sheets, the details of what is selected, the flows. */
   protected readonly tabs = computed<DockTab[]>(() => [
-    { id: 'chat', label: 'Chat', icon: 'chat', title: 'The chat at hand: Claude sees what you select here, and shows you the parts it talks about' },
-    { id: 'sheets', label: 'Sheets', icon: 'folder', phoneOnly: true },
+    this.chatId() === null
+      ? { id: 'chat', label: 'Ask', icon: 'chat', title: 'A starts a workflow about what is selected' }
+      : { id: 'chat', label: 'Chat', icon: 'chat', title: "The workflow's chat: Claude sees what you select here, and shows you the parts it talks about" },
+    { id: 'sheets', label: 'Sheets', icon: 'folder', title: 'Every sheet' },
     { id: 'details', label: 'Details', icon: 'info', title: 'What is selected' },
     { id: 'flows', label: 'Flows', icon: 'branch', count: this.flowCount() },
   ]);
-  protected readonly intro: DockIntro = {
-    icon: 'sheet',
-    title: 'Talk about the map',
-    text: 'Claude sees what you select on it, and shows you the parts it talks about.',
-    hint: 'Press A on the map to ask about what is selected.',
-  };
+  protected readonly intro = computed<DockIntro>(() =>
+    this.chatId() === null
+      ? { icon: 'sheet', title: 'Ask about the schema', text: 'Select a part and press A to start a workflow about it.' }
+      : {
+          icon: 'sheet',
+          title: 'Talk about the schema',
+          text: 'Claude sees what you select on it, and shows you the parts it talks about.',
+          hint: 'Press A on the schema to ask about what is selected.',
+        },
+  );
 
   protected readonly flowGroups = computed<FlowGroup[]>(() => {
     const query = this.filter().trim().toLowerCase();
@@ -753,31 +773,23 @@ export class MapPage implements OnDestroy {
       const id = this.projectId();
       if (untracked(() => this.mounted)) untracked(() => this.go(this.start(id)));
     });
-    // A chat asked to be beside this map (from its menu or its Map button) is the chat at hand: the dock shows it.
-    effect(() => {
-      const asked = this.shows.beside();
-      if (asked === null || asked.projectId !== this.projectId()) return;
-      untracked(() => {
-        this.shows.beside.set(null);
-        this.bench().show('chat');
-      });
-    });
-    // What a chat's Claude shows on this project's map, as it shows it.
+    // What the workflow's Claude shows on the map, as it shows it.
     effect(() => {
       const told = this.live.shown();
       const path = this.project()?.path;
       if (told === null || told.surface !== 'map' || path === undefined || told.projectPath !== path) return;
-      if (told.show === this.lastTold) return;
+      if (told.show === this.lastTold || told.show.chatId !== this.chatId()) return;
       this.lastTold = told.show;
       untracked(() => this.go(this.showOnMap(told.show, false)));
     });
-    // A map card clicked in a chat: once the map is drawn.
+    // A map card clicked in the workflow's chat: once the map is drawn.
     effect(() => {
       const asked = this.shows.asked();
-      if (asked === null || asked.projectId !== this.projectId()) return;
+      const chatId = this.chatId();
+      if (asked === null || chatId === null || asked.chatId !== chatId) return;
       untracked(() => {
         if (this.phase() !== 'ready') return;
-        const show = this.shows.take(this.projectId());
+        const show = this.shows.take(chatId);
         if (show !== null) this.go(this.showOnMap(show, true));
       });
     });
@@ -925,7 +937,8 @@ export class MapPage implements OnDestroy {
         nearestSheet(this.nodes(), hash.get('sheet') ?? this.index()?.top ?? ''),
         hash,
       );
-      const asked = this.shows.take(projectId);
+      const chatId = this.chatId();
+      const asked = chatId === null ? null : this.shows.take(chatId);
       const pending = asked === null ? this.pendingShow : { show: asked, reveal: true };
       this.pendingShow = null;
       if (pending !== null) await this.showOnMap(pending.show, pending.reveal);
@@ -973,7 +986,9 @@ export class MapPage implements OnDestroy {
     }
     const level = LEVELS.find((found) => found === show.level) ?? this.level();
     const target = nearestSheet(this.nodes(), show.sheet);
-    if (target !== this.sheet()?.id || level !== this.level()) {
+    // A plan is drawn into the sheet: a show with one, or one after it, draws the sheet again.
+    const redraw = this.proposing || proposalOf(show) !== null;
+    if (target !== this.sheet()?.id || level !== this.level() || redraw) {
       history.pushState(history.state, '', location.href);
       this.level.set(level);
       await this.open(target);
@@ -1014,21 +1029,36 @@ export class MapPage implements OnDestroy {
   /** The parts and wires of a drawing that what Claude showed stands for; null on another sheet. */
   private pointedOn(d: Drawing): Highlight | null {
     const show = this.shown();
-    if (show === null || show.sheet !== d.sheet.id) return null;
+    if (show === null) return null;
     const parts = new Set<number>();
     const wires = new Set<string>();
     const add = (lit: Highlight | null) => {
       lit?.parts.forEach((index) => parts.add(index));
       lit?.wires.forEach((key) => wires.add(key));
     };
-    show.parts.forEach((id) => add(highlight({ part: id }, d)));
-    show.wires.forEach((wire) => add(highlight({ wire }, d)));
+    // What a plan Claude proposed adds, changes and removes is what it points at, on every sheet: in its colour.
+    if (this.proposing && d.comparison !== null) {
+      d.comparison.parts.forEach((change, index) => {
+        if (change.status !== 'same') parts.add(index);
+      });
+      d.wires.forEach((wire) => {
+        if (wire.statuses.some((status) => status !== 'same')) wires.add(wireKey(wire));
+      });
+    }
+    if (show.sheet === d.sheet.id) {
+      show.parts.forEach((id) => add(highlight({ part: id }, d)));
+      show.wires.forEach((wire) => add(highlight({ wire }, d)));
+    }
     return parts.size + wires.size > 0 ? { parts: [...parts], wires: [...wires] } : null;
   }
 
   protected clearShown(): void {
+    const proposed = this.proposing;
     this.shown.set(null);
     this.view?.point(null);
+    // The plan is drawn into the sheet: without it, the sheet is drawn again as the code has it.
+    const sheet = this.sheet();
+    if (proposed && sheet !== null) this.go(this.open(sheet.id));
   }
 
   /** Tells the hub what the person has in sight here, for Claude to ask about: a moment after it changes. */
@@ -1092,7 +1122,7 @@ export class MapPage implements OnDestroy {
     return aboutSheet(drawn.sheet.id, drawn.sheet.level);
   }
 
-  /** Puts what is asked about into the box of the chat at hand, in the dock, starting one when there is none. */
+  /** Puts what is asked about into the box of the workflow's chat; on the project's map, a new workflow's. */
   protected askAbout(about: string | null): void {
     if (about === null) return;
     this.scanOpen.set(false);
@@ -1211,7 +1241,15 @@ export class MapPage implements OnDestroy {
     const inHead = this.index()?.sheets.some((found) => found.id === sheetId) ?? false;
     let comparison: SheetComparison | null = null;
     let sheet: Sheet;
-    if (base === null) {
+    // A plan Claude proposed is drawn on every sheet, as a comparison of the code with it; one of two states wins.
+    const proposal = base === null ? proposalOf(this.shown()) : null;
+    if (proposal !== null) {
+      const asked = encodeURIComponent(JSON.stringify(proposal));
+      comparison = await this.fetch<SheetComparison>(
+        `states/${head}/sheets/${part(sheetId)}/proposed${level}&proposal=${asked}`,
+      );
+      sheet = comparison.sheet;
+    } else if (base === null) {
       sheet = await this.fetch<Sheet>(`states/${head}/sheets/${part(sheetId)}${level}`);
     } else {
       comparison = await this.fetch<SheetComparison>(
@@ -1225,11 +1263,18 @@ export class MapPage implements OnDestroy {
         ? await this.fetch<SheetFlows>(`states/${head}/sheets/${part(sheetId)}/flows${level}`)
         : NO_FLOWS;
     this.comparison = comparison;
+    this.proposing = proposal !== null;
     this.flows.set(flows);
     this.expanded.clear();
     if (this.level() === 'code') {
       sheet.parts.forEach((found, index) => {
         if (found.methods.length > 0 && found.kind !== 'library') this.expanded.add(index);
+      });
+    }
+    // The functions a plan adds, changes or removes are in sight: their parts are open.
+    if (proposal !== null) {
+      comparison?.parts.forEach((change, index) => {
+        if (Object.values(change.methods).some((status) => status !== 'same')) this.expanded.add(index);
       });
     }
     this.flow.set(null);
@@ -1270,6 +1315,8 @@ export class MapPage implements OnDestroy {
   }
 
   private comparison: SheetComparison | null = null;
+  /** Whether the open sheet is drawn with a plan Claude proposed. */
+  private proposing = false;
 
   private async relayout(fit: boolean): Promise<void> {
     const sheet = this.sheet();
@@ -1433,6 +1480,26 @@ export class MapPage implements OnDestroy {
   /** The details of a part from the state that has it, and from the base state when it changed there. */
   private async details(drawn: Drawn, index: number): Promise<[PartDetail, PartDetail | null]> {
     const found = at(drawn.sheet.parts, index);
+    if (this.proposing && isPlanned(proposalOf(this.shown()), found.id)) {
+      // What a plan adds is not in the code yet: there is nothing to read of it.
+      const planned: PartDetail = {
+        id: found.id,
+        title: found.title,
+        kind: found.kind,
+        role: found.role,
+        path: found.path,
+        line: null,
+        doc: 'Planned: not in the code yet.',
+        kinds: [],
+        implements: [],
+        built_with: [],
+        held_by: [],
+        members: [],
+        raises: [],
+        types: [],
+      };
+      return [planned, null];
+    }
     if (found.kind === 'library') {
       const library: PartDetail = {
         id: found.id,
@@ -1472,16 +1539,18 @@ export class MapPage implements OnDestroy {
     // A call into a library names its caller too, as what it returns can depend on the caller.
     const requests = wire.calls.map((call, i) => ({
       index: i,
-      call: !call.target_method
-        ? null
-        : wire.detour
-          ? [
-              at(parts, call.target).id,
-              call.target_method,
-              at(parts, call.source).id,
-              call.source_method,
-            ].join('|')
-          : `${at(parts, call.target).id}|${call.target_method}`,
+      // A call a plan adds is not in the code yet: it carries nothing to read.
+      call:
+        !call.target_method || (this.proposing && wire.statuses[i] === 'added')
+          ? null
+          : wire.detour
+            ? [
+                at(parts, call.target).id,
+                call.target_method,
+                at(parts, call.source).id,
+                call.source_method,
+              ].join('|')
+            : `${at(parts, call.target).id}|${call.target_method}`,
       state: wire.statuses[i] === 'removed' && base !== null ? base : this.head(),
     }));
     const signatures: WireData['signatures'][number][] = wire.calls.map(() => null);
@@ -1642,8 +1711,9 @@ export class MapPage implements OnDestroy {
       title: sheetTitle(this.index()?.project ?? sheet.title, this.nodes(), sheet.id),
       number: Math.max(1, sheets.findIndex((found) => found.id === sheet.id) + 1),
       count: sheets.length,
-      head: head.label,
-      base: this.state(this.base())?.label ?? null,
+      // A plan Claude proposed is compared with the state it was drawn on, as a second scan would be.
+      head: this.proposing ? 'Proposal' : head.label,
+      base: this.proposing ? head.label : (this.state(this.base())?.label ?? null),
       changed:
         comparison === null
           ? 0

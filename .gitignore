@@ -5,3 +5,5 @@ dist/
 .DS_Store
 # written by Claude Code when it loads the plugin
 plugin/.claude-plugin/types/
+# the data of the hub the App surface runs for schematic itself (hub/src/dev.ts)
+.dev/

@@ -63,19 +63,26 @@ function world(
       asked.push(JSON.parse(body))
       const parts = (JSON.parse(body) as { parts?: string[] }).parts ?? []
       if (parts.length === 0) return { value: { status: 400, ok: false, headers: {}, text: JSON.stringify({ error: 'name a sheet, parts or wires to show' }) } }
-      text = JSON.stringify({ text: 'Shown on the map: the sheet `hub`.', show: { sheet: 'hub', parts } })
+      text = JSON.stringify({ text: 'Shown on the schema: the sheet `hub`.', show: { sheet: 'hub', parts } })
     }
     if (e.url.endsWith('/files/show')) {
       asked.push(JSON.parse(body))
       const { path, line } = JSON.parse(body) as { path: string; line?: number }
       text = JSON.stringify({ text: `Shown in the files: \`${path}\`.`, show: { path, line: line ?? null } })
     }
+    // The hub typed "Zeg …" for the person speaking it.
+    if (e.url.endsWith('/spoken')) text = JSON.stringify({ spoken: (JSON.parse(body) as { prompt: string }).prompt.startsWith('Zeg') })
     if (e.url.endsWith('/sight')) text = JSON.stringify({ text: 'The person is looking at the sheet `hub`.', sight: { sheet: 'hub' } })
     if (e.url.endsWith('/github/show')) {
       asked.push(JSON.parse(body))
       text = JSON.stringify({ text: 'Shown on GitHub: the board of “Shop”, with #1 lit.', show: { view: 'board', items: [1] } })
     }
     if (e.url.endsWith('/files/sight')) text = JSON.stringify({ text: 'The person has `src/a.ts` open in the files.', sight: { path: 'src/a.ts' } })
+    if (e.url.endsWith('/app/show')) {
+      asked.push(JSON.parse(body))
+      text = JSON.stringify({ text: 'Shown on the app: the page /cart.', show: { path: '/cart', selector: null, options: [] } })
+    }
+    if (e.url.endsWith('/app/sight')) text = JSON.stringify({ text: 'The person has its app open on the workbench.', sight: { path: '/cart' } })
     if (e.url.endsWith('/permission')) {
       asked.push(JSON.parse(body))
       text = JSON.stringify(options.permission ?? {})
@@ -92,6 +99,7 @@ function world(
   })
   on('classic.PermissionRequest', () => ({}))
   on('classic.SessionStart', () => ({}))
+  on('classic.UserPromptSubmit', () => ({}))
   on('turn.step', async function* (_$, e) {
     yield { kind: 'text', index: 0, text: 'Hel', ref: 1 } as never
     yield { kind: 'text', index: 0, text: 'lo', ref: 2 } as never
@@ -239,6 +247,7 @@ test("the plugin's own tools never ask, in any mode: it runs them itself, before
   ])
   // Should one reach the engine after all, its permission request is allowed at once, plan mode or not.
   expect(await $.classic.PermissionRequest({ tool_name: 'mcp__hub-link__map_view', tool_input: {}, permission_mode: 'plan' } as never)).toEqual({ decision: { behavior: 'allow' } })
+  expect(await $.classic.PermissionRequest({ tool_name: 'mcp__hub-link__app_show', tool_input: {}, permission_mode: 'plan' } as never)).toEqual({ decision: { behavior: 'allow' } })
   // Another server's tool of the same name is not ours: the engine runs it, and asks.
   await $.tool.call({ tool: 'mcp__other__map_show', tool_use_id: 'u3' } as never)
   await $.classic.PermissionRequest({ tool_name: 'mcp__other__map_show', tool_input: {} } as never)
@@ -330,7 +339,7 @@ test('a /clear tells the hub the session it goes on in', async ($, on) => {
 test('with schematic set up, its queries are tools that run the CLI in the project', async ($, on) => {
   const w = world(on, { schematic: '/opt/schematic' })
   await $.session.start(start)
-  expect(w.registered).toEqual(['schematic_routes', 'schematic_trace', 'schematic_chip', 'schematic_flows', 'schematic_flow', 'files_show', 'files_view', 'map_show', 'map_view'])
+  expect(w.registered).toEqual(['schematic_routes', 'schematic_trace', 'schematic_chip', 'schematic_flows', 'schematic_flow', 'files_show', 'files_view', 'app_show', 'app_view', 'map_show', 'map_view'])
   // schematic is not on the PATH, so the way to scan names it in full.
   expect(w.described[0]).toContain("`'/opt/schematic' --project . scan`")
   const answer = await $.tool.run({ tool: 'mcp__hub-link__schematic_trace', tool_use_id: 'u1', start: 'GET /api/items' } as never)
@@ -346,7 +355,7 @@ test('Claude shows the person parts of the map and asks what they have in sight,
   const shown = await $.tool.run({ tool: 'mcp__hub-link__map_show', tool_use_id: 'u1', parts: ['hub.chats'], note: 'Here', consent: 'x' } as never)
   expect(w.asked).toEqual([{ parts: ['hub.chats'], note: 'Here' }])
   // A tool's result is text, as the engine checks it.
-  expect(shown).toMatchObject({ result: 'Shown on the map: the sheet `hub`.', content: [{ type: 'text', text: 'Shown on the map: the sheet `hub`.' }] })
+  expect(shown).toMatchObject({ result: 'Shown on the schema: the sheet `hub`.', content: [{ type: 'text', text: 'Shown on the schema: the sheet `hub`.' }] })
   expect(await $.tool.run({ tool: 'map_show', tool_use_id: 'u2' } as never)).toEqual({ deny: 'name a sheet, parts or wires to show' })
   const seen = await $.tool.run({ tool: 'mcp__hub-link__map_view', tool_use_id: 'u3' } as never)
   expect((seen as { content?: { text: string }[] }).content?.[0]?.text).toBe('The person is looking at the sheet `hub`.')
@@ -376,6 +385,47 @@ test('Claude opens a file at the lines it means and asks what the person has ope
   expect(w.fetched.filter((call) => call.includes('/files/'))).toEqual(['POST http://hub/link/chat1/files/show', 'GET http://hub/link/chat1/files/sight'])
 })
 
+test('Claude proposes a plan on the map: what it adds, changes and removes reaches the hub as named', async ($, on) => {
+  const w = world(on, { schematic: '/opt/schematic' })
+  await $.session.start(start)
+  const plan = {
+    added: [{ name: 'proposals.py', in: 'schematic/src/schematic', kind: 'file' }],
+    changed: ['schematic.api'],
+    removed: ['old.py'],
+    wires: [{ from: 'schematic.api', to: 'proposals.py', status: 'added' }],
+    note: 'Step 1',
+  }
+  await $.tool.call({ tool: 'mcp__hub-link__map_show', tool_use_id: 'u9', ...plan } as never)
+  expect(w.asked).toEqual([plan])
+})
+
+test('plan mode reminds Claude to walk the plan on the schema, where the schema is there', async ($, on) => {
+  on('prompt.attachment', (_$, e) => ({ text: e.text }))
+  const reminder = (reminder: 'full' | 'sparse') =>
+    $.prompt.attachment({ type: 'plan_mode', text: 'Plan mode is on.', origin: { kind: 'engine' }, detail: { reminder, planFilePath: '/tmp/plan.md', hasPlan: true } } as never)
+  // No map in this chat yet: the reminder is the engine's.
+  world(on, { schematic: '/opt/schematic' })
+  expect((await reminder('full')).text).toBe('Plan mode is on.')
+  await $.session.start(start)
+  expect((await reminder('full')).text).toMatch(/^Plan mode is on\.\n\nIn schematic, the person approves your plan beside the project's schema\. Once the plan is written, and before you call ExitPlanMode, walk it on the schema with map_show/)
+  expect((await reminder('sparse')).text).toBe('Plan mode is on.\n\nBefore ExitPlanMode, walk the plan on the schema with map_show: what each step adds, changes and removes.')
+})
+
+test("Claude opens a page of the chat's app, offers options there, and asks what the person selected, through the hub", async ($, on) => {
+  const w = world(on)
+  await $.session.start(start)
+  const options = [
+    { label: 'Right', css: '.a { justify-content: flex-end }', component: 'Bar' },
+    { label: 'Wide', css: '.a { width: 100% }' },
+  ]
+  await $.tool.call({ tool: 'mcp__hub-link__app_show', tool_use_id: 'u9', path: '/cart', options, restart: true, other: 1 } as never)
+  expect(w.asked).toEqual([{ path: '/cart', options, restart: true }])
+  expect(w.posted.find((event) => event.type === 'tool.result')).toMatchObject({ tool: 'mcp__hub-link__app_show', text: 'Shown on the app: the page /cart.', show: { path: '/cart' } })
+  const seen = await $.tool.run({ tool: 'app_view', tool_use_id: 'u10' } as never)
+  expect((seen as { content?: { text: string }[] }).content?.[0]?.text).toBe('The person has its app open on the workbench.')
+  expect(w.fetched.filter((call) => call.includes('/app/'))).toEqual(['POST http://hub/link/chat1/app/show', 'GET http://hub/link/chat1/app/sight'])
+})
+
 test('what map_show showed goes with its result, for the chat to show again', async ($, on) => {
   const w = world(on, { schematic: '/opt/schematic' })
   await $.session.start(start)
@@ -385,7 +435,7 @@ test('what map_show showed goes with its result, for the chat to show again', as
     id: 'u4',
     tool: 'mcp__hub-link__map_show',
     ok: true,
-    text: 'Shown on the map: the sheet `hub`.',
+    text: 'Shown on the schema: the sheet `hub`.',
     show: { sheet: 'hub', parts: ['hub.chats'] },
   })
 })
@@ -393,7 +443,7 @@ test('what map_show showed goes with its result, for the chat to show again', as
 test("without schematic only the files' tools are there", async ($, on) => {
   const w = world(on)
   await $.session.start(start)
-  expect(w.registered).toEqual(['files_show', 'files_view'])
+  expect(w.registered).toEqual(['files_show', 'files_view', 'app_show', 'app_view'])
 })
 
 test('an unlinked session gets no tools of the workbench', async ($, on) => {
@@ -428,10 +478,30 @@ test('hello carries the model; a main-loop request posts its model and effort wh
 test('for a project on GitHub, Claude lights its issues on the GitHub surface, through the hub', async ($, on) => {
   const w = world(on, { github: 'acme/shop' })
   await $.session.start(start)
-  expect(w.registered).toEqual(['files_show', 'files_view', 'github_show', 'github_view'])
+  expect(w.registered).toEqual(['files_show', 'files_view', 'app_show', 'app_view', 'github_show', 'github_view'])
   await $.tool.call({ tool: 'mcp__hub-link__github_show', tool_use_id: 'u7', items: [1], view: 'board', note: 'Next up' } as never)
   expect(w.asked).toEqual([{ items: [1], view: 'board', note: 'Next up' }])
   expect(w.posted.find((event) => event.type === 'tool.result')).toMatchObject({ tool: 'mcp__hub-link__github_show', show: { view: 'board', items: [1] } })
   await $.tool.run({ tool: 'github_view', tool_use_id: 'u8' } as never)
   expect(w.fetched.filter((call) => call.includes('/github/'))).toEqual(['POST http://hub/link/chat1/github/show', 'GET http://hub/link/chat1/github/sight'])
+})
+
+test('a prompt the person spoke tells Claude it was heard, and that the answer is read aloud; a typed one tells nothing', async ($, on) => {
+  const w = world(on)
+  await $.session.start(start)
+  const spoken = await $.classic.UserPromptSubmit({ prompt: 'Zeg eens hoe de hub werkt' } as never)
+  expect(spoken.additionalContext?.length).toBe(1)
+  expect(spoken.additionalContext?.[0]).toContain('read aloud')
+  expect(spoken.additionalContext?.[0]).toContain('Whisper')
+  const typed = await $.classic.UserPromptSubmit({ prompt: 'Leg uit hoe de hub werkt' } as never)
+  expect(typed.additionalContext).toBeUndefined()
+  expect(w.fetched.filter((call) => call.endsWith('/spoken'))).toEqual(['POST http://hub/link/chat1/spoken', 'POST http://hub/link/chat1/spoken'])
+})
+
+test('without the hub a prompt is not asked about', async ($, on) => {
+  const w = world(on, { linked: false })
+  await $.session.start(start)
+  const typed = await $.classic.UserPromptSubmit({ prompt: 'Zeg eens' } as never)
+  expect(typed.additionalContext).toBeUndefined()
+  expect(w.fetched).toEqual([])
 })

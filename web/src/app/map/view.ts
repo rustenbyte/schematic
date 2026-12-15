@@ -12,7 +12,7 @@ import {
   reference,
   wireKey,
 } from './model';
-import { cloud, element, path, text } from './svg';
+import { element, path, text } from './svg';
 
 const ZONE = 260;
 const REF_CHAR = 5.6;
@@ -354,10 +354,6 @@ export class SheetView {
     g.addEventListener('mouseenter', () => this.focus({ part: index }));
     g.addEventListener('mouseleave', () => this.focus(null));
     const { w, h } = placed;
-    if (status === 'changed') {
-      element('path', { d: cloud(-10, -10, w + 20, h + 20, 7), class: 'cloud' }, g);
-      text(g, -16, -12, 'Δ', 'delta');
-    }
     if (part.kind === 'library') {
       this.library(g, part, index, w, h);
       return g;
@@ -396,7 +392,7 @@ export class SheetView {
         const lit = facts?.rows.get(index)?.has(row) ?? false;
         const other = row === OTHER;
         const method = change?.methods[row] ?? 'same';
-        const mark = method === 'added' ? '+ ' : method === 'removed' ? '− ' : '';
+        const mark = method === 'added' ? '+ ' : method === 'removed' ? '− ' : method === 'changed' ? 'Δ ' : '';
         text(
           g,
           8,
