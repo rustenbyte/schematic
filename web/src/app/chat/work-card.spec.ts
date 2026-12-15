@@ -175,7 +175,7 @@ describe('WorkCard', () => {
     TestBed.configureTestingModule({ providers: [provideRouter([]), { provide: Api, useValue: { workStatus: async () => clean } }] });
     const same = { base: 'b', head: 'h', top: 'shop', focus: 'shop', sheets: [{ id: 'shop', title: 'shop', parent: null, status: 'same' as const, changes: 0 }] };
     const mounted = await mount(work({ map: same }));
-    expect(mounted.element.textContent).toContain('No part or call of the schema changes');
+    expect(mounted.element.textContent).toContain('None of the changed files are on the schema');
     expect(mounted.button('Show the change on the schema')).toBeUndefined();
   });
 

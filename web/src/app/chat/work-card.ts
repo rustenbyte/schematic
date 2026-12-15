@@ -202,7 +202,7 @@ const FILE_MARK: Record<WorkFile['status'], string> = { added: 'A', modified: 'M
                 <app-icon name="sheet" [size]="13" /> Show the change on the schema
               </button>
             } @else {
-              <p class="line faint">No part or call of the schema changes: the change is inside them.</p>
+              <p class="line faint">None of the changed files are on the schema.</p>
             }
           }
         </div>

@@ -181,7 +181,9 @@ and 300 files, and answers 200 `{text}`: what was put to the person, and that Cl
 It then compares `base` and `head` on the project's map: it scans each commit not yet among the engine's states
 (`schematic scan --revision`, one at a time per project, after a running scan of the working tree), asks the engine's
 `compare/<base>/<head>`, and records `work.map` with the sheets and the one to open first (`focus`, the deepest that
-holds every change). Without a map it records why.
+holds every change). Without a map it records why. The engine counts code changed line by line (git's diff of the
+two states) as well as structure: the function, class or module holding a changed line is changed, and every folder
+above it.
 
 The chat's `review` is `{workId, title, at}` while it has open work: it counts as waiting for the person, and the turn
 that presented it notifies "Work to accept: <title>".

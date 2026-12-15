@@ -97,6 +97,12 @@ hub ─ 127.0.0.1:4410…4419  a port of its own for each chat's running app (it
   settings and copies what `.worktreeinclude` names (an `.env`, say); dependencies are installed in it as needed. The
   workflow's Files view reads the worktree. Archiving a workflow puts its worktree away if nothing would be lost, and its
   branch too when all of it is merged; opening the workflow again brings the worktree back.
+- **Work to accept.** When a workflow's work is done, Claude pushes it, opens its pull request and puts it to you
+  (`work_ready`): a card of its own in the chat, and "Work to accept" in the sidebar and in a notification. The card
+  holds Claude's summary, the commits and files, the pull request's checks, the change on the schema (the default
+  branch and the work's branch scanned and compared) and what Claude showed you while finishing, the app included.
+  **Accept changes** merges the pull request at the commit you were shown and brings the project's folder up to date;
+  **Send back** (N) tells Claude what to change, as your own message. Claude never merges.
 - **Stopped workflows** resume with `claude --resume`. Workflows left idle for an hour are stopped to save memory (their
   apps with them), and your next message starts them again.
 - **Menus**: right-click a workflow or a project in the sidebar, or a part of the schema (Shift+F10 or the menu key from
@@ -122,6 +128,9 @@ as a sheet at the four C4 levels, with the HTTP routes, the call paths and the f
   `~/.cache/schematic/`, never into the project. With no packages set, schematic finds them itself; otherwise the
   project's packages are passed as `--package` (`web`, `api=server/src`, …).
 - **Out of date**: the app tells when code files changed after the last scan.
+- **Comparing two states** of the code (two scanned commits, or one and the working tree) draws what was added, changed
+  and removed. A part changed when any of its code did: git tells which lines changed, and the function, class or
+  module that holds each one is changed, and every folder above it.
 - **In every workflow**, Claude has schematic's read-only queries as tools (`schematic_routes`, `schematic_trace`,
   `schematic_chip`, `schematic_flows`, `schematic_flow`), allowed without asking.
 - **Ask about this** (A, or a part's right-click menu) puts what is selected on the schema, a part, a wire, a flow or

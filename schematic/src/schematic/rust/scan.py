@@ -148,6 +148,7 @@ class Reading:
                     fullname=name,
                     module=self._crate.module_of(name),
                     line=definition.line,
+                    end=tokens[definition.end - 1].line + 1 if definition.end > definition.first else None,
                     is_async="async" in before,
                     params=params,
                     returns=returns,
