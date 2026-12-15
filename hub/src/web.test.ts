@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { request } from 'node:http'
 import type { Server } from 'node:http'
 import { join } from 'node:path'
@@ -395,9 +395,15 @@ test('each surface has its own show and sight: the map by name, and the files', 
   assert.equal(shown.at(-1)!.surface, 'files')
   const told = shown.at(-1)!.show as FilesShow
   assert.deepEqual({ chatId: told.chatId, path: told.path, line: told.line, end: told.end, note: told.note }, { chatId: chat.id, path: 'src/orders.ts', line: 7, end: 20, note: 'The total' })
-  // A chat in a worktree of its own names the file there: the same path in the project.
+  // A chat in a worktree of its own names the file there: the same path in the project, read where the chat has it.
   const own = await call({ ...link, method: 'POST', path: `/link/${chat.id}/files/show`, body: { path: join(alpha!.path, '.claude', 'worktrees', chat.id, 'src/orders.ts'), line: 2 } })
   assert.equal((own.body as { text: string }).text, 'Shown in the files: `src/orders.ts`, line 2 marked.')
+  const worktree = join(alpha!.path, '.claude', 'worktrees', chat.id)
+  await mkdir(join(worktree, 'src'), { recursive: true })
+  await writeFile(join(worktree, 'src/orders.ts'), 'a\nb\nc\nd\nwith more lines on the branch\n'.repeat(5))
+  const branch = await call({ ...link, method: 'POST', path: `/link/${chat.id}/files/show`, body: { path: join(worktree, 'src/orders.ts'), line: 24 } })
+  assert.equal((branch.body as { text: string }).text, 'Shown in the files: `src/orders.ts`, line 24 marked.')
+  await rm(worktree, { recursive: true })
   const bad = async (body: unknown) => (await call({ ...link, method: 'POST', path: `/link/${chat.id}/files/show`, body })).body
   assert.deepEqual(await bad({ path: 'src/orders.ts', line: 21 }), { error: 'src/orders.ts has 20 lines' })
   assert.deepEqual(await bad({ path: 'src/nope.ts' }), { error: 'src/nope.ts is not there' })

@@ -425,11 +425,13 @@ export function filesSurface(files: ProjectFiles): Surface<FilesSight, FilesShow
     tell: tellFilesSight,
     async show(projectPath, chatId, asked, open) {
       if (typeof asked.path !== 'string' || asked.path.trim() === '') throw new UserError('path names the file to show')
-      // A chat in a worktree of its own names its files there: the same path in the project.
+      // A chat in a worktree of its own names its files there, and they are read there: its lines, as it changed
+      // them. Its workflow's Files shows that worktree. Without one (it was put away), the project's.
       const own = worktreePath(projectPath, chatId)
       const given = asked.path.trim()
       const path = given.startsWith(own + sep) ? relative(own, given) : given
-      const file = await files.read(projectPath, inProject(projectPath, path))
+      const root = (await stat(own).catch(() => null))?.isDirectory() === true ? own : projectPath
+      const file = await files.read(root, inProject(projectPath, path))
       let line = lineNumber(asked.line, 'line')
       let end = lineNumber(asked.end, 'end')
       if (file.kind === 'text') {
