@@ -57,6 +57,12 @@ export class UserError extends Error {}
  */
 export type PermissionAnswer = { allow?: boolean; always?: boolean; answers?: string[]; message?: string }
 
+/**
+ * What the plugin's request for a permission hears: the answer; `{wait}` when it was held as long as one request may
+ * last and the request is still open, so the plugin asks again; or `{}` when it closed with no answer from here.
+ */
+export type PermissionReply = PermissionAnswer | { wait: string }
+
 /** Why a request closed with no answer anywhere; none where the terminal answered it. */
 type CloseReason = 'ended' | 'restart'
 
@@ -68,14 +74,19 @@ type Ask = {
   questions: number
   /** The tool call it is for, where the plugin could tell: its result closes the ask. */
   toolUseId?: string
-  resolve: (answer: PermissionAnswer) => void
+  /** The plugin's request that waits on it now; none in the moment between one request and the next. */
+  waiter?: (reply: PermissionReply) => void
   /**
-   * Ends it without an answer from here, recording `type` (`permission.closed`, `permission.expired`). A closed one
-   * says why when nobody answered it in the terminal: `ended` (Claude stopped, or the turn ended) or `restart`.
+   * Ends it without an answer from here (`permission.closed`). It says why when nobody answered it in the terminal:
+   * `ended` (Claude stopped, or the turn ended) or `restart`.
    */
-  settle: (type: string, reason?: CloseReason) => void
-  timer: NodeJS.Timeout
+  settle: (reason?: CloseReason) => void
+  /** Ends the request that waits (`{wait}`), or, while none does, closes the ask when the plugin doesn't come back. */
+  timer?: NodeJS.Timeout
 }
+
+/** An answer given in the moment between two of the plugin's requests: the next one takes it. */
+type Given = { answer: PermissionAnswer; timer: NodeJS.Timeout }
 
 const QUESTION_TOOL = 'AskUserQuestion'
 /** Claude's plan, put to the person as it leaves plan mode: approved or sent back, never allowed for good. */
@@ -117,6 +128,7 @@ type Runtime = {
   inbox: Record<string, unknown>[]
   poll?: (messages: Record<string, unknown>[]) => void
   asks: Map<string, Ask>
+  given: Map<string, Given>
   usage?: Usage
   commands: Command[]
   lastActivity: number
@@ -193,6 +205,8 @@ const GITHUB_TOOLS = ['github_show', 'github_view']
 
 const TYPED_TIMEOUT_MS = 5000
 const POLL_MS = 25_000
+/** How long an open request waits for the plugin to ask again after `{wait}`, before it counts the plugin as gone. */
+const REJOIN_MS = 30_000
 
 function quote(value: string): string {
   return `'${value.replaceAll("'", `'\\''`)}'`
@@ -242,6 +256,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     for (const timer of this.timers) clearInterval(timer)
     for (const runtime of this.runtimes.values()) {
       for (const ask of runtime.asks.values()) clearTimeout(ask.timer)
+      for (const given of runtime.given.values()) clearTimeout(given.timer)
       runtime.poll?.([])
     }
   }
@@ -249,7 +264,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
   private runtime(id: string): Runtime {
     let runtime = this.runtimes.get(id)
     if (runtime === undefined) {
-      runtime = { status: 'stopped', connected: false, queue: [], spokenQueue: [], inbox: [], asks: new Map(), commands: [], lastActivity: Date.now(), startedAt: 0 }
+      runtime = { status: 'stopped', connected: false, queue: [], spokenQueue: [], inbox: [], asks: new Map(), given: new Map(), commands: [], lastActivity: Date.now(), startedAt: 0 }
       this.runtimes.set(id, runtime)
     }
     return runtime
@@ -420,7 +435,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     const runtime = this.runtime(id)
     if (runtime.status === 'stopped') return
     // Its requests go with it: the plugin's wait ends, and the cards say nobody answered.
-    for (const ask of [...runtime.asks.values()]) ask.settle('permission.closed', 'ended')
+    for (const ask of [...runtime.asks.values()]) ask.settle('ended')
     runtime.poll?.([])
     Object.assign(runtime, { status: 'stopped', connected: false, waitingFor: undefined, hint: undefined, poll: undefined, inbox: [], typedAt: undefined, model: undefined, effort: undefined, ended: true })
     this.notice(id, reason)
@@ -631,13 +646,14 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     runtime.asks.delete(askId)
     clearTimeout(ask.timer)
     this.add(id, 'permission.answer', { askId, ...given })
-    ask.resolve(given)
+    if (ask.waiter !== undefined) ask.waiter(given)
+    else runtime.given.set(askId, { answer: given, timer: setTimeout(() => runtime.given.delete(askId), REJOIN_MS) })
     this.changed(id)
   }
 
   /** Ends the open requests `which` picks as answered elsewhere: in the terminal, or (with `reason`) by nobody. */
   private closeAsks(id: string, which: (ask: Ask) => boolean, reason?: CloseReason): void {
-    for (const ask of [...this.runtime(id).asks.values()]) if (which(ask)) ask.settle('permission.closed', reason)
+    for (const ask of [...this.runtime(id).asks.values()]) if (which(ask)) ask.settle(reason)
   }
 
   // The plugin's side.
@@ -676,8 +692,13 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     if (runtime.poll !== undefined) runtime.poll(runtime.inbox.splice(0))
   }
 
-  /** Holds a permission request until the phone answers, the terminal does (the request closes) or time runs out. */
-  ask(id: string, request: { tool: unknown; input: unknown; canAlways: unknown; toolUseId?: unknown }, signal: AbortSignal): Promise<PermissionAnswer> {
+  /**
+   * Holds a permission request until the person answers it here, the terminal does (the plugin's request closes) or
+   * nobody can any more (Claude stopped, the turn ended). It has no deadline of its own: a request of the plugin's may
+   * last ten minutes, so each is held `permissionHoldSeconds` and then hears `{wait}`, and the plugin asks again
+   * (`wait`) while the card stays open.
+   */
+  ask(id: string, request: { tool: unknown; input: unknown; canAlways: unknown; toolUseId?: unknown }, signal: AbortSignal): Promise<PermissionReply> {
     const runtime = this.runtime(id)
     const askId = randomBytes(6).toString('base64url')
     const tool = str(request.tool)
@@ -690,19 +711,58 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
       canAlways: request.canAlways === true && questions === 0 && tool !== PLAN_TOOL,
       ...(toolUseId === undefined ? {} : { toolUseId }),
     })
-    return new Promise((resolve) => {
-      const settle = (type: string, reason?: CloseReason) => {
+    const ask: Ask = {
+      id: askId,
+      tool,
+      questions,
+      toolUseId,
+      settle: (reason) => {
         if (!runtime.asks.has(askId)) return
         runtime.asks.delete(askId)
-        clearTimeout(timer)
-        this.add(id, type, { askId, ...(reason === undefined ? {} : { reason }) })
-        resolve({})
+        clearTimeout(ask.timer)
+        this.add(id, 'permission.closed', { askId, ...(reason === undefined ? {} : { reason }) })
+        ask.waiter?.({})
         this.changed(id)
+      },
+    }
+    runtime.asks.set(askId, ask)
+    this.changed(id)
+    return this.hold(ask, signal)
+  }
+
+  /**
+   * The plugin asking again for a request it heard `{wait}` for: the answer given meanwhile, `{wait}` once more, or
+   * `{}` when it has closed.
+   */
+  wait(id: string, askId: string, signal: AbortSignal): Promise<PermissionReply> {
+    const runtime = this.runtime(id)
+    const given = runtime.given.get(askId)
+    if (given !== undefined) {
+      clearTimeout(given.timer)
+      runtime.given.delete(askId)
+      return Promise.resolve(given.answer)
+    }
+    const ask = runtime.asks.get(askId)
+    if (ask === undefined || ask.waiter !== undefined) return Promise.resolve({})
+    return this.hold(ask, signal)
+  }
+
+  /** Waits on an open request with one of the plugin's requests, which closes it if it ends first. */
+  private hold(ask: Ask, signal: AbortSignal): Promise<PermissionReply> {
+    clearTimeout(ask.timer)
+    return new Promise((resolve) => {
+      ask.waiter = (reply) => {
+        clearTimeout(ask.timer)
+        ask.waiter = undefined
+        resolve(reply)
       }
-      const timer = setTimeout(() => settle('permission.expired'), this.config.permissionTimeoutSeconds * 1000)
-      runtime.asks.set(askId, { id: askId, tool, questions, toolUseId, resolve, settle, timer })
-      signal.addEventListener('abort', () => settle('permission.closed'))
-      this.changed(id)
+      ask.timer = setTimeout(() => {
+        ask.waiter = undefined
+        // Nobody waits on it until the plugin asks again: a plugin that doesn't is gone.
+        ask.timer = setTimeout(() => ask.settle(), REJOIN_MS)
+        resolve({ wait: ask.id })
+      }, this.config.permissionHoldSeconds * 1000)
+      signal.addEventListener('abort', () => ask.settle())
     })
   }
 

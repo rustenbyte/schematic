@@ -21,8 +21,8 @@ export type ToolResult = {
 
 /**
  * Where a request stands: open here, answered here, answered in the terminal (`closed`), left to the terminal when
- * nobody answered here in time (`expired`) or when the app restarted (`left`), or ended with no answer anywhere
- * (`ended`: Claude stopped, or its turn ended).
+ * the app restarted (`left`) or, in chats from before requests waited, when nobody answered here in time (`expired`),
+ * or ended with no answer anywhere (`ended`: Claude stopped, or its turn ended).
  */
 export type AskState = 'open' | 'allowed' | 'denied' | 'closed' | 'expired' | 'left' | 'ended';
 

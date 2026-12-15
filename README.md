@@ -34,8 +34,8 @@ hub ─ 127.0.0.1:4410…4419  a port of its own for each chat's running app (it
   and its answer. Click the line to see those steps. **Verbose mode** (the list button, the chat's menu or Ctrl+O)
   shows every step of the chat, its earlier turns included. Each chat keeps its own setting, the same on every device,
   and every step stays stored either way.
-- **Permission requests** appear in the app and in the terminal at once. Whichever you answer first wins. With no answer
-  from the app before the timeout, the terminal's question stays open.
+- **Permission requests** appear in the app and in the terminal at once. Whichever you answer first wins. They wait
+  for you as long as it takes: until you answer, Claude stops or the turn ends.
 - **Claude's questions** (AskUserQuestion) are a form in the chat: pick an option for each question, several where it
   asks for several, or type your own answer; Decline answers none. On the Mac, digits pick an option and Enter sends.
   The terminal asks at the same time, and an answer given there shows in the chat.
@@ -184,7 +184,7 @@ All settings live in `~/.schematic/config.json`. Everything is optional:
 | `pinned` | `[]` | more project folders |
 | `allowedLogins` | `[]` | Tailscale logins allowed in through Serve; when empty, the hub works only on the Mac itself |
 | `idleStopMinutes` | `60` | stops idle chats; `0` never stops them |
-| `permissionTimeoutSeconds` | `540` | how long a permission request waits for the app |
+| `permissionHoldSeconds` | `540` | how long the plugin's one request for a permission is held before it asks again; under the 600 a plugin's request may last. The permission itself waits until it is answered |
 | `claudeBin`, `tmuxBin` | `~/.local/bin/claude`, `/opt/homebrew/bin/tmux` | |
 | `schematicBin` | `schematic/.venv/bin/schematic` of this repository | `""` turns maps and schematic's tools off |
 | `ghBin` | `/opt/homebrew/bin/gh` | the GitHub CLI, logged in (`gh auth login`), that reads each project's GitHub; `""` turns GitHub off |
