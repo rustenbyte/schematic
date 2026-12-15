@@ -10,6 +10,7 @@ import type { EngineInterface, Register } from 'claude-code'
  * - long-polls the hub for requests (usage, commands, a sync after the hub restarts);
  * - puts permission requests and Claude's questions (AskUserQuestion) to the chat, while the terminal dialog stays
  *   open: whichever answers first wins;
+ * - with `CI_PROJECT` set, tells Claude it works in a worktree of its own, apart from that project folder
  * - with `CI_SCHEMATIC` set, gives Claude schematic's read-only queries as tools, and the project's map in the app
  *   beside the chat: `map_show` shows the person parts of it, `map_view` tells what they have in sight there.
  *
@@ -82,6 +83,17 @@ const SHOWING_IMAGES =
   'The person follows this session in schematic, a web app, often on their phone. Besides your text, it shows them ' +
   'the images your tool results hold: a Read of an image file, a screenshot tool\'s picture. To show them a screenshot ' +
   'or any other image, Read its file; a path alone shows them nothing.'
+
+/** What Claude learns at each session start in a chat that has a worktree of its own (`CI_PROJECT`). */
+function inWorktree(project: string): string {
+  return (
+    `This chat works in its own git worktree of the project, on a branch of its own, so that other chats and the ` +
+    `project's own folder (${project}) are not touched by your work. Make every change here, never in ${project}. ` +
+    'Commit to this branch; when the work is ready, push it and open a pull request into the default branch, and ' +
+    'leave merging to the person. A new worktree has no installed dependencies (node_modules, virtual environments): ' +
+    'install them before you run what needs them.'
+  )
+}
 
 const SCHEMATIC_LIMIT = 60_000
 
@@ -629,7 +641,9 @@ export const register: Register = (on) => {
     const result = await next(e)
     // It may come before `session.start` has read the environment.
     if (!linked() && !(await $.env.get('CI_CHAT'))) return result
-    return { ...result, additionalContext: [...(result.additionalContext ?? []), SHOWING_IMAGES] }
+    const project = await $.env.get('CI_PROJECT')
+    const told = project ? [SHOWING_IMAGES, inWorktree(project)] : [SHOWING_IMAGES]
+    return { ...result, additionalContext: [...(result.additionalContext ?? []), ...told] }
   }).catch(($, e, next) => next(e))
 
   // The terminal's dialog stays open meanwhile: whichever is answered first wins. Claude's questions come here too

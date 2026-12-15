@@ -85,6 +85,11 @@ function isTyping(target: EventTarget | null): boolean {
             <span class="sep" aria-hidden="true">/</span>
             <span class="ellipsis">{{ projectName() }}</span>
           }
+          @if (chat()?.branch; as branch) {
+            <span class="branch" [title]="'Works in its own worktree, on branch ' + branch">
+              <app-icon name="branch" [size]="12" [stroke]="2" /><span class="ellipsis">{{ branch }}</span>
+            </span>
+          }
           @if (engine(); as e) {
             <button
               type="button"
@@ -322,7 +327,7 @@ function isTyping(target: EventTarget | null): boolean {
               <app-changes [items]="items()" [root]="root()" />
             } @else if (side() === 'files') {
               @if (chat(); as c) {
-                <app-files [projectId]="c.projectId" [path]="openFile()?.path ?? null" [line]="openFile()?.line ?? null" [stamp]="toolStamp()" (go)="showFile(c.projectId, $event)" />
+                <app-files [projectId]="c.workdirId" [path]="openFile()?.path ?? null" [line]="openFile()?.line ?? null" [stamp]="toolStamp()" (go)="showFile(c.workdirId, $event)" />
               }
             } @else {
               <app-console [chatId]="chatId()" [running]="running()" />
@@ -346,6 +351,7 @@ function isTyping(target: EventTarget | null): boolean {
     .sub .status { gap: 6px; }
     .sub .status.attention { color: var(--waiting); font-weight: 500; }
     .sub .dot { width: 6px; height: 6px; }
+    .sub .branch { display: inline-flex; align-items: center; gap: 4px; min-width: 0; font-family: var(--mono); color: var(--text); }
     .sep { color: var(--border-strong); }
     .engine { display: inline-block; height: 18px; line-height: 16px; padding: 0 7px; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease); }
     @media (max-width: 640px) { .engine .effort { display: none; } }
@@ -473,7 +479,8 @@ export class ChatPage implements OnDestroy {
   };
 
   protected readonly chat = computed(() => this.live.chats().get(this.chatId()) ?? this.fetched());
-  protected readonly root = computed(() => this.chat()?.projectPath ?? '');
+  /** Where its paths are read from: the chat's own worktree, or the project's folder. */
+  protected readonly root = computed(() => this.chat()?.workdir ?? '');
   protected readonly projectName = computed(() => {
     const chat = this.chat();
     return chat === null ? '' : (this.workspace.project(chat.projectId)?.name ?? chat.projectPath.split('/').pop() ?? '');
@@ -507,7 +514,7 @@ export class ChatPage implements OnDestroy {
   protected readonly changeCount = computed(() => fileChanges(this.items()).length);
   protected readonly openFile = computed(() => {
     const file = this.file();
-    return file !== null && file.projectId === this.chat()?.projectId ? file : null;
+    return file !== null && file.projectId === this.chat()?.workdirId ? file : null;
   });
   /** Moves with each tool Claude finishes: files may have changed, so the Files panel reads them again. */
   protected readonly toolStamp = computed(() => this.items().reduce((count, item) => count + (item.kind === 'tool' && item.result !== undefined ? 1 : 0), 0));
@@ -557,7 +564,7 @@ export class ChatPage implements OnDestroy {
   /** A claude that waits in its terminal before connecting (the folder trust question, or it exited). */
   protected readonly waiting = computed(() => {
     const chat = this.chat();
-    return chat?.status === 'starting' && chat.hint ? { id: chat.id, folder: chat.projectPath, hint: chat.hint } : null;
+    return chat?.status === 'starting' && chat.hint ? { id: chat.id, folder: chat.workdir, hint: chat.hint } : null;
   });
 
   protected readonly banner = computed<{ text: string; warn?: boolean; console?: boolean; start?: boolean } | null>(() => {
@@ -577,14 +584,14 @@ export class ChatPage implements OnDestroy {
   constructor() {
     inject(FileOpener).handle((path, line) => {
       const chat = this.chat();
-      const relative = chat === null ? null : inProject(path, chat.projectPath);
+      const relative = chat === null ? null : inProject(path, chat.workdir);
       if (chat === null || relative === null) return;
-      // Beside the map there is no Files panel: the file opens on the project's Files page.
+      // Beside the map there is no Files panel: the file opens on the project's Files page (its own folder's copy).
       if (this.embedded()) {
         void this.router.navigate(['/p', chat.projectId, 'files'], { queryParams: { path: relative, line } });
         return;
       }
-      this.showFile(chat.projectId, { path: relative, line });
+      this.showFile(chat.workdirId, { path: relative, line });
       this.showSide('files');
     });
     effect(() => {

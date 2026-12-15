@@ -179,6 +179,22 @@ test("a project's files are read through the api, never outside the project", as
   assert.equal(outside.status, 400)
 })
 
+test("a chat in its own worktree has its files read from there, by the worktree's id", async () => {
+  const [alpha] = (await call({ path: '/api/projects' })).body as { id: string }[]
+  const chat = (await call({ method: 'POST', path: `/api/projects/${alpha!.id}/chats`, headers: app, body: {} })).body as { id: string }
+  const worktree = join(r.dir, 'projects', 'alpha', '.claude', 'worktrees', chat.id)
+  await mkdir(worktree, { recursive: true })
+  await writeFile(join(worktree, 'notes.md'), 'on the branch\n')
+  r.store.updateChat(chat.id, { worktree, branch: `chat/${chat.id}` })
+  const seen = (await call({ path: `/api/chats/${chat.id}` })).body as { workdir: string; workdirId: string; projectId: string }
+  assert.equal(seen.workdir, worktree)
+  assert.notEqual(seen.workdirId, seen.projectId)
+  const file = await call({ path: `/api/projects/${seen.workdirId}/file?path=notes.md` })
+  assert.equal((file.body as { text: string }).text, 'on the branch\n')
+  assert.equal((await call({ path: `/api/projects/${alpha!.id}/file?path=notes.md` })).status, 400)
+  assert.equal((await call({ path: '/api/projects/nothing/tree?path=' })).status, 400)
+})
+
 test('an image is sent sandboxed, so an SVG opened on its own runs nothing', async () => {
   const [alpha] = (await call({ path: '/api/projects' })).body as { id: string }[]
   await writeFile(join(r.dir, 'projects', 'alpha', 'icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')

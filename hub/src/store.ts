@@ -23,6 +23,10 @@ export type ChatRecord = {
   archived: boolean
   /** Whether the app shows every step Claude takes in this chat, or folds them away behind what it says. */
   verbose: boolean
+  /** The chat's own git worktree of the project, where its claude runs; null runs it in the project folder itself. */
+  worktree: string | null
+  /** The branch the hub made for the worktree. */
+  branch: string | null
 }
 
 /** One stored event of a chat, in order. */
@@ -61,7 +65,9 @@ create table if not exists chats (
   updated_at integer not null,
   last_text text not null default '',
   archived integer not null default 0,
-  verbose integer not null default 0
+  verbose integer not null default 0,
+  worktree text,
+  branch text
 );
 create index if not exists chats_project on chats (project_path, updated_at);
 create table if not exists events (
@@ -143,6 +149,8 @@ function chatOf(row: Row): ChatRecord {
     lastText: String(row.last_text),
     archived: row.archived === 1,
     verbose: row.verbose === 1,
+    worktree: row.worktree === null || row.worktree === undefined ? null : String(row.worktree),
+    branch: row.branch === null || row.branch === undefined ? null : String(row.branch),
   }
 }
 
@@ -160,6 +168,8 @@ const COLUMNS: Record<keyof Omit<ChatRecord, 'id'>, string> = {
   lastText: 'last_text',
   archived: 'archived',
   verbose: 'verbose',
+  worktree: 'worktree',
+  branch: 'branch',
 }
 
 function sqlValue(value: unknown): string | number | null {
@@ -179,6 +189,8 @@ export class Store {
     const columns = new Set((this.db.prepare('pragma table_info(chats)').all() as Row[]).map((row) => String(row.name)))
     if (!columns.has('effort')) this.db.exec('alter table chats add column effort text')
     if (!columns.has('verbose')) this.db.exec('alter table chats add column verbose integer not null default 0')
+    if (!columns.has('worktree')) this.db.exec('alter table chats add column worktree text')
+    if (!columns.has('branch')) this.db.exec('alter table chats add column branch text')
   }
 
   close(): void {
@@ -189,7 +201,7 @@ export class Store {
     this.db
       .prepare(
         `insert into chats (id, project_path, title, session_id, launched, model, effort, permission_mode, secret,
-           created_at, updated_at, last_text, archived, verbose) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           created_at, updated_at, last_text, archived, verbose, worktree, branch) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         chat.id,
@@ -206,6 +218,8 @@ export class Store {
         chat.lastText,
         chat.archived ? 1 : 0,
         chat.verbose ? 1 : 0,
+        chat.worktree,
+        chat.branch,
       )
   }
 

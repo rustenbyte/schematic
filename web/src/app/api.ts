@@ -36,6 +36,12 @@ export type Chat = {
   asks: string[];
   /** The model and effort the running claude reports, defaults resolved. */
   reported?: { model?: string; effort?: string };
+  /** Its own git worktree of the project and the branch checked out there; null works in the project folder. */
+  worktree: string | null;
+  branch: string | null;
+  /** The folder its claude works in (the worktree, or the project's), and the id its files are read by. */
+  workdir: string;
+  workdirId: string;
 };
 
 export type Project = {
