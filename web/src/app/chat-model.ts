@@ -1,4 +1,4 @@
-import type { AppShow, ChatEvent, Delta, FilesShow, GitHubShow, MapShow, SurfaceName } from './api';
+import type { AppShow, ChatEvent, Checkout, Delta, FilesShow, GitHubShow, MapShow, SurfaceName, WorkCommit, WorkFile, WorkMap } from './api';
 
 export type Hunk = { oldStart: number; oldLines: number; newStart: number; newLines: number; lines: string[] };
 
@@ -30,6 +30,8 @@ export type AskState = 'open' | 'allowed' | 'denied' | 'closed' | 'expired' | 'l
 export const QUESTION_TOOL = 'AskUserQuestion';
 /** Claude's plan, put to the person as it leaves plan mode: a dialog in the terminal, a plan card in the chat. */
 export const PLAN_TOOL = 'ExitPlanMode';
+/** Claude's finished work, put to the person to accept: a work card in the chat. */
+export const WORK_TOOL = /(?:^|__)work_ready$/;
 
 export type QuestionOption = { label: string; description: string; preview: string };
 
@@ -98,9 +100,48 @@ export type Item =
       failed: boolean;
       agent: boolean;
     }
+  | WorkItem
   | { kind: 'end'; key: string; reason: string; durationMs: number; outputTokens: number }
   | { kind: 'cleared'; key: string }
   | { kind: 'notice'; key: string; text: string; level: string };
+
+/** Where a work Claude presented stands: waiting for the person, accepted (merged), sent back, or presented again. */
+export type WorkState = 'open' | 'accepted' | 'returned' | 'superseded';
+
+/** Claude's finished work, put to the person (work_ready): what it is, what it changed, and how the person decided. */
+export type WorkItem = {
+  kind: 'work';
+  key: string;
+  workId: string;
+  /** The work_ready call it came from; '' where the hub did not say. */
+  toolId: string;
+  title: string;
+  /** Claude's summary, in Markdown. */
+  summary: string;
+  branch: string;
+  into: string;
+  /** Where the branch left the default branch, and the commit presented: what is accepted. */
+  base: string;
+  head: string;
+  pull: { number: number; url: string; title: string };
+  commits: readonly WorkCommit[];
+  files: readonly WorkFile[];
+  /** How many commits and files there are beyond those listed. */
+  more: { commits: number; files: number };
+  /** What Claude showed the person while finishing it, since the person last wrote: its walk. */
+  steps: readonly ToolItem[];
+  /** The change on the schema; null while the two commits are being scanned. */
+  map: WorkMap | null;
+  state: WorkState;
+  /** Once accepted: the merge commit, whether the branch was taken off the remote, the project folder brought up. */
+  merged: string | null;
+  deleted: boolean;
+  checkout: Checkout | null;
+  /** What the person sent it back with. */
+  note: string | null;
+  /** Why accepting it failed, last time: it stays open. */
+  error: string;
+};
 
 function str(value: unknown): string {
   return typeof value === 'string' ? value : '';
@@ -190,6 +231,43 @@ export class ChatModel {
   private update(list: Item[], key: string, change: (item: Item) => Item): void {
     const at = list.findIndex((item) => item.key === key);
     if (at !== -1) list[at] = change(list[at]);
+  }
+
+  /**
+   * Claude put its finished work to the person: the card takes the place of the work_ready call that presented it,
+   * whose result then has nowhere to go (the card says it all). A call refused stays a step, its reason in it.
+   */
+  private presented(list: Item[], data: Record<string, unknown>): void {
+    const toolId = str(data['toolUseId']);
+    const at = toolId ? list.findIndex((item) => item.key === `tool:${toolId}`) : -1;
+    const pull = (data['pull'] ?? {}) as Partial<WorkItem['pull']>;
+    const more = (data['more'] ?? {}) as Partial<WorkItem['more']>;
+    const item: WorkItem = {
+      kind: 'work',
+      key: `work:${str(data['workId'])}`,
+      workId: str(data['workId']),
+      toolId,
+      title: str(data['title']),
+      summary: str(data['summary']),
+      branch: str(data['branch']),
+      into: str(data['into']),
+      base: str(data['base']),
+      head: str(data['head']),
+      pull: { number: num(pull.number) ?? 0, url: str(pull.url), title: str(pull.title) },
+      commits: Array.isArray(data['commits']) ? (data['commits'] as WorkCommit[]) : [],
+      files: Array.isArray(data['files']) ? (data['files'] as WorkFile[]) : [],
+      more: { commits: num(more.commits) ?? 0, files: num(more.files) ?? 0 },
+      steps: walked(list, at === -1 ? list.length : at, true),
+      map: null,
+      state: 'open',
+      merged: null,
+      deleted: false,
+      checkout: null,
+      note: null,
+      error: '',
+    };
+    if (at === -1) list.push(item);
+    else list[at] = item;
   }
 
   /**
@@ -343,6 +421,24 @@ export class ChatModel {
         });
         return;
       }
+      case 'work.ready':
+        return this.presented(list, data);
+      case 'work.map': {
+        const { workId, ...map } = data;
+        return this.update(list, `work:${str(workId)}`, (item) => (item.kind === 'work' ? { ...item, map: map as WorkMap } : item));
+      }
+      case 'work.accepted':
+        return this.update(list, `work:${str(data['workId'])}`, (item) =>
+          item.kind === 'work'
+            ? { ...item, state: 'accepted', merged: str(data['merged']) || null, deleted: data['deleted'] === true, checkout: (data['checkout'] ?? null) as Checkout | null, error: '' }
+            : item,
+        );
+      case 'work.failed':
+        return this.update(list, `work:${str(data['workId'])}`, (item) => (item.kind === 'work' ? { ...item, error: str(data['error']) } : item));
+      case 'work.returned':
+        return this.update(list, `work:${str(data['workId'])}`, (item) => (item.kind === 'work' ? { ...item, state: 'returned', note: str(data['note']) || null } : item));
+      case 'work.superseded':
+        return this.update(list, `work:${str(data['workId'])}`, (item) => (item.kind === 'work' && item.state === 'open' ? { ...item, state: 'superseded' } : item));
       case 'cleared':
         list.push({ kind: 'cleared', key: `c${event.seq}` });
         return;
@@ -377,13 +473,14 @@ const SAYING = new Set([QUESTION_TOOL, PLAN_TOOL]);
 
 /**
  * What Claude showed the person on the workbench before `at` and since its plan before that: the walk a plan's card
- * lists, each step a show that came back.
+ * lists, each step a show that came back. A work's walk (`work`) starts after the person last wrote, or the work before.
  */
-function walked(list: readonly Item[], at: number): ToolItem[] {
+function walked(list: readonly Item[], at: number, work = false): ToolItem[] {
   const steps: ToolItem[] = [];
   for (let index = at - 1; index >= 0; index--) {
     const item = list[index];
-    if (item.kind === 'plan') break;
+    if (item.kind === 'plan' || item.kind === 'work') break;
+    if (work && item.kind === 'prompt') break;
     if (item.kind === 'tool' && !item.agent && isShow(item.tool) !== null && item.result?.ok === true) steps.unshift(item);
   }
   return steps;

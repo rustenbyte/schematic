@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, Injectable, input, output, signal, untracked } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { Api } from '../api';
-import { STATUS_LABEL } from '../format';
+import { asksYou, STATUS_LABEL } from '../format';
 import { Icon, type IconName } from '../icon';
 import { Layout } from '../layout';
 import { Live } from '../live';
@@ -165,9 +165,9 @@ export class TitleEdit {
         <button type="button" class="name ellipsis" (click)="edit.start(c.id)" title="Rename">{{ c.title || 'New workflow' }}</button>
       }
       <span class="sub">
-        <span class="status" [class.attention]="c.asks.length > 0">
-          <span class="dot" [class]="c.status" [class.waiting]="c.asks.length > 0"></span>
-          {{ c.asks.length > 0 ? 'Needs your answer' : status[c.status] }}
+        <span class="status" [class.attention]="asksYou(c)">
+          <span class="dot" [class]="c.status" [class.waiting]="asksYou(c)"></span>
+          {{ c.asks.length > 0 ? 'Needs your answer' : c.review ? 'Work to accept' : status[c.status] }}
         </span>
         @if (layout.wide()) {
           @if (project(); as p) {
@@ -208,6 +208,7 @@ export class ScopeTitle {
   private readonly api = inject(Api);
   protected readonly edit = inject(TitleEdit);
   protected readonly status = STATUS_LABEL;
+  protected readonly asksYou = asksYou;
   readonly projectId = input.required<string>();
   readonly chatId = input<string | null>(null);
 

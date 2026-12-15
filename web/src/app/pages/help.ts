@@ -63,6 +63,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
       { keys: ['Y', 'A', 'N'], what: 'Allow, always allow, or deny the newest permission request, while the message box is empty' },
       { keys: ['1–9'], what: 'Pick an option of Claude’s question, while the message box is empty; the number after the last option types your own. Enter sends' },
       { keys: ['Y', 'N'], what: 'Approve Claude’s plan, or keep planning: N opens a note for Claude, Enter sends it back, Esc cancels' },
+      { keys: ['N'], what: 'Send back the work Claude put to you, with what to change: Enter sends it, Esc cancels. Accept changes has no key' },
       { keys: ['⌘P'], what: 'Go to a file, in the Files view' },
       { keys: ['⇧⌘F'], what: 'Search the workflow’s files' },
       { keys: ['←', '→'], what: 'The screenshots shown full size, one by one. Esc closes them' },
@@ -175,7 +176,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
           <p>
             A workflow is one piece of work on a project: a chat with Claude, in a git <strong>worktree</strong> of its own on a branch of its own
             (<code>chat/…</code>, made from the remote's default branch), with its own running <strong>app</strong>. Claude commits there and opens a
-            pull request from there; the project's own folder is not touched.
+            pull request from there; the project's own folder is not touched. On GitHub, Claude puts the finished work to you to accept.
           </p>
           <ul>
             <li>
@@ -259,7 +260,16 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               removes. Approve <kbd>Y</kbd> lets Claude start, in the mode it was in before planning. Keep planning <kbd>N</kbd> sends it back, with a note
               for Claude if you write one (<kbd>Enter</kbd> sends it). The card stays in the chat with how it was answered.
             </li>
-            <li>The workflows waiting for an answer are counted in the sidebar, and listed under Needs you on the Overview.</li>
+            <li>
+              <strong>Work to accept</strong>: when a workflow on GitHub is done, Claude pushes its branch, opens the pull request and puts the work to
+              you on a card of its own: its summary, the pull request with its checks, the commits and files, the change on the schema (the default
+              branch compared with the work's branch, scanned for it) and what Claude showed you while finishing, the app included.
+              <strong>Accept changes</strong> merges the pull request, only at the commit you were shown, takes the branch off GitHub and brings the
+              project's own folder up to it when it is on that branch with nothing changed. Nothing is deployed: restart what runs from it yourself.
+              Accept has no key, so a stray letter never merges. Send back <kbd>N</kbd> takes a note, which reaches Claude as your message
+              (<kbd>Enter</kbd> sends it). Presented again, the old card says so. Once accepted, the card offers to archive the workflow.
+            </li>
+            <li>The workflows waiting for an answer, or with work to accept, are counted in the sidebar, and listed under Needs you on the Overview.</li>
           </ul>
         </section>
 

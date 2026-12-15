@@ -45,6 +45,8 @@ export type Chat = {
   /** The folder its claude works in (the worktree, or the project's), and the id its files are read by. */
   workdir: string;
   workdirId: string;
+  /** Work its Claude put to the person to accept, while it waits for them. */
+  review?: { workId: string; title: string; at: number } | null;
 };
 
 export type Project = {
@@ -285,6 +287,25 @@ export type Shown = { projectPath: string } & (
 export class ApiError extends Error {}
 
 /** An answer to a waiting request: `answers` for Claude's questions, `message` with a refusal (a plan sent back). */
+/** A commit of a work, and a file it changed: added and removed lines, null for a binary file. */
+export type WorkCommit = { sha: string; subject: string };
+export type WorkFile = { path: string; from?: string; status: 'added' | 'modified' | 'deleted' | 'renamed'; added: number | null; removed: number | null };
+/** A sheet of the schema a work changed: new, gone or changed, and how many of its parts changed. */
+export type WorkSheet = { id: string; title: string; parent: string | null; status: 'same' | 'added' | 'removed' | 'changed'; changes: number };
+/** What the schema shows of a work: the default branch and the work's branch compared; or why it cannot. */
+export type WorkMap = { base: string; head: string; top: string; focus: string; sheets: WorkSheet[] } | { error: string };
+/** Where a work's pull request stands on GitHub now. */
+export type WorkStatus = {
+  state: 'open' | 'closed' | 'merged';
+  checks: 'passing' | 'failing' | 'running' | 'none';
+  mergeable: 'yes' | 'conflicts' | 'unknown';
+  draft: boolean;
+  /** Its branch moved since it was presented: what is accepted is no longer what was shown. */
+  moved: boolean;
+};
+/** Where the project's own folder stands after a work was accepted: brought up to the merge, or why not. */
+export type Checkout = { updated: true; head: string } | { updated: false; reason: string };
+
 export type Answer = { allow: boolean; always?: boolean; answers?: string[]; message?: string };
 
 /** The hub's API. Every change carries `X-CI`, which another site's page cannot send. */
@@ -435,6 +456,18 @@ export class Api {
   }
   /** Answers a permission request (`allow`, `always`), or Claude's questions: `answers` in their order, or a decline. */
   /** Answers a request: a permission, Claude's questions (`answers`), or its plan; a refusal may say why (`message`). */
+  /** Where the pull request of a work Claude presented stands now. */
+  workStatus(id: string, workId: string) {
+    return this.call<WorkStatus>('GET', `/api/chats/${id}/works/${workId}`);
+  }
+  /** Accepts a work: the hub merges its pull request. */
+  acceptWork(id: string, workId: string) {
+    return this.call<Chat>('POST', `/api/chats/${id}/works/${workId}/accept`, {});
+  }
+  /** Sends a work back, the note going to Claude as the person's message. */
+  returnWork(id: string, workId: string, note: string) {
+    return this.call<Chat>('POST', `/api/chats/${id}/works/${workId}/return`, { note });
+  }
   answer(id: string, askId: string, answer: Answer) {
     return this.call<null>('POST', `/api/chats/${id}/asks/${askId}`, {
       allow: answer.allow,

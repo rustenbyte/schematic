@@ -14,12 +14,14 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
 ## Workflow
 
 - The repository is `rustenbyte/schematic` on GitHub, private. `main` changes only through pull requests: work on a
-  branch, push it and open a PR. Never commit or push to `main`, and leave merging to the person.
+  branch, push it and open a PR. Never commit or push to `main`, and never merge.
 - Each chat the app starts works in its own worktree (`.claude/worktrees/<chat id>`) on its own branch, made from
   `origin/main`: commit there and open the PR from there. A new worktree has no `node_modules` or `.venv`: install
   what the checks need (`npm ci` in `hub/` and `web/`, `uv sync` in `schematic/`).
-- The live hub runs from the main checkout, which stays on `main`. After a merge, pull there, rebuild the web app and
-  restart the hub: `launchctl kickstart -k gui/$(id -u)/com.schematic.hub`.
+- When the work is done and checked, push it, open its PR, show what to look at (`app_show`, `files_show`) and put it
+  to the person with `work_ready`. They accept it in the app, which merges it, or send it back with what to change.
+- The live hub runs from the main checkout, which stays on `main`; accepting fast-forwards it. Then rebuild the web app
+  there and restart the hub: `launchctl kickstart -k gui/$(id -u)/com.schematic.hub`.
 
 ## Ground rules
 
@@ -59,6 +61,9 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
     GitHub as a surface (the items Claude lights, what the person has in sight). The person's changes are a short list
     (`GitHubEdit`: a Status, a milestone, open or closed), checked against what was read; keep it short. Claude changes
     GitHub with `gh` in Bash. The repository comes from the git remotes (`githubRepo` in `projects.ts`).
+  - `accept.ts`: the gate a chat's finished work passes (`work_ready`): checked to be whole (committed, pushed, an open
+    PR at the same commit), kept with its base and head, compared on the map (`compareCommits` scans both commits), and
+    accepted (the PR merged at the commit presented, the project folder fast-forwarded) or sent back as a message.
   - `worktrees.ts`: each chat's own git worktree and branch: made from the remote's default branch, named after the
     chat, put away when it is archived (if nothing would be lost) and made again when it is opened.
   - `apps.ts`: each chat's running app: the servers its `.claude/launch.json` names, run in the chat's worktree under a
@@ -80,6 +85,8 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
   Results go to `~/.cache/schematic/`, never into the project.
 - `web/`: an Angular 22 app (zoneless, signals, OnPush, standalone, no NgModules) with Vitest.
   - `chat-model.ts`: turns events into items.
+  - `chat/work-card.ts`: work to accept: Claude's summary, the PR and its checks, the change on the schema, Claude's
+    walk, Accept changes (no key: a stray letter must never merge) and Send back (N).
   - `pages/chat.ts`: the chat view.
   - `chat/*`: the chat's parts.
   - `files/*` and `pages/files.ts`: the code browser (tree, viewer, ⌘P, search), also the chat's Files panel.

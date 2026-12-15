@@ -42,7 +42,13 @@ plugin's events, the hub stores:
 - `permission.ask` (with `toolUseId` where the plugin named the call), `permission.answer` (`allow`, `always`,
   `answers` for Claude's questions, and `message` with a refusal that says why), `permission.closed` (answered in the
   terminal; with `reason: 'ended'` when nobody answered it because Claude stopped or the turn ended, and
-  `reason: 'restart'` when the hub before a restart left it open) and `permission.expired`.
+  `reason: 'restart'` when the hub before a restart left it open) and `permission.expired`;
+- the gate's, about a work Claude put to the person (below): `work.ready{workId, toolUseId?, title, summary, branch,
+  into, base, head, pull: {number, url, title}, commits: [{sha, subject}], files: [{path, from?, status, added,
+  removed}], more: {commits, files}}`, `work.map{workId, base, head, top, focus, sheets}` or `work.map{workId, error}`,
+  `work.accepted{workId, merged, deleted, checkout}` (`checkout` is `{updated: true, head}` or `{updated: false,
+  reason}`), `work.failed{workId, error}` (accepting it failed; it stays open), `work.returned{workId, note}` and
+  `work.superseded{workId, by}`.
 
 The mode a `hello` or `mode` reports becomes the chat's `permissionMode`, so that a resume (after an idle stop, say)
 starts claude in it again. The model and effort a `hello` or `model` reports are only shown (the chat's `reported`);
@@ -159,6 +165,27 @@ surface is not open. A bad request answers 400 `{error}`; so does a surface ther
 `POST /link/:chat/show` and `GET /link/:chat/sight` are the map's: the plugin a chat started with before the other
 surfaces asks there.
 
+### `POST /link/:chat/work`
+
+The gate: Claude puts its finished work to the person with the plugin's `work_ready {title, summary}`, which posts
+`{title, summary, toolUseId?}` here. The plugin offers it only to a chat in a worktree of its own (`CI_PROJECT`) whose
+project is on GitHub (`CI_GITHUB`), and the hub allows it with `--allowedTools`; like the surfaces' tools it never asks.
+
+The hub refuses (400 `{error}`, said so Claude can act on it) work that is not whole: no worktree, changes not
+committed (`.claude/settings.local.json` aside), a detached head, no remote, the branch not pushed or not at the commit
+checked out, no open pull request for it at that commit, or nothing beyond the branch it goes into. Otherwise it keeps
+the work in `works` (its `base`, the merge base with the pull request's base branch, and `head`, the commit
+presented), stands the chat's open work before it aside (`work.superseded`), records `work.ready` with up to 50 commits
+and 300 files, and answers 200 `{text}`: what was put to the person, and that Claude ends its turn and never merges.
+
+It then compares `base` and `head` on the project's map: it scans each commit not yet among the engine's states
+(`schematic scan --revision`, one at a time per project, after a running scan of the working tree), asks the engine's
+`compare/<base>/<head>`, and records `work.map` with the sheets and the one to open first (`focus`, the deepest that
+holds every change). Without a map it records why.
+
+The chat's `review` is `{workId, title, at}` while it has open work: it counts as waiting for the person, and the turn
+that presented it notifies "Work to accept: <title>".
+
 ## Hub → claude
 
 The hub types into the chat's tmux session: `load-buffer`, then `paste-buffer -p`, then `Enter`. It types the next
@@ -194,6 +221,9 @@ All routes live under `/api`. Every request that changes something needs `X-CI: 
 | `GET /api/chats/:id/commands`, `GET /api/chats/:id/screen` | slash commands; the terminal's text |
 | `POST /api/chats/:id/{send,unqueue,interrupt,keys,mode,start,stop,archive}` | `{text}`, `{index}`, `{}`, `{keys}`, `{}` (Shift+Tab), … |
 | `POST /api/chats/:id/asks/:ask` | `{allow, always, message?}`; Claude's questions: `{allow: true, answers}` or `{allow: false}`; its plan: `{allow: true}` or `{allow: false, message?}` |
+| `GET /api/chats/:id/works/:work` | where the work's pull request stands now: `{state: open\|closed\|merged, checks: passing\|failing\|running\|none, mergeable: yes\|conflicts\|unknown, draft, moved}` |
+| `POST /api/chats/:id/works/:work/accept` | `{}`: accepts the open work, answering the chat (below) |
+| `POST /api/chats/:id/works/:work/return` | `{note}` (required): sends it back, typing `Not accepted yet: <note>` into the chat as the person's message |
 | `GET /api/usage?days=` | `{limits, days: [{day, projectPath, turns, …tokens}]}` |
 | `GET /api/projects/:id/tree?path=` | a folder: `{path, entries: [{name, kind: dir\|file, link?, ignored?}], truncated?}` |
 | `GET /api/projects/:id/file?path=` | `{path, size, modifiedAt, kind: text\|binary\|image, text?, truncated?}` (the first MiB) |
@@ -209,6 +239,12 @@ All routes live under `/api`. Every request that changes something needs `X-CI: 
 A project's files are read only. Every `path` is relative to the project, and the hub refuses one that leaves it, by
 `..` or through a link. `.git` is never listed. Go to file and search skip what git ignores (`git ls-files`,
 `git grep --untracked`); a folder that is not a repository is walked instead, without `node_modules` and the like.
+
+Accepting merges the pull request with a merge commit (`PUT …/pulls/<n>/merge` with `sha` set to the commit
+presented, so a branch that moved since is not merged; a draft is marked ready first). One merged on GitHub meanwhile
+counts as accepted; one closed is refused. The hub then deletes the branch on the remote and fast-forwards the
+project's own folder to the merge, only when it is on the branch merged into and has no changes to tracked files
+(`checkout` says why not). It deploys nothing. A refusal or a failure records `work.failed` and answers 400.
 
 ### Maps
 
