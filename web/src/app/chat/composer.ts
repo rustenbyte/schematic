@@ -1,0 +1,335 @@
+import { ChangeDetectionStrategy, Component, computed, effect, ElementRef, inject, input, output, signal, viewChild } from '@angular/core';
+import { Api, type Command } from '../api';
+import { Icon } from '../icon';
+import { Layout } from '../layout';
+import { draftKey } from '../drafts';
+
+/** ⏸ as text: some systems draw it as an emoji otherwise. */
+const PAUSE = '⏸︎';
+
+/** The permission modes Shift+Tab steps through, as the terminal's footer shows them; another shows under its own name. */
+const MODES: Record<string, { glyph: string; label: string }> = {
+  default: { glyph: PAUSE, label: 'manual mode' },
+  acceptEdits: { glyph: '⏵⏵', label: 'accept edits' },
+  plan: { glyph: PAUSE, label: 'plan mode' },
+  auto: { glyph: '⏵⏵', label: 'auto mode' },
+  bypassPermissions: { glyph: '⏵⏵', label: 'bypass permissions' },
+  dontAsk: { glyph: '⏵⏵', label: "don't ask" },
+};
+
+/** Commands the hub refuses. */
+const HIDDEN = new Set(['login', 'logout']);
+
+/** The hub's own commands, listed even before claude has said which it has: they set this chat's alone. */
+const OWN: Record<string, string> = {
+  model: "This chat's model; Claude restarts with it and the conversation goes on",
+  effort: "This chat's effort; Claude restarts with it and the conversation goes on",
+};
+
+/** What `/model` and `/effort` take. */
+const VALUES: Record<string, { value: string; description: string }[]> = {
+  model: [
+    { value: 'opus', description: 'The latest Opus' },
+    { value: 'sonnet', description: 'The latest Sonnet' },
+    { value: 'haiku', description: 'The latest Haiku' },
+    { value: 'fable', description: 'The latest Fable' },
+    { value: 'default', description: 'Your default model' },
+  ],
+  effort: [
+    { value: 'low', description: 'Least thinking, fastest' },
+    { value: 'medium', description: 'Some thinking' },
+    { value: 'high', description: 'More thinking' },
+    { value: 'xhigh', description: 'Much more thinking' },
+    { value: 'max', description: 'The most thinking, slowest' },
+    { value: 'default', description: 'Your default effort' },
+  ],
+};
+
+/** A line of the list above the box: a command, or a value for the command typed. */
+type Suggestion = { key: string; label: string; description: string; fill: string };
+
+/** The message box: Enter sends on a keyboard, `/` lists the chat's commands, Esc stops Claude. */
+@Component({
+  selector: 'app-composer',
+  imports: [Icon],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <div class="composer">
+      @if (queue().length) {
+        <div class="queue" aria-label="Queued messages">
+          @for (queued of queue(); track $index) {
+            <div class="queued">
+              <span class="tag">Queued</span>
+              <span class="ellipsis grow">{{ queued }}</span>
+              <button class="icon-btn small-x" (click)="unqueue.emit($index)" aria-label="Remove from the queue"><app-icon name="x" [size]="14" /></button>
+            </div>
+          }
+        </div>
+      }
+      @if (suggestions().length) {
+        <ul class="suggest" role="listbox" aria-label="Commands">
+          @for (item of suggestions(); track item.key) {
+            <li role="option" [class.active]="$index === picked()" [attr.aria-selected]="$index === picked()" (mousedown)="$event.preventDefault(); pick(item)" (mouseenter)="picked.set($index)">
+              <span class="cmd">{{ item.label }}</span>
+              <span class="desc ellipsis">{{ item.description }}</span>
+              @if ($index === picked() && layout.desktop()) {
+                <kbd>Tab</kbd>
+              }
+            </li>
+          }
+        </ul>
+      }
+      <div class="box" [class.busy]="busy()">
+        <textarea
+          #area
+          rows="1"
+          [value]="text()"
+          [placeholder]="placeholder()"
+          (input)="onInput()"
+          (keydown)="onKey($event)"
+          enterkeyhint="send"
+          aria-label="Message"
+        ></textarea>
+        <div class="actions">
+          @if (busy()) {
+            <button class="btn small stop" (click)="interrupt.emit()" title="Stop Claude (Esc)"><app-icon name="stop" [size]="10" /> Stop</button>
+          }
+          <button class="send" [disabled]="!text().trim()" (click)="submit()" [attr.aria-label]="busy() ? 'Queue' : 'Send'" [title]="busy() ? 'Queue (Enter)' : 'Send (Enter)'">
+            <app-icon name="arrow-up" [size]="16" [stroke]="2.4" />
+          </button>
+        </div>
+      </div>
+      @if (shownMode() || layout.desktop()) {
+        <div class="foot">
+          @if (shownMode(); as m) {
+            <!-- The terminal's footer line: manual mode in grey alone, any other in its colour with the hint after. -->
+            <button type="button" class="mode" [attr.data-mode]="m.id" (click)="cycleMode.emit()" title="Next permission mode">
+              <span class="on"><span aria-hidden="true">{{ m.glyph }} </span>{{ m.label }} on</span>
+              @if (m.id !== 'default' || !layout.desktop()) {
+                <span class="hint"> ({{ layout.desktop() ? 'shift+tab' : 'tap' }} to cycle)</span>
+              }
+            </button>
+          }
+          @if (layout.desktop()) {
+            <div class="tips">
+              <span><kbd>↵</kbd> send</span>
+              <span><kbd>⇧↵</kbd> new line</span>
+              <span><kbd>/</kbd> commands</span>
+              <span><kbd>esc</kbd> stop</span>
+            </div>
+          }
+        </div>
+      }
+    </div>
+  `,
+  styles: `
+    .composer { position: relative; padding: 0 var(--s5) calc(var(--s3) + var(--bottom)); max-width: var(--measure); margin: 0 auto; width: 100%; }
+    @media (max-width: 640px) { .composer { padding: 0 var(--s3) calc(var(--s3) + var(--bottom)); } }
+    .box { display: flex; align-items: flex-end; gap: var(--s2); padding: var(--s2) var(--s2) var(--s2) var(--s4); border: 1px solid var(--border-strong); border-radius: var(--r-xl); background: var(--surface); box-shadow: 0 8px 24px rgb(0 0 0 / 12%), var(--shadow-sm); transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease); }
+    .box:focus-within { border-color: var(--accent-line); box-shadow: 0 0 0 3px var(--accent-soft), 0 8px 24px rgb(0 0 0 / 12%); }
+    textarea { flex: 1; resize: none; border: 0; outline: 0; background: transparent; padding: 6px 0; min-height: 32px; max-height: 40vh; font-size: var(--fs-body); line-height: 1.5; }
+    .actions { display: flex; align-items: center; gap: 6px; flex: none; }
+    .send { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px; border-radius: var(--r); border: 0; background: var(--primary); color: var(--primary-text); transition: background-color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease), transform var(--t-fast) var(--ease); }
+    .send:hover:not(:disabled) { background: var(--primary-strong); }
+    .send:active:not(:disabled) { transform: scale(0.94); }
+    .send:disabled { background: var(--surface-3); color: var(--faint); }
+    .stop { height: 32px; border-radius: 10px; }
+    @media (pointer: coarse) { .send, .stop { width: 40px; height: 40px; } .stop { width: auto; } }
+    /* The mode on its own line under the box, as in the terminal, so the box keeps its place as the mode changes. */
+    .foot { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s1); padding: var(--s1) var(--s2) 0; }
+    .tips { display: flex; flex-wrap: wrap; gap: var(--s4); font-size: var(--fs-xs); color: var(--faint); }
+    /* Claude Code's own colours for each mode: its dark theme as the terminal draws it, and its light theme. */
+    .mode { --tone: var(--faint); display: inline-block; padding: 2px 0; border: 0; background: none; font-family: var(--mono); font-size: var(--fs-sm); line-height: 1.5; color: var(--tone); white-space: nowrap; cursor: pointer; }
+    .mode .hint { color: var(--faint); }
+    .mode:hover .on { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, var(--tone) 50%, transparent); }
+    .mode[data-mode='acceptEdits'] { --tone: light-dark(#8700ff, #afafff); }
+    .mode[data-mode='plan'] { --tone: light-dark(#006666, #5fafaf); }
+    .mode[data-mode='auto'] { --tone: light-dark(#966c1e, #ffd700); }
+    .mode[data-mode='bypassPermissions'] { --tone: light-dark(#ab2b3f, #ff6b80); }
+    @media (pointer: coarse) { .mode { padding: 6px 0; } }
+    .tips span { display: inline-flex; align-items: center; gap: 5px; }
+    .queue { display: flex; flex-direction: column; gap: var(--s1); margin-bottom: var(--s2); }
+    .queued { display: flex; align-items: center; gap: 10px; padding: 3px var(--s1) 3px var(--s3); border-radius: var(--r); background: var(--surface-2); border: 1px dashed var(--border-strong); font-size: var(--fs-ui); animation: rise var(--t) var(--ease-out); }
+    .tag { flex: none; font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--accent); }
+    .grow { flex: 1; min-width: 0; }
+    .small-x { width: 26px; height: 26px; }
+    .suggest { position: absolute; left: var(--s5); right: var(--s5); bottom: calc(100% + 6px); margin: 0; padding: var(--s1); list-style: none; max-height: 320px; overflow-y: auto; background: var(--surface); border-radius: var(--r-lg); box-shadow: var(--shadow-lg); z-index: 5; animation: rise var(--t) var(--ease-out); }
+    @media (max-width: 640px) { .suggest { left: var(--s3); right: var(--s3); } }
+    .suggest li { display: flex; gap: var(--s3); align-items: center; height: 34px; padding: 0 10px; border-radius: var(--r-sm); cursor: pointer; }
+    .suggest li.active { background: var(--accent-soft); }
+    .suggest li.active .cmd { color: var(--accent); }
+    .cmd { font-family: var(--mono); font-size: var(--fs-ui); font-weight: 500; flex: none; color: var(--text-strong); }
+    .desc { flex: 1; color: var(--muted); font-size: var(--fs-sm); min-width: 0; }
+  `,
+})
+export class Composer {
+  readonly chatId = input.required<string>();
+  readonly busy = input(false);
+  readonly queue = input<readonly string[]>([]);
+  readonly placeholder = input('Message Claude');
+  /** The chat's permission mode (`default`, `acceptEdits`, `plan`, …), once claude has said it. */
+  readonly mode = input<string | null>(null);
+  readonly send = output<string>();
+  readonly interrupt = output<void>();
+  readonly unqueue = output<number>();
+  /** Shift+Tab, or a click on the mode line: the next permission mode, as at the terminal. */
+  readonly cycleMode = output<void>();
+
+  private readonly api = inject(Api);
+  protected readonly layout = inject(Layout);
+  private readonly area = viewChild.required<ElementRef<HTMLTextAreaElement>>('area');
+  protected readonly text = signal('');
+  private readonly commands = signal<Command[]>([]);
+  private commandsFor = '';
+  protected readonly picked = signal(0);
+  private readonly dismissed = signal(false);
+
+  /**
+   * While the box holds only `/word`, the commands that start with it, or else hold it; after `/model ` or
+   * `/effort `, the values that start with what follows.
+   */
+  protected readonly suggestions = computed<Suggestion[]>(() => {
+    if (this.dismissed()) return [];
+    const setting = /^\/(model|effort)\s+(\S*)$/.exec(this.text());
+    if (setting !== null) {
+      const [, name = '', typed = ''] = setting;
+      return (VALUES[name] ?? [])
+        .filter((option) => option.value.startsWith(typed.toLowerCase()))
+        .map((option) => ({ key: option.value, label: option.value, description: option.description, fill: `/${name} ${option.value}` }));
+    }
+    const match = /^\/(\S*)$/.exec(this.text());
+    if (match === null) return [];
+    const query = (match[1] ?? '').toLowerCase();
+    const listed = this.commands()
+      .filter((command) => !HIDDEN.has(command.name))
+      .map((command) => (OWN[command.name] === undefined ? command : { ...command, description: OWN[command.name] }));
+    const missing = Object.entries(OWN)
+      .filter(([name]) => !listed.some((command) => command.name === name))
+      .map(([name, description]) => ({ name, description }));
+    const shown = [...listed, ...missing];
+    const starts = shown.filter((command) => command.name.toLowerCase().startsWith(query));
+    const contains = shown.filter((command) => !command.name.toLowerCase().startsWith(query) && command.name.toLowerCase().includes(query));
+    return [...starts, ...contains]
+      .slice(0, 40)
+      .map((command) => ({ key: command.name, label: `/${command.name}`, description: command.description, fill: `/${command.name} ` }));
+  });
+
+  protected readonly shownMode = computed(() => {
+    const id = this.mode();
+    return id ? { id, ...(MODES[id] ?? { glyph: '⏵⏵', label: id }) } : null;
+  });
+
+  constructor() {
+    // Another chat: its own draft, and its own commands.
+    effect(() => {
+      const id = this.chatId();
+      this.text.set(localStorage.getItem(draftKey(id)) ?? '');
+      this.commands.set([]);
+      this.commandsFor = '';
+      queueMicrotask(() => {
+        this.resize();
+        if (!this.layout.desktop()) return;
+        // A draft goes on where it ends, as after "Ask about this" on the map.
+        const area = this.area().nativeElement;
+        area.focus();
+        area.setSelectionRange(area.value.length, area.value.length);
+      });
+    });
+  }
+
+  focus(): void {
+    this.area().nativeElement.focus();
+  }
+
+  /** Puts `text` in the box, such as `/model ` to pick a value for, with the caret at its end. */
+  insert(text: string): void {
+    const area = this.area().nativeElement;
+    area.value = text;
+    this.setText(text);
+    area.focus();
+    area.setSelectionRange(text.length, text.length);
+  }
+
+  protected onInput(): void {
+    this.setText(this.area().nativeElement.value);
+  }
+
+  private setText(value: string): void {
+    this.text.set(value);
+    this.picked.set(0);
+    this.dismissed.set(false);
+    if (value === '') localStorage.removeItem(draftKey(this.chatId()));
+    else localStorage.setItem(draftKey(this.chatId()), value);
+    if (value.startsWith('/')) void this.loadCommands();
+    this.resize();
+  }
+
+  private async loadCommands(): Promise<void> {
+    const id = this.chatId();
+    if (this.commandsFor === id && this.commands().length > 0) return;
+    this.commandsFor = id;
+    try {
+      const commands = await this.api.commands(id);
+      if (this.chatId() === id) this.commands.set(commands.map((command) => ({ ...command, name: command.name.replace(/^\//, '') })));
+    } catch {
+      this.commandsFor = '';
+    }
+  }
+
+  private resize(): void {
+    const area = this.area().nativeElement;
+    area.style.height = 'auto';
+    area.style.height = `${area.scrollHeight}px`;
+  }
+
+  protected pick(suggestion: Suggestion): void {
+    this.setText(suggestion.fill);
+    // `/model ` and `/effort ` go on to list their values.
+    if (!/^\/(model|effort) $/.test(suggestion.fill)) this.dismissed.set(true);
+    this.area().nativeElement.focus();
+  }
+
+  protected onKey(event: KeyboardEvent): void {
+    // Shift+Tab steps through the permission modes, as at the terminal, rather than moving the focus back.
+    if (event.key === 'Tab' && event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey && !event.isComposing) {
+      event.preventDefault();
+      this.cycleMode.emit();
+      return;
+    }
+    const suggestions = this.suggestions();
+    if (suggestions.length > 0) {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        const step = event.key === 'ArrowDown' ? 1 : -1;
+        this.picked.set((this.picked() + step + suggestions.length) % suggestions.length);
+        return;
+      }
+      if (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey)) {
+        const suggestion = suggestions[this.picked()];
+        // Enter on a command (or value) typed out in full sends it; otherwise it completes it first.
+        if (suggestion !== undefined && (event.key === 'Tab' || this.text() !== suggestion.fill.trimEnd())) {
+          event.preventDefault();
+          this.pick(suggestion);
+          return;
+        }
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        this.dismissed.set(true);
+        return;
+      }
+    }
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && (this.layout.desktop() || event.metaKey || event.ctrlKey)) {
+      event.preventDefault();
+      this.submit();
+    }
+  }
+
+  protected submit(): void {
+    const text = this.text().trim();
+    if (!text) return;
+    this.send.emit(text);
+    this.setText('');
+  }
+}

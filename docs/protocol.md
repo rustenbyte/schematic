@@ -1,0 +1,221 @@
+# Protocol
+
+The three parts and how they talk:
+
+- **plugin**: `hub-link`, running inside each chat's `claude`.
+- **hub**: `hub/`.
+- **web app**: `web/`.
+
+## Plugin ↔ hub
+
+Everything goes over HTTP on the Unix socket `~/.schematic/run/link.sock`. The plugin uses `$.http.fetch` with
+`socketPath`. Every request carries the header `x-ci-secret: <the chat's secret>`, and the hub answers 403 to a wrong
+secret.
+
+### `POST /link/:chat/events`
+
+The body is one event or a list of events, in order. The plugin posts:
+
+| type | when | fields |
+| --- | --- | --- |
+| `hello` | at session start, and on `sync` | `sessionId`, `state`, `mode`? (the permission mode), `model`?, `effort`? (as the last request had them) |
+| `mode` | the permission mode changed (Shift+Tab, plan mode ending, …) | `mode` (`default`, `acceptEdits`, `plan`, …) |
+| `model` | a main-loop request names another model or effort than the last | `model` (a full id), `effort`? (absent where the model takes none) |
+| `state` | `session.state` | `state` (`busy`, `waiting` or `idle`), `waitingFor`? |
+| `prompt` | `prompt.submit` | `text`, `origin` (`{kind:'composer'}` for typed text) |
+| `turn.start` | a turn begins | `turnId`, `agentId`? |
+| `delta` | streamed text, at most every 120 ms | `turnId`, `step`, `index`, `text`. Not stored |
+| `text`, `thinking` | a block ends | `turnId`, `step`, `index`, `text`, `agentId`? |
+| `tool` | before a tool runs | `id`, `tool`, `input`, `agentId`? |
+| `tool.result` | after it runs | `id`, `tool`, `ok`, `text`, `filePath`?, `kind`? (`create`, `edit` or `overwrite`), `patch`? (structured hunks, up to 800 lines), `content`? (a new file), `truncated`?, `images`? (below), `answers`? (AskUserQuestion: what was answered, one per question, `null` for none), `show`? (what `map_show` showed, as the stream's `show` has it) |
+| `turn.end` | `turn.complete` | `turnId`, `reason` (`answer`, `aborted`, …), `durationMs`, `answer`, `usage` |
+| `usage` | after each turn, and on request | `usage: {startedAt, context, rateLimits, cost}` |
+| `commands` | on request | `commands: [{name, description, source}]` |
+| `session.end` | `session.end` | `reason` (`clear` means `/clear`; the session goes on with a new id) |
+| `session` | after `/clear` | `sessionId`, the new id |
+
+The hub stores what the web app needs. Every chat event has a `seq` that increases across all chats. Besides the
+plugin's events, the hub stores:
+
+- `notice{text, level}`: such as started, resumed, stopped or exited;
+- `cleared` after `/clear`;
+- `permission.ask` (with `toolUseId` where the plugin named the call), `permission.answer` (`allow`, `always`, and
+  `answers` for Claude's questions), `permission.closed` (answered in the terminal) and `permission.expired`.
+
+The mode a `hello` or `mode` reports becomes the chat's `permissionMode`, so that a resume (after an idle stop, say)
+starts claude in it again. The model and effort a `hello` or `model` reports are only shown (the chat's `reported`);
+what the chat is launched with is its own `model` and `effort`, set by `/model` and `/effort` (below).
+
+The first main-loop `turn.start` marks the chat `launched`: from then on a start resumes the session. Until then claude
+keeps no transcript, and `--resume` would fail, so each start creates the session again.
+
+The hub ignores what a stopped chat's claude posts on its way out.
+
+### `POST /link/:chat/images`
+
+The images a tool result holds: a Read of an image file, an MCP tool's screenshot (as the API takes it, or as the
+server sent it), Bash output that is an image. Before it posts the `tool.result`, the plugin sends each one, at most 8
+of a result and 4 MiB each: the body is the image's bytes, with its type as `content-type`. The hub tells what they
+are from the bytes themselves and takes PNG, JPEG, GIF and WebP only (400 for the rest, SVG included). It keeps each
+in `images`, named by its SHA-256 so the same picture is kept once, and answers `{id, type, width, height}` (the size
+from the header, 0 where it says none). The `tool.result` then names them: `images: [{id, type, width, height}]`. An
+image the hub did not take is left out.
+
+At each session start (`classic.SessionStart`: a start, a resume, `/clear`, a compaction) the plugin adds a note for
+Claude: the app shows the images tool results hold, so to show the person a screenshot, Claude reads its file.
+
+### `GET /link/:chat/inbox`
+
+A long poll. It answers within 25 s with `[]` or a list of messages:
+
+- `{type:'sync'}`: the hub doesn't know this session (for example after a hub restart). The plugin answers with `hello`
+  and `usage`.
+- `{type:'usage'}` and `{type:'commands'}`: the plugin posts that information.
+
+### `POST /link/:chat/permission`
+
+The body is the `classic.PermissionRequest` input: `tool`, `input`, `canAlways`, and `toolUseId` when the plugin can
+tell which running call it is for (the one with that tool and input, else the only call of that tool). The hub records
+a `permission.ask` and holds the request until one of these:
+
+- The web app answers. The response is `{allow, always}`.
+- The timeout passes (`permissionTimeoutSeconds`). The response is `{}`: the plugin leaves the decision to the
+  terminal dialog, which stays open.
+- The dialog is answered in the terminal first: the plugin's hook is aborted, which closes the request. The hub also
+  closes it when the `tool.result` of its `toolUseId` comes, and closes every request still open when a main-loop
+  `turn.end` comes.
+
+Claude's questions come this way too: AskUserQuestion asks as a permission, and its dialog in the terminal is the
+question. For it the web app answers `{allow: true, answers}`, one answer per question in their order: the label
+picked, the labels picked joined with `, `, or the person's own words. The hub refuses an allow without them (it would
+only open the dialog again) and never offers `always`. The plugin gives the tool its answers as the dialog does,
+`{behavior: 'allow', updatedInput: {...input, answers: {<question>: <answer>}}}`, keyed by each question's full text.
+`{allow: false}` declines: the tool is denied, and Claude hears that the person declined to answer.
+
+### `POST /link/:chat/show` and `GET /link/:chat/sight`
+
+Claude's `map_show` and `map_view` tools, on the map of the chat's project.
+
+- `show` takes `{parts?, wires?: [{from, to}], sheet?, level?, note?}`. Names are element ids, file or folder paths,
+  or class or function names. The hub asks the engine where they stand (`states/<current>/point?name=…`), sends the
+  stream's `show` to the app, and answers `{text, show}`: `text` tells Claude what was shown and what was not found.
+  A bad request, or a map that cannot be drawn, answers 400 `{error}`.
+- `sight` answers `{text, sight}`: what the app last said the person has in sight on the map, or that no map is open.
+
+## Hub → claude
+
+The hub types into the chat's tmux session: `load-buffer`, then `paste-buffer -p`, then `Enter`. It types the next
+queued message only when the chat is connected and idle and no permission request is open. Escape interrupts a turn.
+Shift+Tab (`BTab`) steps to the next permission mode, but only while the chat is connected and no question or permission
+dialog is open, where the key would answer it. The Console sends only the keys on a fixed list.
+
+Some commands are the hub's own and never typed in:
+
+- `/model <name>` and `/effort <level>` (`default` for the user's own) set the chat's `model` or `effort`, then restart
+  its claude with `--model` and `--effort`, resuming the conversation. Claude Code's own `/model` and `/effort` would
+  save the value as the default of every session. While claude works or other messages wait, the command waits its turn
+  in the queue; on a stopped chat it applies at the next start. Alone, either one only posts a `notice` saying what the
+  chat runs on.
+- `/login` and `/logout` are refused.
+
+A chat created without a title is `New chat` until its first message that is not a slash command: its first line,
+cut near 60 characters, becomes the title.
+
+## Hub ↔ web app
+
+All routes live under `/api`. Every request that changes something needs `X-CI: 1`, a JSON body and a same-origin
+`Origin`.
+
+| | |
+| --- | --- |
+| `GET /api/me` | `{login, limits}` |
+| `GET /api/projects`, `GET /api/projects/:id` | projects with chat counts |
+| `GET /api/projects/:id/chats?archived=1`, `POST` the same path | list, create `{title?, model?, effort?, permissionMode?}` (the app sends `{}`) |
+| `GET /api/chats?archived=1` | every chat |
+| `GET` and `PATCH /api/chats/:id` | a chat; change `{title?, verbose?}` (rename, or every step shown) |
+| `GET /api/chats/:id/events?after=&last=` | stored events, oldest first |
+| `GET /api/chats/:id/commands`, `GET /api/chats/:id/screen` | slash commands; the terminal's text |
+| `POST /api/chats/:id/{send,unqueue,interrupt,keys,mode,start,stop,archive}` | `{text}`, `{index}`, `{}`, `{keys}`, `{}` (Shift+Tab), … |
+| `POST /api/chats/:id/asks/:ask` | `{allow, always}`; Claude's questions: `{allow: true, answers}` or `{allow: false}` |
+| `GET /api/usage?days=` | `{limits, days: [{day, projectPath, turns, …tokens}]}` |
+| `GET /api/projects/:id/tree?path=` | a folder: `{path, entries: [{name, kind: dir\|file, link?, ignored?}], truncated?}` |
+| `GET /api/projects/:id/file?path=` | `{path, size, modifiedAt, kind: text\|binary\|image, text?, truncated?}` (the first MiB) |
+| `GET /api/projects/:id/raw?path=` | an image's bytes, sandboxed by its CSP (SVG too) |
+| `GET /api/images/:id` | an image a tool result held, sandboxed, cached for good (its id is its hash). No file extension, so the service worker keeps none |
+| `GET /api/projects/:id/find?q=&limit=` | Go to file: `{files: [{path, positions}], total}`, fuzzy on the path |
+| `GET /api/projects/:id/grep?q=&regex=1&case=1` | `{matches: [{path, line, text}], truncated?}`, at most 500 lines |
+| `GET /api/push` | `{publicKey}`: the hub's VAPID key, which a push subscription is made with |
+| `POST /api/push/subscribe`, `POST /api/push/unsubscribe` | a device's `PushSubscription.toJSON()`; `{endpoint}` |
+| `POST /api/presence` | `{client, chat}`: which chat someone is using in this window (`chat: null` for none) |
+| `GET /api/stream?chat=&after=` | server-sent events (below) |
+
+A project's files are read only. Every `path` is relative to the project, and the hub refuses one that leaves it, by
+`..` or through a link. `.git` is never listed. Go to file and search skip what git ignores (`git ls-files`,
+`git grep --untracked`); a folder that is not a repository is walked instead, without `node_modules` and the like.
+
+### Maps
+
+| | |
+| --- | --- |
+| `GET /api/projects/:id/map` | `{enabled, reason?, packages, scan, scannedAt, changed: {count, files}}` |
+| `PATCH /api/projects/:id/map` | `{packages}`: what scans pass as `--package`; `[]` lets schematic find them |
+| `POST /api/projects/:id/map/scan`, `POST /api/projects/:id/map/scan/stop` | start or stop the project's scan |
+| `GET /api/projects/:id/map/states…`, `GET /api/projects/:id/map/compare…` | the sheets, as `schematic.api` answers them, from the engine |
+| `PUT /api/projects/:id/map/sight`, `DELETE /api/projects/:id/map/sight` | what the person has in sight on the map: `{state, base, sheet, sheetTitle, level, selected, parts, flow}`; none once they leave it |
+
+`scan` is the running scan or the last one: `{startedAt, finishedAt, ok, output}` (`finishedAt` and `ok` are null while
+it runs). `changed` counts the code files written after the scan, and names the newest. A sheet request the engine
+refuses answers its status with `{error, kind}`: `missing` (no scan yet), `unknown` (no such state, sheet or part),
+`off` (schematic is not set up) or `failed`.
+
+The hub asks the engine (`schematic engine --socket <run>/schematic.sock --until-eof`) with `GET /<path>?project=<path>`;
+the project is always one the hub knows. `GET /results?project=` tells when the scan was written.
+
+The stream sends:
+
+- `chat` (`{chat}`) and `limits` (`{rateLimits, at}`), for every chat;
+- `map` (`{projectPath, map}`) when a project's map changes: a scan starts, writes or ends, or its packages change;
+- `show` (`{projectPath, show: {chatId, state, sheet, level, parts, wires, note, elements, at}}`) when a chat's Claude
+  shows something on its project's map;
+- with `chat=`, that chat's `event` messages (each with `id: seq`, so `Last-Event-ID` resumes) and its `delta`
+  messages;
+- `ready` once it has caught up, and a ping every 20 s.
+
+## Notifications
+
+Each device that turns them on subscribes with the browser's Push API (the hub's `publicKey` as its
+`applicationServerKey`), and the app sends the subscription to the hub, which keeps it in `push_subscriptions`. A new
+subscription gets a first notification at once; if its push service refuses it, the hub drops it and the app shows why.
+The app sends its subscription again at each start, so a hub that lost it gets it back without a second notification.
+A push service may answer 404 or 410 for a subscription it no longer knows (one the browser dropped): the hub drops it
+too. The hub posts only to the push services of Apple, Google, Mozilla and Microsoft, over HTTPS.
+
+When a main-loop `turn.end` arrives, the hub sends a notification to every device, unless:
+
+- the turn was a subagent's (`agentId`), or was interrupted (`reason: 'aborted'`);
+- more messages are queued, so the next turn starts at once;
+- someone is using the chat. Each open app names the chat it shows with `POST /api/presence` while its window is
+  visible, focused and had a key, click, touch or scroll in the last two minutes. It renews that every 20 s and says
+  `null` once that stops being true (with `keepalive`, so it still goes as the page hides). The hub forgets a word
+  that is not renewed within 45 s.
+
+A message is a Web Push message: the JSON is encrypted for the device (RFC 8291, `aes128gcm`) and the request is
+signed with the hub's key (VAPID, RFC 8292; `pushSubject` is its `sub`). The hub makes that key at its first start and
+keeps it in `kv`. `TTL` is 6 hours and `Urgency` is `high`. The JSON is what Angular's service worker shows:
+
+```json
+{
+  "notification": {
+    "title": "<the chat's title>",
+    "body": "<the answer as one plain line, at most 180 characters, or Done.>",
+    "tag": "chat-<id>",
+    "renotify": true,
+    "icon": "/icons/icon-192x192.png",
+    "data": { "onActionClick": { "default": { "operation": "navigateLastFocusedOrOpen", "url": "/c/<id>" } } }
+  }
+}
+```
+
+A newer notification for a chat replaces the one before it (`tag`). A tap opens the chat in the app, or brings the
+app forward on it.
+

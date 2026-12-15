@@ -1,17 +1,7 @@
-# Python-generated files
-__pycache__/
-*.py[oc]
-build/
+node_modules/
 dist/
-wheels/
-*.egg-info
-
-# Virtual environments
-.venv
-
-# UI build
-ui/node_modules/
-
-# What the Angular samples of the tests are scanned against
-tests/angular/node_modules/
-src/schematic/web/app.js
+.angular/
+*.log
+.DS_Store
+# written by Claude Code when it loads the plugin
+plugin/.claude-plugin/types/

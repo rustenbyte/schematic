@@ -1,0 +1,72 @@
+import { Injectable, signal } from '@angular/core';
+import type { Chat, ChatEvent, Delta, Limits, MapShow, MapView } from './api';
+
+type Listener = { onEvent: (event: ChatEvent) => void; onDelta: (delta: Delta) => void };
+
+/**
+ * The hub's live stream: one EventSource, for every chat's changes and the account's limits, and for one chat's
+ * events and streaming text while a chat is open. The browser reconnects by itself and says the last event it had.
+ */
+@Injectable({ providedIn: 'root' })
+export class Live {
+  /** The latest of each chat the stream told of. */
+  readonly chats = signal<ReadonlyMap<string, Chat>>(new Map());
+  readonly limits = signal<Limits | null>(null);
+  /** The latest of each project's map the stream told of, by the project's folder. */
+  readonly maps = signal<ReadonlyMap<string, MapView>>(new Map());
+  /** The latest thing a chat's Claude showed on a project's map, with the project's folder. */
+  readonly shown = signal<{ projectPath: string; show: MapShow } | null>(null);
+  readonly connected = signal(false);
+
+  private source: EventSource | null = null;
+  private chatId: string | null = null;
+  private listener: Listener | null = null;
+
+  /** Streams everything, and `chatId`'s events after `after` to `listener`. */
+  open(chatId: string | null = null, after = 0, listener: Listener | null = null): void {
+    if (this.source !== null && this.chatId === chatId && this.listener === listener) return;
+    this.source?.close();
+    this.chatId = chatId;
+    this.listener = listener;
+    const query = new URLSearchParams();
+    if (chatId !== null) {
+      query.set('chat', chatId);
+      query.set('after', String(after));
+    }
+    const source = new EventSource(`/api/stream?${query}`);
+    this.source = source;
+    source.addEventListener('open', () => this.connected.set(true));
+    source.addEventListener('error', () => this.connected.set(false));
+    source.addEventListener('chat', (message) => {
+      const { chat } = JSON.parse((message as MessageEvent).data) as { chat: Chat };
+      this.chats.update((chats) => new Map(chats).set(chat.id, chat));
+    });
+    source.addEventListener('limits', (message) => {
+      const { rateLimits, at } = JSON.parse((message as MessageEvent).data) as Limits;
+      this.limits.set({ rateLimits, at });
+    });
+    source.addEventListener('map', (message) => {
+      const { projectPath, map } = JSON.parse((message as MessageEvent).data) as { projectPath: string; map: MapView };
+      this.maps.update((maps) => new Map(maps).set(projectPath, map));
+    });
+    source.addEventListener('show', (message) => {
+      const { projectPath, show } = JSON.parse((message as MessageEvent).data) as { projectPath: string; show: MapShow };
+      this.shown.set({ projectPath, show });
+    });
+    source.addEventListener('event', (message) => {
+      if (this.source === source) this.listener?.onEvent(JSON.parse((message as MessageEvent).data) as ChatEvent);
+    });
+    source.addEventListener('delta', (message) => {
+      if (this.source === source) this.listener?.onDelta(JSON.parse((message as MessageEvent).data) as Delta);
+    });
+  }
+
+  /** Stops streaming a chat's events, keeping the rest. */
+  leave(listener: Listener): void {
+    if (this.listener === listener) this.open(null);
+  }
+
+  remember(chat: Chat): void {
+    this.chats.update((chats) => new Map(chats).set(chat.id, chat));
+  }
+}

@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The hub as a launchd agent of the logged-in user: it starts at login and again if it stops. An agent (not a daemon)
+  runs in the user's session, where claude finds its subscription login in the Keychain.
+  install.sh fills in @REPO@, @HOME@ and @NODE@ and copies it to ~/Library/LaunchAgents.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.schematic.hub</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>@NODE@</string>
+    <string>@REPO@/hub/src/main.ts</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>@REPO@/hub</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>@HOME@/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>LANG</key>
+    <string>en_US.UTF-8</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>10</integer>
+  <key>ProcessType</key>
+  <string>Interactive</string>
+  <key>StandardOutPath</key>
+  <string>@HOME@/.schematic/hub.log</string>
+  <key>StandardErrorPath</key>
+  <string>@HOME@/.schematic/hub.log</string>
+</dict>
+</plist>

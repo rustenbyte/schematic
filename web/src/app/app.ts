@@ -1,0 +1,50 @@
+import { ChangeDetectionStrategy, Component, inject, OnInit } from '@angular/core';
+import { RouterOutlet } from '@angular/router';
+import { Api } from './api';
+import { Layout } from './layout';
+import { Live } from './live';
+import { Notify } from './notify';
+import { Presence } from './presence';
+import { Sidebar } from './sidebar';
+import { Theme } from './theme';
+
+/** On a wide screen the workspace: the sidebar beside the page. On a phone, the page alone. */
+@Component({
+  selector: 'app-root',
+  imports: [RouterOutlet, Sidebar],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <div class="shell" [class.wide]="layout.wide()">
+      @if (layout.wide()) {
+        <app-sidebar />
+      }
+      <main class="main"><router-outlet /></main>
+    </div>
+  `,
+  styles: `
+    .shell { height: 100dvh; }
+    .shell.wide { display: grid; grid-template-columns: 272px minmax(0, 1fr); }
+    .main { height: 100dvh; overflow-y: auto; min-width: 0; }
+  `,
+})
+export class App implements OnInit {
+  private readonly api = inject(Api);
+  private readonly live = inject(Live);
+  protected readonly layout = inject(Layout);
+  /** Keeps the browser's bar in step with a pinned theme. */
+  private readonly theme = inject(Theme);
+  private readonly notify = inject(Notify);
+  private readonly presence = inject(Presence);
+
+  ngOnInit(): void {
+    this.live.open(null);
+    this.presence.start();
+    void this.notify.sync();
+    this.api.me().then(
+      (me) => {
+        if (me.limits !== null && this.live.limits() === null) this.live.limits.set(me.limits);
+      },
+      () => undefined,
+    );
+  }
+}

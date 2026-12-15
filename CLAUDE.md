@@ -1,0 +1,70 @@
+# schematic
+
+A self-hosted web UI for Claude Code (desktop first, also a phone PWA), with each project's architecture map beside its
+chats. See README.md for what it does and docs/protocol.md for the messages.
+
+The app is called schematic: it supersedes the old standalone schematic, whose engine is `schematic/` here. Call it
+schematic wherever people or Claude read its name. Its data is in `~/.schematic`, its chats in `tmux -L schematic`, and
+launchd runs the hub as `com.schematic.hub`. A few internal abbreviations come from its first name, claude-interface:
+the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
+
+## Workflow
+
+- The repository is `rustenbyte/schematic` on GitHub, private. `main` changes only through pull requests: work on a
+  branch, push it and open a PR. Never commit or push to `main`, and leave merging to the person.
+- The live hub runs from this checkout. After a change, rebuild the web app and restart the hub:
+  `launchctl kickstart -k gui/$(id -u)/com.schematic.hub`.
+
+## Ground rules
+
+- **Personal subscription only.** Chats are the unmodified interactive `claude` in tmux, connected through our own
+  plugin. Don't use the Agent SDK, an API key, or code from other UIs (no ui-feedback, no CloudCLI).
+- **Never type `/model` or `/effort` into a chat**: Claude Code saves them as the default for every session. The hub
+  handles both itself: it stores them on the chat and restarts claude with `--model` and `--effort` (and `--resume`).
+  It refuses `/login` and `/logout`.
+- Prompts are typed into tmux (`paste-buffer`), not sent with `$.prompt.submit`. That way they reach Claude as the
+  user's own words (origin `composer`).
+- Privacy: no telemetry and no third-party assets. Markdown escapes raw HTML and turns images into links. Notifications
+  are the one exception: Web Push through the browser's push service, encrypted for the device (no push library).
+- Desktop is first-class: from 1000px wide there is a sidebar, the chat and a side panel. Keyboard first. The phone gets
+  stacked pages.
+
+## Layout
+
+- `hub/`: Node 24 runs the `.ts` files directly (type stripping, so erasable syntax only: no parameter properties or
+  enums). It uses `node:http` and `node:sqlite` with no framework.
+  - `chats.ts`: chat lifecycle and the events coming from the plugin.
+  - `web.ts`: the REST API and SSE.
+  - `link.ts`: the plugin's Unix socket.
+  - `maps.ts`: each project's map: the schematic engine it asks for sheets, the scans it runs, what Claude shows on it
+    and what the person has in sight there.
+  - `auth.ts`: Tailscale identity checks and CSRF.
+  - `files.ts`: a project's files, read only and never outside it: folders, text, Go to file, search.
+  - `images.ts`: the images tool results held (screenshots), known by their bytes: PNG, JPEG, GIF, WebP only.
+  - `push.ts`: notifications when a turn ends (Web Push: VAPID and aes128gcm with `node:crypto`), and who is using
+    which chat.
+- `plugin/`: the `hub-link` mod (`hooks/register.ts`). `$` may be passed only to functions declared at the top level of
+  the file, and never in a spread call. Test stand-ins return `{ value }`.
+- `schematic/`: the map engine, Python 3.15 with uv (its own README, `pyproject.toml` and strict ruff and mypy).
+  `engine.py` serves every project's sheets to the hub on a Unix socket; `probes/` run inside the target project.
+  Results go to `~/.cache/schematic/`, never into the project.
+- `web/`: an Angular 22 app (zoneless, signals, OnPush, standalone, no NgModules) with Vitest.
+  - `chat-model.ts`: turns events into items.
+  - `pages/chat.ts`: the chat view.
+  - `chat/*`: the chat's parts.
+  - `files/*` and `pages/files.ts`: the code browser (tree, viewer, ⌘P, search), also the chat's Files panel.
+  - `sidebar.ts` and `workspace.ts`: the desktop shell.
+  - `notify.ts` (this device's push subscription, the Off/On switch) and `presence.ts` (tells the hub which chat
+    someone is using). Angular's own service worker shows the notifications; there is no worker code of ours.
+
+## Checks
+
+- `cd hub && npm test && npx tsc -p .`
+- `cd plugin && claude plugin validate . && claude plugin test .`
+- `cd web && npx ng test --watch=false && npx ng build`
+- `cd schematic && uv run ruff check src tests && uv run ruff format --check src tests && uv run mypy && uv run pytest`
+  (once: `npm ci --prefix tests/angular`)
+
+To try a change against a real claude, run a second hub with its own data:
+`CI_DATA_DIR=<scratch> CI_PORT=4455 node hub/src/main.ts`, with a `config.json` there whose `roots` point at a scratch
+git project.

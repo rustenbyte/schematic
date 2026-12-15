@@ -1,0 +1,400 @@
+import { execFile, spawn } from 'node:child_process'
+import { open, readdir, readFile, realpath, stat } from 'node:fs/promises'
+import { extname, join, relative, resolve, sep } from 'node:path'
+import { promisify } from 'node:util'
+import { UserError } from './chats.ts'
+
+const run = promisify(execFile)
+
+/** Never listed: git's own folder and Finder's litter. */
+const HIDDEN = new Set(['.git', '.DS_Store'])
+/** Skipped by the walk of a folder that is not a git repository, where nothing says what is ignored. */
+const HEAVY = new Set(['node_modules', '.venv', 'venv', '__pycache__', 'dist', 'build', 'target', '.next', '.angular', '.cache'])
+/** The most of a file sent as text. */
+const MAX_TEXT = 1024 * 1024
+/** The most of an image sent as it is. */
+const MAX_RAW = 20 * 1024 * 1024
+const MAX_ENTRIES = 5000
+const MAX_WALK = 50_000
+/** How long a project's list of files is reused by Go to file. */
+const LIST_TTL = 15_000
+
+/** What the hub sends of an image, by extension. SVG is text, but it is sent as an image too, for a preview. */
+export const IMAGE_TYPES: Readonly<Record<string, string>> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.avif': 'image/avif',
+  '.bmp': 'image/bmp',
+  '.ico': 'image/x-icon',
+  '.svg': 'image/svg+xml',
+}
+
+export type Entry = { name: string; kind: 'dir' | 'file'; link?: true; ignored?: true }
+export type Listing = { path: string; entries: Entry[]; truncated?: true }
+export type FileText = {
+  path: string
+  size: number
+  modifiedAt: number
+  /** An image shows as one (through `raw`), a binary file only as its size. */
+  kind: 'text' | 'binary' | 'image'
+  text?: string
+  /** Only the first MiB came. */
+  truncated?: true
+}
+export type Found = { path: string; positions: number[] }
+export type GrepMatch = { path: string; line: number; text: string }
+export type GrepOptions = { regex?: boolean; caseSensitive?: boolean; limit?: number; signal?: AbortSignal }
+
+function inside(root: string, path: string): boolean {
+  return path === root || path.startsWith(root + sep)
+}
+
+/** A path as the web app sends it: relative to the project, `/` between folders, `''` for the project itself. */
+export function cleanPath(path: string): string {
+  if (path.includes('\0')) throw new UserError('a path cannot hold a NUL character')
+  return path
+    .split('/')
+    .filter((part) => part !== '' && part !== '.')
+    .join('/')
+}
+
+/** Git's own test: a NUL in the first 8000 bytes makes a file binary. */
+function binary(bytes: Uint8Array): boolean {
+  return bytes.subarray(0, 8000).includes(0)
+}
+
+const SCORE_GAP_LEADING = -0.005
+const SCORE_GAP_TRAILING = -0.005
+const SCORE_GAP_INNER = -0.01
+const SCORE_MATCH_CONSECUTIVE = 1
+const SCORE_MATCH_SLASH = 0.9
+const SCORE_MATCH_WORD = 0.8
+const SCORE_MATCH_CAPITAL = 0.7
+const SCORE_MATCH_DOT = 0.6
+const SCORE_BASENAME = 0.5
+
+/**
+ * How well `query` matches `path` as a fuzzy file name, and where: fzy's scoring (letters in a row, at the start of a
+ * folder, a word or a capital count most), with a bonus when every letter lands in the file's own name. Null when the
+ * letters are not all there in order. Case is ignored.
+ */
+export function fuzzy(query: string, path: string): { score: number; positions: number[] } | null {
+  const needle = query.toLowerCase().replaceAll(/\s+/g, '')
+  const haystack = path.toLowerCase()
+  const n = needle.length
+  const m = haystack.length
+  if (n === 0) return { score: 0, positions: [] }
+  let from = 0
+  for (const char of needle) {
+    from = haystack.indexOf(char, from) + 1
+    if (from === 0) return null
+  }
+  if (n === m) return { score: Number.MAX_SAFE_INTEGER, positions: [...needle].map((_, index) => index) }
+  if (m > 1024 || n > 128) return { score: -Infinity, positions: [] }
+  const bonus = new Float64Array(m)
+  for (let j = 0; j < m; j++) {
+    const previous = j === 0 ? '/' : path[j - 1]!
+    const current = path[j]!
+    if (previous === '/') bonus[j] = SCORE_MATCH_SLASH
+    else if (previous === '-' || previous === '_' || previous === ' ') bonus[j] = SCORE_MATCH_WORD
+    else if (previous === '.') bonus[j] = SCORE_MATCH_DOT
+    else if (previous >= 'a' && previous <= 'z' && current >= 'A' && current <= 'Z') bonus[j] = SCORE_MATCH_CAPITAL
+  }
+  // D: the best score with needle[i] matched at haystack[j]; M: the best with needle[..i] somewhere in haystack[..j].
+  const D = new Float64Array(n * m)
+  const M = new Float64Array(n * m)
+  for (let i = 0; i < n; i++) {
+    let previous = -Infinity
+    const gap = i === n - 1 ? SCORE_GAP_TRAILING : SCORE_GAP_INNER
+    for (let j = 0; j < m; j++) {
+      const at = i * m + j
+      if (needle[i] === haystack[j]) {
+        let score = -Infinity
+        if (i === 0) score = j * SCORE_GAP_LEADING + bonus[j]!
+        else if (j > 0) score = Math.max(M[at - m - 1]! + bonus[j]!, D[at - m - 1]! + SCORE_MATCH_CONSECUTIVE)
+        D[at] = score
+        M[at] = previous = Math.max(score, previous + gap)
+      } else {
+        D[at] = -Infinity
+        M[at] = previous = previous + gap
+      }
+    }
+  }
+  const positions = new Array<number>(n)
+  let required = false
+  let j = m - 1
+  for (let i = n - 1; i >= 0; i--) {
+    for (; j >= 0; j--) {
+      const at = i * m + j
+      if (D[at] !== -Infinity && (required || D[at] === M[at])) {
+        required = i > 0 && j > 0 && M[at] === D[at - m - 1]! + SCORE_MATCH_CONSECUTIVE
+        positions[i] = j--
+        break
+      }
+    }
+  }
+  const base = path.lastIndexOf('/') + 1
+  const score = M[n * m - 1]! + (positions[0]! >= base ? SCORE_BASENAME : 0)
+  return { score, positions }
+}
+
+/** Runs git in `root`; null when it fails (not a repository, or no git). */
+async function git(root: string, args: string[]): Promise<string | null> {
+  try {
+    const { stdout } = await run('git', ['-C', root, ...args], { maxBuffer: 256 * 1024 * 1024, encoding: 'utf8' })
+    return stdout
+  } catch {
+    return null
+  }
+}
+
+/** Which of `paths` (relative to `root`) git ignores; none outside a repository. */
+function ignoredOf(root: string, paths: readonly string[]): Promise<Set<string>> {
+  if (paths.length === 0) return Promise.resolve(new Set())
+  return new Promise((done) => {
+    const child = spawn('git', ['-C', root, 'check-ignore', '-z', '--stdin'], { stdio: ['pipe', 'pipe', 'ignore'] })
+    let out = ''
+    child.stdout.setEncoding('utf8').on('data', (chunk: string) => (out += chunk))
+    child.on('error', () => done(new Set()))
+    child.on('close', () => done(new Set(out.split('\0').filter(Boolean))))
+    child.stdin.on('error', () => undefined)
+    child.stdin.end(`${paths.join('\0')}\0`)
+  })
+}
+
+/** A folder that is not a git repository: every file, breadth first, without the usual heavy folders. */
+async function walk(root: string): Promise<string[]> {
+  const files: string[] = []
+  const queue = ['']
+  while (queue.length > 0 && files.length < MAX_WALK) {
+    const folder = queue.shift()!
+    const entries = await readdir(join(root, folder), { withFileTypes: true }).catch(() => [])
+    for (const entry of entries) {
+      if (HIDDEN.has(entry.name)) continue
+      const path = folder === '' ? entry.name : `${folder}/${entry.name}`
+      if (entry.isDirectory()) {
+        if (!HEAVY.has(entry.name) && !entry.name.startsWith('.')) queue.push(path)
+      } else if (entry.isFile()) {
+        files.push(path)
+      }
+    }
+  }
+  return files.sort()
+}
+
+/** The text of a line from search, cut to a window around its match when it is very long (minified code). */
+function clip(text: string, at: number): string {
+  if (text.length <= 400) return text
+  const start = Math.max(0, at - 120)
+  return `${start > 0 ? '…' : ''}${text.slice(start, start + 360)}…`
+}
+
+/**
+ * A project's files, read only: its folders, a file's text, Go to file and search. Every path is relative to the
+ * project, and none may leave it, by `..` or through a link.
+ */
+export class ProjectFiles {
+  private readonly lists = new Map<string, { at: number; files: Promise<string[]> }>()
+
+  /** The real path of `path` in `root`, which must stay inside it. */
+  async resolve(root: string, path: string): Promise<string> {
+    const clean = cleanPath(path)
+    const wanted = resolve(root, clean)
+    if (!inside(resolve(root), wanted)) throw new UserError(`${path} is outside the project`)
+    const [realRoot, real] = await Promise.all([
+      realpath(root),
+      realpath(wanted).catch(() => {
+        throw new UserError(`${clean || 'the project'} is not there`)
+      }),
+    ])
+    if (!inside(realRoot, real)) throw new UserError(`${clean} leads outside the project`)
+    return real
+  }
+
+  /** A folder's entries: folders first, then files, by name as people sort them; ignored ones are marked. */
+  async list(root: string, path: string): Promise<Listing> {
+    const clean = cleanPath(path)
+    const folder = await this.resolve(root, clean)
+    const dirents = await readdir(folder, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+      throw new UserError(error.code === 'ENOTDIR' ? `${clean} is a file` : `cannot read ${clean || 'the project'}: ${error.code}`)
+    })
+    const entries: Entry[] = []
+    for (const dirent of dirents) {
+      if (HIDDEN.has(dirent.name)) continue
+      if (dirent.isDirectory()) entries.push({ name: dirent.name, kind: 'dir' })
+      else if (dirent.isFile()) entries.push({ name: dirent.name, kind: 'file' })
+      else if (dirent.isSymbolicLink()) {
+        const target = await stat(join(folder, dirent.name)).catch(() => null)
+        entries.push({ name: dirent.name, kind: target?.isDirectory() ? 'dir' : 'file', link: true })
+      }
+    }
+    const names = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+    entries.sort((a, b) => (a.kind === b.kind ? names.compare(a.name, b.name) : a.kind === 'dir' ? -1 : 1))
+    const shown = entries.slice(0, MAX_ENTRIES)
+    // Asked by the real path, which is what git knows when a link led here.
+    const prefix = relative(await realpath(root), folder).split(sep).join('/')
+    const pathOf = (entry: Entry) => (prefix === '' ? entry.name : `${prefix}/${entry.name}`)
+    const ignored = await ignoredOf(root, shown.map(pathOf))
+    for (const entry of shown) if (ignored.has(pathOf(entry))) entry.ignored = true
+    return { path: clean, entries: shown, ...(entries.length > MAX_ENTRIES ? { truncated: true as const } : {}) }
+  }
+
+  /** A file: its text when it has some (the first MiB of it), else what kind it is. */
+  async read(root: string, path: string): Promise<FileText> {
+    const clean = cleanPath(path)
+    const file = await this.resolve(root, clean)
+    const info = await stat(file)
+    if (info.isDirectory()) throw new UserError(`${clean || 'the project'} is a folder`)
+    if (!info.isFile()) throw new UserError(`${clean} is not a file`)
+    const base = { path: clean, size: info.size, modifiedAt: Math.round(info.mtimeMs) }
+    const extension = extname(file).toLowerCase()
+    if (extension !== '.svg' && IMAGE_TYPES[extension] !== undefined) return { ...base, kind: 'image' }
+    const handle = await open(file, 'r')
+    try {
+      const length = Math.min(info.size, MAX_TEXT)
+      const buffer = Buffer.alloc(length)
+      const { bytesRead } = await handle.read(buffer, 0, length, 0)
+      let bytes = buffer.subarray(0, bytesRead)
+      if (binary(bytes)) return { ...base, kind: 'binary' }
+      const truncated = info.size > bytesRead
+      if (truncated) {
+        // End on a whole line, so no character is cut in half.
+        const end = bytes.lastIndexOf(10)
+        if (end > 0) bytes = bytes.subarray(0, end + 1)
+      }
+      const text = new TextDecoder('utf-8').decode(bytes)
+      return { ...base, kind: 'text', text, ...(truncated ? { truncated: true as const } : {}) }
+    } finally {
+      await handle.close()
+    }
+  }
+
+  /** An image's bytes and type, to show it. */
+  async raw(root: string, path: string): Promise<{ type: string; body: Buffer }> {
+    const clean = cleanPath(path)
+    const type = IMAGE_TYPES[extname(clean).toLowerCase()]
+    if (type === undefined) throw new UserError(`${clean} is not an image`)
+    const file = await this.resolve(root, clean)
+    const info = await stat(file)
+    if (!info.isFile()) throw new UserError(`${clean} is not a file`)
+    if (info.size > MAX_RAW) throw new UserError(`${clean} is larger than 20 MiB`)
+    return { type, body: await readFile(file) }
+  }
+
+  /** Go to file: the files whose path fuzzily matches `query`, the best first. */
+  async find(root: string, query: string, limit = 50): Promise<{ files: Found[]; total: number }> {
+    const files = await this.files(root)
+    if (query.trim() === '') return { files: [], total: files.length }
+    const found: (Found & { score: number })[] = []
+    for (const path of files) {
+      const match = fuzzy(query, path)
+      if (match !== null) found.push({ path, ...match })
+    }
+    found.sort((a, b) => b.score - a.score || a.path.length - b.path.length || a.path.localeCompare(b.path))
+    return { files: found.slice(0, limit).map(({ path, positions }) => ({ path, positions })), total: files.length }
+  }
+
+  /** Every file of the project that git does not ignore, relative to it; reused for a few seconds. */
+  files(root: string): Promise<string[]> {
+    const cached = this.lists.get(root)
+    if (cached !== undefined && Date.now() - cached.at < LIST_TTL) return cached.files
+    const files = this.collect(root)
+    files.catch(() => this.lists.delete(root))
+    this.lists.set(root, { at: Date.now(), files })
+    return files
+  }
+
+  private async collect(root: string): Promise<string[]> {
+    const [listed, deleted] = await Promise.all([
+      git(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard']),
+      git(root, ['ls-files', '-z', '--deleted']),
+    ])
+    if (listed === null) return walk(root)
+    const gone = new Set((deleted ?? '').split('\0'))
+    return [...new Set(listed.split('\0'))].filter((path) => path !== '' && !gone.has(path)).sort()
+  }
+
+  /**
+   * Search: the lines with `query` in them, in files git does not ignore (`git grep`), or in every text file of a folder
+   * that is not a repository. A plain string unless `regex` (extended regular expressions); case is ignored unless
+   * `caseSensitive`. Stops at `limit` lines.
+   */
+  async grep(root: string, query: string, options: GrepOptions = {}): Promise<{ matches: GrepMatch[]; truncated?: true }> {
+    if (query === '') return { matches: [] }
+    if (query.includes('\n')) throw new UserError('search for one line at a time')
+    const limit = options.limit ?? 500
+    let pattern: RegExp
+    try {
+      const flags = options.caseSensitive ? '' : 'i'
+      pattern = new RegExp(options.regex ? query : query.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&'), flags)
+    } catch (error) {
+      throw new UserError(`not a regular expression: ${(error as Error).message}`)
+    }
+    const fromGit = await this.gitGrep(root, query, pattern, limit, options)
+    if (fromGit !== null) return fromGit
+    return this.walkGrep(root, pattern, limit, options.signal)
+  }
+
+  private gitGrep(root: string, query: string, pattern: RegExp, limit: number, options: GrepOptions): Promise<{ matches: GrepMatch[]; truncated?: true } | null> {
+    const args = ['-C', root, 'grep', '--untracked', '-I', '-n', '-z', '--no-color', options.regex ? '-E' : '-F']
+    if (!options.caseSensitive) args.push('-i')
+    args.push('-e', query)
+    return new Promise((done, fail) => {
+      const child = spawn('git', args, { stdio: ['ignore', 'pipe', 'pipe'], signal: options.signal })
+      const matches: GrepMatch[] = []
+      let truncated = false
+      let rest = ''
+      let errors = ''
+      const timer = setTimeout(() => child.kill(), 15_000)
+      child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+        if (truncated) return
+        const lines = (rest + chunk).split('\n')
+        rest = lines.pop() ?? ''
+        for (const line of lines) {
+          const [path, number, ...text] = line.split('\0')
+          if (path === undefined || number === undefined) continue
+          const content = text.join('\0')
+          matches.push({ path, line: Number(number), text: clip(content, content.search(pattern)) })
+          if (matches.length >= limit) {
+            truncated = true
+            child.kill()
+            break
+          }
+        }
+      })
+      child.stderr.setEncoding('utf8').on('data', (chunk: string) => (errors += chunk))
+      child.on('error', (error) => {
+        clearTimeout(timer)
+        if (error.name === 'AbortError') done({ matches })
+        else done(null)
+      })
+      child.on('close', (code) => {
+        clearTimeout(timer)
+        if (truncated) return done({ matches, truncated: true })
+        if (code === 0 || code === 1) return done({ matches })
+        if (/not a git repository/i.test(errors)) return done(null)
+        if (code === null) return done({ matches, truncated: true }) // killed by the timer
+        fail(new UserError(errors.replace(/^fatal: /, '').trim() || `git grep failed (${code})`))
+      })
+    })
+  }
+
+  private async walkGrep(root: string, pattern: RegExp, limit: number, signal?: AbortSignal): Promise<{ matches: GrepMatch[]; truncated?: true }> {
+    const matches: GrepMatch[] = []
+    for (const path of await this.files(root)) {
+      if (signal?.aborted) break
+      const read = await this.read(root, path).catch(() => null)
+      if (read?.text === undefined) continue
+      for (const [index, line] of read.text.split('\n').entries()) {
+        const at = line.search(pattern)
+        if (at < 0) continue
+        matches.push({ path, line: index + 1, text: clip(line, at) })
+        if (matches.length >= limit) return { matches, truncated: true }
+      }
+    }
+    return { matches }
+  }
+}

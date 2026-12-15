@@ -1,0 +1,297 @@
+import { Injectable } from '@angular/core';
+
+export type ChatStatus = 'stopped' | 'starting' | 'idle' | 'busy' | 'waiting';
+
+export type RateLimit = { kind: string; percentUsed: number; resetsAt?: string };
+
+export type Usage = {
+  startedAt?: number;
+  context?: { tokens?: number; window: number; percent?: number };
+  rateLimits?: RateLimit[];
+  cost?: { usd: number; hasUnknownPrice?: true };
+};
+
+export type Chat = {
+  id: string;
+  projectId: string;
+  projectPath: string;
+  title: string;
+  sessionId: string;
+  launched: boolean;
+  /** The chat's own model and effort (`/model`, `/effort`); null takes the user's default. */
+  model: string | null;
+  effort: string | null;
+  permissionMode: string | null;
+  createdAt: number;
+  updatedAt: number;
+  lastText: string;
+  archived: boolean;
+  /** Shows every step of a turn; otherwise they fold into one line each and only what Claude says stays. */
+  verbose: boolean;
+  status: ChatStatus;
+  waitingFor?: string;
+  hint?: string;
+  queue: string[];
+  usage?: Usage;
+  asks: string[];
+  /** The model and effort the running claude reports, defaults resolved. */
+  reported?: { model?: string; effort?: string };
+};
+
+export type Project = {
+  id: string;
+  name: string;
+  path: string;
+  branch: string | null;
+  chats: number;
+  running: number;
+  waiting: number;
+  updatedAt: number;
+};
+
+export type ChatEvent = {
+  seq: number;
+  chatId: string;
+  at: number;
+  type: string;
+  data: Record<string, unknown>;
+};
+
+export type Delta = { chatId: string; turnId: string; step: number; index: number; text: string };
+
+export type Command = { name: string; description: string; source?: string };
+
+export type Limits = { rateLimits: RateLimit[]; at: number };
+
+export type UsageDay = {
+  day: string;
+  projectPath: string;
+  turns: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheCreationTokens: number;
+};
+
+export type TreeEntry = { name: string; kind: 'dir' | 'file'; link?: true; ignored?: true };
+
+/** A folder of a project; `path` is relative to the project, `''` for the project itself. */
+export type Listing = { path: string; entries: TreeEntry[]; truncated?: true };
+
+export type FileText = {
+  path: string;
+  size: number;
+  modifiedAt: number;
+  kind: 'text' | 'binary' | 'image';
+  text?: string;
+  /** Only the first MiB came. */
+  truncated?: true;
+};
+
+/** A file Go to file found, and where its letters matched the query. */
+export type Found = { path: string; positions: number[] };
+
+export type GrepMatch = { path: string; line: number; text: string };
+
+/** One run of a project's scan: `finishedAt` and `ok` are null while it runs. */
+export type ScanRun = { startedAt: number; finishedAt: number | null; ok: boolean | null; output: string[] };
+
+/** A project's map: whether schematic is set up, how it scans, its last scan, and what changed since. */
+export type MapView = {
+  enabled: boolean;
+  reason?: string;
+  packages: string[];
+  scan: ScanRun | null;
+  /** When the scan the sheets come from was written; null before the first. */
+  scannedAt: number | null;
+  changed: { count: number; files: string[] };
+};
+
+/** An element of a project's sheets: a folder, file, class or library. */
+export type MapElement = { id: string; title: string; kind: string; path: string };
+
+/** What a chat's Claude showed the person on the project's map: a sheet, and the parts and calls it lit there. */
+export type MapShow = {
+  chatId: string;
+  state: string;
+  sheet: string;
+  level: string;
+  parts: string[];
+  wires: [string, string][];
+  note: string;
+  elements: MapElement[];
+  at: number;
+};
+
+/** What the person has in sight on a project's map, for Claude to ask about. */
+export type MapSight = {
+  state: string;
+  base: string | null;
+  sheet: string;
+  sheetTitle: string;
+  level: string;
+  selected: MapElement[];
+  parts: MapElement[];
+  flow: string | null;
+};
+
+export class ApiError extends Error {}
+
+/** The hub's API. Every change carries `X-CI`, which another site's page cannot send. */
+@Injectable({ providedIn: 'root' })
+export class Api {
+  private async call<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+    const response = await fetch(path, {
+      method,
+      headers: method === 'GET' ? {} : { 'content-type': 'application/json', 'x-ci': '1' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal,
+    });
+    const text = await response.text();
+    const parsed = text ? (JSON.parse(text) as unknown) : null;
+    if (!response.ok) {
+      const message = (parsed as { error?: string } | null)?.error ?? `${response.status} ${response.statusText}`;
+      throw new ApiError(message);
+    }
+    return parsed as T;
+  }
+
+  me() {
+    return this.call<{ login: string | null; limits: Limits | null }>('GET', '/api/me');
+  }
+  projects() {
+    return this.call<Project[]>('GET', '/api/projects');
+  }
+  project(id: string) {
+    return this.call<Project>('GET', `/api/projects/${id}`);
+  }
+  map(projectId: string) {
+    return this.call<MapView>('GET', `/api/projects/${projectId}/map`);
+  }
+  setPackages(projectId: string, packages: string[]) {
+    return this.call<MapView>('PATCH', `/api/projects/${projectId}/map`, { packages });
+  }
+  scan(projectId: string) {
+    return this.call<MapView>('POST', `/api/projects/${projectId}/map/scan`, {});
+  }
+  stopScan(projectId: string) {
+    return this.call<MapView>('POST', `/api/projects/${projectId}/map/scan/stop`, {});
+  }
+  /** Tells the hub what the person has in sight on the map; null once they leave it. */
+  setSight(projectId: string, sight: MapSight | null) {
+    return sight === null
+      ? this.call<object>('DELETE', `/api/projects/${projectId}/map/sight`)
+      : this.call<object>('PUT', `/api/projects/${projectId}/map/sight`, sight);
+  }
+  chats(projectId: string, archived = false) {
+    return this.call<Chat[]>('GET', `/api/projects/${projectId}/chats${archived ? '?archived=1' : ''}`);
+  }
+  createChat(projectId: string, input: { title?: string; model?: string; effort?: string; permissionMode?: string } = {}) {
+    return this.call<Chat>('POST', `/api/projects/${projectId}/chats`, input);
+  }
+  allChats(archived = false) {
+    return this.call<Chat[]>('GET', `/api/chats${archived ? '?archived=1' : ''}`);
+  }
+  chat(id: string) {
+    return this.call<Chat>('GET', `/api/chats/${id}`);
+  }
+  rename(id: string, title: string) {
+    return this.call<Chat>('PATCH', `/api/chats/${id}`, { title });
+  }
+  setVerbose(id: string, verbose: boolean) {
+    return this.call<Chat>('PATCH', `/api/chats/${id}`, { verbose });
+  }
+  events(id: string, options: { after?: number; last?: number } = {}) {
+    const query = new URLSearchParams();
+    if (options.after !== undefined) query.set('after', String(options.after));
+    if (options.last !== undefined) query.set('last', String(options.last));
+    return this.call<ChatEvent[]>('GET', `/api/chats/${id}/events?${query}`);
+  }
+  commands(id: string) {
+    return this.call<Command[]>('GET', `/api/chats/${id}/commands`);
+  }
+  screen(id: string) {
+    return this.call<{ text: string }>('GET', `/api/chats/${id}/screen`);
+  }
+  send(id: string, text: string) {
+    return this.call<Chat>('POST', `/api/chats/${id}/send`, { text });
+  }
+  unqueue(id: string, index: number) {
+    return this.call<Chat>('POST', `/api/chats/${id}/unqueue`, { index });
+  }
+  interrupt(id: string) {
+    return this.call<null>('POST', `/api/chats/${id}/interrupt`, {});
+  }
+  keys(id: string, keys: string[]) {
+    return this.call<null>('POST', `/api/chats/${id}/keys`, { keys });
+  }
+  /** Shift+Tab in the chat's terminal: the next permission mode. The chat's `permissionMode` follows. */
+  cycleMode(id: string) {
+    return this.call<null>('POST', `/api/chats/${id}/mode`, {});
+  }
+  start(id: string) {
+    return this.call<Chat>('POST', `/api/chats/${id}/start`, {});
+  }
+  stop(id: string) {
+    return this.call<Chat>('POST', `/api/chats/${id}/stop`, {});
+  }
+  archive(id: string) {
+    return this.call<Chat>('POST', `/api/chats/${id}/archive`, {});
+  }
+  /** Answers a permission request (`allow`, `always`), or Claude's questions: `answers` in their order, or a decline. */
+  answer(id: string, askId: string, answer: { allow: boolean; always?: boolean; answers?: string[] }) {
+    return this.call<null>('POST', `/api/chats/${id}/asks/${askId}`, { allow: answer.allow, always: answer.always === true, ...(answer.answers ? { answers: answer.answers } : {}) });
+  }
+  /** A folder of the project. */
+  tree(projectId: string, path: string) {
+    return this.call<Listing>('GET', `/api/projects/${projectId}/tree?path=${encodeURIComponent(path)}`);
+  }
+  file(projectId: string, path: string) {
+    return this.call<FileText>('GET', `/api/projects/${projectId}/file?path=${encodeURIComponent(path)}`);
+  }
+  /** An image of the project, as it is, for an `<img>`. */
+  rawUrl(projectId: string, path: string): string {
+    return `/api/projects/${projectId}/raw?path=${encodeURIComponent(path)}`;
+  }
+  /** An image a tool result held (a screenshot), for an `<img>`. No file extension: the service worker keeps none of it. */
+  imageUrl(id: string): string {
+    return `/api/images/${encodeURIComponent(id)}`;
+  }
+  /** Go to file: fuzzy matches on the path, the best first; `total` counts the project's files. */
+  find(projectId: string, query: string, limit = 50) {
+    return this.call<{ files: Found[]; total: number }>('GET', `/api/projects/${projectId}/find?q=${encodeURIComponent(query)}&limit=${limit}`);
+  }
+  /** Search the project's files for a line; aborting the signal stops the search on the Mac too. */
+  grep(projectId: string, query: string, options: { regex?: boolean; caseSensitive?: boolean } = {}, signal?: AbortSignal) {
+    const search = new URLSearchParams({ q: query });
+    if (options.regex) search.set('regex', '1');
+    if (options.caseSensitive) search.set('case', '1');
+    return this.call<{ matches: GrepMatch[]; truncated?: true }>('GET', `/api/projects/${projectId}/grep?${search}`, undefined, signal);
+  }
+  usage(days = 14) {
+    return this.call<{ limits: Limits | null; days: UsageDay[] }>('GET', `/api/usage?days=${days}`);
+  }
+  /** The hub's key, which a push subscription is made with (VAPID). */
+  pushKey() {
+    return this.call<{ publicKey: string }>('GET', '/api/push');
+  }
+  /** Notifications on this device. A new one gets a first notification at once, or the push service's refusal. */
+  subscribePush(subscription: PushSubscriptionJSON) {
+    return this.call<null>('POST', '/api/push/subscribe', subscription);
+  }
+  unsubscribePush(endpoint: string) {
+    return this.call<null>('POST', '/api/push/unsubscribe', { endpoint });
+  }
+  /**
+   * Which chat someone is using in this window, or null. Sent with keepalive, so that the last word still goes as the
+   * page hides; if it is lost, a notification comes that was not needed.
+   */
+  presence(client: string, chat: string | null): void {
+    fetch('/api/presence', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-ci': '1' },
+      body: JSON.stringify({ client, chat }),
+      keepalive: true,
+    }).catch(() => undefined);
+  }
+}

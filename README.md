@@ -1,246 +1,161 @@
 # schematic
 
-Reads an application and maps its architecture: components, the wires between them, the HTTP routes, every path a
-call may take, and the path each test actually takes. The application is a Python package, an Angular frontend, or
-both as one system: the frontend asking the API. A Rust crate is read too, on its own and without flows.
+A private web app for Claude Code on your own Mac, for the desktop and the phone. It has projects, each with a map of
+its architecture and several separate chats. Replies stream in, each edit shows as a diff, and permission requests are
+answered with a tap. Slash commands such as `/clear` work, and the app shows your usage and subscription limits.
 
-The code is read by what the target itself is built with, never by schematic itself, so the probes see exactly the
-types and tests the target sees:
+This app supersedes schematic, the architecture mapper it grew from. That tool's engine lives on in `schematic/` and
+draws each project's map here; its own server and UI are gone.
 
-- `static_scan.py` resolves every call of a Python package with the target's own mypy, in its virtual environment
-  (the target must have mypy installed). It does not import or run the application.
-- `typescript_scan.mjs` resolves every call of an Angular project with the target's own TypeScript and Angular
-  compiler, under Node.js. It does not build or run the application. See [Angular](#angular).
-- `flow_recorder.py` runs the target's tests under `sys.monitoring` and records, per test, which functions of the
-  package called which, and where exceptions were raised and handled.
-- `browser_recorder.mjs` runs the Playwright tests of a frontend with the target's own Playwright and records, per
-  test, which functions of the Angular project called which in the browser, and which routes of the API they asked.
-  See [Flows in the browser](#flows-in-the-browser).
+Every chat is an ordinary interactive `claude`, running in its own tmux session on your own subscription. There is no
+API key and no Agent SDK. A small Claude Code plugin (`plugin/`, named `hub-link`) connects each chat to the hub.
 
-A Python package needs a `.venv` in the root of the target, and stands in `src/<name>` or `<name>`. Nothing is written
-into the target: results are kept in `~/.cache/schematic/<project path>/`.
+```
+browser (desktop, or phone over Tailscale)
+   │  HTTPS: tailscale serve, tailnet only
+   ▼
+hub  127.0.0.1:4400        Node 24, no framework: REST + server-sent events, serves web/
+   ▲  Unix socket ~/.schematic/run/link.sock (0600)
+   │
+tmux -L schematic         one session per chat: claude --plugin-dir plugin/ --session-id … (in the project folder)
+   └─ hub-link plugin      streams turns, tool calls, diffs, permission requests and usage to the hub
 
-A Rust crate is read through the rust-analyzer of its own toolchain: see [Rust](#rust).
-
-## Use
-
-```bash
-uv sync                                   # once, in this folder
-cd <project>                              # or pass --project <path>
-schematic scan                            # resolve the package (--package <name> if not the project name)
-schematic scan --package server/api --package server/backend   # several packages, by name or folder, as one
-schematic routes                          # every FastAPI route and its handler
-schematic trace "GET /orders/{item}"      # every path a route or a function may take
-schematic chip MemoryOrders               # one component: wires, pins, holders, callers
-schematic record -- -m flow tests         # run tests (pytest arguments after --) and record their paths
-schematic record --browser -- e2e/orders  # run Playwright tests (its arguments after --) and record them in the browser
-schematic flows                           # the recorded flows
-schematic flow "place an order"           # the path one flow took, against the paths it may take
+hub ─ Unix socket ~/.schematic/run/schematic.sock (0600)
+   └─ schematic engine     Python (schematic/): the sheets of every project's map, from its last scan
 ```
 
-`schematic` is `.venv/bin/schematic` of this folder.
+- **Messages and slash commands** are typed into the chat's terminal, so Claude gets them exactly as if you had typed
+  them.
+- **Quiet by default.** A turn shows your message, one line that says what Claude did ("3 commands · 2 files edited"),
+  and its answer. Click the line to see those steps. **Verbose mode** (the list button, the chat's menu or Ctrl+O)
+  shows every step of the chat, its earlier turns included. Each chat keeps its own setting, the same on every device,
+  and every step stays stored either way.
+- **Permission requests** appear in the app and in the terminal at once. Whichever you answer first wins. With no answer
+  from the app before the timeout, the terminal's question stays open.
+- **Claude's questions** (AskUserQuestion) are a form in the chat: pick an option for each question, several where it
+  asks for several, or type your own answer; Decline answers none. On the Mac, digits pick an option and Enter sends.
+  The terminal asks at the same time, and an answer given there shows in the chat.
+- **Permission modes**: Shift+Tab in the message box steps through them as it does in the terminal (manual, accept
+  edits, plan, auto…), and the line under the box shows the mode the way the terminal's footer does. Click it, or tap
+  it on the phone, for the next mode. A chat keeps its mode when it is stopped and resumed.
+- **The Console** shows a chat's live terminal and has the keys its dialogs need, such as the folder trust question.
+  `tmux -L schematic attach -t ci-<chat id>` opens the same terminal on the Mac.
+- **Screenshots** show in the chat. Whatever image a tool brought back (a screenshot from a browser or the screen, an
+  image file Claude read) stays in sight under its step, even in a quiet chat, sized to fit; a click shows it full size
+  (arrow keys go through several, Escape closes). Each chat's Claude knows this: asked for a screenshot, it reads the
+  file so that you see it. The hub keeps the pictures in its database.
+- **Files**: browse a project's code (read only) on its own page or in a chat's side panel. ⌘P goes to a file by name
+  (`:12` for a line), ⇧⌘F searches the files, and each file Claude read or changed opens there from the chat.
+- **Notifications**: turn them on per device (Settings on the phone's home page, the sidebar's foot on the Mac). When
+  Claude finishes a turn, each device gets the chat's title and the start of the answer, and a tap opens the chat. None
+  comes for a chat you are using right then: a window in front, showing it, with a key, click, touch or scroll in the
+  last two minutes. A Mac left alone with the chat open lets the phone hear. A turn you interrupted, a subagent's, or
+  one with more messages queued sends nothing. On the iPhone they need iOS 16.4 or later and the app added to the
+  Home Screen.
+- **Stopped chats** resume with `claude --resume`. Chats left idle for an hour are stopped to save memory, and your next
+  message starts them again.
 
-## Angular
+## Maps
 
-An Angular project is one more package on the same sheets. Its folder stands beside the Python packages under the top
-sheet, which is then the C4 container drawing of the whole system: the application in the browser, the API it asks,
-and the routes it asks for on the wire between them.
+Each project has a map: its architecture as drawn by the map engine (`schematic/`, see its README). The engine reads
+the code with the project's own tools (mypy, the TypeScript and Angular compilers, rust-analyzer) and draws every folder
+as a sheet at the four C4 levels, with the HTTP routes, the call paths and the flows its tests take.
 
-```bash
-schematic scan --package server --package frontend           # a folder with an angular.json: each project in it
-schematic scan --package server --package web=frontend/src   # or a folder of TypeScript, named before the `=`
-schematic routes                                             # the pages of the router beside the routes of the API
-schematic trace "PAGE /orders"                               # from a page through its requests into the API
+- **The map is a page of the project**, as its chats are: its sheets stand in the sidebar under the project's Map,
+  and a chat, a part's details and the flows open in the side panel beside the drawing. The whole app is drawn in
+  Paper and Blueprint (the theme switch), set in Mona Sans.
+- **You talk about the map with Claude.** In the chat beside the map, Claude shows you what it talks about with
+  `map_show`: the map opens the sheet that holds it, lights those parts and the calls between them, zooms to them on a
+  large sheet, and shows what Claude says of them. With `map_view` Claude sees what you have in sight there and what
+  you selected. Each show stays in the conversation as a card that shows it again; a chat's Map button opens the map
+  with the chat beside it.
+- **Scans** run from the app, one per project at a time, and their output streams in. A scan writes only to
+  `~/.cache/schematic/`, never into the project. With no packages set, schematic finds them itself; otherwise the
+  project's packages are passed as `--package` (`web`, `api=server/src`, …).
+- **Out of date**: the app tells when code files changed after the last scan.
+- **In the chats**, Claude has schematic's read-only queries as tools (`schematic_routes`, `schematic_trace`,
+  `schematic_chip`, `schematic_flows`, `schematic_flow`), allowed without asking.
+- **Ask about this** (A, or a part's right-click menu) puts what is selected on the map, a part, a wire, a flow or the
+  sheet, into the box of the chat beside the map, or a new one, by the names those tools know. Your question follows.
+
+The hub starts one `schematic engine` when a map is first opened, and asks it for every project's sheets on a Unix
+socket in its private run folder. The engine stops with the hub.
+
+## Install
+
+Requirements: macOS, Node 24.15 or later, tmux (`brew install tmux`), uv for schematic's Python
+(`brew install uv`) and Claude Code signed in with your subscription.
+
+```sh
+ops/install.sh
 ```
 
-The scan needs `node` on the PATH and the project's `node_modules` installed, for its `typescript` and its
-`@angular/compiler`; a target of TypeScript only needs no `.venv`. A revision is scanned against what the working tree
-has installed. What is read is what the build reaches from the entry that `angular.json` names, with the project's
-own `tsconfig`, so specs and test helpers stay out, and path aliases and barrels resolve to the files they stand for.
+The script builds the web app, writes `~/.schematic/config.json` if it isn't there yet, and installs the hub as a
+launchd agent (`com.schematic.hub`). The agent starts at login and restarts the hub if it stops. Open
+<http://127.0.0.1:4400> on the Mac.
 
-- **Names.** A file is a module named by its path: `app/orders/order-line.ts` is `<project>.app.orders.order-line`,
-  with a dash for each dot in a file name (`app.routes.ts` is `app-routes`); a sheet titles it as on disk.
-- **Parts.** A component, a directive and a pipe are views, and an injectable is a service. An interface with methods
-  and a class of abstract members are contracts, bound to a class by `implements`, `extends` or a provider
-  (`provide` with `useExisting` or `useClass`). What a class asks for with `inject()` is what it is built with.
-- **Members.** Methods, and the properties that hold code: a signal, a computed value, a resource, a function. A read
-  of one counts as a call of it. The template of a component is its member `<template>`: it builds the views it uses,
-  calls the pipes it names and reads the members it shows, with what a view takes as inputs on the wire.
-- **Pages.** Each path of the table given to `provideRouter` that shows a component is a route with the method
-  `PAGE`, through `children`, tables that functions build and tables loaded when their path is first visited. Its
-  guards are what must pass before it.
-- **Requests.** A call of `HttpClient`, `httpResource` or `fetch` sends a request, read where its path is written: a
-  function that hands on the path it is given leaves the request to each call that names one, also through a contract,
-  so a page that asks a typed client for `/tasks` is what requests it. A path that is one of a few is a request for
-  each, and a part known only where the code runs stands in it as `⟨name⟩`.
-- **Routes.** A request is joined to the route of its method that names its whole path, and becomes a wire into the
-  handler. The API may stand under a path that only a setting names, as `/api`, or behind one a proxy takes off: the
-  base is the one under which most requests of a project name a route.
-- **Libraries.** The npm packages a project calls stand on the rail with their versions, and the language's own
-  (`Array`, `Promise`, the DOM) count as built in.
+### On your phone
 
-Not read: the templates of components that an NgModule declares (standalone components are), `host` bindings, and a
-contract that only an object literal implements.
-## Rust
+1. Connect the Mac to your tailnet with `tailscale up`. In the Tailscale admin console, turn on MagicDNS and HTTPS
+   certificates.
+2. Run `ops/tailscale-serve.sh`. It serves the hub at `https://<mac>.<tailnet>.ts.net` to your own devices only, and
+   prints your login.
+3. Add that login to `allowedLogins` in `~/.schematic/config.json`, then restart the hub:
+   `launchctl kickstart -k gui/$(id -u)/com.schematic.hub`.
+4. Open the address on your phone and add it to the Home Screen.
+5. Open the app from the Home Screen and set Notifications to On. A first notification arrives at once.
 
-```bash
-rustup component add rust-analyzer rust-src   # once, for the toolchain of the crate
-schematic scan                                # in the folder of a Cargo.toml, or one above the only crate
-schematic scan --package backend              # one crate of several, by its folder
-schematic routes                              # every axum route and its handler
-schematic serve
+So that it is always reachable, the Mac should never sleep (`sudo pmset -a sleep 0`), should start again after a power
+cut (`sudo pmset -a autorestart 1`), and should log in automatically: the hub runs in your login session, where claude
+finds your subscription in the Keychain.
+
+## Settings
+
+All settings live in `~/.schematic/config.json`. Everything is optional:
+
+| Key | Default | |
+| --- | --- | --- |
+| `port` | `4400` | on 127.0.0.1 only |
+| `roots` | `["~/dev/projects"]` | each git repository one level below a root is a project |
+| `pinned` | `[]` | more project folders |
+| `allowedLogins` | `[]` | Tailscale logins allowed in through Serve; when empty, the hub works only on the Mac itself |
+| `idleStopMinutes` | `60` | stops idle chats; `0` never stops them |
+| `permissionTimeoutSeconds` | `540` | how long a permission request waits for the app |
+| `claudeBin`, `tmuxBin` | `~/.local/bin/claude`, `/opt/homebrew/bin/tmux` | |
+| `schematicBin` | `schematic/.venv/bin/schematic` of this repository | `""` turns maps and schematic's tools off |
+| `pushSubject` | `mailto:schematic@example.com` | the contact in each notification's VAPID signature, which push services ask for; a plain `mailto:` or `https:` URL |
+
+New chat opens a chat at once, with nothing to fill in: its first message names it. The chat's header shows the model
+and effort it runs on. `/model opus` or `/effort high` (or `default`) changes them for that chat alone: the hub restarts
+its claude with `--model` and `--effort`, and the conversation goes on. The app never types Claude Code's own `/model`
+or `/effort` into a chat, because they would save the value as your default for every new session.
+
+## Privacy and security
+
+- The hub listens on 127.0.0.1 only. Through `tailscale serve`, only your tailnet can reach it, and every request must
+  carry a login listed in `allowedLogins`. Funnel requests, other proxies and unexpected Host headers are refused.
+- Every request that changes something needs the `X-CI` header and a same-origin `Origin`. A web page you open
+  elsewhere therefore can't send prompts to your chats.
+- The plugin connects through a Unix socket that only your user can open. Each chat has its own secret, which never
+  appears on a command line.
+- Claude's markdown is sanitized: raw HTML shows as text, and images show as links, so a page never loads a remote URL
+  by itself.
+- Files open read only and only inside the project: the hub refuses a path that leaves it, by `..` or through a link.
+- There is no telemetry and nothing loads from third parties. Data stays in `~/.schematic` (`hub.db` is SQLite).
+- Notifications are the one thing that leaves the tailnet: the hub posts them to the push service of the device's
+  browser (Apple's for the iPhone), which is the only way to wake a phone. Each is encrypted for that device alone
+  (RFC 8291) and signed with the hub's own key (VAPID, kept in `hub.db`), so the push service carries the chat's title
+  and the start of the answer without being able to read them. It does see when they are sent. The hub posts only to
+  Apple's, Google's, Mozilla's and Microsoft's push services.
+
+## Development
+
+```sh
+cd hub && npm install && npm test && npx tsc -p .    # the hub (node:test)
+cd plugin && claude plugin validate . && claude plugin test .
+cd web && npm install && npx ng test --watch=false && npx ng build
+cd schematic && uv sync && uv run ruff check src tests && uv run mypy && uv run pytest   # the map engine
+CI_DATA_DIR=/tmp/ci-dev CI_PORT=4455 node hub/src/main.ts   # a second hub with its own data
 ```
 
-`schematic scan` runs `rust-analyzer scip` on the crate and reads the index it writes together with the crate's
-sources. The analyser builds what the crate's macros and build scripts need, as `cargo check` does, so a first
-scan takes as long as a first build. What it builds, the index and what the analyser said are kept in `work/` of
-the results folder: nothing is written into the crate. A `pyproject.toml` at the root makes a project Python, also
-beside a crate; name the crate's folder with `--package` then.
-
-How a crate is drawn:
-
-- A source file is a module, and a folder of them a folder: `mod.rs`, `main.rs` and `lib.rs` are a folder's own.
-- A struct with methods of its own is a part. An enum, a trait, and a struct that only holds values are data: a
-  struct is one when it derives a trait of serde or Diesel, or has no method of its own.
-- A method is named under the type its impl is for, in the module of that impl. Several impls of one trait for a
-  type, as of `From`, have the trait in the name: `AppError.from[From<io::Error>]`.
-- A call through a trait counts for the trait, and reaches every type the crate implements it for.
-- A type named in a function counts as used there, for the layers: a model, an error, a column of a Diesel table.
-- The routes are axum's: `.route` with its method routers, under every `.nest` above it, and beside a `.merge`. A
-  handler depends on its extractors: the parameters whose type the crate implements `FromRequestParts` or
-  `FromRequest` for.
-- Tests are left out, and so is code behind a feature that is off by default.
-
-What a drawing of a crate lacks:
-
-- Flows: `schematic record` runs the tests of a Python project only.
-- What a call sends: its arguments, its receiver, and what it raises. A library on the rail lists the functions
-  called, without what they take and return.
-- Calls the compiler writes: the conversion of an error at a `?`, `into_response` on what a handler returns, `drop`.
-- A call the analyser does not resolve counts as unresolved. Most of these are methods at the end of a long
-  builder chain, as of a Diesel query.
-- Not tried: a workspace of several crates, and a crate that is both a library and a binary.
-- A system of a crate and a frontend: a crate is scanned on its own, not beside Python or TypeScript packages.
-
-## Draw
-
-```bash
-npm ci --prefix ui && npm run build --prefix ui   # once, and after a change in ui/
-schematic serve                                   # the sheets in the browser, on 127.0.0.1
-```
-
-Every folder has a sheet, from the folder that holds the scanned packages down, and every sheet is drawn at the
-four C4 levels:
-
-| Level | Inside the folder |
-| --- | --- |
-| Context | the folder as one box |
-| Container | its subfolders and its own files |
-| Component | every class with behaviour and module of functions in it and below |
-| Code | the components, with their methods as rows |
-
-Above Context the folder is a boundary round what is inside it. Outside it stand the nearest folders or files out
-there that its calls reach or come from. A folder's box names under its title what it is made with: its languages,
-then FastAPI or Angular where its code is built on them.
-
-A view is drawn as a screen, with a bezel inside its edge, and a wire of requests over HTTP as a chain line: select it
-for the routes it asks for.
-
-The subfolders and files of a folder stand in layers: each stands above every one its code calls, builds, raises or
-hands off, and those that name each other share a layer. A call through a Protocol counts for the Protocol, so a wire
-to the class bound at run time can go up a layer; it is dotted. At the Container level the layers stand as columns
-inside the boundary, the top layer at the left, unless the parts are grouped. The rail lists the folders of a folder
-by layer, with a rule above the first folder of each lower layer.
-
-The libraries it calls stand on a rail along the top of the sheet, each with the distribution and version that own
-it. A library is not where a flow ends: a call into it runs there and comes back to the part that made it. So a part
-that calls a library has a detour on its top edge, a short loop tagged with the library, and its full wire up to the
-rail shows when the part, the library or the detour is in focus. A selected detour lists the library functions it
-calls, what each sends, and what it returns for that caller: `Order.model_validate(raw)` returns `Order`.
-
-A click selects a part or a wire and shows its details; it never opens anything. A right-click offers what can be
-done with a part: **Go there** opens the sheet it stands for (a folder its own, a file or a component the folder that
-holds it, or the same folder a level deeper), **Open beside** opens that sheet next to this one, and **Show methods**
-shows its methods as rows. Open beside from the sheet beside walks on: it becomes the open sheet and the next one opens
-beside it. A selection stays lit when its sheet changes level: a level up as the part that holds it, a level down as
-the parts it holds. The rail lists the folders down to the open one, and Backspace opens the folder above. Select a
-flow to see the methods and calls that test ran, on both sheets, so a flow can be followed from one into the next.
-Each sheet and level opened is a step in the browser's
-history, and the address keeps the sheet, the level, the grouping, the expanded parts and the flow, so a view can be
-shared as a link.
-
-## Flows
-
-A flow is a test. Mark it with the use case it plays, and give it the input data that picks the branch:
-
-```python
-@pytest.mark.flow("place an order")
-def test_an_order_is_placed() -> None: ...
-```
-
-An unmarked test records under its test id. Only the call phase of a test is recorded, not its fixtures.
-
-A flow also measures each call from the packages into a library: how often, how long until it came back (with any
-callbacks into the packages), the types of what came back, and any exception that came out instead. A library is a
-module of an installed distribution outside the project; the standard library is not one. A flow lights the detours
-it took, with their count and time, and lists its library calls slowest first. A test that
-stands in fakes for services records only up to the fake: a flow shows the real path only when the test runs the real
-composition.
-
-### Flows in the browser
-
-A Playwright test is a flow too. `schematic record --browser` runs the tests of the frontend with the workspace's own
-Playwright, from the folder of its `playwright.config`, and keeps the path each test took in the browser. The tests
-and their configuration stay as they are: Node loads a hook into the run, which rewrites the scripts of the
-application on their way to the page, so each function says when it runs.
-
-```ts
-test('places an order', { annotation: { type: 'flow', description: 'place an order' } }, async ({ page }) => {
-  // the test as it was
-});
-```
-
-A test without the annotation records under its file and titles, behind the name of its Playwright project where it
-has one. A test that opens no page records nothing.
-
-- **Calls.** A function is known by where its code was written, through the source maps of the served scripts, so
-  the application must be served as it is built for development. A callback counts for the function that holds it,
-  and the template of a component for its `<template>`. A function that waits steps aside until it runs on: what
-  the page runs meanwhile is not taken for a call of it.
-- **Requests.** Each request the page sends is a call into the handler of the route that answers it, from the
-  function whose code names that request. So a flow lights the wire from the frontend to the API, and shows on the
-  sheets of the API where it came in. The flow ends there: what the handler runs is not recorded. A request that
-  Angular sends on its own, as for an `httpResource`, comes from each function the flow ran whose code names its
-  route: where two of them name one route, both are taken to have sent it.
-- **Libraries.** The calls the scan found to go into npm packages are counted and timed, as the detours of the flow.
-- **Errors.** An error is told where it is thrown, passed on and caught.
-
-The flows of the browser are kept beside those of pytest, and `flows`, `flow` and the sheets show both; each
-`record` replaces the flows of its own runner. Playwright runs as it does without schematic: it starts the servers
-its configuration names, and keeps its results in its own output folder (`test-results`), which it empties first.
-
-Not recorded: the code of a module that runs as it loads, the read of a signal that no code computes, a script a test
-answers itself or passes on with `route.continue()`, and what runs in a worker of the browser.
-
-## Trace symbols
-
-| Symbol | Meaning |
-| --- | --- |
-| `⇐ P` | dispatch through Protocol or trait `P` to the class wired to it, or the types that implement it |
-| `◇` | a FastAPI dependency (`Depends`, also on the router), or an axum extractor |
-| `⇢ GET /orders` | a request over HTTP, into the handler of the route that answers it |
-| `↪` | a function handed off as a value |
-| `new` / `raises` | a class built, or built and raised |
-| `⏚ module:` | calls that leave the package, by top-level module |
-| `?` | a call to a callable passed as a value, which the types do not resolve |
-| `↑` | expanded above, or a cycle |
-| `← module` | a flow entered from outside the package, through that module |
-
-## Checks
-
-```bash
-npm ci --prefix tests/angular             # once: what the Angular samples of the tests are scanned and run with
-npx --prefix tests/angular playwright install chromium   # once: the browser their Playwright tests run in
-uv run ruff check src tests && uv run ruff format --check src tests && uv run mypy && uv run pytest
-npm run check --prefix ui && npm test --prefix ui
-```
+`docs/protocol.md` describes the messages between the plugin, the hub and the web app.

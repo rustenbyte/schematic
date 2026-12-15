@@ -1,0 +1,330 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { afterEach, beforeEach, test } from 'node:test'
+import type { HubEvent } from './chats.ts'
+import { type Rig, rig } from './testing.ts'
+
+let r: Rig
+beforeEach(async () => {
+  r = await rig()
+})
+afterEach(async () => {
+  await r.done()
+})
+
+const project = () => join(r.dir, 'projects', 'alpha')
+const settle = () => new Promise((resolve) => setTimeout(resolve, 10))
+
+test('a new chat starts its own claude with a new session id, and its launcher holds the secret', async () => {
+  const chat = await r.chats.create({ projectPath: project(), title: 'Fix the toolbar', model: 'sonnet', permissionMode: 'acceptEdits' })
+  const other = await r.chats.create({ projectPath: project() })
+  assert.notEqual(chat.sessionId, other.sessionId)
+  assert.equal(r.terminal.running.size, 2)
+  const started = r.terminal.started[0]!
+  assert.equal(started.name, `ci-${chat.id}`)
+  assert.equal(started.cwd, project())
+  const script = await readFile(started.script, 'utf8')
+  assert.match(script, /'--session-id' '[0-9a-f-]{36}'/)
+  assert.match(script, /'--model' 'sonnet' '--permission-mode' 'acceptEdits'/)
+  await assert.rejects(r.chats.create({ projectPath: project(), effort: 'huge' }), /effort/)
+  assert.match(script, /export CI_SECRET='/)
+  assert.match(script, /^rm -f -- "\$0"$/m)
+  assert.equal(chat.status, 'starting')
+  assert.ok(!('secret' in chat))
+})
+
+test('with schematic set up, its read-only tools are allowed at launch, and only then', async () => {
+  const plain = await r.chats.create({ projectPath: project() })
+  assert.doesNotMatch(await readFile(r.terminal.started[0]!.script, 'utf8'), /allowedTools/)
+  await r.done()
+  r = await rig({ schematicBin: '/opt/schematic' })
+  await r.chats.create({ projectPath: project() })
+  const script = await readFile(r.terminal.started[0]!.script, 'utf8')
+  assert.match(script, /'--allowedTools' 'mcp__hub-link__schematic_routes,mcp__hub-link__schematic_trace,[a-z_,-]+'/)
+  assert.match(script, /export CI_SCHEMATIC='\/opt\/schematic'/)
+  assert.ok(plain.id)
+})
+
+test('a message waits until the plugin says the session is idle, then is typed in', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  await r.chats.send(chat.id, 'hello there')
+  assert.equal(r.terminal.typed.length, 0)
+  assert.deepEqual(r.chats.get(chat.id).queue, ['hello there'])
+  r.chats.receive(chat.id, [{ type: 'hello', sessionId: chat.sessionId, state: { status: 'idle' } }])
+  await settle()
+  assert.deepEqual(r.terminal.typed, [{ name: `ci-${chat.id}`, text: 'hello there' }])
+  // the next one waits for the session to take this one and be idle again
+  await r.chats.send(chat.id, 'second')
+  await settle()
+  assert.equal(r.terminal.typed.length, 1)
+  r.chats.receive(chat.id, [{ type: 'prompt', text: 'hello there', origin: { kind: 'composer' } }, { type: 'state', status: 'busy' }])
+  r.chats.receive(chat.id, [{ type: 'state', status: 'idle' }])
+  await settle()
+  assert.deepEqual(r.terminal.typed.map((typed) => typed.text), ['hello there', 'second'])
+})
+
+test('/model and /effort are the chat’s own: claude restarts with them, resuming its conversation', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  r.chats.receive(chat.id, [
+    { type: 'hello', sessionId: chat.sessionId, state: { status: 'idle' }, model: 'claude-opus-5-5' },
+    { type: 'turn.start', turnId: 't1' },
+    { type: 'model', model: 'claude-opus-5-5', effort: 'xhigh' },
+  ])
+  assert.deepEqual(r.chats.get(chat.id).reported, { model: 'claude-opus-5-5', effort: 'xhigh' })
+  const replaced = r.store.chat(chat.id)!.secret
+  await r.chats.send(chat.id, '/model haiku')
+  assert.equal(r.terminal.typed.length, 0) // never typed: claude's own /model would make it every session's default
+  assert.equal(r.chats.get(chat.id).model, 'haiku')
+  assert.deepEqual(r.chats.get(chat.id).reported, { model: undefined, effort: undefined }) // until the new claude says
+  // the replaced claude lives on a moment and says hello again: it must not pass for the new one
+  assert.equal(r.chats.linked(chat.id, replaced), undefined)
+  const script = await readFile(r.terminal.started[1]!.script, 'utf8')
+  assert.ok(script.includes(`export CI_SECRET='${r.store.chat(chat.id)!.secret}'`))
+  assert.match(script, new RegExp(`'--resume' '${chat.sessionId}' '--model' 'haiku'`))
+  r.chats.receive(chat.id, [{ type: 'hello', sessionId: chat.sessionId, state: { status: 'idle' } }])
+  await r.chats.send(chat.id, '/effort low')
+  assert.match(await readFile(r.terminal.started[2]!.script, 'utf8'), /'--model' 'haiku' '--effort' 'low'/)
+  r.chats.receive(chat.id, [{ type: 'hello', sessionId: chat.sessionId, state: { status: 'idle' } }])
+  await r.chats.send(chat.id, '/model default')
+  assert.equal(r.chats.get(chat.id).model, null)
+  assert.doesNotMatch(await readFile(r.terminal.started[3]!.script, 'utf8'), /--model/)
+})
+
+test('/model before the first message starts the new session again, as there is none to resume', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  r.chats.receive(chat.id, [{ type: 'hello', sessionId: chat.sessionId, state: { status: 'idle' } }])
+  await r.chats.send(chat.id, '/model sonnet')
+  const script = await readFile(r.terminal.started[1]!.script, 'utf8')
+  assert.match(script, new RegExp(`'--session-id' '${chat.sessionId}' '--model' 'sonnet'`))
+})
+
+test('/model while claude works waits its turn in the queue; on a stopped chat it waits for the next start', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  r.chats.receive(chat.id, [{ type: 'hello', sessionId: chat.sessionId, state: { status: 'busy' } }])
+  await r.chats.send(chat.id, '/effort max')
+  assert.deepEqual(r.chats.get(chat.id).queue, ['/effort max'])
+  assert.equal(r.terminal.started.length, 1)
+  r.chats.receive(chat.id, [{ type: 'state', status: 'idle' }])
+  await settle()
+  assert.equal(r.chats.get(chat.id).effort, 'max')
+  assert.equal(r.terminal.started.length, 2)
+  assert.equal(r.terminal.typed.length, 0)
+
+  await r.chats.stop(chat.id)
+  await r.chats.send(chat.id, '/model opus')
+  assert.equal(r.chats.get(chat.id).status, 'stopped')
+  assert.equal(r.terminal.started.length, 2)
+  assert.match(String(r.chats.events(chat.id).at(-1)?.data.text), /applies when the chat starts/)
+})
+
+test('/model alone says what the chat runs on; a wrong value is refused', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  r.chats.receive(chat.id, [{ type: 'hello', sessionId: chat.sessionId, state: { status: 'idle' }, model: 'claude-opus-5-5' }])
+  await r.chats.send(chat.id, '/model')
+  assert.match(String(r.chats.events(chat.id).at(-1)?.data.text), /^Model: your default \(claude-opus-5-5\)/)
+  await assert.rejects(r.chats.send(chat.id, '/effort extreme'), /low, medium, high, xhigh, max/)
+  await assert.rejects(r.chats.send(chat.id, '/model opus; rm -rf ~'), /one name/)
+  assert.equal(r.terminal.started.length, 1)
+})
+
+test('a new chat is named after its first message, unless it was named already', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  assert.equal(chat.title, 'New chat')
+  await r.chats.send(chat.id, '/clear')
+  assert.equal(r.chats.get(chat.id).title, 'New chat')
+  await r.chats.send(chat.id, '\n## when starting a new chat, I don’t want the dialog and make a title and set model etc.\nMore.')
+  assert.equal(r.chats.get(chat.id).title, 'When starting a new chat, I don’t want the dialog and make…')
+  await r.chats.send(chat.id, 'something else')
+  assert.equal(r.chats.get(chat.id).title, 'When starting a new chat, I don’t want the dialog and make…')
+
+  const named = await r.chats.create({ projectPath: project(), title: 'Toolbar' })
+  await r.chats.send(named.id, 'fix it')
+  assert.equal(r.chats.get(named.id).title, 'Toolbar')
+
+  const typed = await r.chats.create({ projectPath: project() })
+  r.chats.receive(typed.id, [{ type: 'hello', sessionId: typed.sessionId, state: { status: 'idle' } }, { type: 'prompt', text: 'typed at the terminal' }])
+  assert.equal(r.chats.get(typed.id).title, 'Typed at the terminal')
+})
+
+test('what a stopped chat posts on its way out does not bring it back', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  r.chats.receive(chat.id, [{ type: 'hello', sessionId: chat.sessionId, state: { status: 'idle' } }])
+  await r.chats.stop(chat.id)
+  r.chats.receive(chat.id, [{ type: 'state', status: 'idle' }])
+  assert.equal(r.chats.get(chat.id).status, 'stopped')
+  await r.chats.send(chat.id, 'again')
+  assert.equal(r.terminal.started.length, 2) // started again, not typed into the dead terminal
+  assert.equal(r.terminal.typed.length, 0)
+})
+
+test('a stopped chat resumes its session when a message comes', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  r.chats.receive(chat.id, [{ type: 'hello', sessionId: chat.sessionId, state: { status: 'idle' } }, { type: 'turn.start', turnId: 't1' }])
+  await r.chats.stop(chat.id)
+  assert.equal(r.chats.get(chat.id).status, 'stopped')
+  await r.chats.send(chat.id, 'are you there')
+  const script = await readFile(r.terminal.started[1]!.script, 'utf8')
+  assert.match(script, new RegExp(`'--resume' '${chat.sessionId}'`))
+})
+
+test('a claude that ends before its first turn (an untrusted folder, an idle stop) starts a new session next time', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  await r.chats.stop(chat.id)
+  await r.chats.send(chat.id, 'try again')
+  const script = await readFile(r.terminal.started[1]!.script, 'utf8')
+  assert.match(script, new RegExp(`'--session-id' '${chat.sessionId}'`))
+  assert.doesNotMatch(script, /--resume/)
+  // connected, but no turn yet: claude keeps no transcript until then, and `--resume` of it would fail
+  r.chats.receive(chat.id, [{ type: 'hello', sessionId: chat.sessionId, state: { status: 'idle' } }, { type: 'turn.start', turnId: 's1', agentId: 'a1' }])
+  await r.chats.stop(chat.id)
+  await r.chats.start(chat.id)
+  assert.doesNotMatch(await readFile(r.terminal.started[2]!.script, 'utf8'), /--resume/)
+})
+
+test('a /clear moves the chat to the new session, so a resume continues there', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  r.chats.receive(chat.id, [
+    { type: 'hello', sessionId: chat.sessionId, state: { status: 'idle' } },
+    { type: 'session.end', reason: 'clear', sessionId: chat.sessionId },
+    { type: 'session', sessionId: 'new-session' },
+  ])
+  assert.equal(r.chats.get(chat.id).sessionId, 'new-session')
+  assert.ok(r.chats.events(chat.id).some((event) => event.type === 'cleared'))
+})
+
+test('the plugin events are kept, and deltas only passed on', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  const heard: HubEvent[] = []
+  r.chats.on('hub', (event) => heard.push(event))
+  r.chats.receive(chat.id, [
+    { type: 'turn.start', turnId: 't1' },
+    { type: 'delta', turnId: 't1', step: 0, index: 0, text: 'Hel' },
+    { type: 'text', turnId: 't1', step: 0, index: 0, text: 'Hello' },
+    { type: 'turn.end', turnId: 't1', reason: 'answer', answer: 'Hello', durationMs: 900, usage: { model: 'claude-haiku-5-5', input_tokens: 3, output_tokens: 2 } },
+  ])
+  const kept = r.chats.events(chat.id).map((event) => event.type)
+  assert.deepEqual(kept.slice(-3), ['turn.start', 'text', 'turn.end'])
+  assert.ok(heard.some((event) => event.kind === 'delta' && event.text === 'Hel'))
+  assert.equal(r.chats.get(chat.id).lastText, 'Hello')
+  assert.equal(r.store.usageByDay(0)[0]?.outputTokens, 2)
+})
+
+test('a permission request waits for the phone; answering it resolves the plugin', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  const pending = r.chats.ask(chat.id, { tool: 'Bash', input: { command: 'touch x' }, canAlways: true }, new AbortController().signal)
+  const asked = r.chats.events(chat.id).find((event) => event.type === 'permission.ask')!
+  assert.deepEqual(r.chats.get(chat.id).asks, [asked.data.askId])
+  r.chats.answer(chat.id, String(asked.data.askId), { allow: true })
+  assert.deepEqual(await pending, { allow: true, always: false })
+  assert.throws(() => r.chats.answer(chat.id, String(asked.data.askId), { allow: false }), /already answered/)
+})
+
+test('a permission request the terminal answered first is closed', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  const gone = new AbortController()
+  const pending = r.chats.ask(chat.id, { tool: 'Bash', input: {}, canAlways: false }, gone.signal)
+  gone.abort()
+  assert.deepEqual(await pending, {})
+  assert.ok(r.chats.events(chat.id).some((event) => event.type === 'permission.closed'))
+  assert.deepEqual(r.chats.get(chat.id).asks, [])
+})
+
+const QUESTIONS = {
+  questions: [
+    { question: 'Which database?', header: 'Database', options: [{ label: 'SQLite' }, { label: 'Postgres' }], multiSelect: false },
+    { question: 'Which checks?', header: 'Checks', options: [{ label: 'Lint' }, { label: 'Tests' }], multiSelect: true },
+  ],
+}
+
+test('Claude’s questions are answered with one answer each, never with a bare allow', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  const pending = r.chats.ask(chat.id, { tool: 'AskUserQuestion', input: QUESTIONS, canAlways: true, toolUseId: 'toolu_1' }, new AbortController().signal)
+  const asked = r.chats.events(chat.id).find((event) => event.type === 'permission.ask')!
+  assert.equal(asked.data.toolUseId, 'toolu_1')
+  assert.equal(asked.data.canAlways, false)
+  const askId = String(asked.data.askId)
+  assert.throws(() => r.chats.answer(chat.id, askId, { allow: true }), /answer each of the 2 questions/)
+  assert.throws(() => r.chats.answer(chat.id, askId, { allow: true, answers: ['SQLite', ' '] }), /answer each question/)
+  r.chats.answer(chat.id, askId, { allow: true, always: true, answers: ['SQLite', 'Lint, Tests'] })
+  assert.deepEqual(await pending, { allow: true, always: false, answers: ['SQLite', 'Lint, Tests'] })
+  const answered = r.chats.events(chat.id).find((event) => event.type === 'permission.answer')!
+  assert.deepEqual(answered.data, { askId, allow: true, always: false, answers: ['SQLite', 'Lint, Tests'] })
+})
+
+test('declining Claude’s questions needs no answers', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  const pending = r.chats.ask(chat.id, { tool: 'AskUserQuestion', input: QUESTIONS, canAlways: false }, new AbortController().signal)
+  const asked = r.chats.events(chat.id).find((event) => event.type === 'permission.ask')!
+  r.chats.answer(chat.id, String(asked.data.askId), { allow: false })
+  assert.deepEqual(await pending, { allow: false, always: false })
+})
+
+test('a request whose call ran, or whose turn ended, is closed: it was answered in the terminal', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  r.chats.receive(chat.id, [{ type: 'hello', sessionId: chat.sessionId, state: { status: 'busy' } }])
+  const question = r.chats.ask(chat.id, { tool: 'AskUserQuestion', input: QUESTIONS, canAlways: false, toolUseId: 'toolu_1' }, new AbortController().signal)
+  const other = r.chats.ask(chat.id, { tool: 'Bash', input: { command: 'ls' }, canAlways: true }, new AbortController().signal)
+  r.chats.receive(chat.id, [{ type: 'tool.result', id: 'toolu_2', tool: 'Bash', ok: true, text: '' }])
+  assert.equal(r.chats.get(chat.id).asks.length, 2)
+  r.chats.receive(chat.id, [{ type: 'tool.result', id: 'toolu_1', tool: 'AskUserQuestion', ok: true, text: 'answered' }])
+  assert.deepEqual(await question, {})
+  assert.equal(r.chats.get(chat.id).asks.length, 1)
+  r.chats.receive(chat.id, [{ type: 'turn.end', turnId: 't1', agentId: 'a1', reason: 'answer' }])
+  assert.equal(r.chats.get(chat.id).asks.length, 1)
+  r.chats.receive(chat.id, [{ type: 'turn.end', turnId: 't1', reason: 'aborted' }])
+  assert.deepEqual(await other, {})
+  const types = r.chats.events(chat.id).map((event) => event.type)
+  assert.equal(types.filter((type) => type === 'permission.closed').length, 2)
+  // Closed before the result is stored: the chat shows the request settled as the call's result comes in.
+  assert.ok(types.indexOf('permission.closed') < types.lastIndexOf('tool.result'))
+})
+
+test('a chat whose terminal ended is stopped; one idle too long is stopped', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  r.terminal.running.clear()
+  await r.chats.reconcile()
+  assert.equal(r.chats.get(chat.id).status, 'stopped')
+
+  const idle = await r.chats.create({ projectPath: project() })
+  r.chats.receive(idle.id, [{ type: 'hello', sessionId: idle.sessionId, state: { status: 'idle' } }])
+  await r.chats.stopIdle(Date.now() + 61 * 60_000)
+  assert.equal(r.chats.get(idle.id).status, 'stopped')
+})
+
+test('the console presses only known keys', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  await r.chats.keys(chat.id, ['Down', 'Enter'])
+  assert.deepEqual(r.terminal.pressed[0]!.keys, ['Down', 'Enter'])
+  await assert.rejects(r.chats.keys(chat.id, ['rm -rf /']), /not allowed/)
+})
+
+test('a plugin that polls after a hub restart is asked to sync', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  const messages = await r.chats.poll(chat.id, new AbortController().signal)
+  assert.deepEqual(messages, [{ type: 'sync' }])
+})
+
+test('the permission mode claude reports is the chat’s, and the next start is in it', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  r.chats.receive(chat.id, [{ type: 'hello', sessionId: chat.sessionId, state: { status: 'idle' }, mode: 'default' }])
+  assert.equal(r.chats.get(chat.id).permissionMode, 'default')
+  r.chats.receive(chat.id, [{ type: 'mode', mode: 'plan' }])
+  assert.equal(r.chats.get(chat.id).permissionMode, 'plan')
+  await r.chats.stop(chat.id)
+  await r.chats.start(chat.id)
+  assert.match(await readFile(r.terminal.started[1]!.script, 'utf8'), /'--permission-mode' 'plan'/)
+})
+
+test('Shift+Tab is pressed for a connected chat, and never into an open question', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  await assert.rejects(r.chats.cycleMode(chat.id), /starting/)
+  r.chats.receive(chat.id, [{ type: 'hello', sessionId: chat.sessionId, state: { status: 'busy' } }])
+  await r.chats.cycleMode(chat.id)
+  assert.deepEqual(r.terminal.pressed, [{ name: `ci-${chat.id}`, keys: ['BTab'] }])
+  r.chats.receive(chat.id, [{ type: 'state', status: 'waiting', waitingFor: 'permission prompt' }])
+  await assert.rejects(r.chats.cycleMode(chat.id), /question/)
+  await r.chats.stop(chat.id)
+  await assert.rejects(r.chats.cycleMode(chat.id), /stopped/)
+  assert.equal(r.terminal.pressed.length, 1)
+})

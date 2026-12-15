@@ -1,0 +1,429 @@
+import { readFile, stat } from 'node:fs/promises'
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { extname, join, normalize, sep } from 'node:path'
+import { access, fromApp } from './auth.ts'
+import { type Chats, type HubEvent, UserError } from './chats.ts'
+import type { Config } from './config.ts'
+import { ProjectFiles } from './files.ts'
+import { readJson } from './link.ts'
+import { type MapEvent, type Maps, readSight, type ShowEvent } from './maps.ts'
+import { type Project, scanProjects } from './projects.ts'
+import type { Push } from './push.ts'
+import type { Store } from './store.ts'
+
+const TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json',
+  '.webmanifest': 'application/manifest+json',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+  '.txt': 'text/plain; charset=utf-8',
+}
+
+const SECURITY_HEADERS = {
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'no-referrer',
+  'x-frame-options': 'SAMEORIGIN',
+}
+
+type Context = {
+  request: IncomingMessage
+  response: ServerResponse
+  url: URL
+  params: string[]
+  login: string | null
+}
+
+type Handler = (context: Context) => Promise<unknown>
+
+function json(response: ServerResponse, status: number, body: unknown): void {
+  response.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', ...SECURITY_HEADERS })
+  response.end(JSON.stringify(body ?? null))
+}
+
+function text(value: unknown, name: string): string {
+  if (typeof value !== 'string') throw new UserError(`${name} must be text`)
+  return value
+}
+
+/** The web app's API, its live stream and its files. */
+export class Web {
+  private readonly routes: { method: string; pattern: RegExp; handler: Handler }[] = []
+  private projects: Project[] = []
+  private readonly chats: Chats
+  private readonly store: Store
+  private readonly config: Config
+  private readonly push: Push
+  private readonly files = new ProjectFiles()
+  private readonly maps: Maps
+
+  constructor(chats: Chats, store: Store, config: Config, push: Push, maps: Maps) {
+    this.chats = chats
+    this.store = store
+    this.config = config
+    this.push = push
+    this.maps = maps
+    this.define()
+  }
+
+  private route(method: string, path: string, handler: Handler): void {
+    const pattern = new RegExp(`^${path.replaceAll(/:\w+/g, '([\\w-]+)')}$`)
+    this.routes.push({ method, pattern, handler })
+  }
+
+  private async body(context: Context): Promise<Record<string, unknown>> {
+    const body = await readJson(context.request, 1024 * 1024)
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) throw new UserError('the body must be an object')
+    return body as Record<string, unknown>
+  }
+
+  private async scan(): Promise<Project[]> {
+    this.projects = await scanProjects(this.config.roots, this.config.pinned)
+    return this.projects
+  }
+
+  private async project(id: string): Promise<Project> {
+    const found = this.projects.find((project) => project.id === id) ?? (await this.scan()).find((project) => project.id === id)
+    if (found === undefined) throw new UserError(`no project ${id}`)
+    return found
+  }
+
+  private define(): void {
+    const chats = this.chats
+    const param = (context: Context, index: number) => context.params[index] as string
+    this.route('GET', '/api/me', async ({ login }) => ({ login, limits: chats.limits() }))
+    this.route('GET', '/api/projects', async () => {
+      const projects = await this.scan()
+      const all = chats.list()
+      return projects.map((project) => {
+        const own = all.filter((chat) => chat.projectPath === project.path)
+        return {
+          ...project,
+          chats: own.length,
+          running: own.filter((chat) => chat.status !== 'stopped').length,
+          waiting: own.filter((chat) => chat.status === 'waiting' || chat.asks.length > 0).length,
+          updatedAt: Math.max(0, ...own.map((chat) => chat.updatedAt)),
+        }
+      })
+    })
+    this.route('GET', '/api/projects/:id', async (context) => this.project(param(context, 0)))
+    const path = (context: Context) => context.url.searchParams.get('path') ?? ''
+    this.route('GET', '/api/projects/:id/tree', async (context) => this.files.list((await this.project(param(context, 0))).path, path(context)))
+    this.route('GET', '/api/projects/:id/file', async (context) => this.files.read((await this.project(param(context, 0))).path, path(context)))
+    this.route('GET', '/api/projects/:id/raw', async (context) => {
+      const image = await this.files.raw((await this.project(param(context, 0))).path, path(context))
+      // An SVG opened on its own runs no script and gets no origin of its own: sandboxed.
+      context.response.writeHead(200, {
+        'content-type': image.type,
+        'cache-control': 'no-store',
+        'content-security-policy': "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox",
+        ...SECURITY_HEADERS,
+      })
+      context.response.end(image.body)
+    })
+    this.route('GET', '/api/images/:id', async (context) => {
+      const image = this.store.image(param(context, 0))
+      if (image === undefined) return json(context.response, 404, { error: 'no such image' })
+      // Named by its own hash: the same address is always the same picture.
+      context.response.writeHead(200, {
+        'content-type': image.type,
+        'content-length': image.bytes.length,
+        'cache-control': 'private, max-age=31536000, immutable',
+        'content-security-policy': "default-src 'none'; sandbox",
+        ...SECURITY_HEADERS,
+      })
+      context.response.end(image.bytes)
+    })
+    this.route('GET', '/api/projects/:id/find', async (context) => {
+      const limit = Math.min(200, Math.max(1, Number(context.url.searchParams.get('limit') ?? 50) || 50))
+      return this.files.find((await this.project(param(context, 0))).path, context.url.searchParams.get('q') ?? '', limit)
+    })
+    this.route('GET', '/api/projects/:id/grep', async (context) => {
+      const project = await this.project(param(context, 0))
+      const query = context.url.searchParams
+      // A search the app gave up on (a newer one replaced it) stops git too.
+      const abort = new AbortController()
+      context.response.on('close', () => abort.abort())
+      return this.files.grep(project.path, query.get('q') ?? '', {
+        regex: query.get('regex') === '1',
+        caseSensitive: query.get('case') === '1',
+        signal: abort.signal,
+      })
+    })
+    this.route('GET', '/api/projects/:id/chats', async (context) => {
+      const project = await this.project(param(context, 0))
+      return chats.list(project.path, context.url.searchParams.get('archived') === '1')
+    })
+    this.route('POST', '/api/projects/:id/chats', async (context) => {
+      const project = await this.project(param(context, 0))
+      const body = await this.body(context)
+      return chats.create({
+        projectPath: project.path,
+        title: typeof body.title === 'string' ? body.title : undefined,
+        model: typeof body.model === 'string' ? body.model : undefined,
+        effort: typeof body.effort === 'string' ? body.effort : undefined,
+        permissionMode: typeof body.permissionMode === 'string' ? body.permissionMode : undefined,
+      })
+    })
+    this.route('GET', '/api/projects/:id/map', async (context) => this.maps.view((await this.project(param(context, 0))).path))
+    this.route('PATCH', '/api/projects/:id/map', async (context) => {
+      const project = await this.project(param(context, 0))
+      const body = await this.body(context)
+      if (!Array.isArray(body.packages)) throw new UserError('packages must be a list')
+      return this.maps.setPackages(project.path, body.packages.map((name) => text(name, 'a package')))
+    })
+    this.route('POST', '/api/projects/:id/map/scan', async (context) => this.maps.scan((await this.project(param(context, 0))).path))
+    this.route('POST', '/api/projects/:id/map/scan/stop', async (context) => {
+      const project = await this.project(param(context, 0))
+      this.maps.stopScan(project.path)
+      return this.maps.view(project.path)
+    })
+    // What the person has in sight on the map, for Claude to ask about; none once they leave it.
+    this.route('PUT', '/api/projects/:id/map/sight', async (context) => {
+      const project = await this.project(param(context, 0))
+      this.maps.setSight(project.path, readSight(await this.body(context)))
+      return {}
+    })
+    this.route('DELETE', '/api/projects/:id/map/sight', async (context) => {
+      this.maps.setSight((await this.project(param(context, 0))).path, null)
+      return {}
+    })
+    this.route('GET', '/api/chats', async (context) => chats.list(undefined, context.url.searchParams.get('archived') === '1'))
+    this.route('GET', '/api/chats/:id', async (context) => chats.get(param(context, 0)))
+    this.route('PATCH', '/api/chats/:id', async (context) => {
+      const body = await this.body(context)
+      if (body.title === undefined && body.verbose === undefined) throw new UserError('nothing to change: give a title or verbose')
+      if (body.verbose !== undefined && typeof body.verbose !== 'boolean') throw new UserError('verbose must be true or false')
+      if (body.title !== undefined) chats.rename(param(context, 0), text(body.title, 'title'))
+      if (typeof body.verbose === 'boolean') chats.setVerbose(param(context, 0), body.verbose)
+      return chats.get(param(context, 0))
+    })
+    this.route('GET', '/api/chats/:id/events', async (context) => {
+      const after = Number(context.url.searchParams.get('after') ?? 0)
+      const last = context.url.searchParams.get('last')
+      return chats.events(param(context, 0), after, last === null ? undefined : Number(last))
+    })
+    this.route('GET', '/api/chats/:id/commands', async (context) => chats.commands(param(context, 0)))
+    this.route('GET', '/api/chats/:id/screen', async (context) => ({ text: await chats.screen(param(context, 0)) }))
+    this.route('POST', '/api/chats/:id/send', async (context) => {
+      const body = await this.body(context)
+      await chats.send(param(context, 0), text(body.text, 'text'))
+      return chats.get(param(context, 0))
+    })
+    this.route('POST', '/api/chats/:id/unqueue', async (context) => {
+      const body = await this.body(context)
+      chats.unqueue(param(context, 0), Number(body.index))
+      return chats.get(param(context, 0))
+    })
+    this.route('POST', '/api/chats/:id/interrupt', async (context) => chats.interrupt(param(context, 0)))
+    this.route('POST', '/api/chats/:id/keys', async (context) => {
+      const body = await this.body(context)
+      if (!Array.isArray(body.keys)) throw new UserError('keys must be a list')
+      await chats.keys(param(context, 0), body.keys.map((key) => text(key, 'key')))
+      return null
+    })
+    this.route('POST', '/api/chats/:id/mode', async (context) => {
+      await chats.cycleMode(param(context, 0))
+      return null
+    })
+    this.route('POST', '/api/chats/:id/start', async (context) => {
+      await chats.start(param(context, 0))
+      return chats.get(param(context, 0))
+    })
+    this.route('POST', '/api/chats/:id/stop', async (context) => {
+      await chats.stop(param(context, 0))
+      return chats.get(param(context, 0))
+    })
+    this.route('POST', '/api/chats/:id/archive', async (context) => {
+      await chats.archive(param(context, 0))
+      return chats.get(param(context, 0))
+    })
+    this.route('POST', '/api/chats/:id/asks/:ask', async (context) => {
+      const body = await this.body(context)
+      chats.answer(param(context, 0), param(context, 1), {
+        allow: body.allow === true,
+        always: body.always === true,
+        ...(body.answers === undefined ? {} : { answers: body.answers as string[] }),
+      })
+      return null
+    })
+    this.route('GET', '/api/push', async () => ({ publicKey: this.push.publicKey }))
+    this.route('POST', '/api/push/subscribe', async (context) => {
+      await this.push.subscribe(await this.body(context))
+      return null
+    })
+    this.route('POST', '/api/push/unsubscribe', async (context) => {
+      this.push.unsubscribe((await this.body(context)).endpoint)
+      return null
+    })
+    this.route('POST', '/api/presence', async (context) => {
+      const body = await this.body(context)
+      const client = text(body.client, 'client')
+      if (client.length > 64) throw new UserError('client must be at most 64 characters')
+      if (body.chat !== null && typeof body.chat !== 'string') throw new UserError('chat must be text or null')
+      this.push.watch(client, body.chat)
+      return null
+    })
+    this.route('GET', '/api/usage', async (context) => {
+      const days = Math.min(90, Math.max(1, Number(context.url.searchParams.get('days') ?? 14)))
+      const since = Date.now() - days * 86_400_000
+      return { limits: chats.limits(), days: this.store.usageByDay(since) }
+    })
+  }
+
+  listen(): Promise<Server> {
+    const server = createServer((request, response) => {
+      void this.handle(request, response).catch((error: unknown) => {
+        if (!response.headersSent) json(response, 500, { error: (error as Error).message })
+        else response.end()
+      })
+    })
+    return new Promise((resolve) => server.listen(this.config.port, '127.0.0.1', () => resolve(server)))
+  }
+
+  private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const allowed = access(request.headers, this.config.allowedLogins, this.config.port)
+    if (!allowed.ok) return json(response, 403, { error: allowed.reason })
+    const url = new URL(request.url ?? '/', 'http://hub')
+    const method = request.method ?? 'GET'
+    if (url.pathname === '/api/stream') return this.stream(request, response, url)
+    const sheets = /^\/api\/projects\/([\w-]+)\/map\/((?:states|compare)(?:\/.*)?)$/.exec(url.pathname)
+    if (sheets !== null && method === 'GET') return this.sheets(response, sheets[1] as string, sheets[2] as string, url.search)
+    if (url.pathname.startsWith('/api/')) {
+      if (method !== 'GET' && method !== 'HEAD' && !fromApp(request.headers)) {
+        return json(response, 403, { error: 'requests that change something must come from the app' })
+      }
+      for (const route of this.routes) {
+        const match = route.pattern.exec(url.pathname)
+        if (match === null || route.method !== method) continue
+        try {
+          const result = await route.handler({ request, response, url, params: match.slice(1), login: allowed.login })
+          if (response.headersSent) return // the handler answered itself
+          return json(response, 200, result)
+        } catch (error) {
+          if (error instanceof UserError || error instanceof SyntaxError) return json(response, 400, { error: error.message })
+          throw error
+        }
+      }
+      return json(response, 404, { error: 'not found' })
+    }
+    return this.file(url.pathname, response)
+  }
+
+  /**
+   * A project's sheets, from schematic's engine: what `schematic.api` answers, passed on as it is.
+   * The project is one the hub knows, so only its folders reach the engine.
+   */
+  private async sheets(response: ServerResponse, projectId: string, path: string, search: string): Promise<void> {
+    let projectPath: string
+    try {
+      projectPath = (await this.project(projectId)).path
+    } catch (error) {
+      return json(response, 404, { error: (error as Error).message })
+    }
+    const reason = await this.maps.unavailable()
+    if (reason !== undefined) return json(response, 409, { error: reason, kind: 'off' })
+    let reply: Awaited<ReturnType<Maps['ask']>>
+    try {
+      reply = await this.maps.ask(projectPath, path, search)
+    } catch (error) {
+      return json(response, 502, { error: (error as Error).message, kind: 'failed' })
+    }
+    if (reply.status !== 200) {
+      let said: { detail?: unknown; kind?: unknown } = {}
+      try {
+        said = JSON.parse(reply.body.toString('utf8')) as typeof said
+      } catch {
+        // The engine answers JSON; anything else is told by its status alone.
+      }
+      return json(response, reply.status, { error: typeof said.detail === 'string' ? said.detail : `schematic answered ${reply.status}`, kind: said.kind ?? 'failed' })
+    }
+    response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store', ...SECURITY_HEADERS })
+    response.end(reply.body)
+  }
+
+  /** Server-sent events: every chat's changes and the account's limits, and one chat's events when `chat` names it. */
+  private stream(request: IncomingMessage, response: ServerResponse, url: URL): void {
+    const chatId = url.searchParams.get('chat')
+    const lastId = request.headers['last-event-id']
+    let sent = Number((Array.isArray(lastId) ? lastId[0] : lastId) ?? url.searchParams.get('after') ?? 0)
+    response.writeHead(200, {
+      'content-type': 'text/event-stream',
+      'cache-control': 'no-store',
+      connection: 'keep-alive',
+      'x-accel-buffering': 'no',
+      ...SECURITY_HEADERS,
+    })
+    response.write('retry: 2000\n\n')
+    const write = (event: string, data: unknown, id?: number) => {
+      response.write(`${id === undefined ? '' : `id: ${id}\n`}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+    }
+    const held: HubEvent[] = []
+    let caughtUp = false
+    const deliver = (hub: HubEvent) => {
+      if (hub.kind === 'event') {
+        if (hub.event.chatId !== chatId || hub.event.seq <= sent) return
+        sent = hub.event.seq
+        write('event', hub.event, hub.event.seq)
+      } else if (hub.kind === 'delta') {
+        if (hub.chatId === chatId) write('delta', hub)
+      } else {
+        write(hub.kind, hub)
+      }
+    }
+    const listener = (hub: HubEvent) => (caughtUp ? deliver(hub) : held.push(hub))
+    this.chats.on('hub', listener)
+    const mapped = (event: MapEvent) => write('map', event)
+    this.maps.on('map', mapped)
+    const shown = (event: ShowEvent) => write('show', event)
+    this.maps.on('show', shown)
+    if (chatId !== null) {
+      try {
+        for (const event of this.chats.events(chatId, sent)) deliver({ kind: 'event', event })
+      } catch (error) {
+        write('failure', { error: (error as Error).message })
+      }
+    }
+    caughtUp = true
+    for (const hub of held.splice(0)) deliver(hub)
+    write('ready', { chat: chatId, after: sent })
+    const ping = setInterval(() => response.write(': ping\n\n'), 20_000)
+    request.on('close', () => {
+      clearInterval(ping)
+      this.chats.off('hub', listener)
+      this.maps.off('map', mapped)
+      this.maps.off('show', shown)
+    })
+  }
+
+  private async file(pathname: string, response: ServerResponse): Promise<void> {
+    const root = this.config.webDir
+    const wanted = normalize(join(root, decodeURIComponent(pathname)))
+    if (wanted !== root && !wanted.startsWith(root + sep)) return json(response, 404, { error: 'not found' })
+    let path = wanted
+    const found = await stat(path).catch(() => null)
+    if (found === null || found.isDirectory()) {
+      if (extname(pathname) !== '') return json(response, 404, { error: 'not found' })
+      path = join(root, 'index.html') // the app's own routes
+    }
+    const body = await readFile(path).catch(() => null)
+    if (body === null) {
+      response.writeHead(503, { 'content-type': 'text/plain; charset=utf-8' })
+      response.end('The web app is not built: run `npm run build` in web/.')
+      return
+    }
+    const name = path.slice(root.length)
+    const hashed = /-[A-Z0-9]{8,}\.(js|css|woff2)$/.test(name)
+    response.writeHead(200, {
+      'content-type': TYPES[extname(path)] ?? 'application/octet-stream',
+      'cache-control': hashed ? 'public, max-age=31536000, immutable' : 'no-cache',
+      ...SECURITY_HEADERS,
+    })
+    response.end(body)
+  }
+}

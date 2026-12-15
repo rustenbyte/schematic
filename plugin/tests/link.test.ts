@@ -1,0 +1,325 @@
+import type { On } from 'claude-code'
+import { expect, mock, test } from 'claude-code/testing'
+
+type Posted = Record<string, unknown> & { type: string }
+
+const EDIT_RESULT = {
+  ref: 1,
+  text: 'The file has been updated.',
+  result: {
+    filePath: '/tmp/project/a.txt',
+    oldString: 'hi',
+    newString: 'hello',
+    structuredPatch: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-hi', '+hello'] }],
+  },
+}
+
+/**
+ * The world beneath the plugin, registered before the test's first call on `$`: a linked session, a hub that
+ * records what it is sent and answers permission requests as told, and an engine that answers every event.
+ */
+function world(
+  on: On,
+  options: { linked?: boolean; permission?: Record<string, unknown>; schematic?: string; toolResult?: unknown; during?: () => Promise<unknown> } = {},
+) {
+  const posted: Posted[] = []
+  const uploaded: { type: string | undefined; base64: string }[] = []
+  const asked: unknown[] = []
+  const registered: string[] = []
+  const described: string[] = []
+  const ran: string[][] = []
+  const env: Record<string, string> = options.linked === false ? {} : { CI_SOCKET: '/tmp/ci-test.sock', CI_CHAT: 'chat1', CI_SECRET: 'secret1' }
+  if (options.schematic !== undefined) env['CI_SCHEMATIC'] = options.schematic
+  mock.env(on, env)
+  const clock = mock.clock(on, { now: 1000 })
+  on('session.id', () => ({ value: 'session-1' }))
+  on('session.info', () => ({ value: { transcriptPath: '/tmp/t.jsonl', state: { status: 'idle' as const } } }))
+  on('session.usage', () => ({ value: { startedAt: 1, context: { window: 1000, tokens: 10, percent: 1 }, rateLimits: [], cost: { usd: 0.01 } } }) as never)
+  on('command.list', () => ({ value: [] }))
+  on('session.cwd', () => ({ value: '/tmp/project' }))
+  on('tool.register', (_$, e) => {
+    registered.push(e.name)
+    described.push(e.description)
+    return { value: { tool: `mcp__hub-link__${e.name}` } } as never
+  })
+  on('process.run', (_$, e) => {
+    ran.push([...e.argv])
+    return { value: { exitCode: 0, stdout: 'GET /api/items\n  -> ItemsService.list', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } as never
+  })
+  on('http.fetch', (_$, e) => {
+    const body = typeof e.init?.body === 'string' ? e.init.body : '[]'
+    if (e.url.endsWith('/events')) posted.push(...(JSON.parse(body) as Posted[]))
+    let text = '[]'
+    if (e.url.endsWith('/images')) {
+      const type = e.init?.headers?.['content-type']
+      uploaded.push({ type, base64: (e.init?.body as { base64: string }).base64 })
+      text = JSON.stringify({ id: `img${uploaded.length}`, type, width: 2, height: 1 })
+    }
+    if (e.url.endsWith('/show')) {
+      asked.push(JSON.parse(body))
+      const parts = (JSON.parse(body) as { parts?: string[] }).parts ?? []
+      if (parts.length === 0) return { value: { status: 400, ok: false, headers: {}, text: JSON.stringify({ error: 'name a sheet, parts or wires to show' }) } }
+      text = JSON.stringify({ text: 'Shown on the map: the sheet `hub`.', show: { sheet: 'hub', parts } })
+    }
+    if (e.url.endsWith('/sight')) text = JSON.stringify({ text: 'The person is looking at the sheet `hub`.', sight: { sheet: 'hub' } })
+    if (e.url.endsWith('/permission')) {
+      asked.push(JSON.parse(body))
+      text = JSON.stringify(options.permission ?? {})
+    }
+    return { value: { status: 200, ok: true, headers: {}, text } }
+  })
+  on('session.start', (_$, e) => ({ cwd: e.cwd }))
+  on('session.state', (_$, e) => ({ status: e.status }))
+  on('session.end', (_$, e) => ({ sessionId: e.sessionId }) as never)
+  // `during` runs while the call does: a permission check asking, as it does while the plugin's `tool.call` waits.
+  on('tool.call', async () => {
+    await options.during?.()
+    return (options.toolResult ?? EDIT_RESULT) as never
+  })
+  on('classic.PermissionRequest', () => ({}))
+  on('classic.SessionStart', () => ({}))
+  on('turn.step', async function* (_$, e) {
+    yield { kind: 'text', index: 0, text: 'Hel', ref: 1 } as never
+    yield { kind: 'text', index: 0, text: 'lo', ref: 2 } as never
+    yield { kind: 'stop', stopReason: 'end_turn', usage: null, ref: 3 } as never
+    return { turnId: e.turnId, index: e.index, answer: 'Hello', toolUses: [], stopReason: 'end_turn', usage: null } as never
+  })
+  on('turn.complete', () => ({ text: 'Hello', usage: { input_tokens: 1, output_tokens: 2 } }) as never)
+  return { posted, uploaded, asked, clock, registered, described, ran, types: () => posted.map((event) => event.type) }
+}
+
+const start = { cwd: '/tmp/project', surface: 'terminal' as const, isInteractive: true }
+
+test('without the hub env the plugin sends nothing', async ($, on) => {
+  const w = world(on, { linked: false })
+  await $.session.start(start)
+  await $.session.state({ status: 'busy' })
+  expect(w.posted).toEqual([])
+})
+
+test('a linked session says hello with its id and state, and reports its state', async ($, on) => {
+  const w = world(on)
+  await $.session.start(start)
+  await $.session.state({ status: 'waiting', waitingFor: 'permission prompt' })
+  expect(w.posted[0]).toEqual({ type: 'hello', sessionId: 'session-1', state: { status: 'idle' } })
+  expect(w.posted[1]).toEqual({ type: 'state', status: 'waiting', waitingFor: 'permission prompt' })
+})
+
+test('a turn streams its text as deltas, then the whole block, then its end and usage', async ($, on) => {
+  const w = world(on)
+  await $.session.start(start)
+  const stream = $.turn.step({ turnId: 't1', index: 0, model: 'claude-haiku-5-5', messageCount: 1 } as never)
+  for await (const _chunk of stream) {
+    // drain the stream as the engine does
+  }
+  await $.turn.complete({ turnId: 't1', answer: 'Hello', durationMs: 5, isAborted: false, reason: 'answer' } as never)
+  const deltas = w.posted.filter((event) => event.type === 'delta').map((event) => event.text)
+  expect(deltas.join('')).toBe('Hello')
+  expect(w.posted.find((event) => event.type === 'text')).toEqual({ type: 'text', turnId: 't1', step: 0, index: 0, text: 'Hello' })
+  const end = w.posted.find((event) => event.type === 'turn.end')
+  expect(end?.reason).toBe('answer')
+  expect(end?.usage).toEqual({ input_tokens: 1, output_tokens: 2 })
+  expect(w.types().at(-1)).toBe('usage')
+})
+
+test('an edit is posted with its diff', async ($, on) => {
+  const w = world(on)
+  await $.session.start(start)
+  await $.tool.call({ tool: 'Edit', file_path: '/tmp/project/a.txt', old_string: 'hi', new_string: 'hello' } as never)
+  const call = w.posted.find((event) => event.type === 'tool')
+  expect(call?.tool).toBe('Edit')
+  expect((call?.input as Record<string, unknown>).file_path).toBe('/tmp/project/a.txt')
+  const result = w.posted.find((event) => event.type === 'tool.result')
+  expect(result?.filePath).toBe('/tmp/project/a.txt')
+  expect(result?.kind).toBe('edit')
+  expect(result?.patch).toEqual(EDIT_RESULT.result.structuredPatch)
+})
+
+test('an image file read is handed to the hub, and its result names it', async ($, on) => {
+  const read = { ref: 1, text: '', result: { type: 'image', file: { base64: 'iVBORw0K', type: 'image/png', originalSize: 6 } } }
+  const w = world(on, { toolResult: read })
+  await $.session.start(start)
+  await $.tool.call({ tool: 'Read', file_path: '/tmp/shot.png' } as never)
+  expect(w.uploaded).toEqual([{ type: 'image/png', base64: 'iVBORw0K' }])
+  const result = w.posted.find((event) => event.type === 'tool.result')
+  expect(result?.images).toEqual([{ id: 'img1', type: 'image/png', width: 2, height: 1 }])
+})
+
+test("an MCP tool's screenshots are handed to the hub, in either form, and other blocks are not", async ($, on) => {
+  const blocks = [
+    { type: 'text', text: 'Captured' },
+    { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: '/9j/4AAQ' } },
+    { type: 'image', data: 'R0lGODlh', mimeType: 'image/gif' },
+    { type: 'image', data: 'PHN2Zz4=', mimeType: 'image/svg+xml' },
+  ]
+  const w = world(on, { toolResult: { ref: 1, text: 'Captured', result: blocks } })
+  await $.session.start(start)
+  await $.tool.call({ tool: 'mcp__browser__screenshot' } as never)
+  expect(w.uploaded.map((image) => image.type)).toEqual(['image/jpeg', 'image/gif'])
+  const result = w.posted.find((event) => event.type === 'tool.result')
+  expect((result?.images as unknown[]).length).toBe(2)
+  expect(result?.text).toBe('Captured')
+})
+
+test('a result without images uploads nothing and names none', async ($, on) => {
+  const w = world(on)
+  await $.session.start(start)
+  await $.tool.call({ tool: 'Edit', file_path: '/tmp/project/a.txt', old_string: 'hi', new_string: 'hello' } as never)
+  expect(w.uploaded).toEqual([])
+  expect('images' in (w.posted.find((event) => event.type === 'tool.result') ?? {})).toBe(false)
+})
+
+test('a linked session tells Claude that reading an image file shows it', async ($, on) => {
+  world(on)
+  await $.session.start(start)
+  const answer = await $.classic.SessionStart({ source: 'startup' } as never)
+  expect(answer.additionalContext?.length).toBe(1)
+  expect(answer.additionalContext?.[0]).toContain('Read its file')
+})
+
+test('an unlinked session adds nothing at its start', async ($, on) => {
+  world(on, { linked: false })
+  await $.session.start(start)
+  expect(await $.classic.SessionStart({ source: 'startup' } as never)).toEqual({})
+})
+
+test('a permission the phone allows is allowed, with the suggested rules when it says always', async ($, on) => {
+  const w = world(on, { permission: { allow: true, always: true } })
+  await $.session.start(start)
+  const suggestion = { type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'touch:*' }], behavior: 'allow', destination: 'session' }
+  const answer = await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: { command: 'touch x' }, permission_suggestions: [suggestion] } as never)
+  expect(w.asked).toEqual([{ tool: 'Bash', input: { command: 'touch x' }, canAlways: true }])
+  expect(answer).toEqual({ decision: { behavior: 'allow', updatedPermissions: [suggestion] } })
+})
+
+test('a permission the phone denies is denied', async ($, on) => {
+  const w = world(on, { permission: { allow: false } })
+  await $.session.start(start)
+  const answer = await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: { command: 'rm x' } } as never)
+  expect(answer).toEqual({ decision: { behavior: 'deny', message: 'Denied from schematic.' } })
+  expect(w.asked.length).toBe(1)
+})
+
+test('a permission the phone leaves unanswered goes to the terminal dialog', async ($, on) => {
+  world(on, { permission: {} })
+  await $.session.start(start)
+  const answer = await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: { command: 'rm x' } } as never)
+  expect(answer).toEqual({})
+})
+
+const QUESTIONS = {
+  questions: [
+    { question: 'Which database?', header: 'Database', options: [{ label: 'SQLite', description: '' }, { label: 'Postgres', description: '' }], multiSelect: false },
+    { question: 'Which checks?', header: 'Checks', options: [{ label: 'Lint', description: '' }, { label: 'Tests', description: '' }], multiSelect: true },
+  ],
+}
+
+test('Claude’s questions answered in the chat give the tool its answers, keyed by each question', async ($, on) => {
+  const w = world(on, { permission: { allow: true, answers: ['SQLite', 'Lint, Tests'] } })
+  await $.session.start(start)
+  const answer = await $.classic.PermissionRequest({ tool_name: 'AskUserQuestion', tool_input: QUESTIONS } as never)
+  expect(w.asked).toEqual([{ tool: 'AskUserQuestion', input: QUESTIONS, canAlways: false }])
+  expect(answer).toEqual({
+    decision: { behavior: 'allow', updatedInput: { ...QUESTIONS, answers: { 'Which database?': 'SQLite', 'Which checks?': 'Lint, Tests' } } },
+  })
+})
+
+test('Claude’s questions declined in the chat are refused, with what Claude hears', async ($, on) => {
+  world(on, { permission: { allow: false } })
+  await $.session.start(start)
+  const declined = await $.classic.PermissionRequest({ tool_name: 'AskUserQuestion', tool_input: QUESTIONS } as never)
+  expect(declined).toEqual({ decision: { behavior: 'deny', message: 'The person declined to answer these questions in schematic.' } })
+})
+
+test('a bare allow of Claude’s questions does not answer them', async ($, on) => {
+  world(on, { permission: { allow: true, answers: ['SQLite'] } })
+  await $.session.start(start)
+  expect(await $.classic.PermissionRequest({ tool_name: 'AskUserQuestion', tool_input: QUESTIONS } as never)).toEqual({})
+})
+
+test('a permission request names the call it is for, and the result of a question says what was chosen', async ($, on) => {
+  const result = { ref: 1, text: 'answered', result: { ...QUESTIONS, answers: { 'Which database?': 'Postgres' } } }
+  const during = () => $.classic.PermissionRequest({ tool_name: 'AskUserQuestion', tool_input: QUESTIONS } as never)
+  const w = world(on, { toolResult: result, during })
+  await $.session.start(start)
+  await $.tool.call({ tool: 'AskUserQuestion', tool_use_id: 'toolu_9', ...QUESTIONS } as never)
+  expect((w.asked[0] as { toolUseId?: string }).toolUseId).toBe('toolu_9')
+  expect(w.posted.find((event) => event.type === 'tool.result')?.answers).toEqual(['Postgres', null])
+})
+
+test('a /clear tells the hub the session it goes on in', async ($, on) => {
+  const w = world(on)
+  await $.session.start(start)
+  await $.session.end({ reason: 'clear', sessionId: 'session-1', resume: { id: 'session-1' } } as never)
+  expect(w.posted.at(-1)).toEqual({ type: 'session.end', reason: 'clear', sessionId: 'session-1' })
+  await w.clock.advance(400)
+  expect(w.posted.some((event) => event.type === 'session' && event.sessionId === 'session-1')).toBe(true)
+})
+
+test('with schematic set up, its queries are tools that run the CLI in the project', async ($, on) => {
+  const w = world(on, { schematic: '/opt/schematic' })
+  await $.session.start(start)
+  expect(w.registered).toEqual(['schematic_routes', 'schematic_trace', 'schematic_chip', 'schematic_flows', 'schematic_flow', 'map_show', 'map_view'])
+  // schematic is not on the PATH, so the way to scan names it in full.
+  expect(w.described[0]).toContain("`'/opt/schematic' --project . scan`")
+  const answer = await $.tool.run({ tool: 'mcp__hub-link__schematic_trace', tool_use_id: 'u1', start: 'GET /api/items' } as never)
+  expect(w.ran).toEqual([['/opt/schematic', '--project', '/tmp/project', 'trace', 'GET /api/items']])
+  expect((answer as { content?: { text: string }[] }).content?.[0]?.text).toContain('ItemsService.list')
+  const missing = await $.tool.run({ tool: 'mcp__hub-link__schematic_chip', tool_use_id: 'u2' } as never)
+  expect(missing).toEqual({ deny: 'component is required' })
+})
+
+test('Claude shows the person parts of the map and asks what they have in sight, through the hub', async ($, on) => {
+  const w = world(on, { schematic: '/opt/schematic' })
+  await $.session.start(start)
+  const shown = await $.tool.run({ tool: 'mcp__hub-link__map_show', tool_use_id: 'u1', parts: ['hub.chats'], note: 'Here', consent: 'x' } as never)
+  expect(w.asked).toEqual([{ parts: ['hub.chats'], note: 'Here' }])
+  // A tool's result is text, as the engine checks it.
+  expect(shown).toMatchObject({ result: 'Shown on the map: the sheet `hub`.', content: [{ type: 'text', text: 'Shown on the map: the sheet `hub`.' }] })
+  expect(await $.tool.run({ tool: 'map_show', tool_use_id: 'u2' } as never)).toEqual({ deny: 'name a sheet, parts or wires to show' })
+  const seen = await $.tool.run({ tool: 'mcp__hub-link__map_view', tool_use_id: 'u3' } as never)
+  expect((seen as { content?: { text: string }[] }).content?.[0]?.text).toBe('The person is looking at the sheet `hub`.')
+})
+
+test('what map_show showed goes with its result, for the chat to show again', async ($, on) => {
+  const w = world(on, { schematic: '/opt/schematic' })
+  await $.session.start(start)
+  await $.tool.call({ tool: 'mcp__hub-link__map_show', tool_use_id: 'u4', parts: ['hub.chats'] } as never)
+  expect(w.posted.find((event) => event.type === 'tool.result')).toEqual({
+    type: 'tool.result',
+    id: 'u4',
+    tool: 'mcp__hub-link__map_show',
+    ok: true,
+    text: 'Shown on the map: the sheet `hub`.',
+    show: { sheet: 'hub', parts: ['hub.chats'] },
+  })
+})
+
+test('without schematic the tools are not there', async ($, on) => {
+  const w = world(on)
+  await $.session.start(start)
+  expect(w.registered).toEqual([])
+})
+
+test('hello carries the permission mode', async ($, on) => {
+  const w = world(on)
+  on('state.get', (_$, e) => ({ value: e.plugin === 'engine' && e.key === 'mode' ? { value: 'acceptEdits', version: 1 } : { value: undefined, version: 0 } }) as never)
+  await $.session.start(start)
+  expect(w.posted[0]).toEqual({ type: 'hello', sessionId: 'session-1', state: { status: 'idle' }, mode: 'acceptEdits' })
+})
+
+test('hello carries the model; a main-loop request posts its model and effort when they change', async ($, on) => {
+  const w = world(on)
+  on('session.model', () => ({ value: 'claude-opus-5-5' }))
+  await $.session.start(start)
+  expect(w.posted[0]).toEqual({ type: 'hello', sessionId: 'session-1', state: { status: 'idle' }, model: 'claude-opus-5-5' })
+  const step = async (input: Record<string, unknown>) => {
+    for await (const _chunk of $.turn.step({ turnId: 't1', index: 0, messageCount: 1, ...input } as never)) {
+      // drain the stream as the engine does
+    }
+  }
+  await step({ model: 'claude-opus-5-5', effort: 'xhigh' })
+  await step({ model: 'claude-opus-5-5', effort: 'xhigh', index: 1 })
+  await step({ model: 'claude-haiku-5-5', agentId: 'a1' })
+  expect(w.posted.filter((event) => event.type === 'model')).toEqual([{ type: 'model', model: 'claude-opus-5-5', effort: 'xhigh' }])
+})

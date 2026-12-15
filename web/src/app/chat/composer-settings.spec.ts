@@ -1,0 +1,86 @@
+import { signal } from '@angular/core';
+import { TestBed } from '@angular/core/testing';
+import { describe, expect, it } from 'vitest';
+import { Api, type Command } from '../api';
+import { Layout } from '../layout';
+import { Composer } from './composer';
+
+async function mount(commands: Command[] = []) {
+  TestBed.configureTestingModule({
+    imports: [Composer],
+    providers: [
+      { provide: Api, useValue: { commands: async () => commands } },
+      { provide: Layout, useValue: { desktop: signal(true), wide: signal(true) } },
+    ],
+  });
+  localStorage.clear();
+  const fixture = TestBed.createComponent(Composer);
+  fixture.componentRef.setInput('chatId', 'c');
+  const sent: string[] = [];
+  fixture.componentInstance.send.subscribe((text) => sent.push(text));
+  await fixture.whenStable();
+  const element = fixture.nativeElement as HTMLElement;
+  const area = element.querySelector('textarea') as HTMLTextAreaElement;
+  const type = async (text: string) => {
+    area.value = text;
+    area.dispatchEvent(new Event('input'));
+    await fixture.whenStable();
+  };
+  const press = async (key: string) => {
+    area.dispatchEvent(new KeyboardEvent('keydown', { key, cancelable: true }));
+    await fixture.whenStable();
+  };
+  const listed = () => [...element.querySelectorAll('.suggest li')].map((item) => item.querySelector('.cmd')?.textContent?.trim());
+  return { fixture, element, area, sent, type, press, listed };
+}
+
+describe('Composer: /model and /effort', () => {
+  it('lists them before claude has said its commands, as this chat’s own', async () => {
+    const { type, listed, element } = await mount();
+    await type('/');
+    expect(listed()).toEqual(['/model', '/effort']);
+    expect(element.querySelector('.suggest li .desc')?.textContent).toContain("This chat's model");
+  });
+
+  it('keeps claude’s place for them but with what they do here, and still hides /login', async () => {
+    const { type, listed, element } = await mount([
+      { name: 'clear', description: 'Clear the conversation' },
+      { name: 'model', description: 'Set the AI model for Claude Code' },
+      { name: 'login', description: 'Sign in' },
+    ]);
+    await type('/');
+    await new Promise((resolve) => setTimeout(resolve));
+    await type('/');
+    expect(listed()).toEqual(['/clear', '/model', '/effort']);
+    expect(element.querySelectorAll('.suggest li .desc')[1]?.textContent).toContain("This chat's model");
+  });
+
+  it('Tab on /model goes on to its values; Enter picks one, and the next Enter sends it', async () => {
+    const { type, press, listed, area, sent } = await mount();
+    await type('/mo');
+    await press('Tab');
+    expect(area.value).toBe('/model ');
+    expect(listed()).toEqual(['opus', 'sonnet', 'haiku', 'fable', 'default']);
+    await type('/model so');
+    await press('Enter');
+    expect(area.value).toBe('/model sonnet');
+    expect(sent).toEqual([]);
+    await press('Enter');
+    expect(sent).toEqual(['/model sonnet']);
+  });
+
+  it('a value typed out in full is sent on the first Enter', async () => {
+    const { type, press, sent } = await mount();
+    await type('/effort max');
+    await press('Enter');
+    expect(sent).toEqual(['/effort max']);
+  });
+
+  it('insert() puts a command in the box with its values open', async () => {
+    const { fixture, listed, area } = await mount();
+    fixture.componentInstance.insert('/effort ');
+    await fixture.whenStable();
+    expect(area.value).toBe('/effort ');
+    expect(listed()).toEqual(['low', 'medium', 'high', 'xhigh', 'max', 'default']);
+  });
+});
