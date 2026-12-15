@@ -69,6 +69,11 @@ hub ─ Unix socket ~/.schematic/run/schematic.sock (0600)
   last two minutes. A Mac left alone with the chat open lets the phone hear. A turn you interrupted, a subagent's, or
   one with more messages queued sends nothing. On the iPhone they need iOS 16.4 or later and the app added to the
   Home Screen.
+- **Speech**: the mic in the message box (hold or tap Ctrl+M on the Mac) turns what you say into text, in Dutch, and
+  puts it where the cursor was, to check before you send it. Whisper does this on the Mac itself (whisper.cpp with
+  Metal, large-v3-turbo), so the recording goes over your tailnet to the Mac and no further, and is never kept. It is
+  told the project's name and common code words, so that those come out as written. The mic shows once the Mac has
+  whisper.cpp and its models: see [Speech](#speech) under Install.
 - **Each chat has its own worktree.** A new chat in a git project works in its own worktree
   (`.claude/worktrees/<chat id>`, where `claude --worktree` puts them) on its own branch, made from the remote's
   default branch as fetched just then. Chats then work side by side without touching each other's files or the
@@ -134,6 +139,21 @@ launchd agent (`com.schematic.hub`). The agent starts at login and restarts the 
 4. Open the address on your phone and add it to the Home Screen.
 5. Open the app from the Home Screen and set Notifications to On. A first notification arrives at once.
 
+### Speech
+
+Dictation needs whisper.cpp and two models on the Mac, about 1.6 GB in all. The hub never downloads anything itself.
+
+```sh
+brew install whisper.cpp
+mkdir -p ~/.schematic/models && cd ~/.schematic/models
+curl -fLO https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin
+curl -fLO https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin
+```
+
+The second is Silero's voice detection: it skips silence, where Whisper otherwise makes up lines such as subtitle
+credits. The hub starts whisper.cpp on a socket in `~/.schematic/run` when a recording begins, and stops it after ten
+minutes unused. A short recording takes well under a second.
+
 So that it is always reachable, the Mac should never sleep (`sudo pmset -a sleep 0`), should start again after a power
 cut (`sudo pmset -a autorestart 1`), and should log in automatically: the hub runs in your login session, where claude
 finds your subscription in the Keychain.
@@ -155,6 +175,11 @@ All settings live in `~/.schematic/config.json`. Everything is optional:
 | `ghBin` | `/opt/homebrew/bin/gh` | the GitHub CLI, logged in (`gh auth login`), that reads each project's GitHub; `""` turns GitHub off |
 | `pushSubject` | `mailto:schematic@example.com` | the contact in each notification's VAPID signature, which push services ask for; a plain `mailto:` or `https:` URL |
 | `worktrees` | `true` | each new chat in a git project works in a worktree of its own; `false` runs new chats in the project folder |
+| `whisperServer` | `/opt/homebrew/bin/whisper-server` | whisper.cpp's server, for speech; `""` turns speech off |
+| `whisperModel`, `whisperVadModel` | `~/.schematic/models/ggml-large-v3-turbo.bin`, `…/ggml-silero-v5.1.2.bin` | the Whisper model, and the voice detection (`""` goes without) |
+| `speechLanguage` | `nl` | the language you speak, as Whisper names it; `auto` detects it each time |
+| `speechPrompt` | code words such as tmux, branch, pull request | words Whisper should expect; the project's name is added |
+| `speechIdleMinutes` | `10` | stops whisper.cpp when unused, to give its memory back; `0` keeps it |
 
 New chat opens a chat at once, with nothing to fill in: its first message names it. The chat's header shows the model
 and effort it runs on. `/model opus` or `/effort high` (or `default`) changes them for that chat alone: the hub restarts
@@ -172,6 +197,8 @@ or `/effort` into a chat, because they would save the value as your default for 
 - Claude's markdown is sanitized: raw HTML shows as text, and images show as links, so a page never loads a remote URL
   by itself.
 - Files open read only and only inside the project: the hub refuses a path that leaves it, by `..` or through a link.
+- Speech is turned into text on the Mac. A recording travels over the tailnet to the hub, which hands it to whisper.cpp
+  on a private socket. It is never written to disk or kept, and the microphone is let go as soon as you stop.
 - There is no telemetry and nothing loads from third parties. Data stays in `~/.schematic` (`hub.db` is SQLite).
 - GitHub is read by the hub, with `gh` as you are logged in, and only for a project with a GitHub remote. The app shows
   no pictures from GitHub (people are their initials), descriptions and comments go through the same sanitized

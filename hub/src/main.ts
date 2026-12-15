@@ -7,6 +7,7 @@ import { GitHub, githubSurface } from './github.ts'
 import { serveLink } from './link.ts'
 import { Maps, mapSurface } from './maps.ts'
 import { Push } from './push.ts'
+import { Speech } from './speech.ts'
 import { Store } from './store.ts'
 import { Surfaces } from './surfaces.ts'
 import { Tmux } from './tmux.ts'
@@ -27,7 +28,8 @@ surfaces.register(githubSurface(github))
 const link = await serveLink(chats, surfaces)
 const push = new Push(store, config.pushSubject)
 push.listen(chats)
-const site = new Web(chats, store, config, push, maps, surfaces, github)
+const speech = new Speech(config)
+const site = new Web(chats, store, config, push, maps, surfaces, github, speech)
 const web = await site.listen()
 // GitHub in sight is read again after a turn and every two minutes: only while the app is open somewhere.
 github.follow(chats, (path) => site.watched() && surfaces.open(path, 'github'))
@@ -37,6 +39,7 @@ console.log(`schematic hub on http://127.0.0.1:${config.port} (plugin link ${cha
 const shutdown = () => {
   chats.close()
   maps.close()
+  speech.close()
   github.close()
   web.close()
   link.close()

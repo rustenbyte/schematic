@@ -7,7 +7,7 @@ import type { Surfaces } from './surfaces.ts'
 
 const MAX_BODY = 8 * 1024 * 1024
 
-async function readBytes(request: IncomingMessage, limit: number): Promise<Buffer> {
+export async function readBytes(request: IncomingMessage, limit: number): Promise<Buffer> {
   let size = 0
   const chunks: Buffer[] = []
   for await (const chunk of request) {

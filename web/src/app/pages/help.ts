@@ -9,6 +9,7 @@ export const SECTIONS: readonly { id: string; title: string }[] = [
   { id: 'start', title: 'Getting started' },
   { id: 'chats', title: 'Chats' },
   { id: 'answers', title: 'Answering Claude' },
+  { id: 'speech', title: 'Speaking instead of typing' },
   { id: 'workbench', title: 'The workbench' },
   { id: 'panels', title: 'Changes, Console and Files' },
   { id: 'map', title: 'The map' },
@@ -53,6 +54,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
       { keys: ['Shift+Tab'], what: 'The next permission mode, in the message box' },
       { keys: ['/'], what: 'Claude Code’s commands, at the start of a message: ↑ ↓ choose, Tab completes, Esc hides them' },
       { keys: ['Ctrl+O'], what: 'Verbose mode on or off' },
+      { keys: ['Ctrl+M'], what: 'Dictate into the message box: hold it while you talk, or tap it to start and again (or Enter) to stop. Esc cancels' },
       { keys: ['Y', 'A', 'N'], what: 'Allow, always allow, or deny the newest permission request, while the message box is empty' },
       { keys: ['1–9'], what: 'Pick an option of Claude’s question, while the message box is empty; the number after the last option types your own. Enter sends' },
       { keys: ['Y', 'N'], what: 'Approve Claude’s plan, or keep planning: N opens a note for Claude, Enter sends it back, Esc cancels' },
@@ -218,6 +220,28 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               for Claude if you write one (<kbd>Enter</kbd> sends it). The card stays in the chat with how it was answered.
             </li>
             <li>The chats waiting for an answer are counted in the sidebar, and listed under Needs you on the Overview.</li>
+          </ul>
+        </section>
+
+        <section id="speech" aria-labelledby="speech-title">
+          <h2 id="speech-title">Speaking instead of typing</h2>
+          <ul>
+            <li>
+              The <app-icon class="inline" name="mic" [size]="13" /> button in the message box listens while you speak; tap it again when you are
+              done. On the Mac, hold <kbd>Ctrl+M</kbd> while you talk, or tap it to start and again (or <kbd>Enter</kbd>) to stop; <kbd>Esc</kbd>
+              cancels. What you said goes into the box where the cursor was, to check before you send it.
+            </li>
+            <li>
+              It listens for Dutch. Whisper turns your speech into text on the Mac itself, told the project's name and common code words so that
+              they come out as written. The recording goes over your tailnet to the Mac and is never kept; nothing reaches anyone else.
+            </li>
+            <li>
+              The first time, the browser asks for the microphone. An app on the iPhone's Home Screen may ask again after it has been closed.
+            </li>
+            <li>
+              The button shows when the Mac has whisper.cpp and its models (see Speech in the README). <code>speechLanguage</code> in the hub's
+              settings sets the language, or <code>auto</code> to tell it each time.
+            </li>
           </ul>
         </section>
 
@@ -422,12 +446,13 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
             </li>
             <li>
               The hub's settings are in <code>~/.schematic/config.json</code>: <code>roots</code> and <code>pinned</code> for the projects,
-              <code>allowedLogins</code> for your phone, <code>idleStopMinutes</code>, <code>permissionTimeoutSeconds</code>, and <code>ghBin</code>
-              (gh for GitHub; <code>""</code> turns GitHub off). Restart the hub after changing them.
+              <code>allowedLogins</code> for your phone, <code>idleStopMinutes</code>, <code>permissionTimeoutSeconds</code>, <code>ghBin</code>
+              (gh for GitHub; <code>""</code> turns GitHub off), and <code>whisperServer</code> and <code>speechLanguage</code> for speech
+              (<code>""</code> turns it off). Restart the hub after changing them.
             </li>
             <li>
               Everything stays on the Mac, in <code>~/.schematic</code>. Nothing loads from elsewhere and nothing is tracked; GitHub is read by the
-              hub, with your gh. Claude's answers can't
+              hub, with your gh, and speech is turned into text on the Mac. Claude's answers can't
               load remote images or run HTML. Notifications are the one thing that leaves: encrypted for your device, through its browser's push
               service.
             </li>

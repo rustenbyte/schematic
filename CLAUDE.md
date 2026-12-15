@@ -61,6 +61,9 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
   - `images.ts`: the images tool results held (screenshots), known by their bytes: PNG, JPEG, GIF, WebP only.
   - `push.ts`: notifications when a turn ends (Web Push: VAPID and aes128gcm with `node:crypto`), and who is using
     which chat.
+  - `speech.ts`: speech to text on the Mac: whisper.cpp's server on a socket in the run folder, started when a recording
+    begins and stopped when unused. It takes 16 kHz mono WAV only, keeps nothing, and drops what Whisper makes up on
+    silence.
 - `plugin/`: the `hub-link` mod (`hooks/register.ts`). `$` may be passed only to functions declared at the top level of
   the file, and never in a spread call. Test stand-ins return `{ value }`.
 - `schematic/`: the map engine, Python 3.15 with uv (its own README, `pyproject.toml` and strict ruff and mypy).
@@ -84,6 +87,8 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
     surface on the frame, not a page with a side panel of its own; Claude's shows on it offer, and never switch.
   - `notify.ts` (this device's push subscription, the Off/On switch) and `presence.ts` (tells the hub which chat
     someone is using). Angular's own service worker shows the notifications; there is no worker code of ours.
+  - `speech.ts`: dictation: this device's microphone (MediaRecorder), turned into the 16 kHz WAV the hub's
+    `/api/speech` takes, in the browser. The composer's mic and Ctrl+M use it.
 
 ## Checks
 
