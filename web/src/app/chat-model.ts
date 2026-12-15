@@ -1,4 +1,4 @@
-import type { ChatEvent, Delta, FilesShow, MapShow, SurfaceName } from './api';
+import type { ChatEvent, Delta, FilesShow, GitHubShow, MapShow, SurfaceName } from './api';
 
 export type Hunk = { oldStart: number; oldLines: number; newStart: number; newLines: number; lines: string[] };
 
@@ -16,7 +16,7 @@ export type ToolResult = {
   content?: string;
   truncated?: boolean;
   /** What a `_show` tool showed: on the map (map_show), or in the files (files_show). */
-  show?: MapShow | FilesShow;
+  show?: MapShow | FilesShow | GitHubShow;
 };
 
 export type AskState = 'open' | 'allowed' | 'denied' | 'closed' | 'expired';
@@ -324,7 +324,7 @@ export function imagesOf(item: Item): readonly ImageRef[] {
  * you is said to you, not work.
  */
 export function isShow(tool: string): SurfaceName | null {
-  const match = /(?:^|__)(map|files)_show$/.exec(tool);
+  const match = /(?:^|__)(map|files|github)_show$/.exec(tool);
   return match === null ? null : (match[1] as SurfaceName);
 }
 

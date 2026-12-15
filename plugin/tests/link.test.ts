@@ -20,7 +20,7 @@ const EDIT_RESULT = {
  */
 function world(
   on: On,
-  options: { linked?: boolean; permission?: Record<string, unknown>; schematic?: string; project?: string; toolResult?: unknown; during?: () => Promise<unknown> } = {},
+  options: { linked?: boolean; permission?: Record<string, unknown>; schematic?: string; github?: string; project?: string; toolResult?: unknown; during?: () => Promise<unknown> } = {},
 ) {
   const posted: Posted[] = []
   const uploaded: { type: string | undefined; base64: string }[] = []
@@ -31,6 +31,7 @@ function world(
   const fetched: string[] = []
   const env: Record<string, string> = options.linked === false ? {} : { CI_SOCKET: '/tmp/ci-test.sock', CI_CHAT: 'chat1', CI_SECRET: 'secret1' }
   if (options.schematic !== undefined) env['CI_SCHEMATIC'] = options.schematic
+  if (options.github !== undefined) env['CI_GITHUB'] = options.github
   if (options.project !== undefined) env['CI_PROJECT'] = options.project
   mock.env(on, env)
   const clock = mock.clock(on, { now: 1000 })
@@ -70,6 +71,10 @@ function world(
       text = JSON.stringify({ text: `Shown in the files: \`${path}\`.`, show: { path, line: line ?? null } })
     }
     if (e.url.endsWith('/sight')) text = JSON.stringify({ text: 'The person is looking at the sheet `hub`.', sight: { sheet: 'hub' } })
+    if (e.url.endsWith('/github/show')) {
+      asked.push(JSON.parse(body))
+      text = JSON.stringify({ text: 'Shown on GitHub: the board of “Shop”, with #1 lit.', show: { view: 'board', items: [1] } })
+    }
     if (e.url.endsWith('/files/sight')) text = JSON.stringify({ text: 'The person has `src/a.ts` open in the files.', sight: { path: 'src/a.ts' } })
     if (e.url.endsWith('/permission')) {
       asked.push(JSON.parse(body))
@@ -371,4 +376,15 @@ test('hello carries the model; a main-loop request posts its model and effort wh
   await step({ model: 'claude-opus-5-5', effort: 'xhigh', index: 1 })
   await step({ model: 'claude-haiku-5-5', agentId: 'a1' })
   expect(w.posted.filter((event) => event.type === 'model')).toEqual([{ type: 'model', model: 'claude-opus-5-5', effort: 'xhigh' }])
+})
+
+test('for a project on GitHub, Claude lights its issues on the GitHub surface, through the hub', async ($, on) => {
+  const w = world(on, { github: 'acme/shop' })
+  await $.session.start(start)
+  expect(w.registered).toEqual(['files_show', 'files_view', 'github_show', 'github_view'])
+  await $.tool.call({ tool: 'mcp__hub-link__github_show', tool_use_id: 'u7', items: [1], view: 'board', note: 'Next up' } as never)
+  expect(w.asked).toEqual([{ items: [1], view: 'board', note: 'Next up' }])
+  expect(w.posted.find((event) => event.type === 'tool.result')).toMatchObject({ tool: 'mcp__hub-link__github_show', show: { view: 'board', items: [1] } })
+  await $.tool.run({ tool: 'github_view', tool_use_id: 'u8' } as never)
+  expect(w.fetched.filter((call) => call.includes('/github/'))).toEqual(['POST http://hub/link/chat1/github/show', 'GET http://hub/link/chat1/github/sight'])
 })

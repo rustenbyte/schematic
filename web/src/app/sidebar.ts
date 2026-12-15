@@ -99,6 +99,35 @@ const OPEN_KEY = 'ci.sidebar.open';
                   }
                 </div>
               }
+              @if (project.github) {
+                <a
+                  class="chat-row surface-row"
+                  [routerLink]="['/p', project.id, 'github']"
+                  routerLinkActive="active"
+                  [title]="'The milestones, board and issues of ' + project.github + ', with the chat at hand beside it'"
+                >
+                  <app-icon name="board" [size]="13" />
+                  <span class="chat-title ellipsis">GitHub</span>
+                </a>
+                @if (githubMilestones(project); as milestones) {
+                  <div class="sheets" role="list" aria-label="Milestones">
+                    @for (milestone of milestones; track milestone.number) {
+                      <a
+                        role="listitem"
+                        class="sheet-row"
+                        [class.current]="milestone.current"
+                        [attr.aria-current]="milestone.current ? 'page' : null"
+                        [routerLink]="['/p', project.id, 'github']"
+                        [queryParams]="{ view: 'milestones', milestone: milestone.number }"
+                        [title]="milestone.title + ': ' + milestone.closed + ' of ' + (milestone.open + milestone.closed) + ' done'"
+                      >
+                        <span class="chat-title ellipsis">{{ milestone.title }}</span>
+                        <span class="when">{{ milestone.open }}</span>
+                      </a>
+                    }
+                  </div>
+                }
+              }
               <a class="chat-row surface-row" [routerLink]="['/p', project.id, 'files']" routerLinkActive="active" title="The project's code, with the chat at hand beside it">
                 <app-icon name="code" [size]="13" />
                 <span class="chat-title ellipsis">Files</span>
@@ -209,6 +238,7 @@ const OPEN_KEY = 'ci.sidebar.open';
     .sheet-row { position: relative; display: flex; align-items: center; gap: var(--s2); width: 100%; height: 26px; padding: 0 var(--s2) 0 calc(32px + var(--depth, 0) * 12px); border: 0; border-radius: var(--r); background: none; color: var(--muted); font-size: var(--fs-sm); text-align: left; transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
     .sheet-row:hover { background: var(--surface-2); color: var(--text); }
     .sheet-row.current { color: var(--text-strong); font-weight: 620; }
+    a.sheet-row { text-decoration: none; }
     .sheet-row.current::after { content: ''; position: absolute; left: calc(22px + var(--depth, 0) * 12px); top: 50%; width: 5px; height: 5px; margin-top: -2.5px; border-radius: 50%; background: var(--accent); }
     .sheet-row.layer-start::before { content: ''; position: absolute; left: calc(32px + var(--depth, 0) * 12px); right: var(--s2); top: 0; border-top: 1px dashed var(--border-strong); }
     .sheet-row .added { color: var(--added); }
@@ -303,6 +333,7 @@ export class Sidebar {
     return [
       { label: 'New chat', icon: 'plus', run: () => void this.workspace.newChat(project.id) },
       { label: 'Map', icon: 'sheet', run: () => void this.router.navigate(['/p', project.id, 'map']) },
+      ...(project.github ? [{ label: 'GitHub', icon: 'board', run: () => void this.router.navigate(['/p', project.id, 'github']) } satisfies MenuEntry] : []),
       { label: 'Files', icon: 'code', run: () => void this.router.navigate(['/p', project.id, 'files']) },
       'separator',
       { label: this.isOpen(project.id) ? 'Hide chats' : 'Show chats', icon: 'chat', run: () => this.toggle(project.id) },
@@ -333,6 +364,20 @@ export class Sidebar {
   }
 
   /** Whether the open map shows a sheet below its top one. */
+  /**
+   * While a project's GitHub is open, its open milestones, as the map has its sheets: the one in the address is
+   * current. Null elsewhere.
+   */
+  protected githubMilestones(project: ProjectSummary): { number: number; title: string; open: number; closed: number; current: boolean }[] | null {
+    const [path, query = ''] = this.url().split('?');
+    if (path !== `/p/${project.id}/github`) return null;
+    const params = new URLSearchParams(query);
+    const shown = params.get('view') === 'milestones' ? Number(params.get('milestone')) : null;
+    const milestones = (this.live.github().get(project.path)?.milestones ?? []).filter((milestone) => milestone.state === 'open');
+    if (milestones.length === 0) return null;
+    return milestones.map((milestone) => ({ ...milestone, current: milestone.number === shown }));
+  }
+
   protected readonly hasOpenSheet = computed(() => this.nav.sheets().some((sheet) => sheet.current));
 
   /** The map that is open already goes back to its top sheet; another opens. */

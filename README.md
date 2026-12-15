@@ -44,14 +44,20 @@ hub ─ Unix socket ~/.schematic/run/schematic.sock (0600)
   image file Claude read) stays in sight under its step, even in a quiet chat, sized to fit; a click shows it full size
   (arrow keys go through several, Escape closes). Each chat's Claude knows this: asked for a screenshot, it reads the
   file so that you see it. The hub keeps the pictures in its database.
-- **The workbench**: the middle of the window holds one surface of a project, what you work on: a chat, the map or the
-  files. Beside it is the dock, with what you work with. Beside a chat that is its changes, its console and the files;
-  beside the map or the files it is the **chat at hand**: the project's chat you last opened, which goes along from one
+- **The workbench**: the middle of the window holds one surface of a project, what you work on: a chat, the map, its
+  GitHub or the files. Beside it is the dock, with what you work with. Beside a chat that is its changes, its console
+  and the files; beside the others it is the **chat at hand**: the project's chat you last opened, which goes along from one
   surface to the next (pick another in the dock, or start one there). `]` shows or hides the dock, and `A` puts what is
   selected on the surface into the chat's box. On the phone, the surface and each part of the dock are tabs.
-- **Claude points, and sees what you point at**, on each surface. It shows you parts of the map (`map_show`) and the
-  lines of a file it means (`files_show`): a surface that is open shows them at once, and a card in the chat shows them
-  again. It asks what you have in sight with `map_view` and `files_view`. It never changes which surface is open.
+- **Claude points, and sees what you point at**, on each surface. It shows you parts of the map (`map_show`), the
+  lines of a file it means (`files_show`) and issues on GitHub (`github_show`): a surface that is open shows them at
+  once, and a card in the chat shows them again. It asks what you have in sight with `map_view`, `files_view` and
+  `github_view`. It never changes which surface is open.
+- **GitHub**: a project whose git remote is on GitHub has its planning as a surface, with the chat at hand beside it:
+  its milestones (how far each is, when due, what it holds), the board of its GitHub Project (a column for each
+  Status) and its issues and pull requests, to filter. Select one to have Claude see it; Enter shows it in full in the
+  dock, `A` asks about it. Claude changes GitHub with `gh` in the chat, as any command, and the surface reads GitHub
+  again when the turn ends. The hub reads it with your `gh`; people show as initials, and nothing loads from GitHub.
 - **Files**: browse a project's code (read only), with the chat at hand beside it, or in a chat's dock. ⌘P goes to a
   file by name (`:12` for a line), ⇧⌘F searches the files, and each file Claude read or changed opens there from the
   chat. `A` asks the chat about the open file, at the line marked. Claude sees the file you have open and the lines in
@@ -145,6 +151,7 @@ All settings live in `~/.schematic/config.json`. Everything is optional:
 | `permissionTimeoutSeconds` | `540` | how long a permission request waits for the app |
 | `claudeBin`, `tmuxBin` | `~/.local/bin/claude`, `/opt/homebrew/bin/tmux` | |
 | `schematicBin` | `schematic/.venv/bin/schematic` of this repository | `""` turns maps and schematic's tools off |
+| `ghBin` | `/opt/homebrew/bin/gh` | the GitHub CLI, logged in (`gh auth login`), that reads each project's GitHub; `""` turns GitHub off |
 | `pushSubject` | `mailto:schematic@example.com` | the contact in each notification's VAPID signature, which push services ask for; a plain `mailto:` or `https:` URL |
 | `worktrees` | `true` | each new chat in a git project works in a worktree of its own; `false` runs new chats in the project folder |
 
@@ -165,6 +172,9 @@ or `/effort` into a chat, because they would save the value as your default for 
   by itself.
 - Files open read only and only inside the project: the hub refuses a path that leaves it, by `..` or through a link.
 - There is no telemetry and nothing loads from third parties. Data stays in `~/.schematic` (`hub.db` is SQLite).
+- GitHub is read by the hub, with `gh` as you are logged in, and only for a project with a GitHub remote. The app shows
+  no pictures from GitHub (people are their initials), descriptions and comments go through the same sanitized
+  markdown, and Open on GitHub is a plain link.
 - Notifications are the one thing that leaves the tailnet: the hub posts them to the push service of the device's
   browser (Apple's for the iPhone), which is the only way to wake a phone. Each is encrypted for that device alone
   (RFC 8291) and signed with the hub's own key (VAPID, kept in `hub.db`), so the push service carries the chat's title

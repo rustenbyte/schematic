@@ -49,6 +49,8 @@ export type Project = {
   name: string;
   path: string;
   branch: string | null;
+  /** Its GitHub repository (`owner/name`), from its git remotes; null when none is on GitHub. */
+  github: string | null;
   chats: number;
   running: number;
   waiting: number;
@@ -142,7 +144,82 @@ export type MapSight = {
 };
 
 /** The surfaces of the workbench Claude shows the person things on, and asks what they have in sight there. */
-export type SurfaceName = 'map' | 'files';
+export type SurfaceName = 'map' | 'files' | 'github';
+
+export type GitHubLabel = { name: string; color: string };
+/** Where an item stands on a GitHub Project: the project's number, its item there, its Status. */
+export type GitHubPlacement = { project: number; item: string; status: string | null };
+export type GitHubItem = {
+  number: number;
+  kind: 'issue' | 'pr';
+  title: string;
+  state: 'open' | 'closed' | 'merged';
+  draft: boolean;
+  url: string;
+  author: string | null;
+  labels: GitHubLabel[];
+  assignees: string[];
+  milestone: number | null;
+  updatedAt: string;
+  projects: GitHubPlacement[];
+};
+export type GitHubMilestone = { number: number; title: string; state: 'open' | 'closed'; dueOn: string | null; description: string; url: string; open: number; closed: number };
+export type GitHubProject = { id: string; number: number; title: string; url: string; closed: boolean; statusField: string | null; statuses: { id: string; name: string; color: string }[] };
+/** A project's GitHub, as the hub last read it with gh: milestones, the open items and the recently closed, the Projects they are on. */
+export type GitHubView = {
+  enabled: boolean;
+  reason?: string;
+  repo: string | null;
+  url: string | null;
+  fetchedAt: number | null;
+  error: string | null;
+  refreshing: boolean;
+  milestones: GitHubMilestone[];
+  items: GitHubItem[];
+  projects: GitHubProject[];
+};
+/** One issue or pull request in full, for the Item tab. */
+export type GitHubDetail = {
+  number: number;
+  kind: 'issue' | 'pr';
+  title: string;
+  body: string;
+  createdAt: string;
+  author: string | null;
+  stateReason: string | null;
+  comments: { author: string | null; body: string; createdAt: string; url: string }[];
+  commentCount: number;
+  linked: { number: number; title: string; state: string; url: string }[];
+  head?: string;
+  base?: string;
+  additions?: number;
+  deletions?: number;
+  changedFiles?: number;
+  reviewDecision?: string | null;
+};
+/** What a chat's Claude showed on the GitHub surface: a view, and the items lit there. */
+export type GitHubShow = {
+  chatId: string;
+  view: 'milestones' | 'board' | 'issues';
+  milestone: number | null;
+  project: number | null;
+  /** The items lit, with their titles as they were. */
+  lit: { number: number; title: string }[];
+  /** Where, for the person: the board of “Shop”, the milestone “Checkout”. */
+  where: string;
+  note: string;
+  at: number;
+};
+/** What the person has in sight on the GitHub surface, for Claude to ask about. */
+export type GitHubSight = {
+  view: 'milestones' | 'board' | 'issues';
+  milestone: { number: number; title: string } | null;
+  project: { number: number; title: string } | null;
+  query: string;
+  selected: { number: number; title: string; kind: string; state: string } | null;
+  /** The items in sight, with their state (the hub tells Claude the closed and merged). */
+  visible: { number: number; title: string; state: string }[];
+};
 
 /** What a chat's Claude showed the person in the project's files: a file, and the lines it marked there. */
 export type FilesShow = { chatId: string; path: string; line: number | null; end: number | null; note: string; at: number };
@@ -151,7 +228,7 @@ export type FilesShow = { chatId: string; path: string; line: number | null; end
 export type FilesSight = { path: string | null; line: number | null; end: number | null; visible: [number, number] | null };
 
 /** What a chat's Claude showed, as the stream tells it: on which surface, in which project. */
-export type Shown = { projectPath: string } & ({ surface: 'map'; show: MapShow } | { surface: 'files'; show: FilesShow });
+export type Shown = { projectPath: string } & ({ surface: 'map'; show: MapShow } | { surface: 'files'; show: FilesShow } | { surface: 'github'; show: GitHubShow });
 
 export class ApiError extends Error {}
 
@@ -196,10 +273,20 @@ export class Api {
     return this.call<MapView>('POST', `/api/projects/${projectId}/map/scan/stop`, {});
   }
   /** Tells the hub what the person has in sight on a surface (the map, the files); null once they leave it. */
-  setSight(projectId: string, surface: SurfaceName, sight: MapSight | FilesSight | null) {
+  setSight(projectId: string, surface: SurfaceName, sight: MapSight | FilesSight | GitHubSight | null) {
     return sight === null
       ? this.call<object>('DELETE', `/api/projects/${projectId}/${surface}/sight`)
       : this.call<object>('PUT', `/api/projects/${projectId}/${surface}/sight`, sight);
+  }
+  /** The project's GitHub as the hub last read it; `fresh` reads it again when it is a while old (the stream brings it). */
+  github(projectId: string, fresh = false) {
+    return this.call<GitHubView>('GET', `/api/projects/${projectId}/github${fresh ? '?fresh=1' : ''}`);
+  }
+  refreshGitHub(projectId: string) {
+    return this.call<GitHubView>('POST', `/api/projects/${projectId}/github/refresh`, {});
+  }
+  githubItem(projectId: string, number: number) {
+    return this.call<GitHubDetail>('GET', `/api/projects/${projectId}/github/items/${number}`);
   }
   chats(projectId: string, archived = false) {
     return this.call<Chat[]>('GET', `/api/projects/${projectId}/chats${archived ? '?archived=1' : ''}`);

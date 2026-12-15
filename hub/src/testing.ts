@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { Chats } from './chats.ts'
 import type { Config } from './config.ts'
 import { filesSurface, ProjectFiles } from './files.ts'
+import { GitHub, githubSurface } from './github.ts'
 import { Maps, mapSurface } from './maps.ts'
 import { Surfaces } from './surfaces.ts'
 import { Push } from './push.ts'
@@ -82,6 +83,7 @@ export type Rig = {
   pushService: FakePushService
   maps: Maps
   surfaces: Surfaces
+  github: GitHub
   done: () => Promise<void>
 }
 
@@ -100,6 +102,7 @@ export async function rig(overrides: Partial<Config> = {}): Promise<Rig> {
     pluginDir: join(dir, 'plugin'),
     webDir: join(dir, 'web'),
     schematicBin: '',
+    ghBin: '',
     idleStopMinutes: 60,
     permissionTimeoutSeconds: 540,
     pushSubject: 'mailto:test@example.com',
@@ -115,6 +118,9 @@ export async function rig(overrides: Partial<Config> = {}): Promise<Rig> {
   const surfaces = new Surfaces()
   surfaces.register(mapSurface(maps))
   surfaces.register(filesSurface(new ProjectFiles()))
+  const github = new GitHub(config)
+  surfaces.register(githubSurface(github))
+  github.follow(chats, (path) => surfaces.open(path, 'github'), 60_000)
   return {
     dir,
     config,
@@ -125,8 +131,10 @@ export async function rig(overrides: Partial<Config> = {}): Promise<Rig> {
     pushService,
     maps,
     surfaces,
+    github,
     done: async () => {
       chats.close()
+      github.close()
       maps.close()
       store.close()
       await rm(dir, { recursive: true, force: true })
@@ -200,5 +208,70 @@ if (args[0] === 'engine') {
 `,
   )
   await chmod(path, 0o755)
+  return path
+}
+
+/**
+ * A stand-in for gh: `api graphql` answers the GitHub surface's queries for the repository `acme/shop` (two pages of
+ * open issues, a pull request, the recently closed, milestones and a Project), and writes each call's variables to
+ * `gh.log`, one JSON line each. The owner `broken` fails as GitHub would.
+ */
+export async function fakeGh(dir: string): Promise<string> {
+  const path = join(dir, 'gh')
+  await writeFile(
+    path,
+    `#!${process.execPath}
+const fs = require('node:fs')
+const args = process.argv.slice(2)
+const vars = {}
+for (let i = 2; i < args.length; i += 2) {
+  const [key, ...rest] = args[i + 1].split('=')
+  const value = rest.join('=')
+  vars[key] = args[i] === '-F' ? JSON.parse(value) : value
+}
+const query = vars.query
+delete vars.query
+fs.appendFileSync(${JSON.stringify(join(dir, 'gh.log'))}, JSON.stringify({ kind: /issueOrPullRequest/.test(query) ? 'detail' : /milestones\\(/.test(query) ? 'repository' : 'items', ...vars }) + '\\n')
+if (vars.owner === 'broken') {
+  process.stdout.write(JSON.stringify({ data: null, errors: [{ message: 'Could not resolve to a Repository' }] }))
+  process.exit(1)
+}
+const board = { id: 'P1', number: 3, title: 'Shop', url: 'https://github.com/orgs/acme/projects/3', closed: false, field: { id: 'F1', options: [{ id: 'o1', name: 'Todo', color: 'GREEN' }, { id: 'o2', name: 'In progress', color: 'YELLOW' }, { id: 'o3', name: 'Done', color: 'PURPLE' }] } }
+const other = { id: 'P2', number: 7, title: 'Roadmap', url: 'https://github.com/users/me/projects/7', closed: false, field: { id: 'F2', options: [{ id: 'r1', name: 'Later', color: 'GRAY' }] } }
+const issue = (number, title, extra = {}) => ({
+  number, title, state: 'OPEN', url: 'https://github.com/acme/shop/issues/' + number, updatedAt: '2026-12-0' + (number % 9 + 1) + 'T10:00:00Z',
+  author: { login: 'ann' }, labels: { nodes: [{ name: 'bug', color: 'd73a4a' }] }, assignees: { nodes: [{ login: 'bob' }] },
+  milestone: { number: 1 }, projectItems: { nodes: [{ id: 'I' + number, project: board, status: { name: 'Todo' } }] }, ...extra,
+})
+let data
+if (/issueOrPullRequest/.test(query)) {
+  const found = vars.number === 999 ? null : vars.number === 5
+    ? { __typename: 'PullRequest', number: 5, title: 'Pay with a card', body: 'Adds **cards**.', createdAt: '2026-12-01T09:00:00Z', author: { login: 'ann' }, headRefName: 'cards', baseRefName: 'main', additions: 40, deletions: 2, changedFiles: 3, reviewDecision: 'APPROVED', comments: { totalCount: 1, nodes: [{ author: { login: 'bob' }, body: 'Looks right.', createdAt: '2026-12-02T09:00:00Z', url: 'https://github.com/acme/shop/pull/5#c1' }] }, closingIssuesReferences: { nodes: [{ number: 1, title: 'Checkout fails', state: 'OPEN', url: 'https://github.com/acme/shop/issues/1' }] } }
+    : { __typename: 'Issue', number: vars.number, title: 'Checkout fails', body: 'It fails <b>here</b>.', createdAt: '2026-12-01T08:00:00Z', stateReason: null, author: { login: 'ann' }, comments: { totalCount: 0, nodes: [] }, closedByPullRequestsReferences: { nodes: [{ number: 5, title: 'Pay with a card', state: 'OPEN', url: 'https://github.com/acme/shop/pull/5' }] } }
+  data = { repository: { issueOrPullRequest: found } }
+} else if (/milestones\\(/.test(query)) {
+  const count = (n) => ({ totalCount: n })
+  data = { repository: { nameWithOwner: 'acme/shop', url: 'https://github.com/acme/shop', projectsV2: { nodes: [board] }, milestones: { nodes: [
+    { number: 2, title: 'Later', state: 'OPEN', dueOn: null, description: '', url: 'https://github.com/acme/shop/milestone/2', openIssues: count(0), closedIssues: count(0), openPulls: count(0), closedPulls: count(0) },
+    { number: 1, title: 'Checkout', state: 'OPEN', dueOn: '2027-01-15T00:00:00Z', description: 'Pay and ship.', url: 'https://github.com/acme/shop/milestone/1', openIssues: count(3), closedIssues: count(1), openPulls: count(1), closedPulls: count(1) },
+    { number: 3, title: 'Launch', state: 'CLOSED', dueOn: '2026-11-01T00:00:00Z', description: '', url: 'https://github.com/acme/shop/milestone/3', openIssues: count(0), closedIssues: count(4), openPulls: count(0), closedPulls: count(0) },
+  ] } } }
+} else {
+  const second = vars.issues === 'i2'
+  data = { repository: {
+    openIssues: second
+      ? { pageInfo: { hasNextPage: false, endCursor: 'i3' }, nodes: [issue(3, 'Ship to Mars', { milestone: null, projectItems: { nodes: [{ id: 'I3', project: other, status: null }] } })] }
+      : { pageInfo: { hasNextPage: true, endCursor: 'i2' }, nodes: [issue(1, 'Checkout fails'), issue(2, 'Totals round wrong', { labels: { nodes: [] }, projectItems: { nodes: [{ id: 'I2', project: board, status: { name: 'In progress' } }] } })] },
+    openPulls: { pageInfo: { hasNextPage: false, endCursor: 'p1' }, nodes: second ? [] : [issue(5, 'Pay with a card', { isDraft: true, projectItems: { nodes: [] } })] },
+    ...(vars.more ? {} : {
+      closedIssues: { nodes: [issue(4, 'Old cart', { state: 'CLOSED', updatedAt: '2026-11-20T10:00:00Z', projectItems: { nodes: [{ id: 'I4', project: board, status: { name: 'Done' } }] } })] },
+      closedPulls: { nodes: [issue(6, 'Faster cart', { state: 'MERGED', updatedAt: '2026-11-21T10:00:00Z', projectItems: { nodes: [] } })] },
+    }),
+  } }
+}
+process.stdout.write(JSON.stringify({ data }))
+`,
+    { mode: 0o755 },
+  )
   return path
 }

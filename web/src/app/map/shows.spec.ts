@@ -24,3 +24,14 @@ describe('Shows', () => {
     expect(shows.take('p1')).toBeNull();
   });
 });
+
+describe('Shows on GitHub', () => {
+  it('gives a show asked for from a chat to its own project’s GitHub, once', () => {
+    const shows = TestBed.inject(Shows);
+    const github = { chatId: 'c1', view: 'issues', milestone: null, project: null, lit: [], where: 'the issues and pull requests', note: '', at: 1 } as const;
+    shows.askGitHub('p1', { ...github, lit: [] });
+    expect(shows.takeGitHub('p2')).toBeNull();
+    expect(shows.takeGitHub('p1')?.view).toBe('issues');
+    expect(shows.takeGitHub('p1')).toBeNull();
+  });
+});

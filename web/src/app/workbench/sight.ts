@@ -1,12 +1,12 @@
 import { inject, Injectable } from '@angular/core';
-import { Api, type FilesSight, type MapSight, type SurfaceName } from '../api';
+import { Api, type FilesSight, type GitHubSight, type MapSight, type SurfaceName } from '../api';
 
 /** How long a sight settles before the hub hears of it: scrolling and clicking around tell it once. */
 export const SIGHT_DELAY = 300;
 
 /**
  * Tells the hub what the person has in sight on a surface of the workbench, for Claude to ask about (`map_view`,
- * `files_view`): a moment after it changes, and only when it did. Leaving the surface clears it at once.
+ * `files_view`, `github_view`): a moment after it changes, and only when it did. Leaving the surface clears it at once.
  */
 @Injectable({ providedIn: 'root' })
 export class Sight {
@@ -17,7 +17,8 @@ export class Sight {
 
   publish(projectId: string, surface: 'map', sight: MapSight | null): void;
   publish(projectId: string, surface: 'files', sight: FilesSight | null): void;
-  publish(projectId: string, surface: SurfaceName, sight: MapSight | FilesSight | null): void {
+  publish(projectId: string, surface: 'github', sight: GitHubSight | null): void;
+  publish(projectId: string, surface: SurfaceName, sight: MapSight | FilesSight | GitHubSight | null): void {
     const key = `${projectId}\n${surface}`;
     clearTimeout(this.waiting.get(key));
     this.waiting.delete(key);

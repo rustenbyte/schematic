@@ -46,6 +46,10 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
   - `auth.ts`: Tailscale identity checks and CSRF.
   - `files.ts`: a project's files, read only and never outside it: folders, text, Go to file, search; and the files as a
     surface (the lines Claude shows, the file the person has open).
+  - `github.ts`: each project's GitHub, read with `gh api graphql` (`ghBin`): milestones, open and recently closed
+    issues and pull requests, the Projects they are on, one item in full; read again on a turn's end while in sight. And
+    GitHub as a surface (the items Claude lights, what the person has in sight). It only reads: Claude changes GitHub
+    with `gh` in Bash. The repository comes from the git remotes (`githubRepo` in `projects.ts`).
   - `worktrees.ts`: each chat's own git worktree and branch: made from the remote's default branch, named after the
     chat, put away when it is archived (if nothing would be lost) and made again when it is opened.
   - `images.ts`: the images tool results held (screenshots), known by their bytes: PNG, JPEG, GIF, WebP only.
@@ -61,11 +65,13 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
   - `pages/chat.ts`: the chat view.
   - `chat/*`: the chat's parts.
   - `files/*` and `pages/files.ts`: the code browser (tree, viewer, ⌘P, search), also the chat's Files panel.
+  - `github/*`: the GitHub surface (`github-page.ts`: milestones, the board, issues and PRs; the Item tab in `item.ts`),
+    its pure logic in `model.ts`. No avatars or other pictures from GitHub; labels' colours are checked to be colours.
   - `sidebar.ts` and `workspace.ts`: the desktop shell.
   - `context-menu.ts`: the app's one menu (right-click, the menu key, a ⋯ button); `chat-actions.ts` is a chat's.
   - `pages/help.ts`: the in-app help, for the person using the app. Change it with any feature or key it describes:
     its `SHORTCUTS` must list every key the app answers.
-  - `workbench/*`: the frame every page in the middle is built on: a surface (the chat, the map, the files) with the
+  - `workbench/*`: the frame every page in the middle is built on: a surface (the chat, the map, GitHub, the files) with the
     dock beside it (`frame.ts`), the chat at hand in each project (`at-hand.ts`), that chat docked (`docked-chat.ts`)
     and what the person has in sight on each surface, for Claude (`sight.ts`). A new view of a project is another
     surface on the frame, not a page with a side panel of its own; Claude's shows on it offer, and never switch.

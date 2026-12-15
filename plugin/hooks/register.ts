@@ -13,7 +13,8 @@ import type { EngineInterface, Register } from 'claude-code'
  * - with `CI_PROJECT` set, tells Claude it works in a worktree of its own, apart from that project folder;
  * - gives Claude the workbench beside the chat in the app: `files_show` opens a file at the lines it means,
  *   `files_view` tells what the person has open there; with `CI_SCHEMATIC` set, schematic's read-only queries, and
- *   the project's map: `map_show` shows the person parts of it, `map_view` tells what they have in sight there.
+ *   the project's map: `map_show` shows the person parts of it, `map_view` tells what they have in sight there; with
+ *   `CI_GITHUB` (the project's repository on GitHub), its issues: `github_show` and `github_view`.
  *
  * Prompts and slash commands do not come through here: the hub types them into the terminal, so they are the
  * person's own input, as at the keyboard.
@@ -208,6 +209,32 @@ const SURFACE_TOOLS = [
     description:
       "What the person has open in this project's files, on the workbench beside the chat: the file, the lines in sight, and the line or lines marked. Call it before you answer when they refer to the code in front of them: \"this file\", \"this line\", \"here\", \"what I have open\".",
     searchHint: 'code file open line sight',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    surface: 'github',
+    name: 'github_show',
+    description:
+      "Shows the person issues and pull requests of this project's GitHub repository, on the workbench of the schematic app beside this chat: its milestones with their progress, the board of a GitHub Project (a column for each Status), or the list of issues and pull requests. It lights the items you name there. Use it when you talk about planned or ongoing work: what a milestone still holds, what is in progress, which issues a change closes. It only shows: change GitHub with `gh` in Bash, as usual, and the surface reads GitHub again when your turn ends. It answers with what it showed and what it could not find (it knows the open items and the recently closed).",
+    searchHint: 'github issues pull requests milestone project board show',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        items: { type: 'array', items: { type: 'integer' }, description: 'The issues and pull requests to light, by number.' },
+        milestone: { type: ['integer', 'string'], description: 'A milestone to open, by number or title.' },
+        project: { type: ['integer', 'string'], description: "A GitHub Project whose board to open, by number or title. By default the one the items are on." },
+        view: { type: 'string', enum: ['milestones', 'board', 'issues'], description: 'Which view: by default the board with a project, the milestones with a milestone, else the list.' },
+        note: { type: 'string', description: 'One sentence the person reads with it: what to look at.' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    surface: 'github',
+    name: 'github_view',
+    description:
+      "What the person has in sight on this project's GitHub surface beside the chat: the view (the milestones, a Project's board, or the issues and pull requests), the milestone or project open, the filter, the item selected and the items in sight, by number and title. Call it before you answer when they refer to it: \"this issue\", \"these\", \"the selected one\", \"what I'm looking at\".",
+    searchHint: 'github issue selected sight board milestone',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
 ] as const
@@ -556,6 +583,7 @@ export const register: Register = (on) => {
     if (!linked()) return result
     await registerSurface($, 'files')
     if (schematicBin !== undefined) await registerSurface($, 'map')
+    if (await $.env.get('CI_GITHUB')) await registerSurface($, 'github')
     await hello($)
     if (!polling) {
       polling = true
@@ -568,7 +596,7 @@ export const register: Register = (on) => {
   on('tool.run', { tool: /^(mcp__hub-link__)?schematic_(routes|trace|chip|flows|flow)$/ }, async ($, e) =>
     schematic($, e.tool, e as Record<string, unknown>),
   ).catch(($, e, next) => next(e))
-  on('tool.run', { tool: /^(mcp__hub-link__)?(map|files)_(show|view)$/ }, async ($, e) => surfaceTool($, e.tool, e as Record<string, unknown>)).catch(
+  on('tool.run', { tool: /^(mcp__hub-link__)?(map|files|github)_(show|view)$/ }, async ($, e) => surfaceTool($, e.tool, e as Record<string, unknown>)).catch(
     ($, e, next) => next(e),
   )
 
