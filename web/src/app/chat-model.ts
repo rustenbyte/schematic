@@ -1,4 +1,4 @@
-import type { ChatEvent, Delta } from './api';
+import type { ChatEvent, Delta, MapShow } from './api';
 
 export type Hunk = { oldStart: number; oldLines: number; newStart: number; newLines: number; lines: string[] };
 
@@ -15,6 +15,8 @@ export type ToolResult = {
   patch?: Hunk[];
   content?: string;
   truncated?: boolean;
+  /** What map_show showed on the map. */
+  show?: MapShow;
 };
 
 export type AskState = 'open' | 'allowed' | 'denied' | 'closed' | 'expired';
@@ -317,6 +319,11 @@ export function imagesOf(item: Item): readonly ImageRef[] {
   return item.kind === 'tool' ? (item.result?.images ?? []) : [];
 }
 
+/** Whether a tool is map_show: Claude showing you something on the map, which is said to you, not work. */
+export function isMapShow(tool: string): boolean {
+  return /(^|__)map_show$/.test(tool);
+}
+
 /**
  * Whether a quiet chat folds the item away: the work, not what Claude says to you or asks of you. A tool that brought
  * back a picture (a screenshot, an image file read) is something to see: it stays too.
@@ -326,7 +333,7 @@ export function isStep(item: Item): boolean {
     case 'thinking':
       return true;
     case 'tool':
-      return !SAYING.has(item.tool) && imagesOf(item).length === 0;
+      return !SAYING.has(item.tool) && !isMapShow(item.tool) && imagesOf(item).length === 0;
     case 'text':
       return item.agent; // a subagent's text is its own work, never the answer
     case 'ask':

@@ -16,6 +16,9 @@ hub  127.0.0.1:4400        Node 24, no framework: REST + server-sent events, ser
    │
 tmux -L claude-interface   one session per chat: claude --plugin-dir plugin/ --session-id … (in the project folder)
    └─ hub-link plugin      streams turns, tool calls, diffs, permission requests and usage to the hub
+
+hub ─ Unix socket ~/.claude-interface/run/schematic.sock (0600)
+   └─ schematic engine     Python (schematic/): the sheets of every project's map, from its last scan
 ```
 
 - **Messages and slash commands** are typed into the chat's terminal, so Claude gets them exactly as if you had typed
@@ -49,9 +52,36 @@ tmux -L claude-interface   one session per chat: claude --plugin-dir plugin/ --s
 - **Stopped chats** resume with `claude --resume`. Chats left idle for an hour are stopped to save memory, and your next
   message starts them again.
 
+## Maps
+
+Each project has a map: its architecture as drawn by schematic (`schematic/`, see its README). schematic reads the code
+with the project's own tools (mypy, the TypeScript and Angular compilers, rust-analyzer) and draws every folder as a
+sheet at the four C4 levels, with the HTTP routes, the call paths and the flows its tests take.
+
+- **The map is a page of the project**, as its chats are: its sheets stand in the sidebar under the project's Map,
+  and a chat, a part's details and the flows open in the side panel beside the drawing. The whole app is drawn in
+  schematic's Paper and Blueprint (the theme switch), set in Mona Sans.
+- **You talk about the map with Claude.** In the chat beside the map, Claude shows you what it talks about with
+  `map_show`: the map opens the sheet that holds it, lights those parts and the calls between them, zooms to them on a
+  large sheet, and shows what Claude says of them. With `map_view` Claude sees what you have in sight there and what
+  you selected. Each show stays in the conversation as a card that shows it again; a chat's Map button opens the map
+  with the chat beside it.
+- **Scans** run from the app, one per project at a time, and their output streams in. A scan writes only to
+  `~/.cache/schematic/`, never into the project. With no packages set, schematic finds them itself; otherwise the
+  project's packages are passed as `--package` (`web`, `api=server/src`, …).
+- **Out of date**: the app tells when code files changed after the last scan.
+- **In the chats**, Claude has schematic's read-only queries as tools (`schematic_routes`, `schematic_trace`,
+  `schematic_chip`, `schematic_flows`, `schematic_flow`), allowed without asking.
+- **Ask about this** (A, or a part's right-click menu) puts what is selected on the map, a part, a wire, a flow or the
+  sheet, into the box of the chat beside the map, or a new one, by the names those tools know. Your question follows.
+
+The hub starts one `schematic engine` when a map is first opened, and asks it for every project's sheets on a Unix
+socket in its private run folder. The engine stops with the hub.
+
 ## Install
 
-Requirements: macOS, Node 24.15 or later, tmux (`brew install tmux`) and Claude Code signed in with your subscription.
+Requirements: macOS, Node 24.15 or later, tmux (`brew install tmux`), uv for schematic's Python
+(`brew install uv`) and Claude Code signed in with your subscription.
 
 ```sh
 ops/install.sh
@@ -89,7 +119,7 @@ All settings live in `~/.claude-interface/config.json`. Everything is optional:
 | `idleStopMinutes` | `60` | stops idle chats; `0` never stops them |
 | `permissionTimeoutSeconds` | `540` | how long a permission request waits for the app |
 | `claudeBin`, `tmuxBin` | `~/.local/bin/claude`, `/opt/homebrew/bin/tmux` | |
-| `schematicBin` | `~/dev/projects/schematic/.venv/bin/schematic` | `""` turns schematic off |
+| `schematicBin` | `schematic/.venv/bin/schematic` of this repository | `""` turns maps and schematic's tools off |
 | `pushSubject` | `mailto:claude-interface@example.com` | the contact in each notification's VAPID signature, which push services ask for; a plain `mailto:` or `https:` URL |
 
 New chat opens a chat at once, with nothing to fill in: its first message names it. The chat's header shows the model
@@ -121,6 +151,7 @@ or `/effort` into a chat, because they would save the value as your default for 
 cd hub && npm install && npm test && npx tsc -p .    # the hub (node:test)
 cd plugin && claude plugin validate . && claude plugin test .
 cd web && npm install && npx ng test --watch=false && npx ng build
+cd schematic && uv sync && uv run ruff check src tests && uv run mypy && uv run pytest   # the map engine
 CI_DATA_DIR=/tmp/ci-dev CI_PORT=4455 node hub/src/main.ts   # a second hub with its own data
 ```
 

@@ -26,6 +26,7 @@ function world(
   const uploaded: { type: string | undefined; base64: string }[] = []
   const asked: unknown[] = []
   const registered: string[] = []
+  const described: string[] = []
   const ran: string[][] = []
   const env: Record<string, string> = options.linked === false ? {} : { CI_SOCKET: '/tmp/ci-test.sock', CI_CHAT: 'chat1', CI_SECRET: 'secret1' }
   if (options.schematic !== undefined) env['CI_SCHEMATIC'] = options.schematic
@@ -38,6 +39,7 @@ function world(
   on('session.cwd', () => ({ value: '/tmp/project' }))
   on('tool.register', (_$, e) => {
     registered.push(e.name)
+    described.push(e.description)
     return { value: { tool: `mcp__hub-link__${e.name}` } } as never
   })
   on('process.run', (_$, e) => {
@@ -53,6 +55,13 @@ function world(
       uploaded.push({ type, base64: (e.init?.body as { base64: string }).base64 })
       text = JSON.stringify({ id: `img${uploaded.length}`, type, width: 2, height: 1 })
     }
+    if (e.url.endsWith('/show')) {
+      asked.push(JSON.parse(body))
+      const parts = (JSON.parse(body) as { parts?: string[] }).parts ?? []
+      if (parts.length === 0) return { value: { status: 400, ok: false, headers: {}, text: JSON.stringify({ error: 'name a sheet, parts or wires to show' }) } }
+      text = JSON.stringify({ text: 'Shown on the map: the sheet `hub`.', show: { sheet: 'hub', parts } })
+    }
+    if (e.url.endsWith('/sight')) text = JSON.stringify({ text: 'The person is looking at the sheet `hub`.', sight: { sheet: 'hub' } })
     if (e.url.endsWith('/permission')) {
       asked.push(JSON.parse(body))
       text = JSON.stringify(options.permission ?? {})
@@ -76,7 +85,7 @@ function world(
     return { turnId: e.turnId, index: e.index, answer: 'Hello', toolUses: [], stopReason: 'end_turn', usage: null } as never
   })
   on('turn.complete', () => ({ text: 'Hello', usage: { input_tokens: 1, output_tokens: 2 } }) as never)
-  return { posted, uploaded, asked, clock, registered, ran, types: () => posted.map((event) => event.type) }
+  return { posted, uploaded, asked, clock, registered, described, ran, types: () => posted.map((event) => event.type) }
 }
 
 const start = { cwd: '/tmp/project', surface: 'terminal' as const, isInteractive: true }
@@ -250,12 +259,40 @@ test('a /clear tells the hub the session it goes on in', async ($, on) => {
 test('with schematic set up, its queries are tools that run the CLI in the project', async ($, on) => {
   const w = world(on, { schematic: '/opt/schematic' })
   await $.session.start(start)
-  expect(w.registered).toEqual(['schematic_routes', 'schematic_trace', 'schematic_chip', 'schematic_flows', 'schematic_flow'])
+  expect(w.registered).toEqual(['schematic_routes', 'schematic_trace', 'schematic_chip', 'schematic_flows', 'schematic_flow', 'map_show', 'map_view'])
+  // schematic is not on the PATH, so the way to scan names it in full.
+  expect(w.described[0]).toContain("`'/opt/schematic' --project . scan`")
   const answer = await $.tool.run({ tool: 'mcp__hub-link__schematic_trace', tool_use_id: 'u1', start: 'GET /api/items' } as never)
   expect(w.ran).toEqual([['/opt/schematic', '--project', '/tmp/project', 'trace', 'GET /api/items']])
   expect((answer as { content?: { text: string }[] }).content?.[0]?.text).toContain('ItemsService.list')
   const missing = await $.tool.run({ tool: 'mcp__hub-link__schematic_chip', tool_use_id: 'u2' } as never)
   expect(missing).toEqual({ deny: 'component is required' })
+})
+
+test('Claude shows the person parts of the map and asks what they have in sight, through the hub', async ($, on) => {
+  const w = world(on, { schematic: '/opt/schematic' })
+  await $.session.start(start)
+  const shown = await $.tool.run({ tool: 'mcp__hub-link__map_show', tool_use_id: 'u1', parts: ['hub.chats'], note: 'Here', consent: 'x' } as never)
+  expect(w.asked).toEqual([{ parts: ['hub.chats'], note: 'Here' }])
+  // A tool's result is text, as the engine checks it.
+  expect(shown).toMatchObject({ result: 'Shown on the map: the sheet `hub`.', content: [{ type: 'text', text: 'Shown on the map: the sheet `hub`.' }] })
+  expect(await $.tool.run({ tool: 'map_show', tool_use_id: 'u2' } as never)).toEqual({ deny: 'name a sheet, parts or wires to show' })
+  const seen = await $.tool.run({ tool: 'mcp__hub-link__map_view', tool_use_id: 'u3' } as never)
+  expect((seen as { content?: { text: string }[] }).content?.[0]?.text).toBe('The person is looking at the sheet `hub`.')
+})
+
+test('what map_show showed goes with its result, for the chat to show again', async ($, on) => {
+  const w = world(on, { schematic: '/opt/schematic' })
+  await $.session.start(start)
+  await $.tool.call({ tool: 'mcp__hub-link__map_show', tool_use_id: 'u4', parts: ['hub.chats'] } as never)
+  expect(w.posted.find((event) => event.type === 'tool.result')).toEqual({
+    type: 'tool.result',
+    id: 'u4',
+    tool: 'mcp__hub-link__map_show',
+    ok: true,
+    text: 'Shown on the map: the sheet `hub`.',
+    show: { sheet: 'hub', parts: ['hub.chats'] },
+  })
 })
 
 test('without schematic the tools are not there', async ($, on) => {

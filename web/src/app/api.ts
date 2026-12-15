@@ -93,6 +93,48 @@ export type Found = { path: string; positions: number[] };
 
 export type GrepMatch = { path: string; line: number; text: string };
 
+/** One run of a project's scan: `finishedAt` and `ok` are null while it runs. */
+export type ScanRun = { startedAt: number; finishedAt: number | null; ok: boolean | null; output: string[] };
+
+/** A project's map: whether schematic is set up, how it scans, its last scan, and what changed since. */
+export type MapView = {
+  enabled: boolean;
+  reason?: string;
+  packages: string[];
+  scan: ScanRun | null;
+  /** When the scan the sheets come from was written; null before the first. */
+  scannedAt: number | null;
+  changed: { count: number; files: string[] };
+};
+
+/** An element of a project's sheets: a folder, file, class or library. */
+export type MapElement = { id: string; title: string; kind: string; path: string };
+
+/** What a chat's Claude showed the person on the project's map: a sheet, and the parts and calls it lit there. */
+export type MapShow = {
+  chatId: string;
+  state: string;
+  sheet: string;
+  level: string;
+  parts: string[];
+  wires: [string, string][];
+  note: string;
+  elements: MapElement[];
+  at: number;
+};
+
+/** What the person has in sight on a project's map, for Claude to ask about. */
+export type MapSight = {
+  state: string;
+  base: string | null;
+  sheet: string;
+  sheetTitle: string;
+  level: string;
+  selected: MapElement[];
+  parts: MapElement[];
+  flow: string | null;
+};
+
 export class ApiError extends Error {}
 
 /** The hub's API. Every change carries `X-CI`, which another site's page cannot send. */
@@ -122,6 +164,24 @@ export class Api {
   }
   project(id: string) {
     return this.call<Project>('GET', `/api/projects/${id}`);
+  }
+  map(projectId: string) {
+    return this.call<MapView>('GET', `/api/projects/${projectId}/map`);
+  }
+  setPackages(projectId: string, packages: string[]) {
+    return this.call<MapView>('PATCH', `/api/projects/${projectId}/map`, { packages });
+  }
+  scan(projectId: string) {
+    return this.call<MapView>('POST', `/api/projects/${projectId}/map/scan`, {});
+  }
+  stopScan(projectId: string) {
+    return this.call<MapView>('POST', `/api/projects/${projectId}/map/scan/stop`, {});
+  }
+  /** Tells the hub what the person has in sight on the map; null once they leave it. */
+  setSight(projectId: string, sight: MapSight | null) {
+    return sight === null
+      ? this.call<object>('DELETE', `/api/projects/${projectId}/map/sight`)
+      : this.call<object>('PUT', `/api/projects/${projectId}/map/sight`, sight);
   }
   chats(projectId: string, archived = false) {
     return this.call<Chat[]>('GET', `/api/projects/${projectId}/chats${archived ? '?archived=1' : ''}`);

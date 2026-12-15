@@ -20,7 +20,7 @@ export type Config = {
   pluginDir: string
   /** The built web app. */
   webDir: string
-  /** schematic's CLI; an empty string turns the integration off. */
+  /** schematic's CLI, by default this repository's own (`uv sync` in schematic/); an empty string turns maps off. */
   schematicBin: string
   /** A chat idle this long is stopped (its claude exits); the next message resumes it. 0 never stops. */
   idleStopMinutes: number
@@ -55,7 +55,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     tmuxBin: '/opt/homebrew/bin/tmux',
     pluginDir: join(repo, 'plugin'),
     webDir: join(repo, 'web/dist/web/browser'),
-    schematicBin: '~/dev/projects/schematic/.venv/bin/schematic',
+    schematicBin: join(repo, 'schematic/.venv/bin/schematic'),
     idleStopMinutes: 60,
     permissionTimeoutSeconds: 540,
     pushSubject: 'mailto:claude-interface@example.com',

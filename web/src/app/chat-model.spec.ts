@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatEvent } from './api';
-import { ChatModel, quiet, summarize, toolSummary, type Entry, type Item } from './chat-model';
+import { ChatModel, isMapShow, quiet, summarize, toolSummary, type Entry, type Item } from './chat-model';
 
 let seq = 0;
 const event = (type: string, data: Record<string, unknown>): ChatEvent => ({ seq: ++seq, chatId: 'c', at: 0, type, data });
@@ -127,6 +127,29 @@ describe('quiet', () => {
     const entries = quiet(items);
     expect(outline(entries)).toEqual(['p', 'steps(3)', 'say:Here it is.', 'end']);
     expect(entries[1]).toMatchObject({ summary: '1 command · 1 file read' });
+  });
+
+  it('shows what Claude shows you on the map among what it says, not folded with its work', () => {
+    const items = new ChatModel().apply(
+      turn('t', [
+        { tool: 'Read', input: { file_path: '/p/a.ts' } },
+        'This is where it goes.',
+        { tool: 'mcp__hub-link__map_show', input: { parts: ['hub.chats'] } },
+        { tool: 'mcp__hub-link__map_view' },
+        'Done.',
+      ]),
+    );
+    expect(outline(quiet(items))).toEqual(['p', 'steps(1)', 'say:This is where it goes.', 'tool', 'steps(1)', 'say:Done.', 'end']);
+    expect([isMapShow('mcp__hub-link__map_show'), isMapShow('map_show'), isMapShow('mcp__hub-link__map_view')]).toEqual([true, true, false]);
+  });
+
+  it('keeps what map_show showed with its result', () => {
+    const show = { chatId: 'c', state: 'working', sheet: 'hub', level: 'container', parts: ['hub.chats'], wires: [], note: '', elements: [], at: 1 };
+    const items = new ChatModel().apply([
+      event('tool', { id: 'm', tool: 'mcp__hub-link__map_show', input: { parts: ['chats'] } }),
+      event('tool.result', { id: 'm', tool: 'mcp__hub-link__map_show', ok: true, text: 'Shown.', show }),
+    ]);
+    expect(items[0]).toMatchObject({ kind: 'tool', result: { ok: true, show } });
   });
 
   it('unfolds a line in place, and every item is still there', () => {

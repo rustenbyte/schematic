@@ -2,6 +2,7 @@ import { computed, effect, Injectable, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { Api, type Chat, type Project } from './api';
 import { Live } from './live';
+import { addToDraft } from './drafts';
 
 export type ProjectSummary = Project & { recent: Chat[] };
 
@@ -76,17 +77,24 @@ export class Workspace {
    * Starts a chat in the project and opens it, with nothing to fill in: its first message names it, and `/model`
    * and `/effort` set what it runs on. Claude starts while the first message is written.
    */
-  async newChat(projectId: string): Promise<void> {
-    if (this.starting() !== null) return;
+  /**
+   * Starts a chat in the project with `draft` in its box to go on from, and opens it unless `open` is false (as
+   * beside the map, where it opens in the panel): the chat, or null when it could not start.
+   */
+  async newChat(projectId: string, draft = '', open = true): Promise<Chat | null> {
+    if (this.starting() !== null) return null;
     this.starting.set(projectId);
     this.startError.set('');
     try {
       const chat = await this.api.createChat(projectId);
+      if (draft) addToDraft(chat.id, draft);
       this.live.remember(chat);
-      await this.router.navigate(['/c', chat.id]);
+      if (open) await this.router.navigate(['/c', chat.id]);
+      return chat;
     } catch (error) {
       this.startError.set((error as Error).message);
-      await this.router.navigate(['/p', projectId]);
+      if (open) await this.router.navigate(['/p', projectId]);
+      return null;
     } finally {
       this.starting.set(null);
     }

@@ -51,8 +51,8 @@ export class Theme {
 
 const OPTIONS: readonly { mode: ThemeMode; icon: IconName; label: string; title: string }[] = [
   { mode: 'system', icon: 'monitor', label: 'System', title: 'Match the system' },
-  { mode: 'light', icon: 'sun', label: 'Light', title: 'Light' },
-  { mode: 'dark', icon: 'moon', label: 'Dark', title: 'Dark' },
+  { mode: 'light', icon: 'sun', label: 'Paper', title: 'Paper: dark lines on light film' },
+  { mode: 'dark', icon: 'moon', label: 'Blueprint', title: 'Blueprint: light lines on deep blue' },
 ];
 
 /** System, light or dark, as a row of three. */

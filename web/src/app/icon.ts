@@ -39,6 +39,8 @@ const ICONS: Record<IconName, readonly string[]> = {
   branch: ['M6 3v12', 'M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', 'M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', 'M18 9a9 9 0 0 1-9 9'],
   chat: ['M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z'],
   grid: ['M4 4h6v6H4z', 'M14 4h6v6h-6z', 'M14 14h6v6h-6z', 'M4 14h6v6H4z'],
+  sheet: ['M3 4h18v16H3z', 'M6.5 8h4v3.5h-4z', 'M13.5 12.5h4V16h-4z', 'M10.5 9.75h2v4.5h1'],
+  open: ['M14 4h6v6', 'M20 4l-9 9', 'M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5'],
   gauge: ['M4 20V10', 'M10 20V4', 'M16 20v-7', 'M22 20H2'],
   copy: ['M9 9h11v11H9z', 'M5 15H4V4h11v1'],
   archive: ['M3 4h18v4H3z', 'M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8', 'M10 12h4'],
@@ -57,7 +59,7 @@ export type IconName =
   | 'terminal' | 'diff' | 'file' | 'pencil' | 'globe' | 'bolt' | 'list' | 'agent' | 'sparkle' | 'shield' | 'alert'
   | 'info' | 'x-circle' | 'check-circle' | 'question' | 'folder' | 'branch' | 'chat' | 'grid' | 'gauge' | 'copy' | 'archive'
   | 'play' | 'power' | 'stop' | 'logo' | 'panel' | 'sun' | 'moon' | 'monitor' | 'folder-open' | 'code' | 'goto'
-  | 'refresh';
+  | 'refresh' | 'sheet' | 'open';
 
 /** Which icon each of Claude's tools gets in a tool row. */
 export function toolIcon(tool: string): IconName {

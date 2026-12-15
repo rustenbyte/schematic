@@ -1,9 +1,10 @@
 import { createDecipheriv, createECDH, hkdfSync, randomBytes } from 'node:crypto'
-import { mkdtemp, mkdir, rm } from 'node:fs/promises'
+import { chmod, mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Chats } from './chats.ts'
 import type { Config } from './config.ts'
+import { Maps } from './maps.ts'
 import { Push } from './push.ts'
 import { Store } from './store.ts'
 import type { Terminal } from './tmux.ts'
@@ -77,6 +78,7 @@ export type Rig = {
   chats: Chats
   push: Push
   pushService: FakePushService
+  maps: Maps
   done: () => Promise<void>
 }
 
@@ -105,6 +107,7 @@ export async function rig(overrides: Partial<Config> = {}): Promise<Rig> {
   const chats = new Chats(store, terminal, config)
   const pushService = new FakePushService()
   const push = new Push(store, config.pushSubject, pushService.send)
+  const maps = new Maps(store, config)
   return {
     dir,
     config,
@@ -113,8 +116,10 @@ export async function rig(overrides: Partial<Config> = {}): Promise<Rig> {
     chats,
     push,
     pushService,
+    maps,
     done: async () => {
       chats.close()
+      maps.close()
       store.close()
       await rm(dir, { recursive: true, force: true })
     },
@@ -132,4 +137,60 @@ export function png(width: number, height: number): Buffer {
   header.writeUInt8(8, 24)
   header.writeUInt8(6, 25)
   return header
+}
+
+/**
+ * A stand-in for schematic's CLI, written into `dir`. As `engine` it serves on its socket what it was asked, with the
+ * project; `results` says the scan was written at 1000 ms, and a state named `missing` has no scan. As `scan` it says
+ * what it was given; the package `broken` fails it, and `slow` keeps it running until it is stopped.
+ */
+export async function fakeSchematic(dir: string): Promise<string> {
+  const path = join(dir, 'schematic')
+  await writeFile(
+    path,
+    `#!${process.execPath}
+const http = require('node:http')
+const args = process.argv.slice(2)
+if (args[0] === 'engine') {
+  const socket = args[args.indexOf('--socket') + 1]
+  require('node:fs').rmSync(socket, { force: true })
+  const server = http.createServer((request, response) => {
+    const url = new URL(request.url, 'http://engine')
+    const project = url.searchParams.get('project')
+    response.setHeader('content-type', 'application/json')
+    if (url.pathname === '/results') return response.end(JSON.stringify({ scanned_at: 1000, recorded_at: null }))
+    if (url.pathname === '/states') return response.end(JSON.stringify({ current: 'working', states: [{ id: 'working' }] }))
+    if (url.pathname === '/states/working/point') {
+      // Names that begin with "no" are not on the map; the rest are modules of shop.
+      const names = url.searchParams.getAll('name')
+      return response.end(JSON.stringify({
+        sheet: url.searchParams.get('sheet') ?? 'shop',
+        level: url.searchParams.get('level') ?? 'container',
+        found: names.filter((name) => !name.startsWith('no')).map((name) => ({ name, id: 'shop.' + name, title: name, kind: 'module', path: project + '/shop/' + name + '.py' })),
+        unknown: names.filter((name) => name.startsWith('no')).map((name) => ({ name, candidates: name === 'nope' ? ['shop.hope'] : [] })),
+      }))
+    }
+    if (url.pathname.startsWith('/states/missing')) {
+      response.statusCode = 404
+      return response.end(JSON.stringify({ detail: 'no scan yet: run \`schematic scan\`', kind: 'missing' }))
+    }
+    response.end(JSON.stringify({ path: url.pathname, query: [...url.searchParams], project }))
+  })
+  server.listen(socket, () => console.log('schematic engine on ' + socket))
+  process.stdin.on('data', () => {})
+  process.stdin.on('end', () => process.exit(0))
+} else {
+  const packages = args.filter((arg, index) => args[index - 1] === '--package')
+  console.log('scanning ' + args[args.indexOf('--project') + 1] + ' in ' + process.cwd())
+  console.log('packages ' + (packages.join(',') || 'found'))
+  if (packages.includes('broken')) {
+    console.error('schematic: no package broken')
+    process.exit(2)
+  }
+  if (packages.includes('slow')) setInterval(() => {}, 1000)
+}
+`,
+  )
+  await chmod(path, 0o755)
+  return path
 }

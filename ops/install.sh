@@ -17,6 +17,11 @@ NODE="$(command -v node || true)"
 command -v tmux >/dev/null || fail "tmux is missing: brew install tmux"
 [ -x "$HOME/.local/bin/claude" ] || command -v claude >/dev/null || fail "claude is missing"
 
+command -v uv >/dev/null || fail "uv is missing (for schematic, the map engine): brew install uv"
+
+echo "Setting up schematic"
+(cd "$REPO/schematic" && uv sync --no-dev)
+
 echo "Building the web app"
 (cd "$REPO/web" && npm ci --no-audit --no-fund && npm run build)
 

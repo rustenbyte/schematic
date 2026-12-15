@@ -18,6 +18,8 @@
     "@angular/platform-browser": "^22.3.0",
     "@angular/router": "^22.3.0",
     "@angular/service-worker": "^22.3.0",
+    "@fontsource-variable/mona-sans": "^5.3.1",
+    "elkjs": "^0.12.2",
     "highlight.js": "^11.12.0",
     "marked": "^18.4.1",
     "rxjs": "~7.8.0",

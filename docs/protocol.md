@@ -27,7 +27,7 @@ The body is one event or a list of events, in order. The plugin posts:
 | `delta` | streamed text, at most every 120 ms | `turnId`, `step`, `index`, `text`. Not stored |
 | `text`, `thinking` | a block ends | `turnId`, `step`, `index`, `text`, `agentId`? |
 | `tool` | before a tool runs | `id`, `tool`, `input`, `agentId`? |
-| `tool.result` | after it runs | `id`, `tool`, `ok`, `text`, `filePath`?, `kind`? (`create`, `edit` or `overwrite`), `patch`? (structured hunks, up to 800 lines), `content`? (a new file), `truncated`?, `images`? (below), `answers`? (AskUserQuestion: what was answered, one per question, `null` for none) |
+| `tool.result` | after it runs | `id`, `tool`, `ok`, `text`, `filePath`?, `kind`? (`create`, `edit` or `overwrite`), `patch`? (structured hunks, up to 800 lines), `content`? (a new file), `truncated`?, `images`? (below), `answers`? (AskUserQuestion: what was answered, one per question, `null` for none), `show`? (what `map_show` showed, as the stream's `show` has it) |
 | `turn.end` | `turn.complete` | `turnId`, `reason` (`answer`, `aborted`, …), `durationMs`, `answer`, `usage` |
 | `usage` | after each turn, and on request | `usage: {startedAt, context, rateLimits, cost}` |
 | `commands` | on request | `commands: [{name, description, source}]` |
@@ -92,6 +92,16 @@ only open the dialog again) and never offers `always`. The plugin gives the tool
 `{behavior: 'allow', updatedInput: {...input, answers: {<question>: <answer>}}}`, keyed by each question's full text.
 `{allow: false}` declines: the tool is denied, and Claude hears that the person declined to answer.
 
+### `POST /link/:chat/show` and `GET /link/:chat/sight`
+
+Claude's `map_show` and `map_view` tools, on the map of the chat's project.
+
+- `show` takes `{parts?, wires?: [{from, to}], sheet?, level?, note?}`. Names are element ids, file or folder paths,
+  or class or function names. The hub asks the engine where they stand (`states/<current>/point?name=…`), sends the
+  stream's `show` to the app, and answers `{text, show}`: `text` tells Claude what was shown and what was not found.
+  A bad request, or a map that cannot be drawn, answers 400 `{error}`.
+- `sight` answers `{text, sight}`: what the app last said the person has in sight on the map, or that no map is open.
+
 ## Hub → claude
 
 The hub types into the chat's tmux session: `load-buffer`, then `paste-buffer -p`, then `Enter`. It types the next
@@ -143,9 +153,30 @@ A project's files are read only. Every `path` is relative to the project, and th
 `..` or through a link. `.git` is never listed. Go to file and search skip what git ignores (`git ls-files`,
 `git grep --untracked`); a folder that is not a repository is walked instead, without `node_modules` and the like.
 
+### Maps
+
+| | |
+| --- | --- |
+| `GET /api/projects/:id/map` | `{enabled, reason?, packages, scan, scannedAt, changed: {count, files}}` |
+| `PATCH /api/projects/:id/map` | `{packages}`: what scans pass as `--package`; `[]` lets schematic find them |
+| `POST /api/projects/:id/map/scan`, `POST /api/projects/:id/map/scan/stop` | start or stop the project's scan |
+| `GET /api/projects/:id/map/states…`, `GET /api/projects/:id/map/compare…` | the sheets, as `schematic.api` answers them, from the engine |
+| `PUT /api/projects/:id/map/sight`, `DELETE /api/projects/:id/map/sight` | what the person has in sight on the map: `{state, base, sheet, sheetTitle, level, selected, parts, flow}`; none once they leave it |
+
+`scan` is the running scan or the last one: `{startedAt, finishedAt, ok, output}` (`finishedAt` and `ok` are null while
+it runs). `changed` counts the code files written after the scan, and names the newest. A sheet request the engine
+refuses answers its status with `{error, kind}`: `missing` (no scan yet), `unknown` (no such state, sheet or part),
+`off` (schematic is not set up) or `failed`.
+
+The hub asks the engine (`schematic engine --socket <run>/schematic.sock --until-eof`) with `GET /<path>?project=<path>`;
+the project is always one the hub knows. `GET /results?project=` tells when the scan was written.
+
 The stream sends:
 
 - `chat` (`{chat}`) and `limits` (`{rateLimits, at}`), for every chat;
+- `map` (`{projectPath, map}`) when a project's map changes: a scan starts, writes or ends, or its packages change;
+- `show` (`{projectPath, show: {chatId, state, sheet, level, parts, wires, note, elements, at}}`) when a chat's Claude
+  shows something on its project's map;
 - with `chat=`, that chat's `event` messages (each with `id: seq`, so `Last-Event-ID` resumes) and its `delta`
   messages;
 - `ready` once it has caught up, and a ping every 20 s.
