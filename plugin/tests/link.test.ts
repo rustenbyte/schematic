@@ -16,11 +16,12 @@ const EDIT_RESULT = {
 
 /**
  * The world beneath the plugin, registered before the test's first call on `$`: a linked session, a hub that
- * records what it is sent and answers permission requests as told, and an engine that answers every event.
+ * records what it is sent and answers permission requests as told (a list: one reply per request, in order), and an
+ * engine that answers every event.
  */
 function world(
   on: On,
-  options: { linked?: boolean; permission?: Record<string, unknown>; schematic?: string; github?: string; project?: string; toolResult?: unknown; during?: () => Promise<unknown> } = {},
+  options: { linked?: boolean; permission?: Record<string, unknown> | Record<string, unknown>[]; schematic?: string; github?: string; project?: string; toolResult?: unknown; during?: () => Promise<unknown> } = {},
 ) {
   const posted: Posted[] = []
   const uploaded: { type: string | undefined; base64: string }[] = []
@@ -85,7 +86,8 @@ function world(
     if (e.url.endsWith('/app/sight')) text = JSON.stringify({ text: 'The person has its app open on the workbench.', sight: { path: '/cart' } })
     if (e.url.endsWith('/permission')) {
       asked.push(JSON.parse(body))
-      text = JSON.stringify(options.permission ?? {})
+      const replies = options.permission
+      text = JSON.stringify((Array.isArray(replies) ? replies.shift() : replies) ?? {})
     }
     return { value: { status: 200, ok: true, headers: {}, text } }
   })
@@ -278,6 +280,14 @@ test('a plan sent back from the chat keeps Claude planning, with the person’s 
   await $.session.start(start)
   const answer = await $.classic.PermissionRequest({ tool_name: 'ExitPlanMode', tool_input: { plan: '# Plan' } } as never)
   expect(answer).toEqual({ decision: { behavior: 'deny', message: 'The person wants to keep planning, and says: Walk it on the map first.' } })
+})
+
+test('a permission waits for the phone however long it takes: told to wait, the plugin asks again for it', async ($, on) => {
+  const w = world(on, { permission: [{ wait: 'ask1' }, { wait: 'ask1' }, { allow: true }] })
+  await $.session.start(start)
+  const answer = await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: { command: 'touch x' } } as never)
+  expect(answer).toEqual({ decision: { behavior: 'allow' } })
+  expect(w.asked).toEqual([{ tool: 'Bash', input: { command: 'touch x' }, canAlways: false }, { wait: 'ask1' }, { wait: 'ask1' }])
 })
 
 test('a permission the phone leaves unanswered goes to the terminal dialog', async ($, on) => {

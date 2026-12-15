@@ -42,7 +42,8 @@ plugin's events, the hub stores:
 - `permission.ask` (with `toolUseId` where the plugin named the call), `permission.answer` (`allow`, `always`,
   `answers` for Claude's questions, and `message` with a refusal that says why), `permission.closed` (answered in the
   terminal; with `reason: 'ended'` when nobody answered it because Claude stopped or the turn ended, and
-  `reason: 'restart'` when the hub before a restart left it open) and `permission.expired`.
+  `reason: 'restart'` when the hub before a restart left it open). Chats from before requests waited may also hold
+  `permission.expired`: nobody answered in the app in time, and the terminal had it.
 
 The mode a `hello` or `mode` reports becomes the chat's `permissionMode`, so that a resume (after an idle stop, say)
 starts claude in it again. The model and effort a `hello` or `model` reports are only shown (the chat's `reported`);
@@ -82,11 +83,15 @@ a `permission.ask` and holds the request until one of these:
 
 - The web app answers. The response is `{allow, always}`, with `message` when a refusal says why: the plugin denies
   with it, as `Denied from schematic: <message>`.
-- The timeout passes (`permissionTimeoutSeconds`). The response is `{}`: the plugin leaves the decision to the
-  terminal dialog, which stays open.
 - The dialog is answered in the terminal first: the plugin's hook is aborted, which closes the request. The hub also
   closes it when the `tool.result` of its `toolUseId` comes, and closes every request still open when a main-loop
-  `turn.end` comes.
+  `turn.end` comes or the chat stops. The response is `{}`: the plugin leaves the decision to the terminal dialog.
+
+A request has no deadline: it stays open in the web app until one of those. But one request of a plugin's may last ten
+minutes at most, so the hub holds each for `permissionHoldSeconds` (540) and then answers `{wait: <askId>}`. The plugin
+posts `{wait: <askId>}` to the same path at once and waits again, as often as it takes; the answer it gets is the same
+as above, `{}` included when the request closed meanwhile. An answer given in the moment between two requests goes to
+the next one, and a request the plugin doesn't ask again for within 30 s is closed.
 
 Claude's questions come this way too: AskUserQuestion asks as a permission, and its dialog in the terminal is the
 question. For it the web app answers `{allow: true, answers}`, one answer per question in their order: the label

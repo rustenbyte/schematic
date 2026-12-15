@@ -26,8 +26,11 @@ export type Config = {
   ghBin: string
   /** A chat idle this long is stopped (its claude exits); the next message resumes it. 0 never stops. */
   idleStopMinutes: number
-  /** How long a permission request waits for the phone before only the terminal dialog is left. */
-  permissionTimeoutSeconds: number
+  /**
+   * How long the hub holds one of the plugin's requests for a permission before it tells it to ask again: under the ten
+   * minutes a plugin's request may last. The permission itself stays open until it is answered.
+   */
+  permissionHoldSeconds: number
   /** The contact the push services see in each notification's signature (VAPID `sub`): a `mailto:` or `https:` URL. */
   pushSubject: string
   /** Whether each new chat in a git project works in a worktree of its own, on its own branch (worktrees.ts). */
@@ -81,7 +84,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     schematicBin: join(repo, 'schematic/.venv/bin/schematic'),
     ghBin: '/opt/homebrew/bin/gh',
     idleStopMinutes: 60,
-    permissionTimeoutSeconds: 540,
+    permissionHoldSeconds: 540,
     pushSubject: 'mailto:schematic@example.com',
     worktrees: true,
     whisperServer: '/opt/homebrew/bin/whisper-server',
