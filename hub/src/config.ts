@@ -22,6 +22,8 @@ export type Config = {
   webDir: string
   /** schematic's CLI, by default this repository's own (`uv sync` in schematic/); an empty string turns maps off. */
   schematicBin: string
+  /** GitHub's CLI, logged in as the person: the GitHub surface reads with it. An empty string turns that surface off. */
+  ghBin: string
   /** A chat idle this long is stopped (its claude exits); the next message resumes it. 0 never stops. */
   idleStopMinutes: number
   /** How long a permission request waits for the phone before only the terminal dialog is left. */
@@ -56,6 +58,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     pluginDir: join(repo, 'plugin'),
     webDir: join(repo, 'web/dist/web/browser'),
     schematicBin: join(repo, 'schematic/.venv/bin/schematic'),
+    ghBin: '/opt/homebrew/bin/gh',
     idleStopMinutes: 60,
     permissionTimeoutSeconds: 540,
     pushSubject: 'mailto:schematic@example.com',
@@ -71,5 +74,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     pluginDir: expandHome(config.pluginDir),
     webDir: expandHome(config.webDir),
     schematicBin: config.schematicBin === '' ? '' : expandHome(config.schematicBin),
+    ghBin: config.ghBin === '' ? '' : expandHome(config.ghBin),
   }
 }

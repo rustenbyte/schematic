@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 import { Router } from '@angular/router';
-import type { FilesShow, MapShow, SurfaceName } from '../api';
+import type { FilesShow, GitHubShow, MapShow, SurfaceName } from '../api';
 import type { Item } from '../chat-model';
 import { FileOpener } from '../files/opener';
 import { Icon } from '../icon';
@@ -31,7 +31,7 @@ export function linesOf(show: Pick<FilesShow, 'line' | 'end'>): string {
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="card" [class.failed]="failed()" [class.agent]="item().agent">
-      <span class="mark" [class.run]="!item().result"><app-icon [name]="surface() === 'map' ? 'sheet' : 'code'" [size]="15" /></span>
+      <span class="mark" [class.run]="!item().result"><app-icon [name]="icon()" [size]="15" /></span>
       <div class="text">
         @if (note()) {
           <span class="note">{{ note() }}</span>
@@ -47,8 +47,13 @@ export function linesOf(show: Pick<FilesShow, 'line' | 'end'>): string {
             @if (lines()) {
               — {{ lines() }}
             }
+          } @else if (githubShow(); as show) {
+            On GitHub: <b>{{ show.where }}</b>
+            @if (show.lit.length) {
+              — {{ litItems() }}
+            }
           } @else if (!item().result) {
-            {{ surface() === 'map' ? 'Showing you on the map…' : 'Showing you in the files…' }}
+            {{ surface() === 'map' ? 'Showing you on the map…' : surface() === 'files' ? 'Showing you in the files…' : 'Showing you on GitHub…' }}
           } @else {
             {{ item().result?.text }}
           }
@@ -60,6 +65,10 @@ export function linesOf(show: Pick<FilesShow, 'line' | 'end'>): string {
         } @else if (filesShow() && opener) {
           <button type="button" class="btn small ghost show" (click)="openFile()" title="Opens the file at these lines">
             Open the file <app-icon name="chevron-right" [size]="12" [stroke]="2.2" />
+          </button>
+        } @else if (githubShow()) {
+          <button type="button" class="btn small ghost show" (click)="showOnGitHub()" title="Opens the project's GitHub with this chat beside it">
+            Show on GitHub <app-icon name="chevron-right" [size]="12" [stroke]="2.2" />
           </button>
         }
       </div>
@@ -153,6 +162,10 @@ export class ShowCard {
   private readonly show = computed(() => this.item().result?.show ?? null);
   protected readonly mapShow = computed(() => (this.surface() === 'map' ? (this.show() as MapShow | null) : null));
   protected readonly filesShow = computed(() => (this.surface() === 'files' ? (this.show() as FilesShow | null) : null));
+  protected readonly githubShow = computed(() => (this.surface() === 'github' ? (this.show() as GitHubShow | null) : null));
+  protected readonly icon = computed(() => (this.surface() === 'map' ? 'sheet' : this.surface() === 'files' ? 'code' : 'board'));
+  /** The issues and pull requests lit on GitHub, by number and title. */
+  protected readonly litItems = computed(() => (this.githubShow()?.lit ?? []).map((item) => `#${item.number} ${item.title}`).join(', '));
   protected readonly failed = computed(() => this.item().result?.ok === false);
   protected readonly sheet = computed(() => sheetName(this.mapShow()?.sheet ?? ''));
   protected readonly lines = computed(() => {
@@ -183,6 +196,16 @@ export class ShowCard {
     this.shows.ask(projectId, show);
     const map = `/p/${projectId}/map`;
     if (this.router.url.split('#')[0] !== map) void this.router.navigate(['/p', projectId, 'map']);
+  }
+
+  protected showOnGitHub(): void {
+    const show = this.githubShow();
+    const projectId = this.projectId();
+    if (show === null || projectId === '') return;
+    this.atHand.set(projectId, show.chatId);
+    this.shows.askGitHub(projectId, show);
+    const github = `/p/${projectId}/github`;
+    if (this.router.url.split('?')[0] !== github) void this.router.navigate(['/p', projectId, 'github']);
   }
 
   protected openFile(): void {

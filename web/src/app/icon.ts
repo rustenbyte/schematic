@@ -5,6 +5,11 @@ function dot(x: number, y: number): string {
   return `M${x - 1} ${y}a1 1 0 1 0 2 0a1 1 0 1 0-2 0`;
 }
 
+/** A ring of radius `r` round (x, y), as a closed path. */
+function ring(x: number, y: number, r: number): string {
+  return `M${x - r} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`;
+}
+
 /** Drawn here, 24×24, stroked with the text colour: no icon font and nothing fetched. */
 const ICONS: Record<IconName, readonly string[]> = {
   'chevron-left': ['M15 18l-6-6 6-6'],
@@ -40,6 +45,10 @@ const ICONS: Record<IconName, readonly string[]> = {
   chat: ['M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z'],
   grid: ['M4 4h6v6H4z', 'M14 4h6v6h-6z', 'M14 14h6v6h-6z', 'M4 14h6v6H4z'],
   sheet: ['M3 4h18v16H3z', 'M6.5 8h4v3.5h-4z', 'M13.5 12.5h4V16h-4z', 'M10.5 9.75h2v4.5h1'],
+  issue: [ring(12, 12, 8.5), dot(12, 12)],
+  pull: [ring(6, 6, 2), ring(6, 18, 2), ring(18, 18, 2), 'M6 8v8', 'M18 16V9.5a3.5 3.5 0 0 0-3.5-3.5H11', 'M13 3.5L10.5 6 13 8.5'],
+  milestone: ['M5 21V3.5', 'M5 4.5h10.5l3 3.75-3 3.75H5'],
+  board: ['M3.5 4.5h17v15h-17z', 'M9.25 4.5v15', 'M14.75 4.5v15', 'M5.5 8h1.75', 'M11 8h1.75', 'M16.5 8h1.75', 'M5.5 11h1.75', 'M11 11h1.75'],
   open: ['M14 4h6v6', 'M20 4l-9 9', 'M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5'],
   gauge: ['M4 20V10', 'M10 20V4', 'M16 20v-7', 'M22 20H2'],
   copy: ['M9 9h11v11H9z', 'M5 15H4V4h11v1'],
@@ -59,7 +68,7 @@ export type IconName =
   | 'terminal' | 'diff' | 'file' | 'pencil' | 'globe' | 'bolt' | 'list' | 'agent' | 'sparkle' | 'shield' | 'alert'
   | 'info' | 'x-circle' | 'check-circle' | 'question' | 'folder' | 'branch' | 'chat' | 'grid' | 'gauge' | 'copy' | 'archive'
   | 'play' | 'power' | 'stop' | 'logo' | 'panel' | 'sun' | 'moon' | 'monitor' | 'folder-open' | 'code' | 'goto'
-  | 'refresh' | 'sheet' | 'open';
+  | 'refresh' | 'sheet' | 'open' | 'issue' | 'pull' | 'milestone' | 'board';
 
 /** Which icon each of Claude's tools gets in a tool row. */
 export function toolIcon(tool: string): IconName {

@@ -17,7 +17,7 @@ let alpha: string
 beforeEach(async () => {
   r = await rig()
   r.config.schematicBin = await fakeSchematic(r.dir)
-  web = await new Web(r.chats, r.store, r.config, r.push, r.maps, r.surfaces).listen()
+  web = await new Web(r.chats, r.store, r.config, r.push, r.maps, r.surfaces, r.github).listen()
   alpha = join(r.dir, 'projects', 'alpha')
 })
 afterEach(async () => {

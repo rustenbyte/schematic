@@ -27,7 +27,7 @@ The body is one event or a list of events, in order. The plugin posts:
 | `delta` | streamed text, at most every 120 ms | `turnId`, `step`, `index`, `text`. Not stored |
 | `text`, `thinking` | a block ends | `turnId`, `step`, `index`, `text`, `agentId`? |
 | `tool` | before a tool runs | `id`, `tool`, `input`, `agentId`? |
-| `tool.result` | after it runs | `id`, `tool`, `ok`, `text`, `filePath`?, `kind`? (`create`, `edit` or `overwrite`), `patch`? (structured hunks, up to 800 lines), `content`? (a new file), `truncated`?, `images`? (below), `answers`? (AskUserQuestion: what was answered, one per question, `null` for none), `show`? (what a `_show` tool showed, `map_show` or `files_show`, as the stream's `show` has it) |
+| `tool.result` | after it runs | `id`, `tool`, `ok`, `text`, `filePath`?, `kind`? (`create`, `edit` or `overwrite`), `patch`? (structured hunks, up to 800 lines), `content`? (a new file), `truncated`?, `images`? (below), `answers`? (AskUserQuestion: what was answered, one per question, `null` for none), `show`? (what a `_show` tool showed, `map_show`, `files_show` or `github_show`, as the stream's `show` has it) |
 | `turn.end` | `turn.complete` | `turnId`, `reason` (`answer`, `aborted`, …), `durationMs`, `answer`, `usage` |
 | `usage` | after each turn, and on request | `usage: {startedAt, context, rateLimits, cost}` |
 | `commands` | on request | `commands: [{name, description, source}]` |
@@ -106,6 +106,13 @@ surface is not open. A bad request answers 400 `{error}`; so does a surface ther
 - `files`: `show` takes `{path, line?, end?, note?}`. The path is relative to the project or absolute inside it; the
   file must be there and inside the project. `end`, with `line`, marks the lines from one to the other, cut at the
   file's end; a line past it is refused.
+- `github`: `show` takes `{items?: [number], milestone?, project?, view?, note?}`. `milestone` and `project` are a
+  number or a title (case aside); `view` is `milestones`, `board` or `issues`, by default the board with a project, the
+  milestones with a milestone, else the list. Items must be among those the hub read (the open and the recently
+  closed): the others are left out and named in `text`, and with nothing else to show that is a 400. `text` also says
+  what is there: a milestone's items with their state, or a board's columns with their counts. The plugin offers
+  these tools only to a chat whose project has a GitHub remote, with `ghBin` set: the hub starts it with the
+  repository in `CI_GITHUB`, and allows `github_show` and `github_view` with `--allowedTools`.
 
 `POST /link/:chat/show` and `GET /link/:chat/sight` are the map's: the plugin a chat started with before the other
 surfaces asks there.
@@ -169,7 +176,28 @@ A project's files are read only. Every `path` is relative to the project, and th
 | `PATCH /api/projects/:id/map` | `{packages}`: what scans pass as `--package`; `[]` lets schematic find them |
 | `POST /api/projects/:id/map/scan`, `POST /api/projects/:id/map/scan/stop` | start or stop the project's scan |
 | `GET /api/projects/:id/map/states…`, `GET /api/projects/:id/map/compare…` | the sheets, as `schematic.api` answers them, from the engine |
-| `PUT /api/projects/:id/:surface/sight`, `DELETE /api/projects/:id/:surface/sight` | what the person has in sight on a surface; none once they leave it. The map: `{state, base, sheet, sheetTitle, level, selected, parts, flow}`. The files: `{path, line, end, visible: [first, last]}` (`path` null with no file open) |
+| `PUT /api/projects/:id/:surface/sight`, `DELETE /api/projects/:id/:surface/sight` | what the person has in sight on a surface; none once they leave it. The map: `{state, base, sheet, sheetTitle, level, selected, parts, flow}`. The files: `{path, line, end, visible: [first, last]}` (`path` null with no file open). GitHub: `{view, milestone, project, query, selected: {number, title, kind, state}, visible: [{number, title, state}]}` (`milestone` and `project` as `{number, title}`, or null) |
+
+### GitHub
+
+| | |
+| --- | --- |
+| `GET /api/projects/:id/github` | `{enabled, reason?, repo, url, fetchedAt, error, refreshing, milestones, items, projects}`: the project's GitHub as the hub last read it. The first ask reads it; `?fresh=1` (the surface opening) reads it again in the background when it is over 30 s old |
+| `POST /api/projects/:id/github/refresh` | reads it again now, and answers it |
+| `GET /api/projects/:id/github/items/:number` | one issue or pull request in full: `{number, kind, title, body, createdAt, author, stateReason, comments, commentCount, linked}`, and for a pull request `head, base, additions, deletions, changedFiles, reviewDecision` |
+
+The hub reads GitHub with `gh api graphql` (`ghBin`, as you are logged in there), never through a shell: the
+repository's milestones and Projects, every open issue and pull request (up to 1000 of each) and the 50 most recently
+closed of each, with their labels, assignees, milestone and Status on each Project. The repository is the project's
+`origin` remote on GitHub, else its first remote that is, read from `.git/config` (a worktree's main repository).
+Without `ghBin` or such a remote, `enabled` is false with the `reason`. A failed read keeps what was read before, with
+the `error`. Items are `{number, kind: issue|pr, title, state: open|closed|merged, draft, url, author, labels: [{name,
+color}], assignees, milestone, updatedAt, projects: [{project, item, status}]}`; milestones `{number, title, state,
+dueOn, description, url, open, closed}`; Projects `{id, number, title, url, closed, statusField, statuses: [{id, name,
+color}]}`. People are logins only: the app shows no pictures from GitHub.
+
+While the person has a project's GitHub in sight, the hub reads it again when a chat of the project ends a turn, and
+every two minutes.
 
 `scan` is the running scan or the last one: `{startedAt, finishedAt, ok, output}` (`finishedAt` and `ok` are null while
 it runs). `changed` counts the code files written after the scan, and names the newest. A sheet request the engine
@@ -183,9 +211,11 @@ The stream sends:
 
 - `chat` (`{chat}`) and `limits` (`{rateLimits, at}`), for every chat;
 - `map` (`{projectPath, map}`) when a project's map changes: a scan starts, writes or ends, or its packages change;
+- `github` (`{projectPath, github}`) when the hub starts reading a project's GitHub (`refreshing`) and when it has read
+  it;
 - `show` (`{projectPath, surface, show}`) when a chat's Claude shows something on a surface of its project: on the
   `map` `{chatId, state, sheet, level, parts, wires, note, elements, at}`, in the `files` `{chatId, path, line, end,
-  note, at}`;
+  note, at}`, on `github` `{chatId, view, milestone, project, lit: [{number, title}], where, note, at}`;
 - with `chat=`, that chat's `event` messages (each with `id: seq`, so `Last-Event-ID` resumes) and its `delta`
   messages;
 - `ready` once it has caught up, and a ping every 20 s.

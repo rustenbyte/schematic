@@ -12,6 +12,7 @@ export const SECTIONS: readonly { id: string; title: string }[] = [
   { id: 'workbench', title: 'The workbench' },
   { id: 'panels', title: 'Changes, Console and Files' },
   { id: 'map', title: 'The map' },
+  { id: 'github', title: 'GitHub' },
   { id: 'menus', title: 'Menus' },
   { id: 'notifications', title: 'Notifications' },
   { id: 'phone', title: 'On the phone' },
@@ -29,7 +30,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
     rows: [
       { keys: ['⌘K'], what: 'Find a project or chat, in the sidebar' },
       { keys: ['?'], what: 'This help, at its keys' },
-      { keys: [']'], what: 'Show or hide the dock beside the chat, the map or the files' },
+      { keys: [']'], what: 'Show or hide the dock beside the chat, the map, GitHub or the files' },
       { keys: ['Right-click', 'Shift+F10', 'Menu key'], what: 'The menu of a chat, a project, or a part of the map' },
       { keys: ['Shift+right-click'], what: 'The browser’s own menu instead' },
     ],
@@ -80,6 +81,17 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
       { keys: ['Backspace'], what: 'The sheet of the folder above' },
       { keys: ['Esc'], what: 'Clear the selection' },
       { keys: ['Scroll', 'Pinch'], what: 'Zoom; drag to move the sheet' },
+    ],
+  },
+  {
+    title: 'On GitHub',
+    rows: [
+      { keys: ['↑', '↓'], what: 'The next or previous issue in the list, or in the board’s column' },
+      { keys: ['←', '→'], what: 'The next column of the board, or the next milestone' },
+      { keys: ['Enter', 'Double-click'], what: 'The selected issue or pull request in full, in the dock' },
+      { keys: ['A'], what: 'Ask the chat at hand about the selected issue or pull request' },
+      { keys: ['/'], what: 'Filter: words, a label, a person, or #12' },
+      { keys: ['Esc'], what: 'Clear the selection; in the filter, clear it' },
     ],
   },
 ];
@@ -201,24 +213,24 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
         <section id="workbench" aria-labelledby="workbench-title">
           <h2 id="workbench-title">The workbench</h2>
           <p>
-            The middle of the window holds one thing of a project to work on: a chat, its map or its files. Beside it on the right is the
+            The middle of the window holds one thing of a project to work on: a chat, its map, its GitHub or its files. Beside it on the right is the
             <strong>dock</strong>, with what you work with.
           </p>
           <ul>
             <li>Beside a chat, the dock holds its Changes, Console and Files.</li>
             <li>
-              Beside the map or the files, the dock holds the <strong>chat at hand</strong>: the project's chat you opened last. It goes along as you
-              move between the chat, the map and the files. Pick another in the dock's list, start one with <app-icon class="inline" name="plus" [size]="13" />,
+              Beside the map, GitHub or the files, the dock holds the <strong>chat at hand</strong>: the project's chat you opened last. It goes along
+              as you move between them. Pick another in the dock's list, start one with <app-icon class="inline" name="plus" [size]="13" />,
               or open it on its own with <app-icon class="inline" name="open" [size]="13" />.
             </li>
-            <li><kbd>]</kbd> shows or hides the dock; drag its edge to size it. The chat, the map and the files each keep their own.</li>
+            <li><kbd>]</kbd> shows or hides the dock; drag its edge to size it. The chat, the map, GitHub and the files each keep their own.</li>
             <li>
-              <kbd>A</kbd> puts what is selected (a part of the map, the open file at its line) into the box of the chat at hand; your question
+              <kbd>A</kbd> puts what is selected (a part of the map, an issue, the open file at its line) into the box of the chat at hand; your question
               follows.
             </li>
             <li>
-              Claude sees what you have in sight on the map and in the files, and <strong>points</strong> at what it talks about: it lights parts of
-              the map and marks the lines of a file. A map or files you have open show it at once, with what Claude says of it; each show also
+              Claude sees what you have in sight on the map, on GitHub and in the files, and <strong>points</strong> at what it talks about: it lights
+              parts of the map and issues on GitHub, and marks the lines of a file. What you have open shows it at once, with what Claude says of it; each show also
               stays in the chat as a card that shows it again. Claude never changes what is in the middle: that is yours.
             </li>
           </ul>
@@ -283,6 +295,32 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
           </ul>
         </section>
 
+        <section id="github" aria-labelledby="github-title">
+          <h2 id="github-title">GitHub</h2>
+          <p>
+            A project whose git remote is on GitHub has <strong>GitHub</strong> under it in the sidebar: its planning, with the chat at hand beside
+            it. The hub reads it with <code>gh</code>, logged in on the Mac.
+          </p>
+          <ul>
+            <li>
+              <strong>Milestones</strong>: each with how much of it is done, when it is due (late in amber) and its issues and pull requests. While
+              GitHub is open, the sidebar lists the open milestones under it.
+            </li>
+            <li><strong>Board</strong>: the GitHub Project the repository's issues are on, a column for each Status. Choose another Project above it.</li>
+            <li><strong>Issues &amp; PRs</strong>: all the open ones and the recently closed, to filter by state, kind, milestone and words.</li>
+            <li>
+              Select an issue to have Claude see it; <kbd>Enter</kbd> shows it in full in the dock's Item tab, with its description, linked pull
+              requests and comments. <kbd>A</kbd> asks the chat at hand about it.
+            </li>
+            <li>
+              Claude changes GitHub with <code>gh</code> in the chat, asking you first as for any command. When a chat of the project ends a turn,
+              GitHub is read again while you have it open, and every two minutes too; <app-icon class="inline" name="refresh" [size]="13" /> reads it
+              now.
+            </li>
+            <li>People show as their initials, and nothing loads from GitHub: Open on GitHub is a link for you to follow.</li>
+          </ul>
+        </section>
+
         <section id="menus" aria-labelledby="menus-title">
           <h2 id="menus-title">Menus</h2>
           <p>
@@ -313,7 +351,8 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
             <li>The phone reaches the Mac over your tailnet. Add the app to the Home Screen.</li>
             <li>
               Pages stack: the Overview, then a project, then a chat. A chat has tabs for Changes, Console and Files; the map has tabs for its
-              drawing, the chat at hand, its sheets, Details and Flows; the files have tabs for themselves and the chat at hand.
+              drawing, the chat at hand, its sheets, Details and Flows; GitHub has tabs for itself, the chat at hand and the Item selected (a tap
+              selects and opens it); the files have tabs for themselves and the chat at hand.
             </li>
             <li>Return adds a line: send with the button. A chat's <app-icon class="inline" name="more" [size]="13" /> button has its menu.</li>
           </ul>
@@ -352,11 +391,12 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
             </li>
             <li>
               The hub's settings are in <code>~/.schematic/config.json</code>: <code>roots</code> and <code>pinned</code> for the projects,
-              <code>allowedLogins</code> for your phone, <code>idleStopMinutes</code>, and <code>permissionTimeoutSeconds</code>. Restart the hub after
-              changing them.
+              <code>allowedLogins</code> for your phone, <code>idleStopMinutes</code>, <code>permissionTimeoutSeconds</code>, and <code>ghBin</code>
+              (gh for GitHub; <code>""</code> turns GitHub off). Restart the hub after changing them.
             </li>
             <li>
-              Everything stays on the Mac, in <code>~/.schematic</code>. Nothing loads from elsewhere and nothing is tracked. Claude's answers can't
+              Everything stays on the Mac, in <code>~/.schematic</code>. Nothing loads from elsewhere and nothing is tracked; GitHub is read by the
+              hub, with your gh. Claude's answers can't
               load remote images or run HTML. Notifications are the one thing that leaves: encrypted for your device, through its browser's push
               service.
             </li>

@@ -1,0 +1,860 @@
+import {
+  afterNextRender,
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  effect,
+  ElementRef,
+  inject,
+  Injector,
+  input,
+  linkedSignal,
+  OnDestroy,
+  signal,
+  untracked,
+  viewChild,
+} from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { Api, type GitHubItem, type GitHubShow, type GitHubSight, type GitHubView } from '../api';
+import { ago } from '../format';
+import { Icon } from '../icon';
+import { Layout } from '../layout';
+import { Live } from '../live';
+import { Shows } from '../map/shows';
+import { DockedChat, type DockIntro } from '../workbench/docked-chat';
+import { DockTabBody, Workbench, type DockTab } from '../workbench/frame';
+import { Sight } from '../workbench/sight';
+import { Workspace } from '../workspace';
+import { GitHubItemView, standing } from './item';
+import {
+  aboutItem,
+  boardStep,
+  columns,
+  due,
+  filterItems,
+  initials,
+  isView,
+  labelColor,
+  labelInk,
+  progress,
+  since,
+  step,
+  type GitHubViewName,
+  type ItemFilter,
+  VIEWS,
+} from './model';
+
+function typing(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
+}
+
+function numberParam(value: string | undefined): number | null {
+  const number = Number(value);
+  return Number.isInteger(number) && number > 0 ? number : null;
+}
+
+/** The open first, then the most recently changed. */
+function byOpenThenRecent(a: GitHubItem, b: GitHubItem): number {
+  if ((a.state === 'open') !== (b.state === 'open')) return a.state === 'open' ? -1 : 1;
+  return b.updatedAt.localeCompare(a.updatedAt);
+}
+
+/**
+ * A project's GitHub as a surface of the workbench, with the chat at hand docked beside it: its milestones and how far
+ * each is, the board of a GitHub Project, and the issues and pull requests. What is open and selected is in the URL;
+ * the hub reads GitHub with gh, again when the surface opens, when a chat of the project ends a turn, and every two
+ * minutes while it is in sight. Claude lights items here (`github_show`) and asks what is in sight (`github_view`).
+ */
+@Component({
+  selector: 'app-github-page',
+  imports: [NgTemplateOutlet, RouterLink, Icon, Workbench, DockTabBody, DockedChat, GitHubItemView],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { '(document:keydown)': 'onKey($event)' },
+  template: `
+    <app-workbench surface="github" surfaceLabel="GitHub" surfaceIcon="board" initial="chat" [tabs]="tabs" [back]="['/p', projectId()]">
+      <ng-container ngProjectAs="[workbenchHead]">
+        @if (layout.wide()) {
+          <nav class="crumbs title pad" aria-label="Breadcrumb">
+            <a routerLink="/">Overview</a>
+            <app-icon name="chevron-right" [size]="12" />
+            <a [routerLink]="['/p', projectId()]">{{ project()?.name ?? '…' }}</a>
+            <app-icon name="chevron-right" [size]="12" />
+            <span aria-current="page">GitHub</span>
+          </nav>
+        } @else {
+          <span class="title">{{ project()?.name ?? 'GitHub' }}<span class="sub">GitHub</span></span>
+        }
+        @if (layout.wide()) {
+          <span class="read" [title]="readTitle()">{{ readLabel() }}</span>
+        }
+        <button type="button" class="icon-btn" [class.turning]="github()?.refreshing" (click)="refresh()" [disabled]="!github()?.enabled" title="Read GitHub again" aria-label="Read GitHub again">
+          <app-icon name="refresh" [size]="15" />
+        </button>
+        @if (github()?.url; as url) {
+          @if (layout.wide()) {
+            <a class="btn small ghost" [href]="url" target="_blank" rel="noopener noreferrer" title="Open the repository on GitHub, in a new tab">
+              <app-icon name="open" [size]="14" /> {{ github()?.repo }}
+            </a>
+          } @else {
+            <a class="icon-btn" [href]="url" target="_blank" rel="noopener noreferrer" [title]="'Open ' + github()?.repo + ' on GitHub'" aria-label="Open the repository on GitHub">
+              <app-icon name="open" [size]="15" />
+            </a>
+          }
+        }
+      </ng-container>
+      <div class="gh-surface">
+        <div class="toolbar">
+          <div class="seg" role="group" aria-label="View">
+            @for (one of views; track one.id) {
+              <button type="button" [class.on]="viewName() === one.id" [attr.aria-pressed]="viewName() === one.id" (click)="setView(one.id)">
+                <app-icon [name]="one.icon" [size]="14" />{{ layout.wide() ? one.label : one.label.split(' ')[0] }}
+              </button>
+            }
+          </div>
+          <div class="search-box filter">
+            <app-icon name="search" [size]="14" />
+            <input
+              #filterBox
+              type="search"
+              [value]="query()"
+              (input)="setQuery($any($event.target).value)"
+              (keydown.escape)="setQuery(''); $any($event.target).blur()"
+              placeholder="Filter: words, a label, a person, #12"
+              aria-label="Filter the issues and pull requests"
+            />
+            @if (layout.desktop() && !query()) {
+              <kbd>/</kbd>
+            }
+          </div>
+          @if (viewName() === 'issues') {
+            <div class="seg" role="group" aria-label="State">
+              @for (one of states; track one.id) {
+                <button type="button" [class.on]="filter().state === one.id" [attr.aria-pressed]="filter().state === one.id" (click)="setParam('state', one.id === 'open' ? null : one.id)">
+                  {{ one.label }}
+                </button>
+              }
+            </div>
+            <select class="pick" aria-label="Kind" (change)="setParam('kind', $any($event.target).value || null)">
+              <option value="" [selected]="filter().kind === 'all'">Issues and PRs</option>
+              <option value="issue" [selected]="filter().kind === 'issue'">Issues</option>
+              <option value="pr" [selected]="filter().kind === 'pr'">Pull requests</option>
+            </select>
+            <select class="pick" aria-label="Milestone" (change)="setParam('milestone', $any($event.target).value || null)">
+              <option value="" [selected]="filter().milestone === null">Any milestone</option>
+              @for (one of github()?.milestones ?? []; track one.number) {
+                <option [value]="one.number" [selected]="filter().milestone === one.number">{{ one.title }}</option>
+              }
+            </select>
+          } @else if (viewName() === 'board' && openProjects().length > 1) {
+            <select class="pick" aria-label="Project" (change)="setParam('project', $any($event.target).value)">
+              @for (one of openProjects(); track one.number) {
+                <option [value]="one.number" [selected]="board()?.number === one.number">{{ one.title }}</option>
+              }
+            </select>
+          }
+        </div>
+        @if (pointer(); as p) {
+          <div class="pointer" role="status">
+            <span class="pointer-mark" aria-hidden="true"><app-icon name="board" [size]="14" /></span>
+            <div class="pointer-text">
+              <span class="pointer-from">Claude showed you this{{ p.from ? ' in ' + p.from : '' }}</span>
+              @if (p.note) {
+                <span class="pointer-note">{{ p.note }}</span>
+              }
+              <span class="pointer-what">{{ p.what }}</span>
+            </div>
+            <button type="button" class="icon-btn" (click)="shown.set(null)" title="Clear what Claude showed" aria-label="Clear what Claude showed">
+              <app-icon name="x" [size]="14" />
+            </button>
+          </div>
+        }
+        @if (github(); as g) {
+          @if (g.error && g.fetchedAt !== null) {
+            <p class="warn" role="status"><app-icon name="alert" [size]="14" />GitHub could not be read again ({{ g.error }}): this is what was read {{ ago(g.fetchedAt) }}.</p>
+          }
+        }
+        <div class="body" #body>
+          @if (github(); as g) {
+            @if (!g.enabled) {
+              <div class="empty-state">
+                <span class="glyph"><app-icon name="board" [size]="20" /></span>
+                <h2>No GitHub here</h2>
+                <p>{{ g.reason }}</p>
+              </div>
+            } @else if (g.fetchedAt === null) {
+              @if (g.error) {
+                <div class="empty-state">
+                  <span class="glyph"><app-icon name="alert" [size]="20" /></span>
+                  <h2>GitHub could not be read</h2>
+                  <p>{{ g.error }}</p>
+                  <button type="button" class="btn" (click)="refresh()">Try again</button>
+                </div>
+              } @else {
+                <p class="loading">Reading {{ g.repo }} from GitHub…</p>
+              }
+            } @else {
+              @switch (viewName()) {
+                @case ('milestones') {
+                  <div class="milestones">
+                    <ul class="ms-list" aria-label="Milestones">
+                      @for (m of milestoneRows(); track m.number) {
+                        @if (m.firstClosed) {
+                          <li class="divider">Closed</li>
+                        }
+                        <li>
+                          <button type="button" class="ms" [class.on]="m.number === milestone()?.number" [class.closed]="m.state === 'closed'" (click)="openMilestone(m.number)" [attr.aria-pressed]="m.number === milestone()?.number">
+                            <span class="ms-top">
+                              <span class="ms-title ellipsis">{{ m.title }}</span>
+                              <span class="pct">{{ m.percent }}%</span>
+                            </span>
+                            <span class="meter"><span [style.width.%]="m.percent"></span></span>
+                            <span class="ms-facts">
+                              @if (m.due; as d) {
+                                <span [class.late]="d.late">{{ d.text }}</span>
+                              }
+                              <span>{{ m.open }} open · {{ m.closed }} closed</span>
+                            </span>
+                          </button>
+                        </li>
+                      } @empty {
+                        <li class="none">This repository has no milestones.</li>
+                      }
+                    </ul>
+                    <section class="ms-items">
+                      @if (milestone(); as m) {
+                        <header class="ms-head">
+                          <h2>{{ m.title }}</h2>
+                          <a class="icon-btn" [href]="m.url" target="_blank" rel="noopener noreferrer" title="Open the milestone on GitHub" aria-label="Open the milestone on GitHub"><app-icon name="open" [size]="14" /></a>
+                        </header>
+                        @if (m.description) {
+                          <p class="ms-description">{{ m.description }}</p>
+                        }
+                        <ul class="rows" role="listbox" aria-label="Its issues and pull requests">
+                          @for (it of listed(); track it.number) {
+                            <ng-container *ngTemplateOutlet="row; context: { $implicit: it }" />
+                          } @empty {
+                            <li class="none">{{ query() ? 'Nothing matches the filter.' : 'Nothing open or recently closed in it.' }}</li>
+                          }
+                        </ul>
+                        @if (closedHidden() > 0) {
+                          <p class="faint">And {{ closedHidden() }} closed earlier, on GitHub.</p>
+                        }
+                      } @else {
+                        <p class="none">Choose a milestone.</p>
+                      }
+                    </section>
+                  </div>
+                }
+                @case ('board') {
+                  @if (board(); as b) {
+                    <div class="board" role="list" [attr.aria-label]="'The board of ' + b.title">
+                      @for (column of boardColumns(); track column.status) {
+                        <section class="column" role="listitem" [attr.aria-label]="column.status ?? 'No status'">
+                          <header>
+                            <span [class]="'tone ' + column.tone" aria-hidden="true"></span>
+                            <span class="ellipsis">{{ column.status ?? 'No status' }}</span>
+                            <span class="count">{{ column.items.length }}</span>
+                          </header>
+                          <ul class="cards" role="listbox" [attr.aria-label]="column.status ?? 'No status'">
+                            @for (it of column.items; track it.number) {
+                              <li
+                                class="card"
+                                role="option"
+                                tabindex="-1"
+                                [attr.data-number]="it.number"
+                                [attr.aria-selected]="it.number === selectedNumber()"
+                                [class.on]="it.number === selectedNumber()"
+                                [class.lit]="lit().has(it.number)"
+                                [class.closed]="it.state !== 'open'"
+                                (click)="pick(it.number)"
+                                (dblclick)="openItem(it.number)"
+                              >
+                                <span class="card-top">
+                                  <app-icon [class]="'kind ' + standing(it).tone" [name]="it.kind === 'pr' ? 'pull' : 'issue'" [size]="13" />
+                                  <span class="num">#{{ it.number }}</span>
+                                  @if (milestoneTitle(it.milestone); as title) {
+                                    <span class="ms-chip ellipsis" [title]="'Milestone: ' + title"><app-icon name="milestone" [size]="11" />{{ title }}</span>
+                                  }
+                                </span>
+                                <span class="card-title">{{ it.title }}</span>
+                                @if (it.labels.length || it.assignees.length) {
+                                  <span class="card-foot">
+                                    @for (label of it.labels.slice(0, 3); track label.name) {
+                                      <span class="label" [style.background]="labelColor(label.color)" [style.color]="labelInk(label.color)">{{ label.name }}</span>
+                                    }
+                                    <span class="people">
+                                      @for (login of it.assignees.slice(0, 3); track login) {
+                                        <span class="initials" [title]="login">{{ initials(login) }}</span>
+                                      }
+                                    </span>
+                                  </span>
+                                }
+                              </li>
+                            } @empty {
+                              <li class="none">{{ query() ? 'Nothing matches.' : 'Empty' }}</li>
+                            }
+                          </ul>
+                        </section>
+                      }
+                    </div>
+                  } @else {
+                    <div class="empty-state">
+                      <span class="glyph"><app-icon name="board" [size]="20" /></span>
+                      <h2>No board</h2>
+                      <p>No GitHub Project holds this repository's issues. The milestones and the list have them all.</p>
+                    </div>
+                  }
+                }
+                @case ('issues') {
+                  <ul class="rows table" role="listbox" aria-label="Issues and pull requests">
+                    @for (it of listed(); track it.number) {
+                      <ng-container *ngTemplateOutlet="row; context: { $implicit: it }" />
+                    } @empty {
+                      <li class="none">{{ query() || filter().milestone !== null || filter().kind !== 'all' ? 'Nothing matches the filter.' : 'Nothing here.' }}</li>
+                    }
+                  </ul>
+                  @if (filter().state !== 'open') {
+                    <p class="faint">Closed: the {{ recentlyClosed() }} most recently closed or merged are here; the rest are on GitHub.</p>
+                  }
+                }
+              }
+            }
+          } @else if (loadError(); as e) {
+            <div class="empty-state">
+              <span class="glyph"><app-icon name="alert" [size]="20" /></span>
+              <h2>GitHub could not be read</h2>
+              <p>{{ e }}</p>
+              <button type="button" class="btn" (click)="load(projectId())">Try again</button>
+            </div>
+          } @else {
+            <p class="loading">Reading GitHub…</p>
+          }
+        </div>
+      </div>
+      <ng-template dockTab="chat" fill>
+        <app-docked-chat [projectId]="projectId()" [selection]="selectedLabel()" [intro]="intro" (ask)="askAbout()" />
+      </ng-template>
+      <ng-template dockTab="item">
+        <app-github-item [projectId]="projectId()" [item]="selected()" [github]="github()" (select)="pick($event)" />
+      </ng-template>
+    </app-workbench>
+    <ng-template #row let-it>
+      <li
+        class="row"
+        role="option"
+        tabindex="-1"
+        [attr.data-number]="it.number"
+        [attr.aria-selected]="it.number === selectedNumber()"
+        [class.on]="it.number === selectedNumber()"
+        [class.lit]="lit().has(it.number)"
+        [class.closed]="it.state !== 'open'"
+        (click)="pick(it.number)"
+        (dblclick)="openItem(it.number)"
+      >
+        <app-icon [class]="'kind ' + standing(it).tone" [name]="it.kind === 'pr' ? 'pull' : 'issue'" [size]="14" [attr.title]="standing(it).label" />
+        <span class="num">#{{ it.number }}</span>
+        <span class="row-title">
+          <span class="ellipsis">{{ it.title }}</span>
+          @for (label of it.labels.slice(0, 3); track label.name) {
+            <span class="label" [style.background]="labelColor(label.color)" [style.color]="labelInk(label.color)">{{ label.name }}</span>
+          }
+        </span>
+        @if (layout.wide()) {
+          @if (viewName() === 'issues') {
+            <span class="row-ms ellipsis">{{ milestoneTitle(it.milestone) ?? '' }}</span>
+          }
+          <span class="people">
+            @for (login of it.assignees.slice(0, 2); track login) {
+              <span class="initials" [title]="login">{{ initials(login) }}</span>
+            }
+          </span>
+          <span class="when">{{ since(it.updatedAt, now()) }}</span>
+        }
+      </li>
+    </ng-template>
+  `,
+  styles: `
+    :host { display: flex; flex-direction: column; height: 100dvh; }
+    .title.pad { padding-left: var(--s2); }
+    .crumbs { display: flex; align-items: center; gap: 6px; font-weight: 500; }
+    .crumbs a { color: var(--muted); text-decoration: none; border-radius: var(--r-sm); }
+    .crumbs a:hover { color: var(--text); }
+    .crumbs app-icon { color: var(--faint); }
+    .gh-surface { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
+    .toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); flex: none; padding: var(--s2) var(--s3); border-bottom: 1px solid var(--border); }
+    .filter { flex: 1 1 200px; max-width: 320px; min-width: 150px; }
+    .filter input { height: 30px; }
+    .pick { height: 30px; max-width: 200px; padding: 0 26px 0 var(--s2); border: 1px solid var(--border); border-radius: var(--r); background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E") no-repeat right 8px center / 12px; color: var(--text); font-size: var(--fs-sm); appearance: none; }
+    .pick:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+    .read { color: var(--faint); font-size: var(--fs-xs); white-space: nowrap; margin-left: auto; }
+    .turning app-icon { animation: spin 1s linear infinite; }
+    .pointer { display: flex; align-items: flex-start; gap: 10px; flex: none; padding: var(--s2) var(--s2) var(--s2) var(--s3); border-bottom: 1px solid var(--border); border-left: 2px solid var(--current); background: var(--current-soft); font-size: var(--fs-ui); line-height: 1.45; }
+    .pointer-mark { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: var(--r-sm); background: var(--surface); color: var(--current); }
+    .pointer-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+    .pointer-from { color: var(--muted); font-size: var(--fs-xs); }
+    .pointer-note { color: var(--text); font-weight: 560; overflow-wrap: anywhere; }
+    .pointer-what { color: var(--muted); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+    .pointer .icon-btn { flex: none; width: 26px; height: 26px; }
+    .warn { display: flex; align-items: center; gap: var(--s2); flex: none; margin: 0; padding: 6px var(--s3); background: var(--waiting-soft); color: var(--waiting); font-size: var(--fs-sm); border-bottom: 1px solid var(--waiting-line); }
+    .body { flex: 1; min-height: 0; overflow: auto; }
+    .loading, .none, .faint { color: var(--faint); font-size: var(--fs-sm); }
+    .loading { padding: var(--s6) var(--s4); text-align: center; }
+    .none { list-style: none; padding: var(--s3); }
+    .faint { padding: 0 var(--s3); }
+
+    .milestones { display: grid; grid-template-columns: minmax(200px, 280px) 1fr; min-height: 100%; }
+    .ms-list { list-style: none; margin: 0; padding: var(--s2); border-right: 1px solid var(--border); display: flex; flex-direction: column; gap: 2px; }
+    .ms-list .divider { padding: var(--s3) var(--s2) var(--s1); color: var(--faint); font-size: var(--fs-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+    .ms { display: flex; flex-direction: column; gap: 6px; width: 100%; padding: var(--s2) var(--s3); border: 1px solid transparent; border-radius: var(--r); background: none; color: var(--text); text-align: left; }
+    .ms:hover { background: var(--surface-2); }
+    .ms.on { background: var(--surface); border-color: var(--border); box-shadow: var(--shadow-sm); }
+    .ms.closed { color: var(--muted); }
+    .ms-top { display: flex; align-items: baseline; gap: var(--s2); }
+    .ms-title { flex: 1; min-width: 0; font-weight: 600; }
+    .pct { color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+    .ms .meter { display: block; }
+    .ms-facts { display: flex; flex-wrap: wrap; gap: 2px var(--s2); color: var(--muted); font-size: var(--fs-xs); }
+    .ms-facts .late { color: var(--waiting); font-weight: 600; }
+    .ms-items { min-width: 0; padding: var(--s3) 0 var(--s5); }
+    .ms-head { display: flex; align-items: center; gap: var(--s2); padding: 0 var(--s3); }
+    .ms-head h2 { margin: 0; font-size: var(--fs-lg); }
+    .ms-description { margin: var(--s1) 0 var(--s2); padding: 0 var(--s3); color: var(--muted); font-size: var(--fs-sm); white-space: pre-line; }
+
+    .rows { list-style: none; margin: 0; padding: var(--s1) var(--s2); display: flex; flex-direction: column; container-type: inline-size; }
+    .row { display: flex; align-items: center; gap: var(--s2); min-height: 34px; padding: 4px var(--s2); border-radius: var(--r-sm); cursor: default; font-size: var(--fs-ui); outline: none; }
+    .row:hover { background: var(--surface-2); }
+    .row.on { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
+    .row.lit { box-shadow: inset 2px 0 0 var(--current); background: var(--current-soft); }
+    .row.on.lit { box-shadow: inset 2px 0 0 var(--accent); }
+    .row.closed .row-title { color: var(--muted); }
+    .num { color: var(--muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; flex: none; }
+    .row .num { width: 44px; }
+    .row-title { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; }
+    .row-title .ellipsis { min-width: 0; flex: 0 1 auto; }
+    .row-ms { flex: none; width: 140px; color: var(--muted); font-size: var(--fs-sm); }
+    .row .people { flex: none; width: 46px; justify-content: flex-end; }
+    /* A narrow list keeps the titles: labels, people and the milestone give way first. */
+    @container (max-width: 620px) {
+      .row .label, .row .people, .row-ms { display: none; }
+    }
+    @container (max-width: 380px) {
+      .row .when { display: none; }
+    }
+    .when { flex: none; width: 70px; text-align: right; color: var(--faint); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+    .kind { flex: none; }
+    .kind.open { color: var(--added); }
+    .kind.merged, .kind.done { color: var(--accent); }
+    .kind.shut, .kind.draft { color: var(--faint); }
+    .label { display: inline-flex; align-items: center; flex: none; height: 18px; max-width: 140px; padding: 0 7px; border-radius: 999px; font-size: 11px; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .people { display: inline-flex; gap: 2px; }
+    .initials { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--surface-3); color: var(--text); font-size: 9px; font-weight: 650; letter-spacing: 0.02em; flex: none; }
+
+    .board { display: flex; align-items: flex-start; gap: var(--s3); min-height: 100%; padding: var(--s3); overflow-x: auto; }
+    .column { flex: 0 0 272px; display: flex; flex-direction: column; max-height: 100%; border-radius: var(--r-lg); background: var(--surface-2); border: 1px solid var(--border); }
+    .column header { display: flex; align-items: center; gap: var(--s2); padding: var(--s2) var(--s3); font-weight: 600; font-size: var(--fs-ui); }
+    .column .count { margin-left: auto; color: var(--muted); font-size: var(--fs-xs); font-weight: 500; font-variant-numeric: tabular-nums; }
+    .tone { width: 10px; height: 10px; border-radius: 50%; flex: none; border: 1.5px solid currentColor; color: var(--faint); }
+    .tone.green { color: var(--added); }
+    .tone.yellow, .tone.orange { color: var(--waiting); }
+    .tone.blue { color: var(--accent); }
+    .tone.purple, .tone.pink { color: var(--current); }
+    .tone.red { color: var(--danger); }
+    .cards { list-style: none; margin: 0; padding: 0 var(--s2) var(--s2); display: flex; flex-direction: column; gap: 6px; overflow-y: auto; }
+    .card { display: flex; flex-direction: column; gap: 6px; padding: var(--s2) var(--s3); border: 1px solid var(--border); border-radius: var(--r); background: var(--surface); box-shadow: var(--shadow-sm); cursor: default; outline: none; font-size: var(--fs-ui); }
+    .card:hover { border-color: var(--border-strong); }
+    .card.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+    .card.lit { border-left: 3px solid var(--current); background: linear-gradient(var(--current-soft), var(--current-soft)), var(--surface); }
+    .card.closed .card-title { color: var(--muted); }
+    .card-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .ms-chip { display: inline-flex; align-items: center; gap: 3px; margin-left: auto; max-width: 60%; color: var(--muted); font-size: var(--fs-xs); }
+    .card-title { line-height: 1.35; overflow-wrap: anywhere; }
+    .card-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+    .card-foot .people { margin-left: auto; }
+
+    @media (max-width: 999px) {
+      .toolbar { padding: var(--s2); }
+      .filter { flex: 1 1 100%; order: 5; }
+      .milestones { grid-template-columns: 1fr; }
+      .ms-list { border-right: 0; border-bottom: 1px solid var(--border); }
+      .column { flex-basis: 84vw; }
+    }
+  `,
+})
+export class GitHubPage implements OnDestroy {
+  readonly projectId = input.required<string>();
+  /** `?view=`: milestones, board or issues. */
+  readonly view = input<string>();
+  /** `?milestone=`: the milestone open, by number (and the list's filter). */
+  readonly milestoneParam = input<string>(undefined, { alias: 'milestone' });
+  /** `?project=`: the Project whose board is open, by number. */
+  readonly projectParam = input<string>(undefined, { alias: 'project' });
+  /** `?item=`: the issue or pull request selected. */
+  readonly item = input<string>();
+  /** `?q=`: the filter. */
+  readonly q = input<string>();
+  /** `?state=`: the list's open (the default), closed or all. */
+  readonly state = input<string>();
+  /** `?kind=`: the list's issues or pull requests (both by default). */
+  readonly kind = input<string>();
+
+  private readonly api = inject(Api);
+  private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
+  private readonly workspace = inject(Workspace);
+  private readonly live = inject(Live);
+  private readonly shows = inject(Shows);
+  private readonly sight = inject(Sight);
+  private readonly injector = inject(Injector);
+  protected readonly layout = inject(Layout);
+  private readonly bench = viewChild.required(Workbench);
+  private readonly docked = viewChild(DockedChat);
+  private readonly filterBox = viewChild<ElementRef<HTMLInputElement>>('filterBox');
+  private readonly bodyEl = viewChild<ElementRef<HTMLElement>>('body');
+
+  protected readonly views = VIEWS;
+  protected readonly states = [
+    { id: 'open', label: 'Open' },
+    { id: 'closed', label: 'Closed' },
+    { id: 'all', label: 'All' },
+  ] as const;
+  protected readonly tabs: readonly DockTab[] = [
+    { id: 'chat', label: 'Chat', icon: 'chat', title: 'The chat at hand: A asks it about the selected issue' },
+    { id: 'item', label: 'Item', icon: 'issue', title: 'The selected issue or pull request in full (Enter)' },
+  ];
+  protected readonly intro: DockIntro = {
+    icon: 'board',
+    title: 'Plan with Claude',
+    text: 'The chat at hand, beside the project’s GitHub. Claude can show you issues here, and change them with gh; this reads GitHub again when it is done.',
+    hint: 'Select an issue and press A to ask about it.',
+  };
+  protected readonly ago = ago;
+  protected readonly since = since;
+  protected readonly initials = initials;
+  protected readonly labelColor = labelColor;
+  protected readonly labelInk = labelInk;
+  protected readonly standing = standing;
+
+  protected readonly project = computed(() => this.workspace.project(this.projectId()));
+  /** The project's GitHub: as read when the page opened, then as the stream tells it. */
+  private readonly loaded = signal<GitHubView | null>(null);
+  protected readonly github = this.loaded.asReadonly();
+  protected readonly loadError = signal<string | null>(null);
+  protected readonly now = signal(Date.now());
+
+  /** The view in the URL; else the board when there is one, the milestones when there are, else the list. */
+  protected readonly viewName = computed<GitHubViewName>(() => {
+    const view = this.view();
+    if (isView(view)) return view;
+    const github = this.github();
+    if (this.milestoneParam() === undefined && github?.projects.some((project) => !project.closed)) return 'board';
+    return this.milestoneParam() !== undefined || (github?.milestones.length ?? 0) > 0 ? 'milestones' : 'issues';
+  });
+  /** The filter box: as typed, and in the URL a moment later. */
+  protected readonly query = linkedSignal(() => this.q() ?? '');
+  protected readonly filter = computed<ItemFilter>(() => {
+    const state = this.state();
+    const kind = this.kind();
+    return {
+      state: state === 'closed' || state === 'all' ? state : 'open',
+      kind: kind === 'issue' || kind === 'pr' ? kind : 'all',
+      milestone: this.viewName() === 'issues' ? numberParam(this.milestoneParam()) : null,
+      query: this.query(),
+    };
+  });
+  protected readonly selectedNumber = computed(() => numberParam(this.item()));
+  protected readonly selected = computed(() => this.github()?.items.find((item) => item.number === this.selectedNumber()) ?? null);
+  protected readonly selectedLabel = computed(() => {
+    const item = this.selected();
+    return item === null ? null : `#${item.number} ${item.title}`;
+  });
+
+  protected readonly openProjects = computed(() => (this.github()?.projects ?? []).filter((project) => !project.closed));
+  /** The milestone open: the one in the URL, else the first open one. */
+  protected readonly milestone = computed(() => {
+    const milestones = this.github()?.milestones ?? [];
+    const asked = numberParam(this.milestoneParam());
+    return milestones.find((milestone) => milestone.number === asked) ?? milestones.find((milestone) => milestone.state === 'open') ?? milestones[0] ?? null;
+  });
+  protected readonly milestoneRows = computed(() => {
+    const now = this.now();
+    const milestones = this.github()?.milestones ?? [];
+    const firstClosed = milestones.findIndex((milestone) => milestone.state === 'closed');
+    return milestones.map((milestone, at) => ({
+      ...milestone,
+      percent: Math.round(progress(milestone) * 100),
+      due: due(milestone.dueOn, now, milestone.state === 'open'),
+      firstClosed: at === firstClosed && at > 0,
+    }));
+  });
+  /** The board open: the Project in the URL, else the repository's first. */
+  protected readonly board = computed(() => {
+    const projects = this.openProjects();
+    const asked = numberParam(this.projectParam());
+    return projects.find((project) => project.number === asked) ?? projects[0] ?? null;
+  });
+  protected readonly boardColumns = computed(() => {
+    const board = this.board();
+    if (board === null) return [];
+    const items = filterItems(this.github()?.items ?? [], { state: 'all', kind: 'all', milestone: null, query: this.query() });
+    return columns(board, items);
+  });
+  /** The rows of the milestone open, or of the list, in order. */
+  protected readonly listed = computed(() => {
+    const items = this.github()?.items ?? [];
+    if (this.viewName() === 'milestones') {
+      const milestone = this.milestone();
+      if (milestone === null) return [];
+      return filterItems(items, { state: 'all', kind: 'all', milestone: milestone.number, query: this.query() }).sort(byOpenThenRecent);
+    }
+    return filterItems(items, this.filter()).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  });
+  /** The closed of the milestone open that are not among those read (the recently closed only). */
+  protected readonly closedHidden = computed(() => {
+    const milestone = this.milestone();
+    if (milestone === null || this.query()) return 0;
+    const listed = (this.github()?.items ?? []).filter((item) => item.milestone === milestone.number && item.state !== 'open').length;
+    return Math.max(0, milestone.closed - listed);
+  });
+  protected readonly recentlyClosed = computed(() => (this.github()?.items ?? []).filter((item) => item.state !== 'open').length);
+  /** What is in sight, in order: the rows, or the board's cards column by column. */
+  protected readonly visible = computed<GitHubItem[]>(() => (this.viewName() === 'board' ? this.boardColumns().flatMap((column) => column.items) : this.listed()));
+
+  protected readonly readLabel = computed(() => {
+    const github = this.github();
+    if (github === null || !github.enabled) return '';
+    if (github.refreshing) return 'Reading…';
+    this.now();
+    return github.fetchedAt === null ? '' : `Read ${ago(github.fetchedAt)}`;
+  });
+  protected readonly readTitle = computed(() => {
+    const github = this.github();
+    return github?.fetchedAt ? `Read from GitHub at ${new Date(github.fetchedAt).toLocaleTimeString()}; again when a chat of the project ends a turn` : '';
+  });
+
+  /** What a chat's Claude last showed here, and the items it lit. */
+  protected readonly shown = signal<GitHubShow | null>(null);
+  protected readonly lit = computed<ReadonlySet<number>>(() => new Set((this.shown()?.lit ?? []).map((item) => item.number)));
+  protected readonly pointer = computed(() => {
+    const show = this.shown();
+    if (show === null) return null;
+    const from = this.workspace.chat(show.chatId)?.title ?? '';
+    const lit = show.lit.map((item) => `#${item.number} ${item.title}`).join(', ');
+    const where = show.where.charAt(0).toUpperCase() + show.where.slice(1);
+    return { from: from === '' ? '' : `“${from}”`, note: show.note, what: lit === '' ? where : `${where}: ${lit}` };
+  });
+  /** The last show the stream told of: the one before the page opened is not shown again. */
+  private lastTold: object | null = inject(Live).shown()?.show ?? null;
+  private told: string | null = null;
+  private readonly clock = setInterval(() => this.now.set(Date.now()), 30_000);
+  private typed: ReturnType<typeof setTimeout> | undefined;
+
+  constructor() {
+    // Read the project's GitHub when the page opens, again when it is a while old.
+    effect(() => {
+      const projectId = this.projectId();
+      untracked(() => {
+        this.loaded.set(null);
+        void this.load(projectId);
+      });
+    });
+    // Then the stream: a read starting, and its result.
+    effect(() => {
+      const path = this.project()?.path;
+      const told = path === undefined ? undefined : this.live.github().get(path);
+      if (told !== undefined) untracked(() => this.loaded.set(told));
+    });
+    // A show asked for from a chat's card, once GitHub is read.
+    effect(() => {
+      const projectId = this.projectId();
+      if (this.github()?.fetchedAt == null || this.shows.askedGitHub() === null) return;
+      untracked(() => {
+        const show = this.shows.takeGitHub(projectId);
+        if (show !== null) this.apply(show);
+      });
+    });
+    // What a chat's Claude shows on this project's GitHub, while it is open: here, in place.
+    effect(() => {
+      const told = this.live.shown();
+      const path = this.project()?.path;
+      if (told === null || told.surface !== 'github' || path === undefined || told.projectPath !== path || told.show === this.lastTold) return;
+      this.lastTold = told.show;
+      const show = told.show;
+      untracked(() => this.apply(show));
+    });
+    // What the person has in sight, for Claude to ask about (github_view).
+    effect(() => {
+      const projectId = this.projectId();
+      const sight = this.sightNow();
+      untracked(() => {
+        if (this.told !== null && this.told !== projectId) this.sight.publish(this.told, 'github', null);
+        this.told = projectId;
+        if (sight !== null) this.sight.publish(projectId, 'github', sight);
+      });
+    });
+    effect(() => {
+      document.title = `GitHub · ${this.project()?.name ?? 'Project'}`;
+    });
+  }
+
+  ngOnDestroy(): void {
+    clearInterval(this.clock);
+    clearTimeout(this.typed);
+    if (this.told !== null) this.sight.publish(this.told, 'github', null);
+  }
+
+  private sightNow(): GitHubSight | null {
+    const github = this.github();
+    if (github === null || !github.enabled) return null;
+    const view = this.viewName();
+    const milestone = view === 'milestones' ? this.milestone() : view === 'issues' ? (github.milestones.find((one) => one.number === this.filter().milestone) ?? null) : null;
+    const board = view === 'board' ? this.board() : null;
+    const selected = this.selected();
+    return {
+      view,
+      milestone: milestone === null ? null : { number: milestone.number, title: milestone.title },
+      project: board === null ? null : { number: board.number, title: board.title },
+      query: this.query(),
+      selected: selected === null ? null : { number: selected.number, title: selected.title, kind: selected.kind, state: standing(selected).label.toLowerCase() },
+      visible: this.visible().slice(0, 100).map((item) => ({ number: item.number, title: item.title, state: item.state })),
+    };
+  }
+
+  async load(projectId: string): Promise<void> {
+    this.loadError.set(null);
+    try {
+      const github = await this.api.github(projectId, true);
+      if (projectId !== this.projectId()) return;
+      // The stream may have told of a newer read meanwhile.
+      const current = this.loaded();
+      if (current === null || (current.fetchedAt ?? 0) <= (github.fetchedAt ?? 0)) this.loaded.set(github);
+    } catch (error) {
+      if (projectId === this.projectId()) this.loadError.set(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  protected refresh(): void {
+    this.api.refreshGitHub(this.projectId()).catch((error: unknown) => this.loadError.set(error instanceof Error ? error.message : String(error)));
+  }
+
+  /** Puts a show on the surface: its view, milestone or board, and its items lit. The selection stays the person's. */
+  private apply(show: GitHubShow): void {
+    this.shown.set(show);
+    const params: Record<string, string | number | null> = { view: show.view, milestone: null, project: null };
+    if (show.view === 'milestones') params['milestone'] = show.milestone;
+    if (show.view === 'board') params['project'] = show.project;
+    if (show.view === 'issues') {
+      // Lit items show in the list whatever their state.
+      const states = new Set(show.lit.map((item) => this.github()?.items.find((one) => one.number === item.number)?.state === 'open'));
+      params['state'] = states.has(false) ? 'all' : null;
+      params['kind'] = null;
+    }
+    this.query.set('');
+    params['q'] = null;
+    void this.router.navigate([], { relativeTo: this.route, queryParams: params, queryParamsHandling: 'merge' }).then(() => {
+      const first = show.lit[0]?.number;
+      if (first !== undefined) this.reveal(first);
+    });
+  }
+
+  protected setView(view: GitHubViewName): void {
+    const params: Record<string, string | null> = { view };
+    // The milestone filter of the list is not the milestone open, nor the other way round.
+    if (view !== this.viewName()) params['milestone'] = view === 'milestones' ? (this.milestone()?.number.toString() ?? null) : null;
+    void this.router.navigate([], { relativeTo: this.route, queryParams: params, queryParamsHandling: 'merge' });
+  }
+
+  protected setParam(name: 'state' | 'kind' | 'milestone' | 'project' | 'q', value: string | null): void {
+    void this.router.navigate([], { relativeTo: this.route, queryParams: { [name]: value }, queryParamsHandling: 'merge', replaceUrl: true });
+  }
+
+  protected setQuery(value: string): void {
+    this.query.set(value);
+    clearTimeout(this.typed);
+    this.typed = setTimeout(() => this.setParam('q', value || null), 400);
+  }
+
+  protected openMilestone(number: number): void {
+    void this.router.navigate([], { relativeTo: this.route, queryParams: { view: 'milestones', milestone: number }, queryParamsHandling: 'merge' });
+  }
+
+  /** Selects an item; on a phone, where nothing is beside the surface, it opens too. */
+  protected pick(number: number | null): void {
+    void this.router.navigate([], { relativeTo: this.route, queryParams: { item: number }, queryParamsHandling: 'merge', replaceUrl: true });
+    if (number !== null && !this.layout.wide()) this.bench().show('item');
+  }
+
+  protected openItem(number: number): void {
+    this.pick(number);
+    this.bench().show('item');
+  }
+
+  protected milestoneTitle(number: number | null): string | null {
+    return number === null ? null : (this.github()?.milestones.find((milestone) => milestone.number === number)?.title ?? null);
+  }
+
+  /** Scrolls an item into sight. */
+  private reveal(number: number): void {
+    afterNextRender(() => this.bodyEl()?.nativeElement.querySelector(`[data-number="${number}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }), { injector: this.injector });
+  }
+
+  /** Puts the selected issue or pull request into the box of the chat at hand, in the dock. */
+  protected askAbout(): void {
+    const item = this.selected();
+    if (item === null) return;
+    const about = aboutItem(item);
+    this.bench().show('chat');
+    const docked = this.docked();
+    if (docked !== undefined) docked.draft(about);
+    else afterNextRender(() => this.docked()?.draft(about), { injector: this.injector });
+  }
+
+  /** ↑ ↓ through the rows, or a column of the board; ← → between the board's columns, or the milestones. */
+  private move(key: 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight'): boolean {
+    const current = this.selectedNumber();
+    const vertical = key === 'ArrowUp' || key === 'ArrowDown';
+    const delta = key === 'ArrowUp' || key === 'ArrowLeft' ? -1 : 1;
+    let next: number | null = null;
+    if (this.viewName() === 'board') {
+      next = boardStep(this.boardColumns().map((column) => column.items.map((item) => item.number)), current, key);
+    } else if (vertical) {
+      next = step(this.listed().map((item) => item.number), current, delta);
+    } else if (this.viewName() === 'milestones') {
+      const milestones = this.github()?.milestones ?? [];
+      const at = milestones.findIndex((milestone) => milestone.number === this.milestone()?.number);
+      const milestone = milestones[Math.min(milestones.length - 1, Math.max(0, at + delta))];
+      if (milestone === undefined) return false;
+      void this.router.navigate([], { relativeTo: this.route, queryParams: { view: 'milestones', milestone: milestone.number, item: null }, queryParamsHandling: 'merge', replaceUrl: true });
+      return true;
+    } else return false;
+    if (next === null) return false;
+    void this.router.navigate([], { relativeTo: this.route, queryParams: { item: next }, queryParamsHandling: 'merge', replaceUrl: true });
+    this.reveal(next);
+    return true;
+  }
+
+  protected onKey(event: KeyboardEvent): void {
+    if (this.docked()?.wantsKey(event)) return;
+    if (event.metaKey || event.ctrlKey || event.altKey || typing(event.target) || event.defaultPrevented) return;
+    if (event.key === 'a' || event.key === 'A') {
+      if (this.selected() === null) return;
+      event.preventDefault();
+      this.askAbout();
+    } else if (event.key === '/') {
+      event.preventDefault();
+      this.filterBox()?.nativeElement.focus();
+    } else if (event.key === 'Enter') {
+      const item = this.selectedNumber();
+      if (item === null || (event.target instanceof HTMLElement && event.target.closest('button, a'))) return;
+      event.preventDefault();
+      this.openItem(item);
+    } else if (event.key === 'Escape') {
+      if (this.selectedNumber() === null) return;
+      event.preventDefault();
+      this.pick(null);
+    } else if ((event.key === 'ArrowUp' || event.key === 'ArrowDown' || event.key === 'ArrowLeft' || event.key === 'ArrowRight') && !event.shiftKey) {
+      if (event.target instanceof HTMLElement && event.target.closest('.dock, [role="menu"]')) return;
+      if (this.move(event.key)) event.preventDefault();
+    }
+  }
+}

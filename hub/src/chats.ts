@@ -4,7 +4,7 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Config } from './config.ts'
 import { imageOf } from './images.ts'
-import { projectId } from './projects.ts'
+import { githubRepo, projectId } from './projects.ts'
 import type { ChatEvent, ChatRecord, Store } from './store.ts'
 import type { Terminal } from './tmux.ts'
 
@@ -155,6 +155,8 @@ const KEYS = new Set(['Enter', 'Escape', 'Up', 'Down', 'Left', 'Right', 'Tab', '
 const SCHEMATIC_TOOLS = ['schematic_routes', 'schematic_trace', 'schematic_chip', 'schematic_flows', 'schematic_flow', 'map_show', 'map_view']
 /** The workbench's tools that need nothing but the hub: they point at the files, and ask what is open there. */
 const WORKBENCH_TOOLS = ['files_show', 'files_view']
+/** The GitHub surface's, for a project on GitHub with gh set up: they read it, and point at its issues. */
+const GITHUB_TOOLS = ['github_show', 'github_view']
 
 const TYPED_TIMEOUT_MS = 5000
 const POLL_MS = 25_000
@@ -314,15 +316,17 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     if (chat.model) args.push('--model', chat.model)
     if (chat.effort) args.push('--effort', chat.effort)
     if (chat.permissionMode) args.push('--permission-mode', chat.permissionMode)
+    // The project's GitHub repository, when gh is set up: the plugin gives Claude the GitHub surface's tools.
+    const github = this.config.ghBin ? ((await githubRepo(chat.projectPath)) ?? '') : ''
     // schematic's queries and the workbench's tools only read, or point the person at something: asking before each
     // would only be in the way.
-    const allowed = [...(this.config.schematicBin ? SCHEMATIC_TOOLS : []), ...WORKBENCH_TOOLS]
+    const allowed = [...(this.config.schematicBin ? SCHEMATIC_TOOLS : []), ...WORKBENCH_TOOLS, ...(github ? GITHUB_TOOLS : [])]
     args.push('--allowedTools', allowed.map((tool) => `mcp__hub-link__${tool}`).join(','))
     // A new secret for each launch: the claude a restart (/model, /effort) replaced lives on a moment, polls and says
     // hello again, and must not pass for the new one.
     const secret = randomBytes(24).toString('base64url')
     this.store.updateChat(id, { secret })
-    const env = { CI_SOCKET: this.socketPath, CI_CHAT: id, CI_SECRET: secret, CI_SCHEMATIC: this.config.schematicBin }
+    const env = { CI_SOCKET: this.socketPath, CI_CHAT: id, CI_SECRET: secret, CI_SCHEMATIC: this.config.schematicBin, CI_GITHUB: github }
     // The launcher holds the chat's secret, so it is the session's to read once: it removes itself first.
     const script = join(this.config.dataDir, 'run', `launch-${id}.sh`)
     await writeFile(

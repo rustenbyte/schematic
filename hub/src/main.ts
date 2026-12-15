@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { Chats } from './chats.ts'
 import { loadConfig } from './config.ts'
 import { filesSurface, ProjectFiles } from './files.ts'
+import { GitHub, githubSurface } from './github.ts'
 import { serveLink } from './link.ts'
 import { Maps, mapSurface } from './maps.ts'
 import { Push } from './push.ts'
@@ -21,16 +22,20 @@ const maps = new Maps(store, config)
 const surfaces = new Surfaces()
 surfaces.register(mapSurface(maps))
 surfaces.register(filesSurface(new ProjectFiles()))
+const github = new GitHub(config)
+surfaces.register(githubSurface(github))
+github.follow(chats, (path) => surfaces.open(path, 'github'))
 const link = await serveLink(chats, surfaces)
 const push = new Push(store, config.pushSubject)
 push.listen(chats)
-const web = await new Web(chats, store, config, push, maps, surfaces).listen()
+const web = await new Web(chats, store, config, push, maps, surfaces, github).listen()
 console.log(`schematic hub on http://127.0.0.1:${config.port} (plugin link ${chats.socketPath})`)
 
 // The chats keep running in tmux when the hub stops; the next hub finds them again.
 const shutdown = () => {
   chats.close()
   maps.close()
+  github.close()
   web.close()
   link.close()
   web.closeAllConnections()

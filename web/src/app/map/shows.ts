@@ -1,5 +1,5 @@
 import { inject, Injectable, signal } from '@angular/core';
-import type { MapShow } from '../api';
+import type { GitHubShow, MapShow } from '../api';
 import { ChatAtHand } from '../workbench/at-hand';
 
 /**
@@ -28,6 +28,21 @@ export class Shows {
     const asked = this.asked();
     if (asked === null || asked.projectId !== projectId) return null;
     this.asked.set(null);
+    return asked.show;
+  }
+
+  /** A show to put on a project's GitHub surface, asked for from a chat ("Show on GitHub"). */
+  readonly askedGitHub = signal<{ projectId: string; show: GitHubShow } | null>(null);
+
+  askGitHub(projectId: string, show: GitHubShow): void {
+    this.askedGitHub.set({ projectId, show });
+  }
+
+  /** The show asked for on this project's GitHub surface, once: null when none is. */
+  takeGitHub(projectId: string): GitHubShow | null {
+    const asked = this.askedGitHub();
+    if (asked === null || asked.projectId !== projectId) return null;
+    this.askedGitHub.set(null);
     return asked.show;
   }
 }

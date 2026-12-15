@@ -5,6 +5,7 @@ import { access, fromApp } from './auth.ts'
 import { type Chats, type HubEvent, UserError } from './chats.ts'
 import type { Config } from './config.ts'
 import { ProjectFiles } from './files.ts'
+import type { GitHub, GitHubEvent } from './github.ts'
 import { readJson } from './link.ts'
 import type { MapEvent, Maps } from './maps.ts'
 import { type Project, scanProjects } from './projects.ts'
@@ -63,14 +64,16 @@ export class Web {
   private readonly files = new ProjectFiles()
   private readonly maps: Maps
   private readonly surfaces: Surfaces
+  private readonly github: GitHub
 
-  constructor(chats: Chats, store: Store, config: Config, push: Push, maps: Maps, surfaces: Surfaces) {
+  constructor(chats: Chats, store: Store, config: Config, push: Push, maps: Maps, surfaces: Surfaces, github: GitHub) {
     this.chats = chats
     this.store = store
     this.config = config
     this.push = push
     this.maps = maps
     this.surfaces = surfaces
+    this.github = github
     this.define()
   }
 
@@ -185,6 +188,16 @@ export class Web {
       const project = await this.project(param(context, 0))
       this.maps.stopScan(project.path)
       return this.maps.view(project.path)
+    })
+    // The project's GitHub, as gh last read it; `fresh=1` (the surface opening) reads it again when it is a while old.
+    this.route('GET', '/api/projects/:id/github', async (context) =>
+      this.github.view((await this.project(param(context, 0))).path, context.url.searchParams.get('fresh') === '1'),
+    )
+    this.route('POST', '/api/projects/:id/github/refresh', async (context) => this.github.refresh((await this.project(param(context, 0))).path))
+    this.route('GET', '/api/projects/:id/github/items/:number', async (context) => {
+      const number = Number(param(context, 1))
+      if (!Number.isInteger(number) || number < 1) throw new UserError('an issue or pull request is a number')
+      return this.github.detail((await this.project(param(context, 0))).path, number)
     })
     // What the person has in sight on a surface (the map, the files), for Claude to ask about; none once they leave it.
     this.route('PUT', '/api/projects/:id/:surface/sight', async (context) => {
@@ -385,6 +398,8 @@ export class Web {
     this.maps.on('map', mapped)
     const shown = (event: ShowEvent) => write('show', event)
     this.surfaces.on('show', shown)
+    const github = (event: GitHubEvent) => write('github', event)
+    this.github.on('github', github)
     if (chatId !== null) {
       try {
         for (const event of this.chats.events(chatId, sent)) deliver({ kind: 'event', event })
@@ -401,6 +416,7 @@ export class Web {
       this.chats.off('hub', listener)
       this.maps.off('map', mapped)
       this.surfaces.off('show', shown)
+      this.github.off('github', github)
     })
   }
 
