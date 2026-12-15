@@ -115,3 +115,7 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
 To try a change against a real claude, run a second hub with its own data:
 `CI_DATA_DIR=<scratch> CI_PORT=4455 node hub/src/main.ts`, with a `config.json` there whose `roots` point at a scratch
 git project.
+
+schematic's own App surface runs it from a chat's worktree (`.claude/launch.json`): Angular's dev server, which reloads
+as you change the web app, with `/api` sent (`web/proxy.conf.mjs`) to a hub of its own (`hub/src/dev.ts`), whose data
+is in `.dev/hub/` of the worktree and shows no apps itself. Restart it after a change to the hub.
