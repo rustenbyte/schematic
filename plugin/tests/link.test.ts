@@ -70,6 +70,8 @@ function world(
       const { path, line } = JSON.parse(body) as { path: string; line?: number }
       text = JSON.stringify({ text: `Shown in the files: \`${path}\`.`, show: { path, line: line ?? null } })
     }
+    // The hub typed "Zeg …" for the person speaking it.
+    if (e.url.endsWith('/spoken')) text = JSON.stringify({ spoken: (JSON.parse(body) as { prompt: string }).prompt.startsWith('Zeg') })
     if (e.url.endsWith('/sight')) text = JSON.stringify({ text: 'The person is looking at the sheet `hub`.', sight: { sheet: 'hub' } })
     if (e.url.endsWith('/github/show')) {
       asked.push(JSON.parse(body))
@@ -92,6 +94,7 @@ function world(
   })
   on('classic.PermissionRequest', () => ({}))
   on('classic.SessionStart', () => ({}))
+  on('classic.UserPromptSubmit', () => ({}))
   on('turn.step', async function* (_$, e) {
     yield { kind: 'text', index: 0, text: 'Hel', ref: 1 } as never
     yield { kind: 'text', index: 0, text: 'lo', ref: 2 } as never
@@ -434,4 +437,24 @@ test('for a project on GitHub, Claude lights its issues on the GitHub surface, t
   expect(w.posted.find((event) => event.type === 'tool.result')).toMatchObject({ tool: 'mcp__hub-link__github_show', show: { view: 'board', items: [1] } })
   await $.tool.run({ tool: 'github_view', tool_use_id: 'u8' } as never)
   expect(w.fetched.filter((call) => call.includes('/github/'))).toEqual(['POST http://hub/link/chat1/github/show', 'GET http://hub/link/chat1/github/sight'])
+})
+
+test('a prompt the person spoke tells Claude it was heard, and that the answer is read aloud; a typed one tells nothing', async ($, on) => {
+  const w = world(on)
+  await $.session.start(start)
+  const spoken = await $.classic.UserPromptSubmit({ prompt: 'Zeg eens hoe de hub werkt' } as never)
+  expect(spoken.additionalContext?.length).toBe(1)
+  expect(spoken.additionalContext?.[0]).toContain('read aloud')
+  expect(spoken.additionalContext?.[0]).toContain('Whisper')
+  const typed = await $.classic.UserPromptSubmit({ prompt: 'Leg uit hoe de hub werkt' } as never)
+  expect(typed.additionalContext).toBeUndefined()
+  expect(w.fetched.filter((call) => call.endsWith('/spoken'))).toEqual(['POST http://hub/link/chat1/spoken', 'POST http://hub/link/chat1/spoken'])
+})
+
+test('without the hub a prompt is not asked about', async ($, on) => {
+  const w = world(on, { linked: false })
+  await $.session.start(start)
+  const typed = await $.classic.UserPromptSubmit({ prompt: 'Zeg eens' } as never)
+  expect(typed.additionalContext).toBeUndefined()
+  expect(w.fetched).toEqual([])
 })

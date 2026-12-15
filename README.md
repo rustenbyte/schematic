@@ -73,7 +73,10 @@ hub ─ Unix socket ~/.schematic/run/schematic.sock (0600)
   puts it where the cursor was, to check before you send it. Whisper does this on the Mac itself (whisper.cpp with
   Metal, large-v3-turbo), so the recording goes over your tailnet to the Mac and no further, and is never kept. It is
   told the project's name and common code words, so that those come out as written. The mic shows once the Mac has
-  whisper.cpp and its models: see [Speech](#speech) under Install.
+  whisper.cpp and its models: see [Speech](#speech) under Install. **Voice mode** (a chat's menu, per device) makes it
+  a conversation: what you say is sent as soon as you stop, Claude is told it was spoken (the plugin adds that to the
+  prompt, which reaches Claude unchanged), and its answers are read aloud by the device's own Dutch voice, without
+  code and tables. A permission request or a question is announced. Pick the voice in Settings.
 - **Each chat has its own worktree.** A new chat in a git project works in its own worktree
   (`.claude/worktrees/<chat id>`, where `claude --worktree` puts them) on its own branch, made from the remote's
   default branch as fetched just then. Chats then work side by side without touching each other's files or the

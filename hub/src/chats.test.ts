@@ -64,6 +64,33 @@ test('a message waits until the plugin says the session is idle, then is typed i
   assert.deepEqual(r.terminal.typed.map((typed) => typed.text), ['hello there', 'second'])
 })
 
+test('a spoken message is known as spoken while its turn runs, through the queue; a typed one is not', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  await r.chats.send(chat.id, 'getypt eerst')
+  await r.chats.send(chat.id, 'weg ermee', true)
+  await r.chats.send(chat.id, 'Leg   uit hoe de hub werkt', true)
+  // A spoken message taken back takes its flag with it.
+  r.chats.unqueue(chat.id, 1)
+  r.chats.receive(chat.id, [{ type: 'hello', sessionId: chat.sessionId, state: { status: 'idle' } }])
+  await settle()
+  assert.equal(r.chats.wasSpoken(chat.id, 'getypt eerst'), false)
+  r.chats.receive(chat.id, [{ type: 'prompt', text: 'getypt eerst', origin: { kind: 'composer' } }, { type: 'state', status: 'busy' }])
+  r.chats.receive(chat.id, [{ type: 'turn.end', turnId: 't1', answer: 'Klaar.' }, { type: 'state', status: 'idle' }])
+  await settle()
+  assert.deepEqual(r.terminal.typed.map((typed) => typed.text), ['getypt eerst', 'Leg   uit hoe de hub werkt'])
+  // Claude Code may hand the prompt back with its spaces evened out.
+  assert.equal(r.chats.wasSpoken(chat.id, 'Leg uit hoe de hub werkt'), true)
+  assert.equal(r.chats.wasSpoken(chat.id, 'iets anders'), false)
+  r.chats.receive(chat.id, [{ type: 'prompt', text: 'Leg uit hoe de hub werkt', origin: { kind: 'composer' } }])
+  const prompts = r.chats.events(chat.id).filter((event) => event.type === 'prompt')
+  assert.deepEqual(prompts.map((event) => event.data.spoken ?? false), [false, true])
+  // A subagent's turn ending leaves it; the chat's own ends it.
+  r.chats.receive(chat.id, [{ type: 'turn.end', turnId: 't2', agentId: 'a1' }])
+  assert.equal(r.chats.wasSpoken(chat.id, 'Leg uit hoe de hub werkt'), true)
+  r.chats.receive(chat.id, [{ type: 'turn.end', turnId: 't2', answer: 'Zo.' }])
+  assert.equal(r.chats.wasSpoken(chat.id, 'Leg uit hoe de hub werkt'), false)
+})
+
 test('/model and /effort are the chat’s own: claude restarts with them, resuming its conversation', async () => {
   const chat = await r.chats.create({ projectPath: project() })
   r.chats.receive(chat.id, [

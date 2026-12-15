@@ -5,13 +5,14 @@ import { Icon } from '../icon';
 import { Layout } from '../layout';
 import { Limits } from '../limits';
 import { Notify, NotifySwitch } from '../notify';
+import { VoicePicker } from '../voice';
 import { ThemeSwitch } from '../theme';
 import { Workspace } from '../workspace';
 
 /** Home: what needs you, the latest chats anywhere, and every project. */
 @Component({
   selector: 'app-projects',
-  imports: [RouterLink, Limits, Icon, ThemeSwitch, NotifySwitch],
+  imports: [RouterLink, Limits, Icon, ThemeSwitch, NotifySwitch, VoicePicker],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <header class="topbar">
@@ -113,6 +114,11 @@ import { Workspace } from '../workspace';
             <app-notify-switch />
           </div>
           <p class="note">{{ notify.note() }}</p>
+          <div class="setting">
+            <h2 class="section-title">Voice</h2>
+            <app-voice-picker />
+          </div>
+          <p class="note">Reads Claude's answers in voice mode, which a chat's menu turns on.</p>
           @if (notify.error()) {
             <p class="error"><app-icon name="x-circle" [size]="15" /> {{ notify.error() }}</p>
           }

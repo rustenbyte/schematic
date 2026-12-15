@@ -19,6 +19,11 @@ describe('ChatModel', () => {
     expect(items.filter((item) => item.kind === 'text')[0]).toMatchObject({ text: 'Hello!' });
   });
 
+  it('marks a message the person spoke in voice mode', () => {
+    const items = new ChatModel().apply([event('prompt', { text: 'getypt', origin: { kind: 'composer' } }), event('prompt', { text: 'gezegd', origin: { kind: 'composer' }, spoken: true })]);
+    expect(items.map((item) => item.kind === 'prompt' && item.spoken)).toEqual([false, true]);
+  });
+
   it('joins a tool result to its call, and a permission answer to its request', () => {
     const model = new ChatModel();
     const items = model.apply([

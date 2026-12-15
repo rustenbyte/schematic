@@ -86,6 +86,9 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
     someone is using). Angular's own service worker shows the notifications; there is no worker code of ours.
   - `speech.ts`: dictation: this device's microphone (MediaRecorder), turned into the 16 kHz WAV the hub's
     `/api/speech` takes, in the browser. The composer's mic and Ctrl+M use it.
+  - `voice.ts`: voice mode, per chat and per device: answers read aloud with the device's Dutch voice
+    (`speechSynthesis`), and spoken messages sent as `spoken`. The hub remembers which typed prompt was spoken, and the
+    plugin's `UserPromptSubmit` asks it (`/link/<chat>/spoken`) to tell Claude.
 
 ## Checks
 

@@ -342,8 +342,9 @@ export class Api {
   screen(id: string) {
     return this.call<{ text: string }>('GET', `/api/chats/${id}/screen`);
   }
-  send(id: string, text: string) {
-    return this.call<Chat>('POST', `/api/chats/${id}/send`, { text });
+  /** Sends a message, or queues it while Claude works; `spoken` when the person said it in voice mode. */
+  send(id: string, text: string, spoken = false) {
+    return this.call<Chat>('POST', `/api/chats/${id}/send`, spoken ? { text, spoken } : { text });
   }
   unqueue(id: string, index: number) {
     return this.call<Chat>('POST', `/api/chats/${id}/unqueue`, { index });
