@@ -260,11 +260,14 @@ export class AppPage implements OnDestroy {
   private readonly surface = viewChild<ElementRef<HTMLElement>>('surface');
   protected readonly letters = LETTERS;
   protected readonly serverState = serverState;
+  /** Without a keyboard there is no Alt or A: Select, a tap, and Ask about it at the top of this tab. */
   protected readonly intro: DockIntro = {
     icon: 'monitor',
     title: 'Talk about the app',
     text: 'The workflow’s chat, beside its app: the app runs from its worktree, so what Claude changes shows here.',
-    hint: 'Alt+click an element to select it; Claude sees it, and A asks about it.',
+    hint: this.layout.desktop()
+      ? 'Alt+click an element to select it; Claude sees it, and A asks about it.'
+      : 'Turn on Select and tap an element; Claude sees it, and Ask about it here asks about it.',
   };
 
   protected readonly project = computed(() => this.workspace.project(this.projectId()));

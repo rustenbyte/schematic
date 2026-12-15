@@ -534,6 +534,10 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
             <li>
               On the app there is no Alt: turn on <strong>Select</strong> above it, and the next tap selects an element instead of pressing it.
             </li>
+            <li>
+              There is no <kbd>A</kbd> either: tap a part of the schema and its Details offer <strong>Ask about this</strong>; an issue, a file or an
+              element is offered at the top of the Chat (or Ask) tab.
+            </li>
             <li>Return adds a line: send with the button. The <app-icon class="inline" name="more" [size]="13" /> button on the chat has the workflow's menu.</li>
           </ul>
         </section>

@@ -742,16 +742,26 @@ export class MapPage implements OnDestroy {
     { id: 'details', label: 'Details', icon: 'info', title: 'What is selected' },
     { id: 'flows', label: 'Flows', icon: 'branch', count: this.flowCount() },
   ]);
-  protected readonly intro = computed<DockIntro>(() =>
-    this.chatId() === null
-      ? { icon: 'sheet', title: 'Ask about the schema', text: 'Select a part and press A to start a workflow about it.' }
+  /** Without a keyboard there is no A: a tapped part's Details offer Ask about this. */
+  protected readonly intro = computed<DockIntro>(() => {
+    const keys = this.layout.desktop();
+    return this.chatId() === null
+      ? {
+          icon: 'sheet',
+          title: 'Ask about the schema',
+          text: keys
+            ? 'Select a part and press A to start a workflow about it.'
+            : 'Tap a part, then Ask about this to start a workflow about it.',
+        }
       : {
           icon: 'sheet',
           title: 'Talk about the schema',
           text: 'Claude sees what you select on it, and shows you the parts it talks about.',
-          hint: 'Press A on the schema to ask about what is selected.',
-        },
-  );
+          hint: keys
+            ? 'Press A on the schema to ask about what is selected.'
+            : 'Tap a part on the schema, then Ask about this.',
+        };
+  });
 
   protected readonly flowGroups = computed<FlowGroup[]>(() => {
     const query = this.filter().trim().toLowerCase();

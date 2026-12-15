@@ -112,11 +112,24 @@ export class FilesPage {
       ? { id: 'chat', label: 'Ask', icon: 'chat', title: 'A starts a workflow about the open file' }
       : { id: 'chat', label: 'Chat', icon: 'chat', title: "The workflow's chat: A asks it about the open file" },
   ]);
-  protected readonly intro = computed<DockIntro>(() =>
-    this.chatId() === null
-      ? { icon: 'code', title: 'Ask about the code', text: 'Press A to start a workflow about the open file, at the line marked.' }
-      : { icon: 'code', title: 'Talk about the code', text: 'The workflow\'s chat, beside its files. Files Claude reads, changes or shows open here.', hint: 'Press A to ask about the open file, at the line marked.' },
-  );
+  /** Without a keyboard there is no A: the open file is offered at the top of this tab. */
+  protected readonly intro = computed<DockIntro>(() => {
+    const keys = this.layout.desktop();
+    return this.chatId() === null
+      ? {
+          icon: 'code',
+          title: 'Ask about the code',
+          text: keys
+            ? 'Press A to start a workflow about the open file, at the line marked.'
+            : 'Open a file, then Start a workflow about it here, at the line marked.',
+        }
+      : {
+          icon: 'code',
+          title: 'Talk about the code',
+          text: 'The workflow\'s chat, beside its files. Files Claude reads, changes or shows open here.',
+          hint: keys ? 'Press A to ask about the open file, at the line marked.' : 'Open a file, then Ask about it here, at the line marked.',
+        };
+  });
 
   protected readonly project = computed(() => this.workspace.project(this.projectId()));
   protected readonly chat = computed(() => {
