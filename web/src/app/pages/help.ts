@@ -90,6 +90,10 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
       { keys: ['Double-click', 'Enter'], what: 'Go into the part selected: the sheet it stands for' },
       { keys: ['Backspace'], what: 'The sheet of the folder above' },
       { keys: ['/'], what: 'Find a folder, a file, a class or a function anywhere in the project: ↑ ↓ choose, Enter goes there, Esc closes' },
+      { keys: ['T'], what: 'Show or hide the tree of the schema beside the drawing' },
+      { keys: ['↑', '↓', 'Home', 'End'], what: 'In the tree: move through its rows' },
+      { keys: ['→', '←'], what: 'In the tree: open a folder or a file, or go into it; close it, or go to the folder that holds it' },
+      { keys: ['Enter', 'Space'], what: 'In the tree: open a folder’s sheet, or go to a file or a class on the sheet that draws it' },
       { keys: ['A'], what: 'Ask the workflow’s chat about what is selected; on a project, start a workflow about it' },
       { keys: ['Esc'], what: 'Clear the selection' },
       { keys: ['Scroll', 'Pinch'], what: 'Zoom; drag to move the sheet' },
@@ -376,10 +380,16 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
           <p>
             Each project has a schema: its architecture as schematic draws it from the code. Every folder is a <strong>sheet</strong>, drawn at four
             levels (Context, Container, Component and Code), with the calls between its parts, its HTTP routes, and the flows its tests take. Open it
-            with Schema in a workflow's or a project's top bar; the dock's Sheets tab lists its sheets.
+            with Schema in a workflow's or a project's top bar.
           </p>
           <h3>Getting around</h3>
           <ul>
+            <li>
+              <strong>The tree</strong> beside the drawing is the schema's folders, with the files in each and the classes in each file. A folder's
+              row opens its sheet; a file's or a class's row goes to the sheet that draws it, and selects it there. The open sheet's row is marked,
+              and the tree opens down to it as the drawing goes from sheet to sheet. The arrow keys move through it as through the files' tree.
+              <kbd>T</kbd> hides it and shows it again, and its edge drags it wider. On a phone it is the dock's Sheets tab.
+            </li>
             <li>
               The schema opens <strong>where you left it</strong>, in each workflow and on each project; the first time, at the top sheet. A sheet
               shown small keeps the names of its parts readable: where they would be written over each other, the ones that matter less give way, and

@@ -209,6 +209,25 @@ export interface Finding {
   readonly total: number;
 }
 
+/**
+ * A folder, a file that defines something, or a class, in the outline of the code. `key` names the node and `holder`
+ * the node that holds it: a folder is held by the folder above it (the top one by none), a file by its folder and a
+ * class by its file. `id` is the element a sheet draws for it: a folder's own sheet goes by it, and a class of data
+ * is drawn by its file.
+ */
+export interface OutlineNode {
+  readonly key: string;
+  readonly holder: string | null;
+  readonly name: string;
+  readonly kind: 'folder' | 'file' | 'class';
+  readonly id: string;
+}
+
+/** The code as a tree: every folder, then the files of each, then the classes of each file. */
+export interface Outline {
+  readonly nodes: readonly OutlineNode[];
+}
+
 /** Where named elements stand: the sheet of the nearest folder that holds them all, at a level that draws them. */
 export interface Pointing {
   readonly sheet: string;
