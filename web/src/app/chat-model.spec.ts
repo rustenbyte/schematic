@@ -175,7 +175,12 @@ describe('ChatModel', () => {
     items = model.apply([event('work.failed', { workId: 'w1', error: 'GitHub did not merge it: checks' })]);
     expect(items.at(-1)).toMatchObject({ state: 'open', error: 'GitHub did not merge it: checks' });
     items = model.apply([event('work.accepted', { workId: 'w1', merged: 'm'.repeat(40), deleted: true, checkout: { updated: false, reason: 'it is on experiment, not main' } })]);
-    expect(items.at(-1)).toMatchObject({ state: 'accepted', merged: 'm'.repeat(40), deleted: true, error: '', checkout: { updated: false } });
+    expect(items.at(-1)).toMatchObject({ state: 'accepted', merged: 'm'.repeat(40), deleted: true, error: '', checkout: { updated: false }, live: null });
+    // schematic's own work goes live: each step is the card's latest.
+    items = model.apply([event('work.live', { workId: 'w1', state: 'building' })]);
+    expect(items.at(-1)).toMatchObject({ live: { state: 'building' } });
+    items = model.apply([event('work.live', { workId: 'w1', state: 'live', built: true, head: 'm'.repeat(40) })]);
+    expect(items.at(-1)).toMatchObject({ state: 'accepted', live: { state: 'live', built: true, head: 'm'.repeat(40) } });
   });
 
   it('marks work sent back with its note, and work presented again as such; a refused call stays a step', () => {

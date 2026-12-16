@@ -50,7 +50,10 @@ plugin's events, the hub stores:
   removed}], more: {commits, files}}`, `work.map{workId, base, head, top, focus, sheets}` or `work.map{workId, error}`,
   `work.accepted{workId, merged, deleted, checkout}` (`checkout` is `{updated: true, head}` or `{updated: false,
   reason}`), `work.failed{workId, error}` (accepting it failed; it stays open), `work.returned{workId, note}` and
-  `work.superseded{workId, by}`.
+  `work.superseded{workId, by}`. A work of schematic itself, accepted into the folder the hub runs from, then records
+  how far schematic came with it, each step replacing the last: `work.live{workId, state: 'building'}`,
+  `{state: 'restarting', built}`, `{state: 'live', built, head}`, `{state: 'manual', built, reason}` (a hub launchd
+  does not keep running is not restarted) or `{state: 'failed', error}`.
 
 The mode a `hello` or `mode` reports becomes the chat's `permissionMode`, so that a resume (after an idle stop, say)
 starts claude in it again. The model and effort a `hello` or `model` reports are only shown (the chat's `reported`);
@@ -257,7 +260,17 @@ Accepting merges the pull request with a merge commit (`PUT …/pulls/<n>/merge`
 presented, so a branch that moved since is not merged; a draft is marked ready first). One merged on GitHub meanwhile
 counts as accepted; one closed is refused. The hub then deletes the branch on the remote and fast-forwards the
 project's own folder to the merge, only when it is on the branch merged into and has no changes to tracked files
-(`checkout` says why not). It deploys nothing. A refusal or a failure records `work.failed` and answers 400.
+(`checkout` says why not). A refusal or a failure records `work.failed` and answers 400.
+
+Where that folder is the one the hub runs from (schematic's own work), schematic then goes live with it, after the
+answer (`hub/src/live.ts`). It compares what runs with the folder: the commit the web app was built from (kept in the
+hub's database) and the one the hub started at. Where `web/` changed (its tests aside) it builds the web app into
+`web/dist/.next` and puts it in place of `web/dist/web` once whole, so a failed build leaves the app served as it was;
+`npm ci` comes first where `web/package-lock.json` changed. Where the hub's code or the engine changed (`hub/src/`,
+`schematic/src/`, the engine's lockfile, which `uv sync --no-dev --inexact` installs first) it restarts: launchd starts
+it again (`ops/com.schematic.hub.plist`), and the next hub records that it runs the work. A hub launchd did not start
+is not restarted. The plugin needs neither: each chat loads it as it starts. The app asks for its new version once
+schematic runs the work, and offers to reload into it.
 
 ### Maps
 

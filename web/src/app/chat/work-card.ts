@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, effect, ElementRef, inject, input, signal, untracked } from '@angular/core';
 import { Router } from '@angular/router';
-import { Api, type WorkFile, type WorkMap, type WorkSheet, type WorkStatus } from '../api';
+import { Api, type GoingLive, type WorkFile, type WorkMap, type WorkSheet, type WorkStatus } from '../api';
 import { ChatActions } from '../chat-actions';
 import { isShow, type ToolItem, type WorkItem } from '../chat-model';
 import { FileOpener } from '../files/opener';
@@ -10,6 +10,7 @@ import { isWriting } from '../keys';
 import { Live } from '../live';
 import { Markdown } from '../markdown';
 import { Shows } from '../map/shows';
+import { AppUpdates } from '../updates';
 import { Workspace } from '../workspace';
 import { ShowCard } from './show-card';
 
@@ -19,6 +20,25 @@ const FOLD_AT = 900;
 const SHEETS_LISTED = 8;
 /** How often the pull request's checks are read again while they run. */
 const CHECKS_EVERY_MS = 30_000;
+
+/** How far schematic came with an accepted work of its own, in words, with its mark; `waiting` while it is under way. */
+export function goingLiveOf(live: GoingLive): { text: string; mark: IconName; waiting: boolean; failed: boolean } {
+  switch (live.state) {
+    case 'building':
+      return { text: 'schematic is building its web app…', mark: 'refresh', waiting: true, failed: false };
+    case 'restarting':
+      return { text: live.built ? 'schematic built its web app and is restarting to run it…' : 'schematic is restarting to run it…', mark: 'refresh', waiting: true, failed: false };
+    case 'live':
+      return { text: live.built ? 'schematic runs it now, its web app rebuilt.' : 'schematic runs it now.', mark: 'check-circle', waiting: false, failed: false };
+    case 'manual':
+      return { text: `schematic does not run it yet: ${live.reason}.`, mark: 'info', waiting: false, failed: false };
+    case 'failed':
+      return { text: `schematic still runs what it ran before: ${live.error}`, mark: 'alert', waiting: false, failed: true };
+  }
+}
+
+/** The versions schematic was seen to run, each asked for once: an old card does not ask again. */
+const SEEN_LIVE = new Set<string>();
 
 /** How a work stands, in words, with its mark: what the card's head says. */
 export function kickerOf(item: Pick<WorkItem, 'state'>): string {
@@ -85,7 +105,8 @@ const FILE_MARK: Record<WorkFile['status'], string> = { added: 'A', modified: 'M
  * Claude's finished work, put to the person (work_ready): its summary, the pull request with its checks, the commits
  * and files, the change on the schema (the branch it goes into, compared with it), and what Claude showed while
  * finishing it. Once decided, only its head, facts and outcome stay. Accept changes merges the pull request, at the commit presented; Send back takes a note, which reaches
- * Claude as the person's message. Once accepted, the workflow can be archived from here.
+ * Claude as the person's message. Once accepted, the workflow can be archived from here; where the work is schematic's
+ * own, the card says how far schematic came with it, and the app asks for its new version once schematic runs it.
  *
  * Accept has no letter key: the message box has the keys, and a stray letter must never merge. With `keys`, N opens
  * Send back (Enter sends it, Escape cancels).
@@ -278,6 +299,16 @@ const FILE_MARK: Record<WorkFile['status'], string> = { added: 'A', modified: 'M
             }
           </span>
         </div>
+        @if (going(); as going) {
+          <div class="outcome live" [class.failed]="going.failed" role="status">
+            @if (going.waiting) {
+              <span class="spin" aria-hidden="true"></span>
+            } @else {
+              <app-icon [name]="going.mark" [size]="14" />
+            }
+            <span>{{ going.text }}</span>
+          </div>
+        }
         @if (archivable()) {
           <div class="buttons">
             <button type="button" class="btn" (click)="archive()"><app-icon name="archive" [size]="14" /> Archive workflow</button>
@@ -354,6 +385,9 @@ const FILE_MARK: Record<WorkFile['status'], string> = { added: 'A', modified: 'M
     .outcome { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; margin-top: var(--s3); font-size: var(--fs-sm); color: var(--muted); }
     .outcome app-icon { color: var(--idle); align-self: center; }
     .outcome.back app-icon { color: var(--danger); }
+    .outcome.live { margin-top: var(--s1); }
+    .outcome.live.failed app-icon { color: var(--danger); }
+    .spin { flex: none; align-self: center; width: 12px; height: 12px; border-radius: 50%; border: 2px solid color-mix(in srgb, currentColor 30%, transparent); border-top-color: currentColor; animation: spin 0.7s linear infinite; }
     .said { color: var(--text); overflow-wrap: anywhere; }
   `,
 })
@@ -371,6 +405,7 @@ export class WorkCard {
   private readonly links = inject(GitHubLinks);
   private readonly workspace = inject(Workspace);
   private readonly actions = inject(ChatActions);
+  private readonly updates = inject(AppUpdates);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   /** Opens a file in the workflow's Files view: none outside a chat. */
   protected readonly opener = inject(FileOpener, { optional: true });
@@ -411,6 +446,10 @@ export class WorkCard {
     return map !== null && 'error' in map ? map.error : '';
   });
   protected readonly failure = computed(() => this.answerError() || this.item().error);
+  protected readonly going = computed(() => {
+    const live = this.item().live;
+    return live === null ? null : goingLiveOf(live);
+  });
   /** The workflow is there to archive: not archived yet. */
   protected readonly archivable = computed(() => this.workspace.chat(this.chatId()) !== undefined);
 
@@ -433,6 +472,13 @@ export class WorkCard {
           () => undefined,
         );
       untracked(() => void read());
+    });
+    // schematic runs its own work now: the app asks for its new version, which it offers to reload into.
+    effect(() => {
+      const live = this.item().live;
+      if (live?.state !== 'live' || SEEN_LIVE.has(live.head)) return;
+      SEEN_LIVE.add(live.head);
+      untracked(() => void this.updates.check());
     });
   }
 
