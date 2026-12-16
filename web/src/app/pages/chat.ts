@@ -314,12 +314,13 @@ const FIRST_EVENTS = 800;
     .w40 { width: 40%; } .w60 { width: 60%; } .w75 { width: 75%; } .w90 { width: 90%; }
     @keyframes shimmer { to { background-position: -200% 0; } }
     .dock { flex: none; }
-    .banner { display: flex; align-items: center; gap: 10px; max-width: var(--measure); width: calc(100% - 2 * var(--s5)); margin: 0 auto var(--s2); padding: 6px 6px 6px var(--s3); border-radius: var(--r-lg); background: var(--surface-2); border: 1px solid var(--border); color: var(--muted); font-size: var(--fs-ui); animation: rise var(--t) var(--ease-out); }
+    /* As wide as the messages and the box under it: the measure less their padding. */
+    .banner { display: flex; align-items: center; gap: 10px; max-width: calc(var(--measure) - 2 * var(--s5)); width: calc(100% - 2 * var(--s5)); margin: 0 auto var(--s2); padding: 6px 6px 6px var(--s3); border-radius: var(--r-lg); background: var(--surface-2); border: 1px solid var(--border); color: var(--muted); font-size: var(--fs-ui); animation: rise var(--t) var(--ease-out); }
     .banner app-icon { flex: none; }
     .banner.warn { background: var(--waiting-soft); border-color: var(--waiting-line); color: var(--waiting); }
     .error-banner { background: var(--danger-soft); border-color: color-mix(in srgb, var(--danger) 35%, transparent); color: var(--danger); }
     .small-x { width: 28px; height: 28px; color: inherit; }
-    .wait { display: block; max-width: var(--measure); width: calc(100% - 2 * var(--s5)); margin: 0 auto var(--s2); }
+    .wait { display: block; max-width: calc(var(--measure) - 2 * var(--s5)); width: calc(100% - 2 * var(--s5)); margin: 0 auto var(--s2); }
     @media (max-width: 640px) { .banner, .wait { width: calc(100% - 2 * var(--s3)); } }
     .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   `,
