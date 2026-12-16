@@ -144,6 +144,20 @@ type Runtime = {
   effort?: string
   /** This hub saw the chat's claude end: a poll from it after that is its last, not one from before a hub restart. */
   ended?: boolean
+  /** The hub answered, or tried to answer, Claude Code's folder trust question in this launch: it does so once. */
+  trustTried?: boolean
+}
+
+/**
+ * Claude Code's folder trust question on a terminal's screen, with the answer its cursor is on (null where neither is
+ * clear). Null when the screen does not ask it, or when claude exited after it (the launcher's last words).
+ */
+export function trustQuestion(screen: string): { choice: 'yes' | 'no' | null } | null {
+  const lines = screen.split('\n').map((line) => line.trim())
+  if (lines.some((line) => /^claude exited with code \d+$/.test(line))) return null
+  if (!lines.some((line) => /trust this folder/i.test(line))) return null
+  const cursor = lines.find((line) => line.startsWith('❯'))
+  return { choice: cursor === undefined ? null : /\byes\b/i.test(cursor) ? 'yes' : /\bno\b/i.test(cursor) ? 'no' : null }
 }
 
 /** Commands the web app does not send, and why. */
@@ -470,7 +484,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     }
     // Where no shell runs a launcher (Windows), the terminal starts claude itself, the secret in its environment.
     if (this.terminal.launch !== undefined) {
-      Object.assign(runtime, { status: 'starting', connected: false, hint: undefined, waitingFor: undefined, startedAt: Date.now(), lastActivity: Date.now(), typedAt: undefined, ended: false })
+      Object.assign(runtime, { status: 'starting', connected: false, hint: undefined, waitingFor: undefined, startedAt: Date.now(), lastActivity: Date.now(), typedAt: undefined, ended: false, trustTried: false })
       await this.terminal.launch(this.terminalName(id), { cwd: chat.worktree ?? chat.projectPath, argv: args, env })
       this.notice(id, chat.launched ? 'Resumed.' : 'Started.')
       this.changed(id)
@@ -491,7 +505,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
       ].join('\n'),
       { mode: 0o700 },
     )
-    Object.assign(runtime, { status: 'starting', connected: false, hint: undefined, waitingFor: undefined, startedAt: Date.now(), lastActivity: Date.now(), typedAt: undefined, ended: false })
+    Object.assign(runtime, { status: 'starting', connected: false, hint: undefined, waitingFor: undefined, startedAt: Date.now(), lastActivity: Date.now(), typedAt: undefined, ended: false, trustTried: false })
     await this.terminal.start(this.terminalName(id), chat.worktree ?? chat.projectPath, script)
     this.notice(id, chat.launched ? 'Resumed.' : 'Started.')
     this.changed(id)
@@ -1082,8 +1096,13 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
       } else if (runtime.status === 'stopped' && running.has(name)) {
         Object.assign(runtime, { status: 'starting', startedAt: Date.now(), ended: false })
         this.changed(chat.id)
-      } else if (runtime.status === 'starting' && !runtime.connected && Date.now() - runtime.startedAt > 4000) {
+      } else if (runtime.status === 'starting' && !runtime.connected) {
+        // A chat's own worktree is read from the start, so that its trust question is answered before the app shows it.
+        const waited = Date.now() - runtime.startedAt > 4000
+        if (!waited && chat.worktree === null) continue
         const screen = await this.terminal.capture(name).catch(() => '')
+        if (chat.worktree !== null && (await this.trustWorktree(chat.id, name, screen))) continue
+        if (!waited) continue
         const lines = screen.split('\n').map((line) => line.trim()).filter(Boolean)
         const hint = lines.slice(-12).join('\n')
         if (hint !== runtime.hint) {
@@ -1092,6 +1111,31 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
         }
       }
     }
+  }
+
+  /**
+   * Answers Yes to Claude Code's folder trust question in a chat's own worktree. The hub made that worktree from the
+   * project's own repository, which the person chose to work in, yet Claude Code asks for each new one. As the app's
+   * Trust button does: move to Yes, read the screen again, and press Enter only with the cursor there. It tries once in
+   * a launch; what it does not expect is left to the person, on the app's card. Says whether it answered.
+   */
+  private async trustWorktree(id: string, name: string, screen: string): Promise<boolean> {
+    const runtime = this.runtime(id)
+    let asked = trustQuestion(screen)
+    if (asked === null || runtime.trustTried) return false
+    runtime.trustTried = true
+    if (asked.choice === 'no') {
+      await this.terminal.keys(name, ['Down'])
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      asked = trustQuestion(await this.terminal.capture(name).catch(() => ''))
+    }
+    if (asked?.choice !== 'yes') return false
+    await this.terminal.keys(name, ['Enter'])
+    // claude starts from here: what its terminal shows next is a start, not a wait.
+    Object.assign(runtime, { startedAt: Date.now(), hint: undefined })
+    this.notice(id, "Claude Code asked whether to trust this worktree: answered Yes, as it is the project's own.")
+    this.changed(id)
+    return true
   }
 
   /** Stops chats nobody has used for a while; the next message resumes them. */

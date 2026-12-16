@@ -355,7 +355,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
             <li><strong>Changes</strong>, in the chat's dock: every file Claude changed in this workflow, each with its diff.</li>
             <li>
               <strong>Console</strong>, in the chat's dock: the chat's live terminal, with the keys its dialogs need, such as the question whether to
-              trust a folder. Copy terminal attach command, in the workflow's menu, gives the command that opens the same terminal on the Mac.
+              trust a project's folder (a workflow's own worktree is trusted for you). Copy terminal attach command, in the workflow's menu, gives the command that opens the same terminal on the Mac.
             </li>
             <li>
               <strong>Files</strong>, a view of its own: the workflow's worktree, read only, as Claude changed it (a project's Files are its folder).
