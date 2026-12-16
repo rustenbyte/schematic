@@ -501,8 +501,8 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               when you press Start. Until then nothing starts them: not opening the App, and not Claude showing you something on it.
             </li>
             <li>
-              The app stops when its workflow stops or is archived, and with the hub. Start, Restart and Stop are in the row above it; with several
-              servers, choose which to see there.
+              The app stops when its workflow stops or is archived, and with the hub. Start, Restart and Stop are in the row above it (in its ⋯ while Mark
+              up is on); with several servers, choose which to see there.
             </li>
             <li>
               <kbd>Alt</kbd>+hover outlines an element with the component it is in; <kbd>Alt</kbd>+click selects it, and the app never hears that

@@ -662,7 +662,7 @@ export class AppPage implements OnDestroy {
     void this.act((projectId, chatId) => this.api.showServer(projectId, chatId, name));
   }
 
-  /** On a phone, the ⋯ button: which server to see, the page in a tab of its own, and Start, Restart or Stop. */
+  /** On a phone, or while Mark up's tools fill the row, the ⋯ button: which server to see, the page in a tab of its own, and Start, Restart or Stop. */
   protected openMore(button: HTMLElement): void {
     const view = this.view();
     if (view === null) return;
