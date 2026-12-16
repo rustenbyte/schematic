@@ -249,6 +249,7 @@ const FIRST_EVENTS = 800;
             [mode]="chat()?.permissionMode ?? null"
             [engine]="engine()"
             [branch]="chat()?.branch ?? null"
+            [base]="chat()?.baseChosen ? (chat()?.base ?? null) : null"
             [projectId]="chat()?.projectId ?? null"
             (failed)="error.set($event)"
             (interrupt)="interrupt()"

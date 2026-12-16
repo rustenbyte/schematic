@@ -37,6 +37,9 @@ function world(
     socket?: string
     /** The hub told Claude at the start what the plugin would (`CI_TOLD`), as it does on Windows. */
     told?: boolean
+    /** The branch the workflow builds on (`CI_BASE`), and whether it has yet to choose it (`CI_CHOOSE_BASE`). */
+    base?: string
+    choose?: boolean
   } = {},
 ) {
   const posted: Posted[] = []
@@ -53,6 +56,8 @@ function world(
   if (options.github !== undefined) env['CI_GITHUB'] = options.github
   if (options.project !== undefined) env['CI_PROJECT'] = options.project
   if (options.told === true) env['CI_TOLD'] = '1'
+  if (options.base !== undefined) env['CI_BASE'] = options.base
+  if (options.choose === true) env['CI_CHOOSE_BASE'] = '1'
   mock.env(on, env)
   const clock = mock.clock(on, { now: 1000 })
   on('session.id', () => ({ value: 'session-1' }))
@@ -107,6 +112,12 @@ function world(
       const { summary } = JSON.parse(body) as { summary?: string }
       if (!summary) return { value: { status: 400, ok: false, headers: {}, text: JSON.stringify({ error: 'give a summary' }) } }
       text = JSON.stringify({ text: 'Put to the person as pull request #7. End your turn now.' })
+    }
+    if (e.url.endsWith('/base')) {
+      asked.push(JSON.parse(body))
+      const { branch } = JSON.parse(body) as { branch?: string }
+      if (branch === 'nope') return { value: { status: 400, ok: false, headers: {}, text: JSON.stringify({ error: 'origin has no branch nope' }) } }
+      text = JSON.stringify({ text: `This workflow builds on ${branch}.`, base: branch })
     }
     if (e.url.endsWith('/files/sight')) text = JSON.stringify({ text: 'The person has `src/a.ts` open in the files.', sight: { path: 'src/a.ts' } })
     if (e.url.endsWith('/app/show')) {
@@ -283,6 +294,57 @@ test('work_ready is there for a worktree chat on GitHub only, never asks, and sa
     ['u1', true, 'Put to the person as pull request #7. End your turn now.'],
     ['u2', false, 'give a summary'],
   ])
+})
+
+test('a new workflow hears to choose the branch its work builds on before it changes anything', async ($, on) => {
+  world(on, { project: '/tmp/project', github: 'acme/shop', base: 'main', choose: true })
+  await $.session.start(start)
+  const told = (await $.classic.SessionStart({ source: 'startup' } as never)).additionalContext?.[2] ?? ''
+  expect(told).toContain('has not chosen the branch its work builds on yet: its worktree starts on main')
+  expect(told).toContain('Before you change anything')
+  expect(told).toContain('git -C /tmp/project branch --show-current')
+  expect(told).toContain('call workflow_base')
+  expect(told).toContain('open its pull request into the branch it builds on')
+})
+
+test('a workflow that chose its branch hears it, and opens its pull request into it', async ($, on) => {
+  world(on, { project: '/tmp/project', github: 'acme/shop', base: 'release/2.0' })
+  await $.session.start(start)
+  const told = (await $.classic.SessionStart({ source: 'startup' } as never)).additionalContext?.[2] ?? ''
+  expect(told).toContain('It builds on release/2.0.')
+  expect(told).toContain('gh pr create --base release/2.0')
+  expect(told).not.toContain('has not chosen')
+})
+
+test('workflow_base is there for a worktree chat, never asks, and what it settled is what a later start says', async ($, on) => {
+  let engine = 0
+  const w = world(on, { project: '/tmp/project', base: 'main', choose: true, permission: { allow: false }, during: async () => void engine++ })
+  await $.session.start(start)
+  expect(w.registered).toContain('workflow_base')
+  expect(w.registered).not.toContain('work_ready')
+  await $.tool.call({ tool: 'mcp__hub-link__workflow_base', tool_use_id: 'b1', branch: 'nope', why: 'x' } as never)
+  await $.tool.call({ tool: 'mcp__hub-link__workflow_base', tool_use_id: 'b2', branch: 'release/2.0', why: 'the 2.0 milestone' } as never)
+  expect(engine).toBe(0)
+  expect(w.fetched).toContain('POST http://hub/link/chat1/base')
+  expect(w.asked).toEqual([
+    { branch: 'nope', why: 'x' },
+    { branch: 'release/2.0', why: 'the 2.0 milestone' },
+  ])
+  const results = w.posted.filter((event) => event.type === 'tool.result')
+  expect(results.map((event) => [event.id, event.ok, event.text])).toEqual([
+    ['b1', false, 'origin has no branch nope'],
+    ['b2', true, 'This workflow builds on release/2.0.'],
+  ])
+  // After a compaction Claude hears the branch it settled, not the one it started on.
+  const told = (await $.classic.SessionStart({ source: 'compact' } as never)).additionalContext?.[2] ?? ''
+  expect(told).toContain('It builds on release/2.0.')
+  expect(told).not.toContain('has not chosen')
+})
+
+test('a chat in the project folder itself has no workflow_base', async ($, on) => {
+  const w = world(on)
+  await $.session.start(start)
+  expect(w.registered).not.toContain('workflow_base')
 })
 
 test('without GitHub or a worktree there is no work_ready', async ($, on) => {

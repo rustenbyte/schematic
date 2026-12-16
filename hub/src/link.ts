@@ -79,7 +79,7 @@ async function serveLoopbackLink(chats: Chats, surfaces: Surfaces, acceptance: A
 
 async function handle(chats: Chats, surfaces: Surfaces, acceptance: Acceptance, request: IncomingMessage, response: ServerResponse): Promise<void> {
   const pathname = new URL(request.url ?? '/', 'http://hub').pathname
-  const match = /^\/link\/([\w-]+)\/(?:(\w+)\/(?=show$|sight$))?(events|inbox|permission|images|show|sight|spoken|work)$/.exec(pathname)
+  const match = /^\/link\/([\w-]+)\/(?:(\w+)\/(?=show$|sight$))?(events|inbox|permission|images|show|sight|spoken|work|base)$/.exec(pathname)
   if (match === null) return send(response, 404, { error: 'not found' })
   const [, id, named, what] = match as unknown as [string, string, string | undefined, string]
   const secret = request.headers['x-ci-secret']
@@ -134,6 +134,17 @@ async function handle(chats: Chats, surfaces: Surfaces, acceptance: Acceptance, 
     } catch (error) {
       if (error instanceof UserError) return send(response, 400, { error: error.message })
       return send(response, 400, { error: `the work could not be put to the person: ${(error as Error).message.trim().split('\n').at(-1)}` })
+    }
+  }
+  // Claude settles the branch the workflow builds on (workflow_base): its worktree moves onto it, or it says why not.
+  if (what === 'base') {
+    try {
+      if (typeof body !== 'object' || body === null || Array.isArray(body)) throw new UserError('ask with an object')
+      const text = await chats.chooseBase(id, body as Record<string, unknown>)
+      return send(response, 200, { text, base: chats.get(id).base })
+    } catch (error) {
+      if (error instanceof UserError) return send(response, 400, { error: error.message })
+      return send(response, 400, { error: `the worktree could not be moved: ${(error as Error).message.trim().split('\n').at(-1)}` })
     }
   }
   if (what === 'events') {

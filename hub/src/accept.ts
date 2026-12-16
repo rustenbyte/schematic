@@ -10,11 +10,12 @@ import { currentBranch, remoteOf } from './worktrees.ts'
 /**
  * The gate a chat's finished work passes: Claude puts it to the person (`work_ready`), who accepts it or sends it back.
  *
- * Presenting checks that the work is whole (committed, pushed, its pull request open at the same commit), keeps the
- * commit it was presented at, and shows the person a card: Claude's summary, the commits and files, the change drawn
- * on the map (main and the branch scanned and compared) and what Claude showed while presenting. Accepting merges the
- * pull request, only at that commit, and brings the project's own folder up to it. Sending back types the person's
- * note into the chat, for Claude to go on. Claude never merges.
+ * Presenting checks that the work is whole (committed, pushed, its pull request open at the same commit, into the
+ * branch the workflow builds on), keeps the commit it was presented at, and shows the person a card: Claude's summary,
+ * the commits and files, the change drawn on the map (the branch it goes into and the work's branch scanned and
+ * compared) and what Claude showed while presenting. Accepting merges the pull request, only at that commit, and
+ * brings the project's own folder up to it. Sending back types the person's note into the chat, for Claude to go on.
+ * Claude never merges.
  */
 
 const run = promisify(execFile)
@@ -181,12 +182,20 @@ export class Acceptance {
     const remote = await remoteOf(cwd)
     if (remote === null) throw new UserError('the project has no remote to push the branch to')
     const pushed = (await git(cwd, ['ls-remote', '--heads', remote, `refs/heads/${branch}`])).trim().split(/\s+/)[0] ?? ''
+    // Where its pull request goes: the branch the workflow builds on, or the default branch where none is known.
+    const into = chat.base === null ? { name: 'the default branch', create: 'gh pr create' } : { name: chat.base, create: `gh pr create --base ${chat.base}` }
     if (pushed === '') {
-      throw new UserError(`${branch} is not pushed: push it (\`git push -u ${remote} ${branch}\`), open its pull request (\`gh pr create\`), and present it again`)
+      throw new UserError(`${branch} is not pushed: push it (\`git push -u ${remote} ${branch}\`), open its pull request into ${into.name} (\`${into.create}\`), and present it again`)
     }
     if (pushed !== head) throw new UserError(`${branch} on ${remote} is not at the commit checked out here (${head.slice(0, 10)}): push it, and present it again`)
     const pull = await this.github.pullFor(chat.projectPath, branch)
-    if (pull === null) throw new UserError(`${branch} has no open pull request: open one into the default branch (\`gh pr create\`), and present it again`)
+    if (pull === null) throw new UserError(`${branch} has no open pull request: open one into ${into.name} (\`${into.create}\`), and present it again`)
+    if (chat.base !== null && pull.into !== chat.base) {
+      throw new UserError(
+        `pull request #${pull.number} goes into ${pull.into}, but this workflow builds on ${chat.base}: point it there (\`gh pr edit ${pull.number} --base ${chat.base}\`), ` +
+          `or, if the work belongs on ${pull.into}, move the workflow there first (workflow_base); then present it again`,
+      )
+    }
     if (pull.head !== head) {
       throw new UserError(`pull request #${pull.number} is at ${pull.head.slice(0, 10)}, not ${head.slice(0, 10)}: GitHub may not have the push yet; present it again in a moment`)
     }

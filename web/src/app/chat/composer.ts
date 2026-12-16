@@ -192,7 +192,7 @@ export type Engine = { model: string; effort: string | null; own: boolean; title
                 </div>
               }
               @if (branch(); as b) {
-                <span class="branch" [title]="'Works in its own worktree, on branch ' + b">
+                <span class="branch" [title]="'Works in its own worktree, on branch ' + b + (base() ? ', building on ' + base() : '')">
                   <app-icon name="branch" [size]="12" [stroke]="2" /><span class="ellipsis">{{ b }}</span>
                 </span>
               }
@@ -285,6 +285,8 @@ export class Composer {
   readonly engine = input<Engine | null>(null);
   /** The branch of the chat's own worktree, under the model. */
   readonly branch = input<string | null>(null);
+  /** The branch its work builds on, once it chose one: said where the branch is pointed at. */
+  readonly base = input<string | null>(null);
   /** The chat's project: its name is among the words Whisper is told to expect. */
   readonly projectId = input<string | null>(null);
   /** Voice mode on this device: what is said is sent as heard, and the answers are read aloud. */

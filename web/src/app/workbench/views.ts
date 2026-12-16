@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, Injectable, input, output, signal, untracked } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
-import { Api } from '../api';
+import { Api, type Chat } from '../api';
 import { asksYou, STATUS_LABEL } from '../format';
 import { Icon, type IconName } from '../icon';
 import { Layout } from '../layout';
@@ -176,7 +176,12 @@ export class TitleEdit {
           }
           @if (c.branch) {
             <span class="sep" aria-hidden="true">/</span>
-            <span class="branch ellipsis"><app-icon name="branch" [size]="12" /> {{ c.branch }}</span>
+            <span class="branch ellipsis" [title]="onto(c) ? c.branch + ' builds on ' + onto(c) : c.branch">
+              <app-icon name="branch" [size]="12" /> {{ c.branch }}
+              @if (onto(c); as base) {
+                <span class="onto" aria-label="builds on">→</span> {{ base }}
+              }
+            </span>
           }
         }
       </span>
@@ -200,6 +205,7 @@ export class TitleEdit {
     .dot { width: 6px; height: 6px; }
     .sep { color: var(--faint); }
     .branch { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+    .onto { color: var(--faint); }
   `,
 })
 export class ScopeTitle {
@@ -209,6 +215,8 @@ export class ScopeTitle {
   protected readonly edit = inject(TitleEdit);
   protected readonly status = STATUS_LABEL;
   protected readonly asksYou = asksYou;
+  /** The branch a workflow builds on, once it chose one: shown after its own. */
+  protected readonly onto = (chat: Chat): string | null => (chat.baseChosen ? chat.base : null);
   readonly projectId = input.required<string>();
   readonly chatId = input<string | null>(null);
 

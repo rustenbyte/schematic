@@ -16,6 +16,8 @@ const chat = (changes: Partial<Chat> = {}): Chat => ({
   projectPath: '/work/app',
   worktree: '/work/app/.claude/worktrees/c1',
   branch: 'chat/c1',
+  base: 'main',
+  baseChosen: true,
   workdir: '/work/app/.claude/worktrees/c1',
   workdirId: 'w1',
   title: 'New workflow',

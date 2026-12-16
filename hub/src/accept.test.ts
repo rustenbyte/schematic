@@ -106,7 +106,9 @@ test('work that is not whole is refused, saying what to do first', async () => {
   git(worktree, 'push', '-q', 'origin', chat.branch as string)
 
   await pulls([])
-  await assert.rejects(present(), /has no open pull request: open one/)
+  await assert.rejects(present(), /has no open pull request: open one into main \(`gh pr create --base main`\)/)
+  await pulls([{ number: 7, branch: chat.branch, into: 'release/1', title: 'Passkeys' }])
+  await assert.rejects(present(), /#7 goes into release\/1, but this workflow builds on main: point it there \(`gh pr edit 7 --base main`\)/)
   await pulls([{ number: 7, branch: chat.branch, into: 'main', title: 'Passkeys' }])
   assert.match(await present(), /pull request #7/)
 

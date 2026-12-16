@@ -189,6 +189,10 @@ export function linkOf(address: string): { socketPath: string | undefined; host?
 // The tests write files with `\n` and read them back as git checks them out. Git for Windows is often set to check
 // out `\r\n` (core.autocrlf): for the tests and the git that the hub under test runs, it is not.
 if (process.platform === 'win32') Object.assign(process.env, { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.autocrlf', GIT_CONFIG_VALUE_0: 'false' })
+// The hub's git puts a workflow's commits on another branch (`moveWorktree`), which needs a committer: a machine that
+// has none set (CI) gets one for the tests.
+process.env.GIT_COMMITTER_NAME ??= 'Test'
+process.env.GIT_COMMITTER_EMAIL ??= 'test@example.com'
 
 /**
  * The folder for a test's files. On Windows the temporary folder's name may be a short one (`RUSTEN~1`), which a

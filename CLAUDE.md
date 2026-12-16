@@ -15,9 +15,10 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
 
 - The repository is `rustenbyte/schematic` on GitHub, private. `main` changes only through pull requests: work on a
   branch, push it and open a PR. Never commit or push to `main`, and never merge.
-- Each chat the app starts works in its own worktree (`.claude/worktrees/<chat id>`) on its own branch, made from
-  `origin/main`: commit there and open the PR from there. A new worktree has no `node_modules` or `.venv`: install
-  what the checks need (`npm ci` in `hub/` and `web/`, `uv sync` in `schematic/`).
+- Each chat the app starts works in its own worktree (`.claude/worktrees/<chat id>`) on its own branch. It starts on
+  `origin/main` until Claude chooses the branch the work builds on (`workflow_base`), here `main`: commit there and open
+  the PR from there, into that branch. A new worktree has no `node_modules` or `.venv`: install what the checks need
+  (`npm ci` in `hub/` and `web/`, `uv sync` in `schematic/`).
 - When the work is done and checked, push it, open its PR, show what to look at (`app_show`, `files_show`) and put it
   to the person with `work_ready`. They accept it in the app, which merges it, or send it back with what to change.
 - The live hub runs from the main checkout, which stays on `main`; accepting fast-forwards it. Then rebuild the web app
@@ -62,10 +63,13 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
     (`GitHubEdit`: a Status, a milestone, open or closed), checked against what was read; keep it short. Claude changes
     GitHub with `gh` in Bash. The repository comes from the git remotes (`githubRepo` in `projects.ts`).
   - `accept.ts`: the gate a chat's finished work passes (`work_ready`): checked to be whole (committed, pushed, an open
-    PR at the same commit), kept with its base and head, compared on the map (`compareCommits` scans both commits), and
-    accepted (the PR merged at the commit presented, the project folder fast-forwarded) or sent back as a message.
-  - `worktrees.ts`: each chat's own git worktree and branch: made from the remote's default branch, named after the
-    chat, put away when it is archived (if nothing would be lost) and made again when it is opened.
+    PR at the same commit, into the branch the workflow builds on), kept with its base and head, compared on the map
+    (`compareCommits` scans both commits), and accepted (the PR merged at the commit presented, the project folder
+    fast-forwarded) or sent back as a message.
+  - `worktrees.ts`: each chat's own git worktree and branch: made from the remote's default branch for a start, then
+    moved in place onto the branch the work builds on, as the chat's Claude chooses it from the request
+    (`workflow_base`; the chat's `base`, which its PR goes into), named after the chat, put away when it is archived
+    (if nothing would be lost) and made again when it is opened.
   - `apps.ts`: each chat's running app: the servers its `.claude/launch.json` names, run in the chat's worktree under a
     watchdog (ports in `PORT` and `PORT_<NAME>`, dependencies installed first), stopped with the chat; and the app as
     a surface (what Claude shows and offers on it, what the person selected there).
