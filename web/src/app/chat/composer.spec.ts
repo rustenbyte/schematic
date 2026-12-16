@@ -6,6 +6,8 @@ import { Layout } from '../layout';
 import { Composer } from './composer';
 
 async function mount(mode: string | null) {
+  // The box opens with the chat's draft: one that another file's test left for this chat would be typed here already.
+  localStorage.clear();
   TestBed.configureTestingModule({
     imports: [Composer],
     providers: [
