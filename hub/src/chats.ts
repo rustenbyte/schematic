@@ -735,7 +735,8 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
   /** Keeps the branch a chat's worktree is on, as it was renamed or as Claude switched it. */
   private async branchMoved(id: string, found: Promise<string | null>): Promise<void> {
     const branch = await found.catch(() => null)
-    if (branch === null || this.store.chat(id)?.branch === branch) return
+    // git may answer after the hub closed (slowly, on Windows).
+    if (this.closed || branch === null || this.store.chat(id)?.branch === branch) return
     this.store.updateChat(id, { branch })
     this.changed(id)
   }

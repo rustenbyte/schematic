@@ -210,7 +210,9 @@ test('a move that cannot be made is refused, and leaves the worktree as it was',
   const head = git(made.path, 'rev-parse', 'HEAD')
   assert.match(await refusal(null, 'release/2.0'), /its 1 commit conflict with origin\/release\/2\.0 \(README\.md\): it stays on origin\/main/)
   assert.equal(git(made.path, 'rev-parse', 'HEAD'), head)
-  assert.equal(git(made.path, 'status', '--porcelain'), '')
+  // Its files as they were: the shared settings it is furnished with are no change of its own, and untracked where the
+  // person's git does not ignore them.
+  assert.equal(git(made.path, 'status', '--porcelain', '--untracked-files=no'), '')
 })
 
 let r: Rig
