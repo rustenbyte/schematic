@@ -18,8 +18,11 @@ types and tests the target sees:
   test, which functions of the Angular project called which in the browser, and which routes of the API they asked.
   See [Flows in the browser](#flows-in-the-browser).
 
-A Python package needs a `.venv` in the root of the target, and stands in `src/<name>` or `<name>`. Nothing is written
-into the target: results are kept in `~/.cache/schematic/<project path>/`.
+A Python package needs a `.venv` in the root of the target. With no `--package`, the `pyproject.toml` at the root says
+where it stands: the packages it gives its build backend (hatch's or poetry's `packages`), else the package by the
+project's name (`my-app` is `my_app`) in the folder it gives for them (setuptools' `package-dir` or `where`, uv's
+`module-root`, pdm's `package-dir`, maturin's `python-source`), in `src/<name>`, in `<name>`, or in a folder one or two
+below the root. Nothing is written into the target: results are kept in `~/.cache/schematic/<project path>/`.
 
 A Rust crate is read through the rust-analyzer of its own toolchain: see [Rust](#rust).
 
@@ -28,7 +31,7 @@ A Rust crate is read through the rust-analyzer of its own toolchain: see [Rust](
 ```bash
 uv sync                                   # once, in this folder
 cd <project>                              # or pass --project <path>
-schematic scan                            # resolve the package (--package <name> if not the project name)
+schematic scan                            # find the packages (--package <name or folder> where it finds none)
 schematic scan --package server/api --package server/backend   # several packages, by name or folder, as one
 schematic routes                          # every FastAPI route and its handler
 schematic trace "GET /orders/{item}"      # every path a route or a function may take
@@ -100,7 +103,8 @@ the results folder: nothing is written into the crate.
 With no `--package`, a project without a `pyproject.toml` is the crate at its root, or the only crate a folder below
 it, together with the Angular projects at the root and a folder below: the backend and its frontends as one system,
 as a Python API and its frontend are (see [Angular](#angular)). A `pyproject.toml` at the root makes a project
-Python, also beside a crate; name the crate's folder with `--package` then, alone or with the other packages. One
+Python, with the same Angular projects, also beside a crate; name the crate's folder with `--package` then, alone or
+with the other packages. One
 crate is scanned at a time. A project with neither is its Angular projects at the root, else the TypeScript a folder
 below it: the projects of each `angular.json`, and each folder with a `tsconfig.json`, read from its `src` if it has
 one.
