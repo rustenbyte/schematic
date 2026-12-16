@@ -289,7 +289,7 @@ schematic runs the work, and offers to reload into it.
 | `PATCH /api/projects/:id/map` | `{packages}`: what scans pass as `--package`; `[]` lets schematic find them |
 | `POST /api/projects/:id/map/scan`, `POST /api/projects/:id/map/scan/stop` | start or stop the project's scan |
 | `POST /api/projects/:id/map/commit` | `{sha}`: scans that commit for the schema unless the engine has it (`schematic scan --revision`), answering once it is: a branch looked at on the project's page is drawn as its state |
-| `GET /api/projects/:id/map/states…`, `GET /api/projects/:id/map/compare…` | the sheets, as `schematic.api` answers them, from the engine |
+| `GET /api/projects/:id/map/states…`, `GET /api/projects/:id/map/compare…` | the sheets, as `schematic.api` answers them, from the engine. Among them `states/<state>/find?q=&limit=`, the schema's search: `{matches: [{id, name, kind, path}], total}`, the folders, files, classes and functions whose names hold every word of `q`, the nearest first; `id` is the element a sheet draws for a match, which `states/<state>/point?name=` places |
 | `PUT /api/projects/:id/:surface/sight`, `DELETE /api/projects/:id/:surface/sight` | what the person has in sight on a surface; none once they leave it. The map: `{state, base, sheet, sheetTitle, level, selected, parts, flow}`. The files: `{path, line, end, visible: [first, last]}` (`path` null with no file open). The app: `{chatId, server, path, title, selection, frame}`. GitHub: `{view, milestone, project, query, selected: {number, title, kind, state}, visible: [{number, title, state}]}` (`milestone` and `project` as `{number, title}`, or null) |
 
 ### The app

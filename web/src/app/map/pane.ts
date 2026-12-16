@@ -124,6 +124,8 @@ export interface PaneSource {
 export interface PaneEvents {
   /** A part or a wire of the sheet beside was clicked, or nothing: show its details. */
   readonly select: (pick: Choice | null) => void;
+  /** A part of the sheet beside was double-clicked, or Enter pressed on the one selected: go into it there. */
+  readonly open: (index: number) => void;
   /** A part of the sheet beside was right-clicked, at a point of the window. */
   readonly menu: (index: number, x: number, y: number) => void;
   readonly close: () => void;
@@ -173,12 +175,14 @@ export class SidePane {
     this.view = new SheetView(this.svg, {
       part: (index) =>
         this.events.select(this.current === null ? null : pickPart(this.current, index)),
+      open: (index) => this.events.open(index),
       menu: (index, x, y) => this.events.menu(index, x, y),
       wire: (wire) =>
         this.events.select(this.current === null ? null : pickWire(this.current, wire)),
       clear: () => this.events.select(null),
       dragging: () => this.viewport.dragging,
     });
+    this.viewport.onScale((k) => this.view.scaled(k));
     const tools = html('div', '', 'toolbar pane-tools');
     const levels = html('div', '', 'segmented');
     levels.setAttribute('role', 'group');

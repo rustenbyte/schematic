@@ -36,8 +36,10 @@ import {
   type Fetch,
   type FlowPath,
   type Level,
+  type Match,
   type Part,
   type PartDetail,
+  type Pointing,
   type Sheet,
   type SheetComparison,
   type SheetFlows,
@@ -46,6 +48,8 @@ import {
   type StateList,
 } from './api';
 import { aboutFlow, aboutPart, aboutSheet, aboutWire } from './ask';
+import { FAR } from './far';
+import { SchemaFind } from './find';
 import { Inspector, type PanelContext, type WireData } from './inspector';
 import { LayoutEngine, type Layout as SheetLayout, type PlacedPart } from './layout';
 import { MapNav, type SheetLink } from './map-nav';
@@ -72,6 +76,8 @@ import {
 import { readableTest, testFile } from './names';
 import { ORIENTATIONS, SchemaOrientation } from './orientation';
 import { fillTitleBlock, NO_FLOWS, SidePane, sheetTitle, type Drawn } from './pane';
+import { keepPlace, keptPlace, placeKey, startView } from './place';
+import { firstPart, HEADINGS, towards, type Heading } from './steer';
 import {
   besideOf,
   childrenOf,
@@ -150,13 +156,15 @@ function focusOf(sheet: Sheet, layout: Pick<SheetLayout, 'orientation' | 'width'
  *
  * Opening another sheet adds a step to the browser's history, so Back and Forward walk the sheets seen; Backspace
  * opens the sheet of the folder above. A click selects a part or a wire and shows its details, and never opens
- * anything; a right-click offers to open the sheet a part stands for in its pane or beside it. The address keeps the
- * view (`#sheet=…&level=…`), so a view can be shared as a link. The scan runs from here, and the map draws itself
- * again when a scan writes a new one.
+ * anything; a double-click, or Enter on the part selected, opens the sheet it stands for, and a right-click offers
+ * that in its pane or beside it. The arrow keys go from part to part, and `/` finds a folder, a file, a class or a
+ * function anywhere in the project (`find.ts`). The address keeps the view (`#sheet=…&level=…`), so a view can be
+ * shared as a link; without one in the address, the schema opens where it was left (`place.ts`). The scan runs from
+ * here, and the map draws itself again when a scan writes a new one.
  */
 @Component({
   selector: 'app-map',
-  imports: [NgTemplateOutlet, FormsModule, Icon, Workbench, DockTabBody, DockedChat],
+  imports: [NgTemplateOutlet, FormsModule, Icon, Workbench, DockTabBody, DockedChat, SchemaFind],
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,
   styleUrl: './map.css',
@@ -211,6 +219,11 @@ function focusOf(sheet: Sheet, layout: Pick<SheetLayout, 'orientation' | 'width'
         }
       </div>
       @if (layout.wide()) {
+        @if (phase() === 'ready') {
+          <button type="button" class="btn small" (click)="finding.set(true)" title="Find a folder, file, class or function (/)">
+            <app-icon name="search" [size]="13" /> Find
+          </button>
+        }
         <button
           type="button"
           class="btn small"
@@ -222,6 +235,9 @@ function focusOf(sheet: Sheet, layout: Pick<SheetLayout, 'orientation' | 'width'
           Scan
         </button>
       } @else if (phase() === 'ready') {
+        <button type="button" class="icon-btn" (click)="finding.set(true)" aria-label="Find on the schema" title="Find a folder, file, class or function">
+          <app-icon name="search" [size]="18" />
+        </button>
         <select class="level-chip" aria-label="C4 level" [value]="level()" (change)="go(zoom($any($event.target).value))">
           @for (one of levels; track one) {
             <option [value]="one" [selected]="level() === one">{{ levelLabel[one] }}</option>
@@ -445,6 +461,10 @@ function focusOf(sheet: Sheet, layout: Pick<SheetLayout, 'orientation' | 'width'
       </ng-template>
     </app-workbench>
 
+    @if (finding() && phase() === 'ready') {
+      <app-schema-find [ask]="ask" [state]="head()" [root]="root()" (pick)="go(goTo($event))" (closed)="finding.set(false)" />
+    }
+
     <!-- What the schema is of and how its scan stands: under its path on a wide screen, a row of its own on a phone. -->
     <ng-template #subLine>
       @if (layout.wide()) {
@@ -610,6 +630,10 @@ export class MapPage implements OnDestroy {
   });
   protected readonly output = computed(() => this.map()?.scan?.output ?? []);
   protected readonly scanOpen = signal(false);
+  /** Whether the search of the schema is open: `/`, or Find in its bar. */
+  protected readonly finding = signal(false);
+  /** Reads the schema's answers for the search, as the page reads them. */
+  protected readonly ask: Fetch = <T>(path: string): Promise<T> => this.fetch<T>(path);
   /** What is selected on the open sheet, by its title, as Claude sees it there. */
   protected readonly selection = signal<string | null>(null);
   /** What a chat's Claude last showed on this map; it is lit while its sheet is open. */
@@ -769,6 +793,8 @@ export class MapPage implements OnDestroy {
     }));
   });
 
+  /** The folder the schema is of, on disk: what the search shows its paths below. */
+  protected readonly root = computed(() => this.index()?.root ?? '');
   protected readonly flowCount = computed(() => this.flows().flows.length);
   /** The dock beside the drawing: the workflow's chat, the sheets, the details of what is selected, the flows. */
   protected readonly tabs = computed<DockTab[]>(() => [
@@ -1019,6 +1045,7 @@ export class MapPage implements OnDestroy {
     this.view = new SheetView(svg, {
       part: (index) =>
         this.select('main', this.current === null ? null : pickPart(this.current, index)),
+      open: (index) => this.go(this.goThere('main', index)),
       menu: (index, x, y) => this.showMenu('main', index, x, y),
       wire: (wire) =>
         this.select('main', this.current === null ? null : pickWire(this.current, wire)),
@@ -1029,6 +1056,7 @@ export class MapPage implements OnDestroy {
       },
       dragging: () => this.viewport?.dragging ?? false,
     });
+    this.viewport.onScale((k) => this.view?.scaled(k));
     this.inspector = new Inspector(this.inspectorBox().nativeElement, {
       go: (index) => this.go(this.goThere(this.focused, index)),
       beside: (index) => this.go(this.openBeside(this.focused, index)),
@@ -1053,6 +1081,7 @@ export class MapPage implements OnDestroy {
       }),
       {
         select: (pick) => this.select('side', pick),
+        open: (index) => this.go(this.goThere('side', index)),
         menu: (index, x, y) => this.showMenu('side', index, x, y),
         close: () => this.closeBeside(),
         level: (level) => this.go(this.besideAt(level)),
@@ -1085,7 +1114,8 @@ export class MapPage implements OnDestroy {
       const states = this.named(await this.fetch<StateList>('states'));
       if (run !== this.loads) return;
       this.states.set(states);
-      const hash = new URLSearchParams(location.hash.slice(1));
+      // Without a view in the address, as when coming back from another view: where the schema was left.
+      const hash = startView(location.hash, keptPlace(placeKey(projectId, this.chatId())));
       const known = (id: string | null): string | null =>
         id !== null && states.states.some((s) => s.id === id) ? id : null;
       const branch = this.viewedBranch();
@@ -1386,8 +1416,12 @@ export class MapPage implements OnDestroy {
       target instanceof HTMLSelectElement ||
       target instanceof HTMLTextAreaElement ||
       target?.isContentEditable === true;
-    if (typing || event.metaKey || event.ctrlKey || event.altKey || this.phase() !== 'ready')
+    if (typing || event.metaKey || event.ctrlKey || event.altKey || this.phase() !== 'ready' || this.finding())
       return;
+    // The keys that walk the drawing are its own: not a button's or a list's beside it.
+    const onDrawing =
+      target === document.body || (target instanceof SVGElement && this.stage().nativeElement.contains(target));
+    const heading = HEADINGS[event.key];
     // The chat beside asks to be answered: y, a and n are its.
     if (this.docked()?.wantsKey(event)) return;
     // The open menu takes its own keys.
@@ -1405,7 +1439,79 @@ export class MapPage implements OnDestroy {
         event.preventDefault();
         this.go(this.navigate(up));
       }
+    } else if (event.key === '/') {
+      event.preventDefault();
+      this.scanOpen.set(false);
+      this.finding.set(true);
+    } else if (event.key === '+' || event.key === '=') {
+      this.viewport?.zoomBy(1.25);
+    } else if (event.key === '-') {
+      this.viewport?.zoomBy(0.8);
+    } else if (event.key === '0') {
+      this.fitSheet();
+    } else if (event.key === 'Enter' && onDrawing) {
+      const chosen = this.chosenPart(this.focused);
+      if (chosen !== null) {
+        event.preventDefault();
+        this.go(this.goThere(this.focused, chosen));
+      }
+    } else if (heading !== undefined && onDrawing && !event.shiftKey) {
+      event.preventDefault();
+      this.steer(heading);
     }
+  }
+
+  /** The one part selected in a pane, by its place on that pane's sheet; null for none, a wire or several. */
+  private chosenPart(pane: PaneName): number | null {
+    const lit = this.drawn(pane)?.highlight ?? null;
+    return lit !== null && lit.wires.length === 0 && lit.parts.length === 1 ? (lit.parts[0] ?? null) : null;
+  }
+
+  /**
+   * An arrow key on the open sheet: from the part selected to the nearest part that way, brought into sight; with
+   * none selected, to the first of the folder's own parts. Where no part is that way, the selection stays.
+   */
+  private steer(heading: Heading): void {
+    const d = this.current;
+    if (d === null) return;
+    const from = this.chosenPart('main');
+    const next =
+      from === null || this.focused !== 'main'
+        ? (from ?? firstPart(this.laidOut, (index) => !at(d.sheet.parts, index).outside))
+        : towards(this.laidOut, from, heading);
+    if (next !== null) this.selectPart('main', next, true);
+  }
+
+  /**
+   * Goes to what the search found: a folder's own sheet; for a file, a class or a function, the sheet that draws its
+   * part (as Claude's shows choose it), with that part selected and in sight, large enough to read.
+   */
+  protected async goTo(match: Match): Promise<void> {
+    this.finding.set(false);
+    if (!this.layout.wide()) this.bench().showSurface();
+    if (match.kind === 'folder') return this.navigate(match.id);
+    const pick: Choice = { part: match.id };
+    // Where the open sheet draws the part itself, it is shown there; a folder that only holds it is not it.
+    if (!(this.sheet()?.parts.some((found) => found.id === match.id) ?? false)) {
+      const pointing = await this.fetch<Pointing>(`states/${part(this.head())}/point?name=${part(match.id)}`);
+      const target = nearestSheet(this.nodes(), pointing.sheet);
+      if (target !== this.sheet()?.id || pointing.level !== this.level()) {
+        history.pushState(history.state, '', location.href);
+        this.level.set(pointing.level);
+        await this.open(target);
+      }
+    }
+    this.select('main', pick);
+    const d = this.current;
+    this.reveal(d === null ? [] : (highlight(pick, d)?.parts ?? []));
+  }
+
+  /** Brings parts of the open sheet into sight, large enough to read: as when they were found, not picked on the drawing. */
+  private reveal(indexes: readonly number[]): void {
+    const region = this.regionOf(indexes);
+    const viewport = this.viewport;
+    if (region === null || viewport === null || (viewport.scale >= FAR && viewport.inSight(region))) return;
+    viewport.show(region, 48, 1);
   }
 
   protected popped(): void {
@@ -1916,7 +2022,7 @@ export class MapPage implements OnDestroy {
     const found = at(drawn.sheet.parts, index);
     const items: MenuEntry[] = [];
     if (this.target(pane, index) !== null) {
-      items.push({ label: 'Go there', icon: 'goto', run: () => this.go(this.goThere(pane, index)) });
+      items.push({ label: 'Go there', icon: 'goto', keys: '↵', run: () => this.go(this.goThere(pane, index)) });
       // Two sheets side by side don't fit on a phone.
       if (this.layout.wide()) {
         items.push({
@@ -2060,6 +2166,7 @@ export class MapPage implements OnDestroy {
       params.set('beside', beside.sheet);
       params.set('besideLevel', beside.level);
     }
+    keepPlace(placeKey(this.projectId(), this.chatId()), params);
     // The app has a <base href="/">: a bare #… would be read against it, not against this page.
     history.replaceState(
       history.state,

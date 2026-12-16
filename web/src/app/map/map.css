@@ -207,6 +207,23 @@
   .junction.changed { fill: var(--changed); }
   .comparing .wire.same, .comparing .junction.same { opacity: 0.28; }
   .comparing .part.same { opacity: 0.5; }
+  /*
+   * A sheet shown small (svg.far, below FAR in far.ts): the text of a drawing cannot be read there, so each part's
+   * name is written over it at one size on the screen (--k is the drawing's scale), and what is too small to read is
+   * left out. Names that would be written over each other give way (.crowded), but for the part chosen and those
+   * next to it.
+   */
+  .far-name { display: none; text-anchor: middle; dominant-baseline: central; font-size: calc(11.5px / var(--k, 1)); font-weight: 640; fill: var(--ink); paint-order: stroke; stroke: var(--chip); stroke-width: calc(4px / var(--k, 1)); stroke-linejoin: round; }
+  svg.far .far-name { display: block; }
+  svg.far .part.crowded:not(.near, .selected, .pointed) .far-name { display: none; }
+  svg.far .package .far-name { font-size: calc(12.5px / var(--k, 1)); font-weight: 720; }
+  svg.far .library .far-name { fill: var(--ink-2); font-weight: 560; stroke: var(--film); }
+  svg.far .part.removed .far-name { fill: var(--removed); }
+  svg.far .part :is(.title, .ref, .owner, .row), svg.far :is(.stub-tag, .zone, .rail-title, .level-label, .datum, .datum-fill, .count, .fault) { display: none; }
+  svg.far .group-title { font-size: calc(13px / var(--k, 1)); }
+  /* What is selected or shown keeps a line that can be seen, whatever the size of the drawing. */
+  svg.far .part:is(.selected, .pointed) .body { vector-effect: non-scaling-stroke; }
+  :where(svg.far) :is(.wire, .junction, .stub, .pin, .dot) { opacity: 0.45; }
   /* detail panel */
   .inspector { padding-bottom: 28px; }
   .inspector .head { padding: 18px 20px 14px; border-bottom: 1px solid var(--rule); }

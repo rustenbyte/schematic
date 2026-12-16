@@ -85,11 +85,15 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
   {
     title: 'On the schema',
     rows: [
-      { keys: ['Click', 'Enter'], what: 'Select a part or a wire; Details shows it' },
-      { keys: ['A'], what: 'Ask the workflow’s chat about what is selected; on a project, start a workflow about it' },
+      { keys: ['Click', 'Space', 'Enter'], what: 'Select a part or a wire (Space and Enter: the part in focus); Details shows it' },
+      { keys: ['←', '→', '↑', '↓'], what: 'The nearest part that way from the one selected; with none selected, the first of the folder’s own parts' },
+      { keys: ['Double-click', 'Enter'], what: 'Go into the part selected: the sheet it stands for' },
       { keys: ['Backspace'], what: 'The sheet of the folder above' },
+      { keys: ['/'], what: 'Find a folder, a file, a class or a function anywhere in the project: ↑ ↓ choose, Enter goes there, Esc closes' },
+      { keys: ['A'], what: 'Ask the workflow’s chat about what is selected; on a project, start a workflow about it' },
       { keys: ['Esc'], what: 'Clear the selection' },
       { keys: ['Scroll', 'Pinch'], what: 'Zoom; drag to move the sheet' },
+      { keys: ['+', '-', '0'], what: 'Zoom in, zoom out, fit the sheet' },
     ],
   },
   {
@@ -374,7 +378,20 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
           </p>
           <h3>Getting around</h3>
           <ul>
-            <li>A click selects a part or a wire, and the Details tab tells about it. A click never opens anything.</li>
+            <li>
+              The schema opens <strong>where you left it</strong>, in each workflow and on each project; the first time, at the top sheet. A sheet
+              shown small keeps the names of its parts readable: where they would be written over each other, the ones that matter less give way, and
+              come back as you zoom in or point at a part next to them.
+            </li>
+            <li>
+              <kbd>/</kbd>, or <strong>Find</strong>, finds a folder, a file, a class or a function anywhere in the project by a part of its name;
+              more words narrow it, as <code>api routes</code>. Enter goes there: a folder's own sheet, or the sheet that draws the part, with it
+              selected and in sight.
+            </li>
+            <li>
+              A click selects a part or a wire, and the Details tab tells about it. A click never opens anything: a <strong>double-click</strong>, or
+              <kbd>Enter</kbd> on the part selected, goes into it. The arrow keys go from the part selected to the nearest one that way.
+            </li>
             <li>
               Right-click a part for <strong>Go there</strong> (its own sheet), <strong>Open beside</strong> (its sheet in a second pane on the right),
               Show methods, and Ask about this.
@@ -384,7 +401,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               link to it shows the same.
             </li>
             <li>
-              Scroll or pinch to zoom, drag to move; Fit shows the sheet. When the whole sheet would be too small to read, Fit shows the folder's own
+              Scroll or pinch to zoom, drag to move; Fit shows the sheet (<kbd>+</kbd>, <kbd>-</kbd> and <kbd>0</kbd> from the keyboard). When the whole sheet would be too small to read, Fit shows the folder's own
               parts, and the libraries it uses stay beside them to move to. The toolbar picks the level, how parts are grouped, and how the
               schema stands: <strong>Landscape</strong>, its calls running from left to right with the libraries along the top, or
               <strong>Portrait</strong>, its calls running down with the libraries down the right. A phone starts in portrait, a wide screen in
@@ -397,7 +414,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
             <li>
               <strong>On a phone</strong>: pinch to zoom, drag with one finger or two. A tap selects a part, and the sheet rises with its details:
               <strong>Open</strong> goes into it, and the sheet lowers again. Drag the sheet up for the parts, down to see the whole schema.
-              <app-icon class="inline" name="arrow-up" [size]="13" /> goes to the folder above, the folder's name opens Sheets, and
+              <app-icon class="inline" name="arrow-up" [size]="13" /> goes to the folder above, the folder's name opens Sheets, <app-icon class="inline" name="search" [size]="13" /> finds, and
               <app-icon class="inline" name="more" [size]="13" /> holds Scan, Group by, Expand all, Collapse all, and Landscape or Portrait.
             </li>
             <li>With more than one state scanned, the row above it compares two of them: a part is green where it was added, amber where it changed and dashed red where it was removed; a

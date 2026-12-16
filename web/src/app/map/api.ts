@@ -188,6 +188,34 @@ export interface SheetFlows {
   readonly flows: readonly FlowPath[];
 }
 
+/** What a name that was searched for names. */
+export type FoundKind = 'folder' | 'file' | 'class' | 'function';
+
+/**
+ * An element found by a part of its name. `id` is the element a sheet draws for it: the folder, the file, the class;
+ * for a class of data its file, and for a function the class or file it belongs to. `name` is what was found, as the
+ * code writes it: a file with its extension, a method with its class.
+ */
+export interface Match {
+  readonly id: string;
+  readonly name: string;
+  readonly kind: FoundKind;
+  readonly path: string;
+}
+
+/** What a search found: the nearest matches first, and how many there are in all. */
+export interface Finding {
+  readonly matches: readonly Match[];
+  readonly total: number;
+}
+
+/** Where named elements stand: the sheet of the nearest folder that holds them all, at a level that draws them. */
+export interface Pointing {
+  readonly sheet: string;
+  readonly level: Level;
+  readonly found: readonly { readonly name: string; readonly id: string }[];
+}
+
 /** Reads one of a map's answers, by its path below the map (`states/working/sheets`). */
 export type Fetch = <T>(path: string) => Promise<T>;
 

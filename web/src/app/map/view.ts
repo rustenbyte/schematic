@@ -1,4 +1,5 @@
 import type { Detour, Part, Status } from './api';
+import { crowded, FAR, nameWeight, type FarName } from './far';
 import type { Layout, PlacedPart, Stub } from './layout';
 import type { Drawing, Highlight, Point, Wire } from './model';
 import {
@@ -42,6 +43,8 @@ function letter(index: number): string {
 export interface SheetEvents {
   /** A part was clicked: show its details. */
   readonly part: (index: number) => void;
+  /** A part was double-clicked, or Enter pressed on the one selected: go into it. */
+  readonly open: (index: number) => void;
   /** A part was right-clicked, at a point of the window: offer what can be done with it. */
   readonly menu: (index: number, x: number, y: number) => void;
   readonly wire: (wire: Wire) => void;
@@ -63,6 +66,11 @@ export class SheetView {
   private portrait = false;
   /** What Claude showed on this sheet: lit while nothing is hovered or selected, marked always. */
   private pointing: Highlight | null = null;
+  /** Each part's name as a sheet shown small writes it, and the scale the names were last tidied at. */
+  private names: FarName[] = [];
+  private k = 1;
+  private tidied = 0;
+  private tidying = false;
 
   constructor(svg: SVGSVGElement, events: SheetEvents) {
     this.svg = svg;
@@ -221,6 +229,27 @@ export class SheetView {
         }
       }
     }
+    const calls = new Map<number, number>();
+    for (const wire of d.wires) {
+      for (const end of [wire.source, wire.target]) {
+        calls.set(end, (calls.get(end) ?? 0) + wire.count);
+      }
+    }
+    this.names = [...layout.parts].map(([index, placed]) => {
+      const part = at(d.sheet.parts, index);
+      return {
+        index,
+        x: placed.x + placed.w / 2,
+        y: placed.y + placed.h / 2,
+        letters: part.title.length,
+        weight: nameWeight(part, calls.get(index) ?? 0),
+      };
+    });
+    // A title over a box of parts is written larger: it takes the room of more letters, and no name is written over it.
+    [...layout.groups.values()].forEach((group, n) => {
+      this.names.push({ index: -1 - n, x: group.x + 14, y: group.y + 23, letters: group.title.length * 1.25, weight: 0, title: true });
+    });
+    this.tidied = 0;
     for (const [index, placed] of layout.parts) {
       const id = at(d.sheet.parts, index).id;
       const before = previous.get(id);
@@ -256,10 +285,42 @@ export class SheetView {
     return view;
   }
 
+  /**
+   * The drawing is shown `k` times its size. Shown small (`FAR`), each part's name is written at one size on the
+   * screen: the names that would be written over each other give way, the ones that matter less first.
+   */
+  scaled(k: number): void {
+    this.k = k;
+    if (k >= FAR || this.tidying) return;
+    this.tidying = true;
+    requestAnimationFrame(() => {
+      this.tidying = false;
+      this.tidy();
+    });
+  }
+
+  private tidy(): void {
+    if (this.k >= FAR || this.k === this.tidied) return;
+    this.tidied = this.k;
+    const out = crowded(this.names, this.k);
+    for (const node of this.svg.querySelectorAll('[data-part]')) {
+      node.classList.toggle('crowded', out.has(Number(node.getAttribute('data-part'))));
+    }
+  }
+
   /** Light the selected parts and wires, with the parts and wires next to them. */
   select(selection: Highlight | null): void {
     this.selection = selection;
     this.focus(null);
+    // Enter and Space go to the part in focus: where a part of this drawing has it, it follows the selection.
+    const one =
+      selection !== null && selection.wires.length === 0 && selection.parts.length === 1
+        ? selection.parts[0]
+        : undefined;
+    const active = document.activeElement;
+    if (one !== undefined && active instanceof SVGElement && this.svg.contains(active)) {
+      this.svg.querySelector<SVGGElement>(`[data-part="${one}"]`)?.focus({ preventScroll: true });
+    }
   }
 
   /** Mark the parts and wires Claude showed, and light them alone while nothing else is chosen. */
@@ -363,7 +424,7 @@ export class SheetView {
         'data-part': index,
         tabindex: 0,
         role: 'button',
-        'aria-label': `${part.title}: details, or the context menu key for more`,
+        'aria-label': `${part.title}: details, Enter again to go into it, or the context menu key for more`,
       },
       parent,
     );
@@ -373,10 +434,20 @@ export class SheetView {
         this.events.part(index);
       }
     });
+    g.addEventListener('dblclick', (event) => {
+      event.stopPropagation();
+      if (!this.events.dragging()) {
+        this.events.open(index);
+      }
+    });
     g.addEventListener('keydown', (event) => {
       if (event.key === 'Enter' || event.key === ' ') {
         event.preventDefault();
-        this.events.part(index);
+        // The page's own Enter goes into the part selected: here the part in focus is what is meant.
+        event.stopPropagation();
+        const chosen = this.selection?.wires.length === 0 && this.selection.parts.length === 1 && this.selection.parts[0] === index;
+        if (event.key === 'Enter' && chosen) this.events.open(index);
+        else this.events.part(index);
       }
       if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
         event.preventDefault();
@@ -394,6 +465,7 @@ export class SheetView {
     const { w, h } = placed;
     if (part.kind === 'library') {
       this.library(g, part, index, w, h);
+      text(g, w / 2, h / 2, part.title, 'far-name');
       return g;
     }
     if (part.kind === 'module') {
@@ -452,6 +524,7 @@ export class SheetView {
         this.eastPin(g, w, port.y);
       }
     }
+    text(g, w / 2, h / 2, part.title, 'far-name');
     return g;
   }
 
