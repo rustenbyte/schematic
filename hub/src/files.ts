@@ -429,7 +429,7 @@ export function filesSurface(files: ProjectFiles): Surface<FilesSight, FilesShow
       // them. Its workflow's Files shows that worktree. Without one (it was put away), the project's.
       const own = worktreePath(projectPath, chatId)
       const given = asked.path.trim()
-      const path = given.startsWith(own + sep) ? relative(own, given) : given
+      const path = given.startsWith(own + sep) ? relative(own, given).split(sep).join('/') : given
       const root = (await stat(own).catch(() => null))?.isDirectory() === true ? own : projectPath
       const file = await files.read(root, inProject(projectPath, path))
       let line = lineNumber(asked.line, 'line')
@@ -472,7 +472,8 @@ export function readFilesSight(given: Record<string, unknown>): FilesSight {
 
 /** A path as Claude gives it, absolute or relative to the project, made relative to the project. */
 function inProject(projectPath: string, path: string): string {
-  if (!isAbsolute(path)) return path
+  // On Windows Claude may name a file as Windows does (`src\app.ts`): the files are named with `/` here.
+  if (!isAbsolute(path)) return process.platform === 'win32' ? path.replaceAll('\\', '/') : path
   const inside = relative(projectPath, path)
   if (inside === '' || inside.startsWith('..') || isAbsolute(inside)) throw new UserError(`${path} is not in this project`)
   return inside.split(sep).join('/')

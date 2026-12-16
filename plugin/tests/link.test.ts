@@ -33,6 +33,10 @@ function world(
     inbox?: Record<string, unknown>[]
     /** What the small model replies, or nothing for none. */
     reply?: string
+    /** Where the hub's link is (`CI_SOCKET`): its Unix socket, or on Windows an address on 127.0.0.1. */
+    socket?: string
+    /** The hub told Claude at the start what the plugin would (`CI_TOLD`), as it does on Windows. */
+    told?: boolean
   } = {},
 ) {
   const posted: Posted[] = []
@@ -42,11 +46,13 @@ function world(
   const described: string[] = []
   const ran: string[][] = []
   const fetched: string[] = []
+  const sockets: (string | undefined)[] = []
   const completions: { model: string; system?: unknown; prompt: unknown }[] = []
-  const env: Record<string, string> = options.linked === false ? {} : { CI_SOCKET: '/tmp/ci-test.sock', CI_CHAT: 'chat1', CI_SECRET: 'secret1' }
+  const env: Record<string, string> = options.linked === false ? {} : { CI_SOCKET: options.socket ?? '/tmp/ci-test.sock', CI_CHAT: 'chat1', CI_SECRET: 'secret1' }
   if (options.schematic !== undefined) env['CI_SCHEMATIC'] = options.schematic
   if (options.github !== undefined) env['CI_GITHUB'] = options.github
   if (options.project !== undefined) env['CI_PROJECT'] = options.project
+  if (options.told === true) env['CI_TOLD'] = '1'
   mock.env(on, env)
   const clock = mock.clock(on, { now: 1000 })
   on('session.id', () => ({ value: 'session-1' }))
@@ -65,6 +71,7 @@ function world(
   })
   on('http.fetch', (_$, e) => {
     fetched.push(`${e.init?.method ?? 'GET'} ${e.url}`)
+    sockets.push(e.init?.socketPath)
     const body = typeof e.init?.body === 'string' ? e.init.body : '[]'
     if (e.url.endsWith('/events')) posted.push(...(JSON.parse(body) as Posted[]))
     let text = '[]'
@@ -137,7 +144,7 @@ function world(
     return { turnId: e.turnId, index: e.index, answer: 'Hello', toolUses: [], stopReason: 'end_turn', usage: null } as never
   })
   on('turn.complete', () => ({ text: 'Hello', usage: { input_tokens: 1, output_tokens: 2 } }) as never)
-  return { posted, uploaded, asked, clock, registered, described, ran, fetched, completions, types: () => posted.map((event) => event.type) }
+  return { posted, uploaded, asked, clock, registered, described, ran, fetched, sockets, completions, types: () => posted.map((event) => event.type) }
 }
 
 const start = { cwd: '/tmp/project', surface: 'terminal' as const, isInteractive: true }
@@ -282,6 +289,12 @@ test('without GitHub or a worktree there is no work_ready', async ($, on) => {
   const w = world(on, { project: '/tmp/project' })
   await $.session.start(start)
   expect(w.registered).not.toContain('work_ready')
+})
+
+test('where the hub told Claude at the start itself, the plugin does not say it a second time', async ($, on) => {
+  world(on, { project: '/tmp/project', github: 'acme/shop', told: true })
+  await $.session.start(start)
+  expect(await $.classic.SessionStart({ source: 'startup' } as never)).toEqual({})
 })
 
 test('an unlinked session adds nothing at its start', async ($, on) => {
@@ -609,4 +622,19 @@ test('without the hub a prompt is not asked about', async ($, on) => {
   const typed = await $.classic.UserPromptSubmit({ prompt: 'Zeg eens' } as never)
   expect(typed.additionalContext).toBeUndefined()
   expect(w.fetched).toEqual([])
+})
+
+test('the hub is reached over its Unix socket, under the name hub', async ($, on) => {
+  const w = world(on)
+  await $.session.start(start)
+  expect(w.fetched).toContain('POST http://hub/link/chat1/events')
+  expect([...new Set(w.sockets)]).toEqual(['/tmp/ci-test.sock'])
+})
+
+test('where the link is an address on this machine, as on Windows, the hub is reached at it and over no socket', async ($, on) => {
+  const w = world(on, { socket: 'http://127.0.0.1:4399' })
+  await $.session.start(start)
+  expect(w.fetched).toContain('POST http://127.0.0.1:4399/link/chat1/events')
+  expect(w.fetched.filter((call) => !call.includes(' http://127.0.0.1:4399/link/chat1/'))).toEqual([])
+  expect([...new Set(w.sockets)]).toEqual([undefined])
 })

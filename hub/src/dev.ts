@@ -14,7 +14,9 @@ const port = at === -1 ? process.env.PORT : process.argv[at + 1]
 const dataDir = process.env.CI_DATA_DIR ?? join(repo, '.dev', 'hub')
 mkdirSync(dataDir, { recursive: true })
 const configFile = join(dataDir, 'config.json')
-if (!existsSync(configFile)) writeFileSync(configFile, `${JSON.stringify({ appPorts: [] }, null, 2)}\n`)
+// On Windows the plugin's link is a port: this hub's is another than the one of the hub you use (4399).
+const first = process.platform === 'win32' ? { appPorts: [], linkPort: 4389 } : { appPorts: [] }
+if (!existsSync(configFile)) writeFileSync(configFile, `${JSON.stringify(first, null, 2)}\n`)
 process.env.CI_DATA_DIR = dataDir
 if (port !== undefined) process.env.CI_PORT = port
 await import('./main.ts')

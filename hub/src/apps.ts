@@ -185,7 +185,7 @@ function folderOf(value: unknown, name: string): string {
   if (typeof value !== 'string') throw new UserError(`cwd of ${name} must be text`)
   const given = value.replace(/^\$\{workspaceFolder\}\/?/, '')
   if (given === '' || given === '.') return ''
-  const folder = normalize(given).replace(/\/+$/, '')
+  const folder = normalize(given).replace(process.platform === 'win32' ? /[\\/]+$/ : /\/+$/, '')
   if (isAbsolute(folder) || folder === '..' || folder.startsWith(`..${sep}`)) throw new UserError(`cwd of ${name} must be a folder of the project`)
   return folder
 }
@@ -459,7 +459,9 @@ export class Apps extends EventEmitter<{ app: [AppEvent] }> {
 
   /** Runs a command for a server, its output kept as the server's; answers its exit code. */
   private watch(run: Run, server: Server, command: string, args: string[], cwd: string, env: NodeJS.ProcessEnv): Promise<number> {
-    const child = spawn(process.execPath, ['-e', WATCHDOG, JSON.stringify([command, ...args])], { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] })
+    // On Windows the watchdog is another one (watchdog-windows.cjs): there is no process group to signal there.
+    const watchdog = process.platform === 'win32' ? [join(import.meta.dirname, 'watchdog-windows.cjs')] : ['-e', WATCHDOG]
+    const child = spawn(process.execPath, [...watchdog, JSON.stringify([command, ...args])], { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
     server.child = child
     let partial = ''
     const take = (chunk: Buffer) => {

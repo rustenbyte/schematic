@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { type Chats, UserError } from './chats.ts'
+import { commandOf } from './command.ts'
 import type { Config } from './config.ts'
 import { githubRepo } from './projects.ts'
 import type { Surface } from './surfaces.ts'
@@ -643,7 +644,7 @@ export class GitHub extends EventEmitter<{ github: [GitHubEvent] }> {
     const args = ['api', '-X', method, path]
     for (const [key, value] of Object.entries(fields)) args.push(typeof value === 'string' ? '-f' : '-F', `${key}=${value === null ? 'null' : value}`)
     return new Promise((resolvePromise, reject) => {
-      execFile(this.config.ghBin, args, { timeout: 60_000 }, (error, stdout, stderr) => {
+      execFile(...commandOf(this.config.ghBin, args), { timeout: 60_000, windowsHide: true }, (error, stdout, stderr) => {
         if (error === null) return resolvePromise(stdout === '' ? null : JSON.parse(stdout))
         let said = ''
         try {
@@ -661,7 +662,7 @@ export class GitHub extends EventEmitter<{ github: [GitHubEvent] }> {
     const args = ['api', 'graphql', '-f', `query=${query}`]
     for (const [key, value] of Object.entries(variables)) args.push(typeof value === 'string' ? '-f' : '-F', `${key}=${value}`)
     return new Promise((resolvePromise, reject) => {
-      execFile(this.config.ghBin, args, { timeout: 60_000, maxBuffer: 64 * 1024 * 1024 }, (error, stdout, stderr) => {
+      execFile(...commandOf(this.config.ghBin, args), { timeout: 60_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
         let parsed: { data?: T; errors?: { message: string }[] } | undefined
         try {
           parsed = JSON.parse(stdout) as { data?: T; errors?: { message: string }[] }

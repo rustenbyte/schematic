@@ -1,0 +1,65 @@
+# The checks of CLAUDE.md, on the Mac the app is made for: a change made elsewhere is not done until they pass here.
+name: checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    # One shell on both: it stops at the first command that fails, which PowerShell's does not.
+    shell: bash
+
+jobs:
+  checks:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macOS, os: macos-latest }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - uses: astral-sh/setup-uv@v6
+
+      - name: The map engine
+        working-directory: schematic
+        run: |
+          uv sync
+          npm ci --prefix tests/angular
+          npx --prefix tests/angular playwright install chromium
+          uv run ruff check src tests
+          uv run ruff format --check src tests
+          uv run mypy
+          uv run pytest
+
+      - name: The hub
+        working-directory: hub
+        run: |
+          npm ci
+          npm test
+          npx tsc -p .
+
+      - name: The plugin
+        working-directory: plugin
+        run: |
+          npm install --global @anthropic-ai/claude-code
+          claude plugin validate .
+          claude plugin test .
+
+      - name: The web app
+        working-directory: web
+        run: |
+          npm ci
+          npx ng test --watch=false
+          npx ng build

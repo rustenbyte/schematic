@@ -8,7 +8,7 @@ import { afterEach, beforeEach, test } from 'node:test'
 import { focusOf, parseNameStatus, parseNumstat } from './accept.ts'
 import type { ChatView } from './chats.ts'
 import { serveLink } from './link.ts'
-import { fakePullGh, fakeSchematic, type Rig, rig } from './testing.ts'
+import { fakePullGh, fakeSchematic, linkOf, type Rig, rig } from './testing.ts'
 
 const git = (cwd: string, ...args: string[]): string =>
   execFileSync('git', ['-C', cwd, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args], {
@@ -240,7 +240,7 @@ test('the plugin puts work to the person over the link, and hears why it was ref
     const post = (body: unknown) =>
       new Promise<{ status: number; body: Record<string, unknown> }>((resolve, reject) => {
         const sent = request(
-          { socketPath: r.chats.socketPath, method: 'POST', path: `/link/${chat.id}/work`, headers: { 'content-type': 'application/json', 'x-ci-secret': secret } },
+          { ...linkOf(r.chats.socketPath), method: 'POST', path: `/link/${chat.id}/work`, headers: { 'content-type': 'application/json', 'x-ci-secret': secret } },
           (response) => {
             let text = ''
             response.on('data', (chunk) => (text += chunk))

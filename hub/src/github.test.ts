@@ -7,7 +7,7 @@ import type { GitHubDetail, GitHubShow, GitHubView } from './github.ts'
 import { serveLink } from './link.ts'
 import { githubRepo, remotesOf, repoOfUrl } from './projects.ts'
 import type { ShowEvent } from './surfaces.ts'
-import { fakeGh, type Rig, rig } from './testing.ts'
+import { fakeGh, linkOf, type Rig, rig } from './testing.ts'
 import { Web } from './web.ts'
 
 let r: Rig
@@ -42,6 +42,7 @@ function call(options: { method?: string; path: string; headers?: Record<string,
         host: '127.0.0.1',
         port: options.socketPath === undefined ? r.config.port : undefined,
         socketPath: options.socketPath,
+        ...(options.socketPath === undefined ? {} : linkOf(options.socketPath)),
         method: options.method ?? 'GET',
         path: options.path,
         headers: { 'content-type': 'application/json', ...options.headers },
@@ -263,7 +264,8 @@ test('while the surface is in sight, a chat of the project ending a turn reads G
   await call({ path: `/api/projects/${alpha.id}/github` })
   const ended = async () => {
     r.chats.emit('hub', { kind: 'event', event: { seq: 1, chatId: chat.id, at: 0, type: 'turn.end', data: {} } })
-    await new Promise((resolve) => setTimeout(resolve, 300))
+    // On Windows the stand-in for gh is started by Node each time, which takes longer.
+    await new Promise((resolve) => setTimeout(resolve, process.platform === 'win32' ? 2000 : 300))
   }
   await ended()
   assert.equal((await calls()).length, 3, 'not in sight: nothing read')

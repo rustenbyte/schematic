@@ -4,7 +4,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from schematic.board import Board
-from schematic.engine import serve_engine
+from schematic.engine import serve_engine, serve_engine_on_loopback
 from schematic.errors import SchematicError, TargetError
 from schematic.revision import Repository
 from schematic.routes import Routes
@@ -90,6 +90,9 @@ class Commands:
         return lines
 
     def engine(self, arguments: argparse.Namespace) -> list[str]:
+        if arguments.tcp:
+            serve_engine_on_loopback(until_eof=bool(arguments.until_eof))
+            return []
         serve_engine(Path(arguments.socket), until_eof=bool(arguments.until_eof))
         return []
 
@@ -133,7 +136,14 @@ def parser() -> argparse.ArgumentParser:
     flow = verbs.add_parser("flow", help="the path one recorded flow took, against the paths it may take")
     flow.add_argument("name", help="the flow's name, or its test id")
     engine = verbs.add_parser("engine", help="serve the sheets of any project as JSON on a Unix socket, for the hub")
-    engine.add_argument("--socket", required=True, help="the path of the socket to listen on")
+    where = engine.add_mutually_exclusive_group(required=True)
+    where.add_argument("--socket", help="the path of the socket to listen on")
+    where.add_argument(
+        "--tcp",
+        action="store_true",
+        help="where there is no Unix socket (Windows): listen on a free port of 127.0.0.1, for requests that carry "
+        "the token in SCHEMATIC_ENGINE_TOKEN",
+    )
     engine.add_argument(
         "--until-eof", action="store_true", help="stop when the standard input closes, as it does when the hub stops"
     )
