@@ -35,8 +35,9 @@ function Run($what, [scriptblock]$command) {
 
 if (-not $Node) { $Node = Find 'node.exe' }
 if (-not $Node -or -not (Test-Path $Node)) { Fail 'node is missing (Node 24.15 or later): unpack the Windows zip from nodejs.org and pass its node.exe with -Node' }
-& $Node -e 'const [a,b]=process.versions.node.split(".").map(Number); process.exit(a>24||(a===24&&b>=15)?0:1)'
-if ($LASTEXITCODE -ne 0) { Fail "node $(& $Node --version) is too old: the web app's build needs 24.15 or later. Pass a newer one with -Node" }
+# Compared here, not in a line of JavaScript given to node: Windows PowerShell 5.1 takes the double quotes out of one.
+$version = (& $Node --version).TrimStart('v').Split('.')
+if (-not ([int]$version[0] -gt 24 -or ([int]$version[0] -eq 24 -and [int]$version[1] -ge 15))) { Fail "node $($version -join '.') is too old: the web app's build needs 24.15 or later. Pass a newer one with -Node" }
 if (-not (Find 'git.exe')) { Fail 'git is missing' }
 if (-not (Find 'uv.exe')) { Fail 'uv is missing (for the map engine): https://docs.astral.sh/uv/' }
 if (-not $Claude) {
@@ -75,7 +76,7 @@ if (-not (Test-Path $config)) {
   [System.IO.File]::WriteAllText($config, (($first | ConvertTo-Json) + "`n"), $utf8)
   "Wrote ${config}: set roots to the folders that hold your projects"
 }
-if (-not (Find 'gh.exe')) { 'gh is not on the PATH: the GitHub view and Work to accept are off until it is (or ghBin in config.json names it)' }
+if (-not (Find 'gh.exe') -and -not (Get-Content $config -Raw | ConvertFrom-Json).ghBin) { 'gh is not on the PATH: the GitHub view and Work to accept are off until it is (or ghBin in config.json names it)' }
 
 if ($NoStartup) {
   'Built. Start the hub with ops\hub.ps1 start'
