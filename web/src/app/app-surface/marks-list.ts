@@ -141,7 +141,8 @@ import { changeWords, type Markup, markWhat } from './marks';
     .row:hover { background: var(--surface-2); }
     .row.static:hover { background: none; }
     .row:focus-visible { outline: none; box-shadow: 0 0 0 1px var(--accent); }
-    .n { flex: none; display: grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: #e5484d; color: #fff; font-size: 11px; font-weight: 650; font-variant-numeric: tabular-nums; }
+    /* The pins' colour on the page (the overlay's ACCENT), so a number here is the one there. */
+    .n { flex: none; display: grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: #0b9be6; color: #fff; font-size: 11px; font-weight: 650; font-variant-numeric: tabular-nums; }
     .n.dashed { background: none; border: 1.5px dashed var(--accent); color: var(--accent); }
     .sent .n { background: var(--surface-2); color: var(--muted); border: 1px solid var(--border); }
     .body { min-width: 0; display: flex; flex-direction: column; gap: 1px; }

@@ -133,8 +133,9 @@ export const WRITE_LAUNCH =
           }
           @if (layout.wide()) {
             @if (running()) {
-              <button type="button" class="btn small ghost" (click)="restart()" title="Restart the app's servers"><app-icon name="refresh" [size]="14" /> Restart</button>
-              <button type="button" class="btn small ghost" (click)="stop()" title="Stop the app's servers"><app-icon name="stop" [size]="14" /> Stop</button>
+              <!-- With Mark up's tools in the row, these are their icons only. -->
+              <button type="button" class="btn small ghost" (click)="restart()" title="Restart the app's servers" aria-label="Restart"><app-icon name="refresh" [size]="14" />{{ markup.on() ? '' : ' Restart' }}</button>
+              <button type="button" class="btn small ghost" (click)="stop()" title="Stop the app's servers" aria-label="Stop"><app-icon name="stop" [size]="14" />{{ markup.on() ? '' : ' Stop' }}</button>
             } @else if (v.servers.length) {
               <button type="button" class="btn small" (click)="start()" title="Run the app from the chat's worktree"><app-icon name="play" [size]="14" /> Start</button>
             }

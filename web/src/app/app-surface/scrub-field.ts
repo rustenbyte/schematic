@@ -28,10 +28,10 @@ export function stepped(value: string, by: number, min: number, max: number, uni
   selector: 'app-scrub-field',
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <label class="field" [class.scrubbing]="scrubbing()">
+    <label class="scrub" [class.scrubbing]="scrubbing()">
       <span class="name" [class.can]="scrubbable()" (pointerdown)="down($event)" [title]="scrubbable() ? 'Drag sideways to change it' : ''">{{ label() }}</span>
       <input
-        class="input"
+        class="number"
         [value]="text()"
         (keydown)="key($event)"
         (change)="typed($any($event.target).value)"
@@ -44,12 +44,12 @@ export function stepped(value: string, by: number, min: number, max: number, uni
   `,
   styles: `
     :host { display: block; min-width: 0; }
-    .field { display: flex; align-items: center; gap: 4px; min-width: 0; height: 26px; padding: 0 2px 0 6px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); }
-    .field:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+    .scrub { display: flex; flex-direction: row; align-items: center; gap: 4px; min-width: 0; height: 26px; padding: 0 2px 0 6px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); }
+    .scrub:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
     .name { flex: none; min-width: 12px; color: var(--muted); font-size: var(--fs-xs); user-select: none; }
     .name.can { cursor: ew-resize; }
     .scrubbing .name { color: var(--accent); }
-    .input { flex: 1; min-width: 0; width: 100%; padding: 2px 4px; border: 0; background: none; color: var(--text); font: inherit; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; outline: none; box-shadow: none; }
+    .number { flex: 1; min-width: 0; width: 100%; height: auto; padding: 2px 4px; border: 0; background: none; color: var(--text); font: inherit; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; outline: none; box-shadow: none; }
   `,
 })
 export class ScrubField {

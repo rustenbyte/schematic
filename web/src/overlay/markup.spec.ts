@@ -186,6 +186,16 @@ describe('Mark up', () => {
     expect(app.heard).toEqual([]);
   });
 
+  it("takes the keys on a click from a field of the app's, so that the tools' keys come to it", async () => {
+    const app = await page('<input class="search"><button class="pay">Pay now</button>');
+    const search = app.doc.querySelector('input') as HTMLInputElement;
+    app.send({ kind: 'markup', on: true, tool: 'note' });
+    await app.settle();
+    search.focus();
+    app.click(app.doc.querySelector('button') as HTMLButtonElement);
+    expect(app.doc.activeElement).not.toBe(search);
+  });
+
   it("an empty note on an element is no mark; Esc drops a note", async () => {
     const app = await page('<button class="pay">Pay now</button>');
     const button = app.doc.querySelector('button') as HTMLButtonElement;

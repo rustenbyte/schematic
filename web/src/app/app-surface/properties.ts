@@ -19,6 +19,11 @@ export function clear(value: string): boolean {
   return value === '' || value === 'transparent' || /^rgba\([^)]*,\s*0\)$/.test(value.replace(/\s+/g, ' ')) || /\/\s*0\)$/.test(value);
 }
 
+/** Whether a value is one the property takes, as the browser reads CSS: a word typed in a number's field is not. */
+export function valid(name: string, value: string): boolean {
+  return typeof CSS === 'undefined' || typeof CSS.supports !== 'function' || CSS.supports(name, value);
+}
+
 const WEIGHTS = ['100', '200', '300', '400', '500', '600', '700', '800', '900'];
 const ALIGNS: readonly { value: string; label: string }[] = [
   { value: 'left', label: 'Left' },
@@ -185,6 +190,7 @@ export class Properties {
   }
 
   protected set(name: string, change: { value: string; scrubbing: boolean }): void {
+    if (!valid(name, change.value)) return;
     this.markup().restyle(name, change.value, this.path(), change.scrubbing ? `${name}` : null);
   }
 
@@ -198,6 +204,7 @@ export class Properties {
    */
   protected stroke(name: string, change: { value: string; scrubbing: boolean }): void {
     const markup = this.markup();
+    if (!valid(name, change.value)) return;
     const run = change.scrubbing ? name : `${name} ${Date.now()}`;
     markup.restyle(name, change.value, this.path(), run);
     if (this.value('border-style') === 'none' || this.value('border-style') === '') markup.restyle('border-style', 'solid', this.path(), run);

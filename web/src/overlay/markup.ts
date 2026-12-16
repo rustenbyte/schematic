@@ -183,10 +183,12 @@ function hasChanges(mark: Mark): boolean {
   return mark.changes.text !== null || mark.changes.move !== null || Object.keys(mark.changes.style).length > 0;
 }
 
-/** An element, briefly, for the words of where something landed: `<ul.items>`. */
+/** An element, briefly, for the words of where something landed: `<li.row> "Website redesign"`, so one of its kind is told apart. */
 function brief(element: Element): string {
   const first = [...element.classList].find((name) => !/^(ng-|cdk-)/.test(name));
-  return `<${element.tagName.toLowerCase()}${first === undefined ? '' : `.${first}`}>`;
+  const words = (element.textContent ?? '').replace(/\s+/g, ' ').trim();
+  const said = words === '' ? '' : ` "${words.length > 30 ? `${words.slice(0, 29)}…` : words}"`;
+  return `<${element.tagName.toLowerCase()}${first === undefined ? '' : `.${first}`}>${said}`;
 }
 
 /** Where a label `width` wide starts over something at `left`: in the page, `page` wide. */
@@ -846,6 +848,11 @@ export function install(host: MarkupHost): Markup {
 
   const onDown = (event: PointerEvent, ours: boolean) => {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
+    // The click itself gives nothing the focus (its default is stopped, the app's): the page takes the keys from a
+    // field of the workbench or of the app, so that the tools' keys come here.
+    const active = doc.activeElement;
+    if (active instanceof win.HTMLElement && active !== holder && active !== doc.body && !(editing !== null && editing.span.contains(active))) active.blur();
+    win.focus();
     const x = event.clientX;
     const y = event.clientY;
     if (editing !== null) finishEdit(true);
