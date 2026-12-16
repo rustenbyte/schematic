@@ -174,6 +174,30 @@ export function buildOption(show: AppShow, index: number): string {
   return option === undefined ? '' : `Build option ${LETTERS[index]} (“${option.label}”) of what you showed on the app.`;
 }
 
+/** What the person thinks of what Claude showed on the app, or of one of its options. */
+export type Reaction = 'like' | 'dislike';
+
+/**
+ * What Claude showed, or one of its options (`index`), as the person names it back to Claude: `option B (“Compact”)
+ * of what you showed on the app`, `what you showed on the app (“The total is cut off”, /cart, button.pay)`.
+ */
+export function shownName(show: AppShow, index: number | null = null): string {
+  const option = index === null ? undefined : show.options[index];
+  if (option !== undefined) return `option ${LETTERS[index ?? 0]} (“${option.label}”) of what you showed on the app`;
+  const where = [show.note === '' ? '' : `“${show.note}”`, show.path ?? '', show.selector ?? ''].filter((part) => part !== '');
+  return `what you showed on the app${where.length === 0 ? '' : ` (${where.join(', ')})`}`;
+}
+
+/** What the workflow's chat is told when the person likes or dislikes what Claude showed, or one of its options. */
+export function reactTo(show: AppShow, reaction: Reaction, index: number | null = null): string {
+  return `${reaction === 'like' ? 'I like' : 'I don’t like'} ${shownName(show, index)}.`;
+}
+
+/** What goes into the chat's box for the person to comment on what Claude showed, or on one of its options. */
+export function commentOn(show: AppShow, index: number | null = null): string {
+  return `About ${shownName(show, index)}:`;
+}
+
 /** What the engine answers for names on the map: the sheet that holds them, and the parts it found. */
 export type Pointing = { sheet: string; level: string; found: (MapElement & { name: string })[]; unknown: { name: string; candidates: string[] }[] };
 

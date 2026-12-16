@@ -16,7 +16,7 @@ import {
 import { Router } from '@angular/router';
 import type { OverlayComponent, OverlaySelection, ToOverlay } from '../../overlay/overlay';
 import { Api, type AppShow, type AppView } from '../api';
-import { ContextMenu, type MenuEntry } from '../context-menu';
+import { ContextMenu, MenuTrigger, type MenuEntry } from '../context-menu';
 import { Icon } from '../icon';
 import { Layout } from '../layout';
 import { Live } from '../live';
@@ -30,6 +30,7 @@ import { AppLog } from './log';
 import {
   aboutElement,
   buildOption,
+  commentOn,
   elementName,
   inProject,
   commandsToConfirm,
@@ -37,6 +38,8 @@ import {
   LETTERS,
   mapShowOf,
   type Pointing,
+  type Reaction,
+  reactTo,
   readOverlayMessage,
   serverState,
   shownServer,
@@ -59,7 +62,7 @@ export const WRITE_LAUNCH =
  */
 @Component({
   selector: 'app-app-page',
-  imports: [Icon, Workbench, DockTabBody, DockedChat, AppElement, AppLog],
+  imports: [Icon, Workbench, DockTabBody, DockedChat, AppElement, AppLog, MenuTrigger],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'onKey($event)', '(window:message)': 'onMessage($event)' },
   template: `
@@ -110,17 +113,40 @@ export const WRITE_LAUNCH =
       </ng-container>
       <div class="app-surface" #surface tabindex="-1">
         @if (pointer(); as p) {
-          <div class="pointer" role="status">
+          <!-- Right-click (or its ⋯) to like it, dislike it or comment on it. -->
+          <div class="pointer" role="status" [appMenu]="shownMenu()">
             <span class="pointer-mark" aria-hidden="true"><app-icon name="monitor" [size]="14" /></span>
             <div class="pointer-text">
-              <span class="pointer-from">Claude showed you this{{ p.from ? ' in ' + p.from : '' }}{{ outlineMissing() ? ': the element is not on this page' : '' }}</span>
+              <span class="pointer-from">
+                Claude showed you this{{ p.from ? ' in ' + p.from : '' }}{{ outlineMissing() ? ': the element is not on this page' : '' }}
+                @if (reactionOf(null); as r) {
+                  · <span class="reacted" [class]="r"><app-icon [name]="r === 'like' ? 'thumbs-up' : 'thumbs-down'" [size]="12" [stroke]="2" /></span>
+                  {{ r === 'like' ? 'You liked it' : 'You disliked it' }}
+                }
+              </span>
               @if (p.note) {
                 <span class="pointer-note">{{ p.note }}</span>
               }
               @if (p.what) {
                 <span class="pointer-what">{{ p.what }}</span>
               }
+              @if (unsent()) {
+                <span class="pointer-fault">{{ unsent() }}</span>
+              }
             </div>
+            <button
+              #react
+              type="button"
+              class="icon-btn"
+              [class.on]="contextMenu.isFrom(react)"
+              (click)="contextMenu.toggle(shownMenu(), react)"
+              title="Like, dislike or comment"
+              aria-label="Like, dislike or comment"
+              aria-haspopup="menu"
+              [attr.aria-expanded]="contextMenu.isFrom(react)"
+            >
+              <app-icon name="more" [size]="14" />
+            </button>
             <button type="button" class="icon-btn" (click)="clearShown()" title="Clear what Claude showed" aria-label="Clear what Claude showed">
               <app-icon name="x" [size]="14" />
             </button>
@@ -131,8 +157,19 @@ export const WRITE_LAUNCH =
             <span class="options-label">Try</span>
             <div class="seg">
               @for (option of options(); track $index) {
-                <button type="button" [class.on]="chosen() === $index" [attr.aria-pressed]="chosen() === $index" (click)="choose($index)" [title]="option.label">
+                <button
+                  type="button"
+                  [class.on]="chosen() === $index"
+                  [attr.aria-pressed]="chosen() === $index"
+                  (click)="choose($index)"
+                  [title]="option.label"
+                  [appMenu]="optionMenus()[$index] ?? []"
+                >
                   {{ letters[$index] }} <span class="option-name">{{ option.label }}</span>
+                  @if (reactionOf($index); as r) {
+                    <span class="reacted" [class]="r"><app-icon [name]="r === 'like' ? 'thumbs-up' : 'thumbs-down'" [size]="12" [stroke]="2" /></span>
+                    <span class="sr">{{ r === 'like' ? ', you liked it' : ', you disliked it' }}</span>
+                  }
                 </button>
               }
               <button type="button" [class.on]="chosen() === null" [attr.aria-pressed]="chosen() === null" (click)="choose(null)" title="The page as it is">Off</button>
@@ -251,7 +288,13 @@ export const WRITE_LAUNCH =
     .pointer-from { color: var(--muted); font-size: var(--fs-xs); }
     .pointer-note { color: var(--text); font-weight: 560; overflow-wrap: anywhere; }
     .pointer-what { color: var(--muted); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+    .pointer-fault { color: var(--fault); font-size: var(--fs-sm); }
     .pointer .icon-btn { flex: none; width: 26px; height: 26px; }
+    .pointer .icon-btn.on { background: var(--surface-2); color: var(--text); }
+    .reacted { display: inline-flex; vertical-align: -2px; }
+    .reacted.like { color: var(--added); }
+    .reacted.dislike { color: var(--removed); }
+    .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .options { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); flex: none; padding: var(--s2) var(--s3); border-bottom: 1px solid var(--border); background: var(--surface); font-size: var(--fs-ui); }
     .options-label { color: var(--muted); font-size: var(--fs-sm); }
     .option-name { max-width: 12rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
@@ -336,6 +379,28 @@ export class AppPage implements OnDestroy {
     const from = this.workspace.chat(show.chatId)?.title ?? '';
     return { from: from === '' ? '' : `“${from}”`, note: show.note, what: showWhat(show) };
   });
+  /** What the person told Claude they think of its shows and their options, by `reactionKey`: kept while the page is open. */
+  private readonly reactions = signal<ReadonlyMap<string, Reaction>>(new Map());
+  /** Why a like or a dislike did not reach the chat. */
+  protected readonly unsent = signal('');
+  /** The menu of what Claude showed: like it, dislike it or comment on it, and the same for the option being tried. */
+  protected readonly shownMenu = computed<MenuEntry[]>(() => {
+    const show = this.shown();
+    if (show === null) return [];
+    const chosen = this.chosen();
+    const items = this.feedback(null);
+    if (chosen !== null && show.options[chosen] !== undefined) items.push('separator', ...this.feedback(chosen));
+    items.push('separator', { label: 'Clear', icon: 'x', run: () => this.clearShown() });
+    return items;
+  });
+  /** Each option's menu: like it, dislike it or comment on it, or have it built. */
+  protected readonly optionMenus = computed<MenuEntry[][]>(() =>
+    this.options().map((_, index) => [
+      ...this.feedback(index),
+      'separator',
+      { label: `Build option ${LETTERS[index]}`, icon: 'sparkle', run: () => this.build(index) },
+    ]),
+  );
   protected readonly tabs = computed<readonly DockTab[]>(() => {
     const problems = this.view()?.run?.problems.length ?? 0;
     return [
@@ -442,6 +507,7 @@ export class AppPage implements OnDestroy {
     this.chosen.set(null);
     this.outlineMissing.set(false);
     this.notice.set('');
+    this.unsent.set('');
     this.path.set('/');
     this.title.set('');
     this.wanted = '/';
@@ -607,6 +673,7 @@ export class AppPage implements OnDestroy {
 
   /** Shows what Claude showed: its page, its element outlined, its options with the first one on. */
   private apply(show: AppShow): void {
+    if (this.shown() !== show) this.unsent.set('');
     this.shown.set(show);
     this.outlineMissing.set(false);
     this.chosen.set(show.options.length > 0 ? 0 : null);
@@ -619,6 +686,7 @@ export class AppPage implements OnDestroy {
 
   protected clearShown(): void {
     this.shown.set(null);
+    this.unsent.set('');
     this.chosen.set(null);
     this.outlineMissing.set(false);
     this.post({ source: 'schematic', kind: 'clear' });
@@ -632,12 +700,68 @@ export class AppPage implements OnDestroy {
     this.post({ source: 'schematic', kind: 'css', css: option?.css ?? null, component: option?.component ?? null });
   }
 
-  /** Asks the workflow's chat to build the option on. */
-  protected build(): void {
+  /** Asks the workflow's chat to build the option on, or another one (from its menu), which goes on first. */
+  protected build(index = this.chosen()): void {
     const show = this.shown();
-    const index = this.chosen();
     if (show === null || index === null) return;
+    if (index !== this.chosen()) this.choose(index);
     this.draft(buildOption(show, index));
+  }
+
+  /** Where a reaction to a show, or to one of its options, is kept: the same show shown again keeps it. */
+  private reactionKey(show: AppShow, index: number | null): string {
+    return `${show.chatId} ${show.at} ${index ?? 'shown'}`;
+  }
+
+  /** What the person told Claude they think of what it showed (`index` null) or of one of its options. */
+  protected reactionOf(index: number | null): Reaction | null {
+    const show = this.shown();
+    return show === null ? null : (this.reactions().get(this.reactionKey(show, index)) ?? null);
+  }
+
+  /** Like, Dislike and Comment, on what Claude showed (`index` null) or on one of its options. */
+  private feedback(index: number | null): MenuEntry[] {
+    const reaction = this.reactionOf(index);
+    const option = index === null ? '' : ` option ${LETTERS[index]}`;
+    return [
+      { label: `Like${option}`, icon: 'thumbs-up', checked: reaction === 'like', run: () => void this.react('like', index) },
+      { label: `Dislike${option}`, icon: 'thumbs-down', checked: reaction === 'dislike', run: () => void this.react('dislike', index) },
+      { label: index === null ? 'Comment…' : `Comment on${option}…`, icon: 'chat', run: () => this.comment(index) },
+    ];
+  }
+
+  /**
+   * Tells the workflow's chat at once that the person likes or dislikes what Claude showed, or one of its options, in
+   * their own words (queued while Claude works). The card says so; once said, the same again sends nothing.
+   */
+  private async react(reaction: Reaction, index: number | null): Promise<void> {
+    const show = this.shown();
+    if (show === null) return;
+    const key = this.reactionKey(show, index);
+    const was = this.reactions().get(key);
+    if (was === reaction) return;
+    this.reactions.update((now) => new Map(now).set(key, reaction));
+    this.unsent.set('');
+    const chatId = this.chatId();
+    this.workspace.sending(chatId);
+    try {
+      await this.api.send(chatId, reactTo(show, reaction, index));
+    } catch (error) {
+      this.reactions.update((now) => {
+        if (now.get(key) !== reaction) return now;
+        const next = new Map(now);
+        if (was === undefined) next.delete(key);
+        else next.set(key, was);
+        return next;
+      });
+      if (this.shown() === show) this.unsent.set(`The ${reaction} did not reach Claude: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  /** Puts what Claude showed, or one of its options, into the box of the workflow's chat, for the person to say more. */
+  private comment(index: number | null): void {
+    const show = this.shown();
+    if (show !== null) this.draft(commentOn(show, index));
   }
 
   protected setPicking(on: boolean): void {

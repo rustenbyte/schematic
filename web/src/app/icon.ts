@@ -44,6 +44,8 @@ const ICONS: Record<IconName, readonly string[]> = {
   refresh: ['M20 12a8 8 0 1 1-2.6-5.9', 'M20 4v5h-5'],
   branch: ['M6 3v12', 'M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', 'M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', 'M18 9a9 9 0 0 1-9 9'],
   chat: ['M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z'],
+  'thumbs-up': ['M7 10v11', 'M7 10l4-7.5a2 2 0 0 1 3 2.2L13 9h5.5a2 2 0 0 1 2 2.4l-1.6 8a2 2 0 0 1-2 1.6H4a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1z'],
+  'thumbs-down': ['M7 14V3', 'M7 14l4 7.5a2 2 0 0 0 3-2.2L13 15h5.5a2 2 0 0 0 2-2.4l-1.6-8a2 2 0 0 0-2-1.6H4a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1z'],
   grid: ['M4 4h6v6H4z', 'M14 4h6v6h-6z', 'M14 14h6v6h-6z', 'M4 14h6v6H4z'],
   sheet: ['M3 4h18v16H3z', 'M6.5 8h4v3.5h-4z', 'M13.5 12.5h4V16h-4z', 'M10.5 9.75h2v4.5h1'],
   // A sheet on its side or upright, with the way its calls run.
@@ -74,7 +76,7 @@ const ICONS: Record<IconName, readonly string[]> = {
 export type IconName =
   | 'chevron-left' | 'chevron-right' | 'chevron-down' | 'plus' | 'minus' | 'x' | 'check' | 'arrow-up' | 'more' | 'search'
   | 'terminal' | 'diff' | 'file' | 'pencil' | 'globe' | 'bolt' | 'list' | 'agent' | 'sparkle' | 'shield' | 'alert'
-  | 'info' | 'x-circle' | 'check-circle' | 'question' | 'folder' | 'branch' | 'chat' | 'grid' | 'gauge' | 'copy' | 'archive'
+  | 'info' | 'x-circle' | 'check-circle' | 'question' | 'folder' | 'branch' | 'chat' | 'thumbs-up' | 'thumbs-down' | 'grid' | 'gauge' | 'copy' | 'archive'
   | 'play' | 'power' | 'stop' | 'logo' | 'panel' | 'sun' | 'moon' | 'monitor' | 'folder-open' | 'code' | 'goto'
   | 'refresh' | 'sheet' | 'open' | 'issue' | 'pull' | 'milestone' | 'board' | 'mic' | 'pointer' | 'sidebar' | 'settings'
   | 'landscape' | 'portrait';

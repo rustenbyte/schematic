@@ -37,7 +37,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
       { keys: ['['], what: 'Fold the sidebar away, or show it again' },
       { keys: [']'], what: 'Show or hide the dock beside the view in the middle' },
       { keys: ['⌥1–⌥5'], what: 'The views of a workflow (Chat, App, Schema, Files, GitHub) or of a project, in the order of its top bar; while typing too' },
-      { keys: ['Right-click', 'Shift+F10', 'Menu key'], what: 'The menu of a workflow, a project, or a part of the schema' },
+      { keys: ['Right-click', 'Shift+F10', 'Menu key'], what: 'The menu of a workflow, a project, a part of the schema, or what Claude showed you on the app' },
       { keys: ['Shift+right-click'], what: 'The browser’s own menu instead' },
     ],
   },
@@ -485,6 +485,11 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               them, then Build this asks Claude to build the one on.
             </li>
             <li>
+              Right-click what Claude showed you (or its <app-icon class="inline" name="more" [size]="13" />), or one of its options, to
+              <strong>Like</strong> or <strong>Dislike</strong> it: the workflow's chat is told at once, in your words, and the card says what you
+              thought. <strong>Comment</strong> puts what it is about into the chat's box, for you to say more.
+            </li>
+            <li>
               The <strong>Log</strong> tab has what went wrong lately (errors in the page's console, requests the server failed) and each server's
               output. Claude reads the same.
             </li>
@@ -498,7 +503,8 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
         <section id="menus" aria-labelledby="menus-title">
           <h2 id="menus-title">Menus</h2>
           <p>
-            Right-click a workflow or a project in the sidebar, or a part of the schema, for what you can do with it. A project's menu opens its
+            Right-click a workflow or a project in the sidebar, a part of the schema, or what Claude showed you on the app, for what you can do with
+            it. A project's menu opens its
             views. The <app-icon class="inline" name="more" [size]="13" /> button on a workflow's chat has the same menu as its row. From the keyboard, <kbd>Shift+F10</kbd> or the
             menu key opens the menu of what has the focus. <kbd>Shift</kbd> with a right-click gives the browser's own menu, to copy a link.
           </p>
