@@ -48,6 +48,8 @@ export type HubEvent =
   | { kind: 'event'; event: ChatEvent }
   | { kind: 'delta'; chatId: string; turnId: string; step: number; index: number; text: string }
   | { kind: 'chat'; chat: ChatView }
+  /** A chat taken away: a new one left with nothing sent in it (`discard`). */
+  | { kind: 'gone'; chatId: string }
   | { kind: 'limits'; rateLimits: NonNullable<Usage['rateLimits']>; at: number }
 
 /** A mistake in what was asked: the web app shows it as said. */
@@ -504,6 +506,55 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     } catch (error) {
       this.notice(id, `Its worktree stays: ${(error as Error).message.trim().split('\n').pop()}`, 'error')
     }
+  }
+
+  /**
+   * Whether nothing was ever sent in the chat: no message reached its claude (from here or at its terminal), none
+   * waits to, Claude is not at work, and it keeps the name and the settings it was made with.
+   */
+  private unused(chat: ChatRecord): boolean {
+    const runtime = this.runtime(chat.id)
+    return (
+      !chat.launched &&
+      (chat.title === UNTITLED || chat.title === UNTITLED_BEFORE) &&
+      chat.model === null &&
+      chat.effort === null &&
+      runtime.queue.length === 0 &&
+      runtime.typedAt === undefined &&
+      runtime.status !== 'busy' &&
+      runtime.status !== 'waiting' &&
+      !this.store.hasEvent(chat.id, 'prompt')
+    )
+  }
+
+  /**
+   * Takes away a new workflow the person left with nothing sent in it, as if it never was: its claude, its worktree
+   * and branch, and all that was kept of it. One used in any way stays, and so does one whose worktree has changes.
+   * Says whether it went.
+   */
+  async discard(id: string): Promise<boolean> {
+    if (!this.unused(this.record(id))) return false
+    await this.stop(id, 'Left with nothing sent.')
+    const chat = this.record(id)
+    if (chat.worktree !== null && chat.branch !== null) {
+      try {
+        if ((await removeWorktree(chat.projectPath, chat.worktree, chat.branch)) === 'changed') {
+          this.notice(id, 'Left with nothing sent, but its worktree has changes: it stays.')
+          return false
+        }
+      } catch (error) {
+        this.notice(id, `Left with nothing sent, but its worktree stays: ${(error as Error).message.trim().split('\n').pop()}`, 'error')
+        return false
+      }
+    }
+    const now = this.store.chat(id)
+    if (now === undefined) return true
+    // Sent to meanwhile (from another device): it stays, and its worktree comes back as it starts.
+    if (!this.unused(now)) return false
+    this.store.removeChat(id)
+    this.runtimes.delete(id)
+    this.emit('hub', { kind: 'gone', chatId: id })
+    return true
   }
 
   rename(id: string, title: string): void {

@@ -290,6 +290,7 @@ export class Apps extends EventEmitter<{ app: [AppEvent] }> {
   /** Stops a chat's app when the chat stops: archived, idle, or by hand. */
   follow(chats: Chats): void {
     chats.on('hub', (event) => {
+      if (event.kind === 'gone') this.statuses.delete(event.chatId)
       if (event.kind !== 'chat') return
       const before = this.statuses.get(event.chat.id)
       this.statuses.set(event.chat.id, event.chat.status)

@@ -454,6 +454,10 @@ export class Api {
   archive(id: string) {
     return this.call<Chat>('POST', `/api/chats/${id}/archive`, {});
   }
+  /** Takes away a new workflow left with nothing sent in it; the hub keeps one used in any way, and says which. */
+  discard(id: string) {
+    return this.call<{ discarded: boolean }>('POST', `/api/chats/${id}/discard`, {});
+  }
   /** Answers a permission request (`allow`, `always`), or Claude's questions: `answers` in their order, or a decline. */
   /** Answers a request: a permission, Claude's questions (`answers`), or its plan; a refusal may say why (`message`). */
   /** Where the pull request of a work Claude presented stands now. */

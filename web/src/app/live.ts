@@ -11,6 +11,8 @@ type Listener = { onEvent: (event: ChatEvent) => void; onDelta: (delta: Delta) =
 export class Live {
   /** The latest of each chat the stream told of. */
   readonly chats = signal<ReadonlyMap<string, Chat>>(new Map());
+  /** The chats taken away since the app opened: new workflows left with nothing sent. */
+  readonly gone = signal<ReadonlySet<string>>(new Set());
   readonly limits = signal<Limits | null>(null);
   /** The latest of each project's map the stream told of, by the project's folder. */
   readonly maps = signal<ReadonlyMap<string, MapView>>(new Map());
@@ -44,8 +46,11 @@ export class Live {
     source.addEventListener('open', () => this.connected.set(true));
     source.addEventListener('error', () => this.connected.set(false));
     source.addEventListener('chat', (message) => {
-      const { chat } = JSON.parse((message as MessageEvent).data) as { chat: Chat };
-      this.chats.update((chats) => new Map(chats).set(chat.id, chat));
+      this.remember((JSON.parse((message as MessageEvent).data) as { chat: Chat }).chat);
+    });
+    source.addEventListener('gone', (message) => {
+      const { chatId } = JSON.parse((message as MessageEvent).data) as { chatId: string };
+      this.forget(chatId);
     });
     source.addEventListener('limits', (message) => {
       const { rateLimits, at } = JSON.parse((message as MessageEvent).data) as Limits;
@@ -82,6 +87,18 @@ export class Live {
   }
 
   remember(chat: Chat): void {
+    if (this.gone().has(chat.id)) return;
     this.chats.update((chats) => new Map(chats).set(chat.id, chat));
+  }
+
+  /** A chat taken away: no list shows it any more. */
+  forget(chatId: string): void {
+    if (this.gone().has(chatId)) return;
+    this.gone.update((gone) => new Set(gone).add(chatId));
+    this.chats.update((chats) => {
+      const left = new Map(chats);
+      left.delete(chatId);
+      return left;
+    });
   }
 }

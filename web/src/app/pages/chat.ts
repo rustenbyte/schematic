@@ -664,6 +664,7 @@ export class ChatPage implements OnDestroy {
 
   protected async send(text: string, spoken = false): Promise<void> {
     this.stick = true;
+    this.workspace.sending(this.chatId());
     await this.act(() => this.api.send(this.chatId(), text, spoken));
   }
 

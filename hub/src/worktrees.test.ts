@@ -170,6 +170,22 @@ chatsTest('the few words of its first message name its branch, and archiving put
   assert.equal(r.terminal.started.at(-1)!.cwd, chat.worktree)
 })
 
+chatsTest('a new workflow left with nothing sent goes with its worktree and branch; one whose worktree has changes stays', async () => {
+  const left = await r.chats.create({ projectPath: project })
+  assert.equal(await exists(left.worktree!), true)
+  assert.equal(await r.chats.discard(left.id), true)
+  assert.equal(await exists(left.worktree!), false)
+  assert.throws(() => git(project, 'rev-parse', '--verify', '-q', left.branch!))
+  assert.equal(r.store.chat(left.id), undefined)
+
+  const touched = await r.chats.create({ projectPath: project })
+  await writeFile(join(touched.worktree!, 'README.md'), 'by hand\n')
+  assert.equal(await r.chats.discard(touched.id), false)
+  assert.equal(await readFile(join(touched.worktree!, 'README.md'), 'utf8'), 'by hand\n')
+  assert.match(JSON.stringify(r.chats.events(touched.id)), /worktree has changes: it stays/)
+  assert.equal(r.chats.get(touched.id).status, 'stopped')
+})
+
 chatsTest('a project folder that is no repository keeps its chats in the folder itself', async () => {
   const plain = join(dir, 'plain')
   await mkdir(plain)

@@ -232,6 +232,7 @@ All routes live under `/api`. Every request that changes something needs `X-CI: 
 | `GET /api/chats/:id/events?after=&last=` | stored events, oldest first |
 | `GET /api/chats/:id/commands`, `GET /api/chats/:id/screen` | slash commands; the terminal's text |
 | `POST /api/chats/:id/{send,unqueue,interrupt,keys,mode,start,stop,archive}` | `{text}`, `{index}`, `{}`, `{keys}`, `{}` (Shift+Tab), … |
+| `POST /api/chats/:id/discard` | `{}`: takes away a new chat left with nothing sent (no message, none waiting, no name, model or effort of its own, no changes in its worktree) with its worktree, branch and events; `{discarded}` says whether it went |
 | `POST /api/chats/:id/asks/:ask` | `{allow, always, message?}`; Claude's questions: `{allow: true, answers}` or `{allow: false}`; its plan: `{allow: true}` or `{allow: false, message?}` |
 | `GET /api/chats/:id/works/:work` | where the work's pull request stands now: `{state: open\|closed\|merged, checks: passing\|failing\|running\|none, mergeable: yes\|conflicts\|unknown, draft, moved}` |
 | `POST /api/chats/:id/works/:work/accept` | `{}`: accepts the open work, answering the chat (below) |
@@ -338,7 +339,7 @@ the project is always one the hub knows. `GET /results?project=` tells when the 
 
 The stream sends:
 
-- `chat` (`{chat}`) and `limits` (`{rateLimits, at}`), for every chat;
+- `chat` (`{chat}`) and `limits` (`{rateLimits, at}`), for every chat; `gone` (`{chatId}`) when a chat was discarded;
 - `map` (`{projectPath, map}`) when a project's map changes: a scan starts, writes or ends, or its packages change;
 - `github` (`{projectPath, github}`) when the hub starts reading a project's GitHub (`refreshing`) and when it has read
   it;
