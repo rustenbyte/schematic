@@ -114,6 +114,8 @@ export function splitLine(query: string): { query: string; line: number | null }
 })
 export class QuickOpen {
   readonly projectId = input.required<string>();
+  /** A commit whose files are found, as git has them there; null for the folder as it is. */
+  readonly at = input<string | null>(null);
   readonly pick = output<Pick>();
   readonly closed = output<void>();
 
@@ -167,7 +169,7 @@ export class QuickOpen {
   private async search(projectId: string, query: string): Promise<void> {
     const seq = ++this.seq;
     try {
-      const result = await this.api.find(projectId, query, 60);
+      const result = await this.api.find(projectId, query, 60, this.at());
       if (seq !== this.seq) return;
       this.found.set(result.files);
       this.total.set(result.total);

@@ -58,6 +58,10 @@ hub ─ 127.0.0.1:4410…4419  a port of its own for each chat's running app (it
   views, its chat. A project's page has **Workflows · Schema · Files · GitHub**, its own, where asking about something
   starts a workflow. `]` shows or hides the dock, `[` the sidebar, and `A` puts what is selected into the chat's box.
   On the phone, the views and the dock's tabs are a row under the top bar.
+- **A project's branches**: the branch under a project's name is the one its folder has checked out; click it to look
+  at another (the folder's own or a remote's, fetched as the list opens). Its Schema and Files then show that branch as
+  committed, read from git and scanned for it once, without touching the folder. While another branch is shown, the
+  folder can be switched to it: not with changes not committed, nor for schematic's own folder, which the hub runs from.
 - **On the phone**, a tab bar holds what the Mac's sidebar does: **Workflows** (what needs you, every workflow, and New
   workflow), **Projects**, **Usage** and **Settings** (theme, notifications, voice, the hub's connection and the help).
   A project and a workflow open over them, with a Back.

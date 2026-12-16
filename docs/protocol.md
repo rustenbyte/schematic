@@ -250,6 +250,8 @@ All routes live under `/api`. Every request that changes something needs `X-CI: 
 | `GET /api/images/:id` | an image a tool result held, sandboxed, cached for good (its id is its hash). No file extension, so the service worker keeps none |
 | `GET /api/projects/:id/find?q=&limit=` | Go to file: `{files: [{path, positions}], total}`, fuzzy on the path |
 | `GET /api/projects/:id/grep?q=&regex=1&case=1` | `{matches: [{path, line, text}], truncated?}`, at most 500 lines |
+| `GET /api/projects/:id/branches?fetch=1` | `{current, head, branches: [{name, ref, remote, sha, date, subject, ahead?, behind?}], fetchError?, fixed?}`: the folder's own branches, then the remotes' (`origin/…`), each the latest first; `fetch=1` runs `git fetch --all --prune` first (20 s at most, `fetchError` says why it failed). `fixed` says why the folder is not switched from the app (schematic's own) |
+| `POST /api/projects/:id/switch` | `{ref}` (a ref the list has): checks it out in the project's folder, a remote's as the folder's own branch of that name (made to follow it where there is none). Refused for schematic's own folder, while a workflow works in the folder itself, while its schema is scanned, or with changes to tracked files. Answers `{branch, created, project}` |
 | `GET /api/push` | `{publicKey}`: the hub's VAPID key, which a push subscription is made with |
 | `POST /api/push/subscribe`, `POST /api/push/unsubscribe` | a device's `PushSubscription.toJSON()`; `{endpoint}` |
 | `POST /api/presence` | `{client, chat}`: which chat someone is using in this window (`chat: null` for none) |
@@ -258,6 +260,10 @@ All routes live under `/api`. Every request that changes something needs `X-CI: 
 A project's files are read only. Every `path` is relative to the project, and the hub refuses one that leaves it, by
 `..` or through a link. `.git` is never listed. Go to file and search skip what git ignores (`git ls-files`,
 `git grep --untracked`); a folder that is not a repository is walked instead, without `node_modules` and the like.
+
+`at=<commit>` (a whole hash of one of the project's commits) on `tree`, `file`, `raw`, `find` and `grep` reads the
+files as git has them at that commit, never the folder (`git ls-tree`, `git cat-file`, `git grep <commit>`): a branch
+looked at on the project's page. A link there is the path it names; a file's `modifiedAt` is the commit's time.
 
 Accepting merges the pull request with a merge commit (`PUT …/pulls/<n>/merge` with `sha` set to the commit
 presented, so a branch that moved since is not merged; a draft is marked ready first). One merged on GitHub meanwhile
@@ -282,6 +288,7 @@ schematic runs the work, and offers to reload into it.
 | `GET /api/projects/:id/map` | `{enabled, reason?, packages, scan, scannedAt, changed: {count, files}}` |
 | `PATCH /api/projects/:id/map` | `{packages}`: what scans pass as `--package`; `[]` lets schematic find them |
 | `POST /api/projects/:id/map/scan`, `POST /api/projects/:id/map/scan/stop` | start or stop the project's scan |
+| `POST /api/projects/:id/map/commit` | `{sha}`: scans that commit for the schema unless the engine has it (`schematic scan --revision`), answering once it is: a branch looked at on the project's page is drawn as its state |
 | `GET /api/projects/:id/map/states…`, `GET /api/projects/:id/map/compare…` | the sheets, as `schematic.api` answers them, from the engine |
 | `PUT /api/projects/:id/:surface/sight`, `DELETE /api/projects/:id/:surface/sight` | what the person has in sight on a surface; none once they leave it. The map: `{state, base, sheet, sheetTitle, level, selected, parts, flow}`. The files: `{path, line, end, visible: [first, last]}` (`path` null with no file open). The app: `{chatId, server, path, title, selection, frame}`. GitHub: `{view, milestone, project, query, selected: {number, title, kind, state}, visible: [{number, title, state}]}` (`milestone` and `project` as `{number, title}`, or null) |
 

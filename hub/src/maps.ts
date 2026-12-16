@@ -394,6 +394,23 @@ export class Maps extends EventEmitter<{ map: [MapEvent] }> {
     return this.engineJson<ComparisonIndex>(projectPath, `compare/${base}/${head}`, new URLSearchParams())
   }
 
+  /**
+   * A commit of the project scanned for its schema unless the engine has it already, as a branch is looked at on the
+   * project's page: its sheets are then the engine's state of that commit.
+   */
+  async scanRevision(projectPath: string, sha: string): Promise<void> {
+    const reason = await this.unavailable()
+    if (reason !== undefined) throw new UserError(reason)
+    await this.scanCommit(projectPath, sha).catch((error: unknown) => {
+      throw error instanceof UserError ? error : new UserError((error as Error).message)
+    })
+  }
+
+  /** Whether the project's working tree is being scanned now. */
+  scanning(projectPath: string): boolean {
+    return this.scans.has(projectPath)
+  }
+
   /** Scans a commit of the project unless the engine has it: one at a time for each project, after a running scan of its working tree. */
   private scanCommit(projectPath: string, sha: string): Promise<void> {
     if (!/^[0-9a-f]{40,64}$/.test(sha)) return Promise.reject(new UserError(`not a commit: ${sha}`))

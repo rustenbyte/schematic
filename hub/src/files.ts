@@ -20,6 +20,8 @@ const MAX_ENTRIES = 5000
 const MAX_WALK = 50_000
 /** How long a project's list of files is reused by Go to file. */
 const LIST_TTL = 15_000
+/** How many commits' lists of files are kept for Go to file. */
+const KEPT_COMMITS = 8
 
 /** What the hub sends of an image, by extension. SVG is text, but it is sent as an image too, for a preview. */
 export const IMAGE_TYPES: Readonly<Record<string, string>> = {
@@ -66,6 +68,32 @@ export function cleanPath(path: string): string {
 /** Git's own test: a NUL in the first 8000 bytes makes a file binary. */
 function binary(bytes: Uint8Array): boolean {
   return bytes.subarray(0, 8000).includes(0)
+}
+
+/** A file read as far as `bytes` go: its text, ending on a whole line where not all of it came, or that it is binary. */
+function textOf(base: Pick<FileText, 'path' | 'size' | 'modifiedAt'>, read: Buffer): FileText {
+  let bytes = read
+  if (binary(bytes)) return { ...base, kind: 'binary' }
+  const truncated = base.size > bytes.length
+  if (truncated) {
+    // End on a whole line, so no character is cut in half.
+    const end = bytes.lastIndexOf(10)
+    if (end > 0) bytes = bytes.subarray(0, end + 1)
+  }
+  const text = new TextDecoder('utf-8').decode(bytes)
+  return { ...base, kind: 'text', text, ...(truncated ? { truncated: true as const } : {}) }
+}
+
+/** What a search looks for, as a pattern to mark the match with; null for an empty one. */
+function searchOf(query: string, options: GrepOptions): { pattern: RegExp; limit: number } | null {
+  if (query === '') return null
+  if (query.includes('\n')) throw new UserError('search for one line at a time')
+  try {
+    const flags = options.caseSensitive ? '' : 'i'
+    return { pattern: new RegExp(options.regex ? query : query.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&'), flags), limit: options.limit ?? 500 }
+  } catch (error) {
+    throw new UserError(`not a regular expression: ${(error as Error).message}`)
+  }
 }
 
 const SCORE_GAP_LEADING = -0.005
@@ -167,6 +195,32 @@ function ignoredOf(root: string, paths: readonly string[]): Promise<Set<string>>
   })
 }
 
+/** A commit as the app names one: its whole hash (SHA-1, or SHA-256). */
+const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
+
+/** An entry of a tree as `git ls-tree -l` prints it: mode, type, object, size, then its path after a tab. */
+const TREE_ENTRY = /^(\d+) (\w+) ([0-9a-f]+)(?: +(-|\d+))?\t(.*)$/s
+
+/** The first `limit` bytes of a blob, and no more read: a file of a commit may be large. */
+function blobHead(root: string, object: string, limit: number): Promise<Buffer> {
+  return new Promise((done, fail) => {
+    const child = spawn('git', ['-C', root, 'cat-file', 'blob', object], { stdio: ['ignore', 'pipe', 'ignore'] })
+    const chunks: Buffer[] = []
+    let length = 0
+    child.stdout.on('data', (chunk: Buffer) => {
+      if (length >= limit) return
+      chunks.push(chunk)
+      length += chunk.length
+      if (length >= limit) child.kill()
+    })
+    child.on('error', fail)
+    child.on('close', (code) => {
+      if (code !== 0 && length < limit) return fail(new UserError(`git could not read ${object.slice(0, 10)}`))
+      done(Buffer.concat(chunks).subarray(0, limit))
+    })
+  })
+}
+
 /** A folder that is not a git repository: every file, breadth first, without the usual heavy folders. */
 async function walk(root: string): Promise<string[]> {
   const files: string[] = []
@@ -200,6 +254,7 @@ function clip(text: string, at: number): string {
  */
 export class ProjectFiles {
   private readonly lists = new Map<string, { at: number; files: Promise<string[]> }>()
+  private readonly commitLists = new Map<string, Promise<string[]>>()
 
   /** The real path of `path` in `root`, which must stay inside it. */
   async resolve(root: string, path: string): Promise<string> {
@@ -259,19 +314,124 @@ export class ProjectFiles {
       const length = Math.min(info.size, MAX_TEXT)
       const buffer = Buffer.alloc(length)
       const { bytesRead } = await handle.read(buffer, 0, length, 0)
-      let bytes = buffer.subarray(0, bytesRead)
-      if (binary(bytes)) return { ...base, kind: 'binary' }
-      const truncated = info.size > bytesRead
-      if (truncated) {
-        // End on a whole line, so no character is cut in half.
-        const end = bytes.lastIndexOf(10)
-        if (end > 0) bytes = bytes.subarray(0, end + 1)
-      }
-      const text = new TextDecoder('utf-8').decode(bytes)
-      return { ...base, kind: 'text', text, ...(truncated ? { truncated: true as const } : {}) }
+      return textOf(base, buffer.subarray(0, bytesRead))
     } finally {
       await handle.close()
     }
+  }
+
+  /**
+   * A path read at a commit: git takes `..` there as a way out of the folder, so it may hold none; a project in a
+   * folder of its repository would otherwise read the rest of it.
+   */
+  private inCommit(path: string): string {
+    const clean = cleanPath(path)
+    if (clean.split('/').includes('..')) throw new UserError(`${path} is outside the project`)
+    return clean
+  }
+
+  /** The commit `at`, checked to be one of the project's. */
+  private async commit(root: string, at: string): Promise<string> {
+    if (!COMMIT.test(at)) throw new UserError(`not a commit: ${at}`)
+    if ((await git(root, ['cat-file', '-t', at]))?.trim() !== 'commit') throw new UserError(`the project has no commit ${at.slice(0, 10)}`)
+    return at
+  }
+
+  /** What a path of the project is at a commit: its entry there, or null where it has none. */
+  private async entryAt(root: string, at: string, clean: string): Promise<{ mode: string; type: string; object: string; size: number } | null> {
+    const listed = await git(root, ['--literal-pathspecs', 'ls-tree', '-l', '-z', at, '--', clean])
+    const match = TREE_ENTRY.exec((listed ?? '').split('\0')[0] ?? '')
+    if (match === null || match[5] !== clean) return null
+    const size = match[4] ?? '-'
+    return { mode: match[1] as string, type: match[2] as string, object: match[3] as string, size: size === '-' ? 0 : Number(size) }
+  }
+
+  /** A file of the commit, as git has it there; its time is the commit's. */
+  private async blobAt(root: string, at: string, path: string): Promise<{ clean: string; object: string; size: number; modifiedAt: number }> {
+    const clean = this.inCommit(path)
+    if (clean === '') throw new UserError('the project is a folder')
+    const commit = await this.commit(root, at)
+    const entry = await this.entryAt(root, commit, clean)
+    if (entry === null) throw new UserError(`${clean} is not there at ${commit.slice(0, 10)}`)
+    if (entry.type === 'tree') throw new UserError(`${clean} is a folder`)
+    if (entry.type !== 'blob') throw new UserError(`${clean} is not a file`)
+    const date = Number((await git(root, ['show', '-s', '--format=%ct', commit]))?.trim())
+    return { clean, object: entry.object, size: entry.size, modifiedAt: Number.isFinite(date) ? date * 1000 : 0 }
+  }
+
+  /** A folder's entries at a commit, as `list` gives the folder's own; nothing is ignored, as git has every one. */
+  async listAt(root: string, at: string, path: string): Promise<Listing> {
+    const clean = this.inCommit(path)
+    const commit = await this.commit(root, at)
+    if (clean !== '') {
+      const entry = await this.entryAt(root, commit, clean)
+      if (entry === null) throw new UserError(`${clean} is not there at ${commit.slice(0, 10)}`)
+      if (entry.type === 'commit') throw new UserError(`${clean} is a submodule, a repository of its own`)
+      if (entry.type !== 'tree') throw new UserError(`${clean} is a file`)
+    }
+    // In the project's folder, git lists the folder asked for in it, by paths relative to it.
+    const listed = await git(root, ['--literal-pathspecs', 'ls-tree', '-z', commit, ...(clean === '' ? [] : ['--', `${clean}/`])])
+    if (listed === null) throw new UserError(`cannot read ${clean || 'the project'} at ${commit.slice(0, 10)}`)
+    const entries: Entry[] = []
+    for (const record of listed.split('\0')) {
+      const match = TREE_ENTRY.exec(record)
+      if (match === null) continue
+      const name = (match[5] as string).split('/').at(-1) as string
+      if (HIDDEN.has(name)) continue
+      if (match[2] === 'tree' || match[2] === 'commit') entries.push({ name, kind: 'dir' })
+      else entries.push({ name, kind: 'file', ...(match[1] === '120000' ? { link: true as const } : {}) })
+    }
+    const names = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+    entries.sort((a, b) => (a.kind === b.kind ? names.compare(a.name, b.name) : a.kind === 'dir' ? -1 : 1))
+    return { path: clean, entries: entries.slice(0, MAX_ENTRIES), ...(entries.length > MAX_ENTRIES ? { truncated: true as const } : {}) }
+  }
+
+  /** A file at a commit, as `read` gives the folder's own: a link is the path it names. */
+  async readAt(root: string, at: string, path: string): Promise<FileText> {
+    const blob = await this.blobAt(root, at, path)
+    const base = { path: blob.clean, size: blob.size, modifiedAt: blob.modifiedAt }
+    const extension = extname(blob.clean).toLowerCase()
+    if (extension !== '.svg' && IMAGE_TYPES[extension] !== undefined) return { ...base, kind: 'image' }
+    return textOf(base, await blobHead(root, blob.object, MAX_TEXT))
+  }
+
+  /** An image's bytes and type at a commit, to show it. */
+  async rawAt(root: string, at: string, path: string): Promise<{ type: string; body: Buffer }> {
+    const type = IMAGE_TYPES[extname(cleanPath(path)).toLowerCase()]
+    if (type === undefined) throw new UserError(`${cleanPath(path)} is not an image`)
+    const blob = await this.blobAt(root, at, path)
+    if (blob.size > MAX_RAW) throw new UserError(`${blob.clean} is larger than 20 MiB`)
+    return { type, body: await blobHead(root, blob.object, MAX_RAW) }
+  }
+
+  /** Go to file at a commit. */
+  async findAt(root: string, at: string, query: string, limit = 50): Promise<{ files: Found[]; total: number }> {
+    return this.match(await this.filesAt(root, await this.commit(root, at)), query, limit)
+  }
+
+  /** Every file of a commit, relative to the project; a commit never changes, so the last few are kept. */
+  private filesAt(root: string, commit: string): Promise<string[]> {
+    const key = `${root}\0${commit}`
+    const kept = this.commitLists.get(key)
+    if (kept !== undefined) return kept
+    const files = git(root, ['ls-tree', '-r', '-z', '--name-only', commit]).then((listed) => {
+      if (listed === null) throw new UserError(`cannot list the files of ${commit.slice(0, 10)}`)
+      return listed.split('\0').filter((path) => path !== '').sort()
+    })
+    files.catch(() => this.commitLists.delete(key))
+    this.commitLists.set(key, files)
+    for (const old of [...this.commitLists.keys()].slice(0, -KEPT_COMMITS)) this.commitLists.delete(old)
+    return files
+  }
+
+  /** Search at a commit: as `grep`, in the files git has there. */
+  async grepAt(root: string, at: string, query: string, options: GrepOptions = {}): Promise<{ matches: GrepMatch[]; truncated?: true }> {
+    const commit = await this.commit(root, at)
+    const search = searchOf(query, options)
+    if (search === null) return { matches: [] }
+    const found = await this.gitGrep(root, query, search.pattern, search.limit, options, commit)
+    if (found === null) throw new UserError(`cannot search ${commit.slice(0, 10)}`)
+    return found
   }
 
   /** An image's bytes and type, to show it. */
@@ -288,7 +448,11 @@ export class ProjectFiles {
 
   /** Go to file: the files whose path fuzzily matches `query`, the best first. */
   async find(root: string, query: string, limit = 50): Promise<{ files: Found[]; total: number }> {
-    const files = await this.files(root)
+    return this.match(await this.files(root), query, limit)
+  }
+
+  /** The files whose path fuzzily matches `query`, the best first, and how many there are. */
+  private match(files: readonly string[], query: string, limit: number): { files: Found[]; total: number } {
     if (query.trim() === '') return { files: [], total: files.length }
     const found: (Found & { score: number })[] = []
     for (const path of files) {
@@ -325,25 +489,21 @@ export class ProjectFiles {
    * `caseSensitive`. Stops at `limit` lines.
    */
   async grep(root: string, query: string, options: GrepOptions = {}): Promise<{ matches: GrepMatch[]; truncated?: true }> {
-    if (query === '') return { matches: [] }
-    if (query.includes('\n')) throw new UserError('search for one line at a time')
-    const limit = options.limit ?? 500
-    let pattern: RegExp
-    try {
-      const flags = options.caseSensitive ? '' : 'i'
-      pattern = new RegExp(options.regex ? query : query.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&'), flags)
-    } catch (error) {
-      throw new UserError(`not a regular expression: ${(error as Error).message}`)
-    }
-    const fromGit = await this.gitGrep(root, query, pattern, limit, options)
+    const search = searchOf(query, options)
+    if (search === null) return { matches: [] }
+    const fromGit = await this.gitGrep(root, query, search.pattern, search.limit, options)
     if (fromGit !== null) return fromGit
-    return this.walkGrep(root, pattern, limit, options.signal)
+    return this.walkGrep(root, search.pattern, search.limit, options.signal)
   }
 
-  private gitGrep(root: string, query: string, pattern: RegExp, limit: number, options: GrepOptions): Promise<{ matches: GrepMatch[]; truncated?: true } | null> {
-    const args = ['-C', root, 'grep', '--untracked', '-I', '-n', '-z', '--no-color', options.regex ? '-E' : '-F']
+  /** `git grep` in the folder, files not tracked too; or at `commit`, in what git has there. Null outside a repository. */
+  private gitGrep(root: string, query: string, pattern: RegExp, limit: number, options: GrepOptions, commit?: string): Promise<{ matches: GrepMatch[]; truncated?: true } | null> {
+    const args = ['-C', root, 'grep', ...(commit === undefined ? ['--untracked'] : []), '-I', '-n', '-z', '--no-color', options.regex ? '-E' : '-F']
     if (!options.caseSensitive) args.push('-i')
     args.push('-e', query)
+    // At a commit, git names each file after it: `<commit>:<path>`.
+    if (commit !== undefined) args.push(commit, '--')
+    const prefix = commit === undefined ? '' : `${commit}:`
     return new Promise((done, fail) => {
       const child = spawn('git', args, { stdio: ['ignore', 'pipe', 'pipe'], signal: options.signal })
       const matches: GrepMatch[] = []
@@ -356,8 +516,9 @@ export class ProjectFiles {
         const lines = (rest + chunk).split('\n')
         rest = lines.pop() ?? ''
         for (const line of lines) {
-          const [path, number, ...text] = line.split('\0')
-          if (path === undefined || number === undefined) continue
+          const [named, number, ...text] = line.split('\0')
+          if (named === undefined || number === undefined) continue
+          const path = named.startsWith(prefix) ? named.slice(prefix.length) : named
           const content = text.join('\0')
           matches.push({ path, line: Number(number), text: clip(content, content.search(pattern)) })
           if (matches.length >= limit) {

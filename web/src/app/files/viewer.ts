@@ -142,6 +142,8 @@ export function markedLabel(line: number, end: number | null): string {
 export class FileView {
   readonly projectId = input.required<string>();
   readonly path = input.required<string>();
+  /** A commit the file is read at, as git has it there; null for the folder's own. */
+  readonly at = input<string | null>(null);
   /** The marked line, scrolled to. */
   readonly line = input<number | null>(null);
   /** With `line`, the last of the lines marked: Claude marks a range. */
@@ -165,6 +167,8 @@ export class FileView {
   protected readonly copied = signal(false);
   private readonly preview = signal(localStorage.getItem(PREVIEW_KEY) !== 'code');
   private seq = 0;
+  /** The commit the file shown was read at. */
+  private loadedAt: string | null = null;
   private scrolledFor = '';
   private visibleSaid = '';
 
@@ -176,7 +180,7 @@ export class FileView {
   protected readonly previewable = computed(() => this.file()?.kind === 'text' && (this.markdown() || this.svg()));
   /** A marked line shows in the code. */
   protected readonly showPreview = computed(() => this.previewable() && this.preview() && this.line() === null);
-  protected readonly raw = computed(() => this.api.rawUrl(this.projectId(), this.path()));
+  protected readonly raw = computed(() => this.api.rawUrl(this.projectId(), this.path(), this.at()));
   protected readonly size = computed(() => bytes(this.file()?.size ?? 0));
   protected readonly plain = computed(() => this.language() !== null && (this.file()?.text?.length ?? 0) > MAX_HIGHLIGHT);
   protected readonly lineCount = computed(() => {
@@ -196,8 +200,9 @@ export class FileView {
     effect(() => {
       const projectId = this.projectId();
       const path = this.path();
+      const at = this.at();
       this.stamp();
-      untracked(() => void this.load(projectId, path));
+      untracked(() => void this.load(projectId, path, at));
     });
     // A new file opens at its top, or at the line asked for; reading it again leaves the scroll where it was.
     afterRenderEffect(() => {
@@ -245,8 +250,9 @@ export class FileView {
     return PAD + (line - 1) * LINE;
   }
 
-  private async load(projectId: string, path: string): Promise<void> {
-    const again = this.file()?.path === path;
+  private async load(projectId: string, path: string, at: string | null): Promise<void> {
+    const again = this.file()?.path === path && this.loadedAt === at;
+    this.loadedAt = at;
     const seq = ++this.seq;
     if (!again) {
       this.file.set(null);
@@ -255,7 +261,7 @@ export class FileView {
       this.copied.set(false);
     }
     try {
-      const file = await this.api.file(projectId, path);
+      const file = await this.api.file(projectId, path, at);
       if (seq !== this.seq) return;
       const shown = this.file();
       if (again && shown !== null && shown.modifiedAt === file.modifiedAt && shown.size === file.size) return;

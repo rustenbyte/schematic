@@ -86,6 +86,8 @@ function storedFolders(projectId: string): string[] {
 })
 export class FileTree {
   readonly projectId = input.required<string>();
+  /** A commit whose folders are listed, as git has them there; null for the folder as it is. */
+  readonly at = input<string | null>(null);
   /** The open file, marked and shown: its folders open. */
   readonly selected = input<string | null>(null);
   readonly open = output<string>();
@@ -141,6 +143,7 @@ export class FileTree {
   constructor() {
     effect(() => {
       const projectId = this.projectId();
+      this.at();
       untracked(() => {
         const stored = storedFolders(projectId);
         this.listings.set(new Map());
@@ -260,7 +263,7 @@ export class FileTree {
 
   /** Reads a folder; a second call while it is on its way waits for the same answer. */
   private load(folder: string, quiet = false): Promise<void> {
-    const key = `${this.projectId()}\0${folder}`;
+    const key = `${this.projectId()}\0${this.at() ?? ''}\0${folder}`;
     const pending = this.inflight.get(key) ?? this.fetch(folder, quiet).finally(() => this.inflight.delete(key));
     this.inflight.set(key, pending);
     return pending;
@@ -268,12 +271,14 @@ export class FileTree {
 
   private async fetch(folder: string, quiet: boolean): Promise<void> {
     const projectId = this.projectId();
+    const at = this.at();
+    const still = () => projectId === this.projectId() && at === this.at();
     if (!quiet) this.loading.set(new Set(this.loading()).add(folder));
     try {
-      const listing = await this.api.tree(projectId, folder);
-      if (projectId === this.projectId()) this.listings.set(new Map(this.listings()).set(folder, listing));
+      const listing = await this.api.tree(projectId, folder, at);
+      if (still()) this.listings.set(new Map(this.listings()).set(folder, listing));
     } catch (error) {
-      if (projectId !== this.projectId()) return;
+      if (!still()) return;
       // A folder that went away closes; any other failure shows in its place.
       if (folder !== '' && /is not there/.test((error as Error).message)) {
         this.setExpanded(folder, false);

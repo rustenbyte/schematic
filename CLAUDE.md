@@ -84,6 +84,10 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
     accepted (the PR merged at the commit presented, the project folder fast-forwarded) or sent back as a message.
   - `live.ts`: schematic going live with its own accepted work: what runs compared with the folder the hub runs from,
     the web app built beside the one served and put in its place, the hub restarted for launchd to start again.
+  - `branches.ts`: a project's branches, its folder's own and its remotes' (fetched on asking), to look at one on the
+    project's page, and its folder switched to one (`switchBranch`): never schematic's own (`runsHub`), never under
+    changes not committed. A branch looked at is read from git at its commit (`files.ts`, `at=`) and its schema is that
+    commit scanned (`scanRevision`): the folder is not touched.
   - `worktrees.ts`: each chat's own git worktree and branch: made from the remote's default branch, named after the
     chat, put away when it is archived (if nothing would be lost) and made again when it is opened.
   - `apps.ts`: each chat's running app: the servers its `.claude/launch.json` names, run in the chat's worktree under a
@@ -115,6 +119,9 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
   - `github/*`: the GitHub surface (`github-page.ts`: milestones, the board, issues and PRs; the Item tab in `item.ts`),
     its pure logic in `model.ts`; `links.ts` opens a Markdown link to the project's own GitHub there, not on github.com.
     No avatars or other pictures from GitHub; labels' colours are checked to be colours.
+  - `workbench/branches.ts` and `workbench/branch-picker.ts`: the branch a project's page looks at (its top bar's
+    branch opens the picker, over the whole app): the project's Schema and Files show it as committed, and the folder
+    can be switched to it. Kept for the tab (`sessionStorage`); a workflow's views never follow it.
   - `sidebar.ts` and `workspace.ts`: the desktop shell. `phone-tabs.ts`: the phone's, a tab bar on its sections
     (Workflows, Projects, Usage, Settings: the `pages/` of those names, the first `overview.ts`); a project and a
     workflow open over them with a Back.

@@ -238,6 +238,45 @@ test("a project's files are read through the api, never outside the project", as
   assert.equal(outside.status, 400)
 })
 
+test("a project's branches are listed, read at their commit without a switch, and its folder switched from the app only", async () => {
+  const root = join(r.dir, 'projects', 'alpha')
+  await rm(join(root, '.git'), { recursive: true })
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-C', root, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' }).trim()
+  git('init', '-q', '-b', 'main')
+  await writeFile(join(root, 'main.ts'), 'on main\n')
+  git('add', '.')
+  git('commit', '-q', '-m', 'one')
+  git('switch', '-q', '-c', 'release')
+  await writeFile(join(root, 'main.ts'), 'on release\n')
+  git('commit', '-q', '-am', 'two')
+  const release = git('rev-parse', 'HEAD')
+  git('switch', '-q', 'main')
+  const [alpha] = (await call({ path: '/api/projects' })).body as { id: string; branch: string }[]
+  assert.equal(alpha?.branch, 'main')
+  const listed = (await call({ path: `/api/projects/${alpha!.id}/branches` })).body as { current: string; branches: { name: string; ref: string; sha: string }[] }
+  assert.equal(listed.current, 'main')
+  assert.deepEqual(listed.branches.map((branch) => branch.name).sort(), ['main', 'release'])
+  assert.equal(listed.branches.find((branch) => branch.name === 'release')?.sha, release)
+  // The release branch, read where the folder is on main.
+  const file = await call({ path: `/api/projects/${alpha!.id}/file?path=main.ts&at=${release}` })
+  assert.equal((file.body as { text: string }).text, 'on release\n')
+  const tree = await call({ path: `/api/projects/${alpha!.id}/tree?path=&at=${release}` })
+  assert.deepEqual((tree.body as { entries: { name: string }[] }).entries.map((entry) => entry.name), ['main.ts'])
+  const grep = await call({ path: `/api/projects/${alpha!.id}/grep?q=release&at=${release}` })
+  assert.deepEqual((grep.body as { matches: unknown[] }).matches, [{ path: 'main.ts', line: 1, text: 'on release' }])
+  assert.equal(((await call({ path: `/api/projects/${alpha!.id}/file?path=main.ts` })).body as { text: string }).text, 'on main\n')
+  assert.equal((await call({ path: `/api/projects/${alpha!.id}/file?path=main.ts&at=main` })).status, 400)
+  // Switching the folder: only from the app, and only to a branch it has.
+  assert.equal((await call({ method: 'POST', path: `/api/projects/${alpha!.id}/switch`, body: { ref: 'refs/heads/release' } })).status, 403)
+  assert.equal((await call({ method: 'POST', path: `/api/projects/${alpha!.id}/switch`, headers: app, body: { ref: 'refs/heads/nope' } })).status, 400)
+  const switched = await call({ method: 'POST', path: `/api/projects/${alpha!.id}/switch`, headers: app, body: { ref: 'refs/heads/release' } })
+  assert.equal(switched.status, 200)
+  assert.deepEqual(switched.body, { branch: 'release', created: false, project: { ...(switched.body as { project: object }).project, branch: 'release' } })
+  assert.equal(git('symbolic-ref', '--short', 'HEAD'), 'release')
+  assert.equal(((await call({ path: '/api/projects' })).body as { branch: string }[])[0]?.branch, 'release')
+})
+
 test("a chat in its own worktree has its files read from there, by the worktree's id", async () => {
   const [alpha] = (await call({ path: '/api/projects' })).body as { id: string }[]
   const chat = (await call({ method: 'POST', path: `/api/projects/${alpha!.id}/chats`, headers: app, body: {} })).body as { id: string }
