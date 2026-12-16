@@ -37,8 +37,10 @@ apps.follow(chats)
 surfaces.register(appSurface(apps))
 const proxy = new AppProxy(config, apps)
 apps.useSlots(await proxy.listen())
-// schematic's own accepted work goes live: the web app built, the hub restarted by launchd where its code changed.
-const live = new Live(store, chats, { repo: resolve(import.meta.dirname, '../..'), supervised: keptAlive(), restart: () => shutdown() })
+// schematic's own accepted work goes live: the web app built, the hub restarted where its code changed, for launchd to
+// start again, or on Windows ops\hub.ps1. Its code is loaded there only.
+const supervised = process.platform === 'win32' ? (await import('./kept-windows.ts')).keptByScript() : keptAlive()
+const live = new Live(store, chats, { repo: resolve(import.meta.dirname, '../..'), supervised, restart: () => shutdown() })
 await live.open()
 // The gate a chat's finished work passes: the person accepts it (the hub merges it) or sends it back.
 const acceptance = new Acceptance(store, chats, github, maps, live)

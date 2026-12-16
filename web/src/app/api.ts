@@ -499,6 +499,10 @@ export class Api {
   unqueue(id: string, index: number) {
     return this.call<Chat>('POST', `/api/chats/${id}/unqueue`, { index });
   }
+  /** Sends what is queued now, as Ctrl+X Ctrl+S does at the terminal: Claude stops, and the queue goes as one message. */
+  sendNow(id: string) {
+    return this.call<Chat>('POST', `/api/chats/${id}/send-now`, {});
+  }
   interrupt(id: string) {
     return this.call<null>('POST', `/api/chats/${id}/interrupt`, {});
   }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, mock, test } from 'node:test'
-import { type HubEvent, shortTitle, trustQuestion } from './chats.ts'
+import { type HubEvent, sendable, shortTitle, trustQuestion } from './chats.ts'
 import { type Rig, rig } from './testing.ts'
 
 let r: Rig
@@ -63,6 +63,55 @@ test('a message waits until the plugin says the session is idle, then is typed i
   r.chats.receive(chat.id, [{ type: 'state', status: 'idle' }])
   await settle()
   assert.deepEqual(r.terminal.typed.map((typed) => typed.text), ['hello there', 'second'])
+})
+
+test('Send now hands the queue to Claude Code’s own send now, as one message, up to a slash command', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  r.chats.receive(chat.id, [{ type: 'hello', sessionId: chat.sessionId, state: { status: 'busy' } }])
+  // Nothing queued: nothing to send.
+  await r.chats.sendNow(chat.id)
+  assert.equal(r.terminal.pressed.length, 0)
+  await r.chats.send(chat.id, 'look at the toolbar instead')
+  await r.chats.send(chat.id, 'the one on the map', true)
+  await r.chats.send(chat.id, '/compact')
+  await r.chats.send(chat.id, 'and then the footer')
+  await r.chats.sendNow(chat.id)
+  // Typed while claude works, Claude Code queues it; Ctrl+X Ctrl+S stops the turn and sends it. Never Escape, which
+  // would leave the stopped turn's prompt in the box.
+  const joined = 'look at the toolbar instead\n\nthe one on the map'
+  assert.deepEqual(r.terminal.typed, [{ name: `ci-${chat.id}`, text: joined }])
+  assert.deepEqual(r.terminal.pressed, [{ name: `ci-${chat.id}`, keys: ['C-x', 'C-s'] }])
+  assert.deepEqual(r.chats.get(chat.id).queue, ['/compact', 'and then the footer'])
+  // One of them was said: the message is known as spoken.
+  assert.equal(r.chats.wasSpoken(chat.id, joined), true)
+  // A slash command first: it keeps its turn, so there is nothing to send now.
+  await r.chats.sendNow(chat.id)
+  assert.equal(r.terminal.pressed.length, 1)
+  assert.equal(r.terminal.typed.length, 1)
+  // The rest goes in turn, one message a turn as before.
+  r.chats.receive(chat.id, [{ type: 'prompt', text: joined, origin: { kind: 'composer' } }, { type: 'turn.end', turnId: 't1', reason: 'aborted' }])
+  r.chats.receive(chat.id, [{ type: 'turn.start', turnId: 't2' }, { type: 'turn.end', turnId: 't2', answer: 'Done.' }, { type: 'state', status: 'idle' }])
+  await settle()
+  r.chats.receive(chat.id, [{ type: 'prompt', text: '/compact', origin: { kind: 'composer' } }, { type: 'state', status: 'busy' }])
+  r.chats.receive(chat.id, [{ type: 'state', status: 'idle' }])
+  await settle()
+  assert.deepEqual(r.terminal.typed.map((typed) => typed.text), [joined, '/compact', 'and then the footer'])
+  r.chats.receive(chat.id, [{ type: 'prompt', text: 'and then the footer', origin: { kind: 'composer' } }, { type: 'state', status: 'busy' }])
+})
+
+test('Send now waits for an open question to be answered, and on an idle chat the queue goes as it is', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  r.chats.receive(chat.id, [{ type: 'hello', sessionId: chat.sessionId, state: { status: 'waiting', waitingFor: 'permission' } }])
+  await r.chats.send(chat.id, 'never mind')
+  await assert.rejects(r.chats.sendNow(chat.id), /answer the open question first/)
+  assert.equal(r.terminal.pressed.length, 0)
+  assert.equal(r.terminal.typed.length, 0)
+  r.chats.receive(chat.id, [{ type: 'state', status: 'idle' }])
+  await settle()
+  await r.chats.sendNow(chat.id)
+  assert.deepEqual(r.terminal.typed.map((typed) => typed.text), ['never mind'])
+  assert.equal(r.terminal.pressed.length, 0)
+  r.chats.receive(chat.id, [{ type: 'prompt', text: 'never mind', origin: { kind: 'composer' } }, { type: 'state', status: 'busy' }])
 })
 
 test('a spoken message is known as spoken while its turn runs, through the queue; a typed one is not', async () => {
@@ -199,6 +248,24 @@ test('a new chat is named after its first message, unless it was named already',
   const older = await r.chats.create({ projectPath: project(), title: 'New chat' })
   await r.chats.send(older.id, 'rename the views')
   assert.equal(r.chats.get(older.id).title, 'Rename the views')
+})
+
+test('Claude Code’s word that a background task ended is kept, but names no chat and is never its last text', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  const notification = '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>'
+  r.chats.receive(chat.id, [
+    { type: 'hello', sessionId: chat.sessionId, state: { status: 'idle' } },
+    { type: 'prompt', text: notification, origin: { kind: 'task-notification' } },
+  ])
+  assert.equal(r.chats.get(chat.id).title, 'New workflow')
+  assert.equal(r.store.chat(chat.id)?.lastText, '')
+
+  r.chats.receive(chat.id, [{ type: 'prompt', text: 'install the dependencies', origin: { kind: 'composer' } }])
+  r.chats.receive(chat.id, [{ type: 'prompt', text: notification, origin: { kind: 'task-notification' } }])
+  assert.equal(r.chats.get(chat.id).title, 'Install the dependencies')
+  assert.equal(r.store.chat(chat.id)?.lastText, 'install the dependencies')
+  const prompts = r.chats.events(chat.id).filter((event) => event.type === 'prompt')
+  assert.deepEqual(prompts.map((event) => (event.data.origin as { kind: string }).kind), ['task-notification', 'composer', 'task-notification'])
 })
 
 test("the plugin's few words become a title without quotes, a label or a full stop, cut near 48 characters", () => {
@@ -605,4 +672,11 @@ test('Shift+Tab is pressed for a connected chat, and never into an open question
   await r.chats.stop(chat.id)
   await assert.rejects(r.chats.cycleMode(chat.id), /stopped/)
   assert.equal(r.terminal.pressed.length, 1)
+})
+
+test('Send now takes the queued messages before the first slash command', () => {
+  assert.equal(sendable([]), 0)
+  assert.equal(sendable(['a', 'b']), 2)
+  assert.equal(sendable(['a', '/compact', 'b']), 1)
+  assert.equal(sendable(['/effort max', 'a']), 0)
 })

@@ -248,6 +248,15 @@ const GITHUB_TOOLS = ['github_show', 'github_view']
 const GATE_TOOLS = ['work_ready']
 
 const TYPED_TIMEOUT_MS = 5000
+/** How long Send now waits after typing the queued messages before Claude Code's send now: it queues them on the Enter. */
+const SEND_NOW_AFTER_MS = 400
+
+/** How many queued messages Send now takes: those before the first slash command, which keeps a turn of its own. */
+export function sendable(queue: readonly string[]): number {
+  const command = queue.findIndex((message) => message.startsWith('/'))
+  return command === -1 ? queue.length : command
+}
+
 const POLL_MS = 25_000
 /** How long an open request waits for the plugin to ask again after `{wait}`, before it counts the plugin as gone. */
 const REJOIN_MS = 30_000
@@ -709,6 +718,42 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     this.changed(id)
   }
 
+  /**
+   * Sends the queued messages now, as at the terminal: typed into claude while it works, where Claude Code queues them
+   * itself, and then its send now (Ctrl+X Ctrl+S), which stops the turn and sends them. They go together, as one
+   * message, up to a slash command: that one and what follows go in their turn. (Escape would leave the stopped turn's
+   * prompt in claude's box, before what is typed next.)
+   */
+  async sendNow(id: string): Promise<void> {
+    this.record(id)
+    const runtime = this.runtime(id)
+    const count = sendable(runtime.queue)
+    if (count === 0) return
+    // A dialog open in the terminal would take the keys as its answer.
+    if (runtime.status === 'waiting' || runtime.asks.size > 0) throw new UserError('answer the open question first')
+    // Not at work: the queue goes as it is, now.
+    if (runtime.status !== 'busy') return this.pump(id)
+    const taken = runtime.queue.splice(0, count)
+    const spoken = runtime.spokenQueue.splice(0, count).some(Boolean)
+    const text = taken.join('\n\n')
+    runtime.spoken = spoken ? text : undefined
+    runtime.lastActivity = Date.now()
+    this.changed(id)
+    const name = this.terminalName(id)
+    try {
+      await this.terminal.type(name, text)
+      // Claude Code has queued it once it has taken the Enter.
+      await new Promise((resolve) => setTimeout(resolve, SEND_NOW_AFTER_MS))
+      await this.terminal.keys(name, ['C-x', 'C-s'])
+    } catch (error) {
+      runtime.spoken = undefined
+      runtime.queue.unshift(...taken)
+      runtime.spokenQueue.unshift(...taken.map(() => spoken))
+      this.notice(id, `Could not send the queued messages now: ${(error as Error).message}`, 'error')
+      this.changed(id)
+    }
+  }
+
   /** Types the next queued message once the session is idle. */
   private async pump(id: string): Promise<void> {
     const runtime = this.runtime(id)
@@ -963,8 +1008,14 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
         return
       }
       case 'prompt': {
-        runtime.typedAt = undefined
         const text = str(event.text)
+        if ((event.origin as { kind?: unknown } | null | undefined)?.kind === 'task-notification') {
+          // Claude Code telling Claude that a background task ended, in a message of the person's: kept, but it is
+          // neither what the hub typed nor what the person said, so it names nothing and is not the chat's last word.
+          this.add(id, 'prompt', { text, origin: event.origin })
+          return
+        }
+        runtime.typedAt = undefined
         this.add(id, 'prompt', { text, origin: event.origin ?? null, ...(this.wasSpoken(id, text) ? { spoken: true } : {}) })
         if (!text.startsWith('/')) this.store.updateChat(id, { lastText: clip(text), updatedAt: Date.now() })
         // Typed at the terminal: what the web app sends was named by then.

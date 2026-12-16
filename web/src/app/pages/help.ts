@@ -53,7 +53,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
   {
     title: 'In a chat',
     rows: [
-      { keys: ['Enter'], what: 'Send, or queue it while Claude works' },
+      { keys: ['Enter'], what: 'Send, or queue it while Claude works; in an empty box, stop Claude and send what is queued now' },
       { keys: ['Shift+Enter'], what: 'A new line' },
       { keys: ['Esc'], what: 'Stop Claude; while dictating, drop the recording; while an answer is read aloud, stop reading' },
       { keys: ['Shift+Tab'], what: 'The next permission mode, in the message box' },
@@ -223,7 +223,9 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
           <ul>
             <li>
               <strong>Sending</strong>: <kbd>Enter</kbd> sends and <kbd>Shift+Enter</kbd> starts a new line. While Claude works, what you send waits in
-              a queue above the box; × takes a message out again. Stop, or <kbd>Esc</kbd>, stops Claude.
+              a queue above the box; × takes a message out again. Stop, or <kbd>Esc</kbd>, stops Claude. Send now on the queue, or
+              <kbd>Enter</kbd> in an empty box, does as <kbd>Ctrl+X Ctrl+S</kbd> at the terminal: Claude stops, and what is queued goes to it at
+              once, as one message (a slash command keeps a turn of its own).
             </li>
             <li>
               <strong>Commands</strong>: type <kbd>/</kbd> at the start of a message for Claude Code's commands, your own and your plugins' included.

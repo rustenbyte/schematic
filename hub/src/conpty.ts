@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { readdir, readFile, rm } from 'node:fs/promises'
 import { request } from 'node:http'
 import { dirname, join } from 'node:path'
+import { KEPT_BY } from './kept-windows.ts'
 import type { Launch, Terminal } from './tmux.ts'
 
 type Host = { pid: number; port: number; token: string }
@@ -24,6 +25,8 @@ const KEY_BYTES: Record<string, string> = {
   Space: ' ',
   BSpace: '\x7f',
   'C-c': '\x03',
+  'C-s': '\x13',
+  'C-x': '\x18',
 }
 
 export function keyBytes(key: string): string {
@@ -33,15 +36,15 @@ export function keyBytes(key: string): string {
 /**
  * The variables a session starts with: the hub's own, without those of a Claude Code session the hub may have been
  * started from (they would make a chat's claude take itself for a part of that session) and without the hub's own
- * settings. Windows programs need more of their environment than a short list could name, so this drops, where tmux.ts
- * keeps.
+ * settings, or the word of the script that keeps it running (kept-windows.ts). Windows programs need more of their
+ * environment than a short list could name, so this drops, where tmux.ts keeps.
  */
 export function sessionEnvironment(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const kept: NodeJS.ProcessEnv = {}
   for (const [key, value] of Object.entries(env)) {
     const name = key.toUpperCase()
     const ofSession = name === 'CLAUDECODE' || (name.startsWith('CLAUDE_CODE_') && name !== 'CLAUDE_CODE_GIT_BASH_PATH')
-    if (!ofSession && name !== 'CI_DATA_DIR' && name !== 'CI_PORT') kept[key] = value
+    if (!ofSession && name !== 'CI_DATA_DIR' && name !== 'CI_PORT' && name !== KEPT_BY) kept[key] = value
   }
   return kept
 }

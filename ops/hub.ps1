@@ -4,7 +4,8 @@ The hub on Windows: started, stopped, and kept running.
 
 .DESCRIPTION
 On the Mac launchd runs the hub (com.schematic.hub.plist). Windows has no launchd: ops\install.ps1 puts a shortcut in
-the Startup folder, which runs this script at sign-in. It starts the hub, and starts it again when it stops.
+the Startup folder, which runs this script at sign-in. It starts the hub, and starts it again when it stops, so the hub
+restarts itself when accepted work changed its code.
 
   ops\hub.ps1 start      start it now, in a hidden window
   ops\hub.ps1 stop       stop it; the workflows keep running, and the next hub finds them
@@ -68,6 +69,8 @@ function Invoke-Hub {
   New-Item -ItemType Directory -Force (Join-Path $data 'run') | Out-Null
   $node = Get-HubNode
   $main = Join-Path $repo 'hub\src\main.ts'
+  # Tells the hub that it is started again here: it then restarts itself for accepted work (hub\src\kept-windows.ts).
+  $env:CI_KEPT_BY = 'hub.ps1'
   while ($true) {
     # cmd.exe adds the hub's output to the log. The hub keeps this window's console, hidden, so that the programs it
     # starts (git, gh) open no window of their own.

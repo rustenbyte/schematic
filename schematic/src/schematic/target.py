@@ -4,7 +4,7 @@ import re
 import shutil
 import subprocess
 import tomllib
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from functools import reduce
 from importlib.resources import as_file, files
 from pathlib import Path
@@ -28,6 +28,8 @@ SETTINGS = re.compile(r"(angular|package|tsconfig[\w.-]*)\.json")
 PROBES = {Language.PYTHON: "static_scan.py", Language.TYPESCRIPT: "typescript_scan.mjs"}
 # What says a folder is where the Playwright tests of a frontend are run from.
 PLAYWRIGHT_CONFIG = re.compile(r"playwright\.config\.[cm]?[jt]s")
+# The folders a package is not looked for in, beside the hidden ones: what is installed or built.
+NOT_SOURCES = frozenset({"node_modules", "venv", "site-packages", "__pycache__", "build", "dist", "target"})
 
 
 class Package(NamedTuple):
@@ -288,12 +290,116 @@ def is_package(path: Path) -> bool:
     return path.is_dir() and next(path.rglob("*.py"), None) is not None
 
 
-def package_dir(root: Path, name: str) -> Path:
-    candidates = (root / "src" / name, root / name)
-    found = next((path for path in candidates if is_package(path)), None)
-    if found is None:
-        raise TargetError(f"no package {name!r} in {root} or {root / 'src'}")
+def python_packages(root: Path) -> tuple[Package, ...]:
+    """The Python packages that the `pyproject.toml` at the root builds.
+
+    They are the package folders it gives its build backend, else the package by the project's name: in a folder it
+    gives as the one that holds its packages, in `src`, at the root, or else in a folder one or two below the root.
+    """
+    settings = pyproject(root)
+    declared = tuple(folder for folder in declared_packages(root, settings) if is_package(folder))
+    if declared:
+        return tuple(Package.python(folder) for folder in declared)
+    name = module_name(root, settings)
+    for folder in (*source_roots(root, settings), root / "src", root):
+        if is_package(folder / name):
+            return (Package.python(folder / name),)
+    below = packages_below(root, name)
+    if len(below) > 1:
+        folders = ", ".join(folder.relative_to(root).as_posix() for folder in below)
+        raise TargetError(f"several packages {name!r} in {root}: name the folder of one with --package ({folders})")
+    if not below:
+        raise TargetError(f"no package {name!r} in {root} or a folder below it: name its folder with --package")
+    return (Package.python(below[0]),)
+
+
+def pyproject(root: Path) -> dict[str, object]:
+    file = root / PYPROJECT
+    if not file.is_file():
+        raise TargetError(f"no pyproject.toml in {root}: name the package with --package")
+    return tomllib.loads(file.read_text(encoding="utf-8"))
+
+
+def setting(settings: dict[str, object], *keys: str) -> object:
+    """A setting of a `pyproject.toml` by the keys of its tables, or None where one of them is missing."""
+    found: object = settings
+    for key in keys:
+        found = found.get(key) if isinstance(found, dict) else None
     return found
+
+
+def strings(value: object) -> tuple[str, ...]:
+    """A setting that is a string or a list of strings, as strings."""
+    if isinstance(value, str):
+        return (value,)
+    return tuple(item for item in value if isinstance(item, str)) if isinstance(value, list) else ()
+
+
+def folders_in(root: Path, named: Iterable[str]) -> tuple[Path, ...]:
+    """The folders named relative to the root, once each, without those outside it."""
+    found = (Path(os.path.normpath(root / folder)) for folder in named)
+    return tuple(dict.fromkeys(folder for folder in found if folder.is_relative_to(root)))
+
+
+def declared_packages(root: Path, settings: dict[str, object]) -> tuple[Path, ...]:
+    """The package folders a `pyproject.toml` gives its build backend: hatch's `packages`, and poetry's."""
+    named = [
+        *strings(setting(settings, "tool", "hatch", "build", "targets", "wheel", "packages")),
+        *strings(setting(settings, "tool", "hatch", "build", "packages")),
+    ]
+    poetry = setting(settings, "tool", "poetry", "packages")
+    for entry in poetry if isinstance(poetry, list) else ():
+        include = entry.get("include") if isinstance(entry, dict) else None
+        source = entry.get("from", ".") if isinstance(entry, dict) else None
+        if isinstance(include, str) and isinstance(source, str):
+            named.append(f"{source}/{include}")
+    return tuple(folder for folder in folders_in(root, named) if folder != root)
+
+
+def source_roots(root: Path, settings: dict[str, object]) -> tuple[Path, ...]:
+    """The folders a `pyproject.toml` gives its build backend as the ones that hold its packages."""
+    package_dir = setting(settings, "tool", "setuptools", "package-dir")
+    return folders_in(
+        root,
+        (
+            *strings(package_dir.get("") if isinstance(package_dir, dict) else None),
+            *strings(setting(settings, "tool", "setuptools", "packages", "find", "where")),
+            *strings(setting(settings, "tool", "uv", "build-backend", "module-root")),
+            *strings(setting(settings, "tool", "pdm", "build", "package-dir")),
+            *strings(setting(settings, "tool", "maturin", "python-source")),
+        ),
+    )
+
+
+def module_name(root: Path, settings: dict[str, object]) -> str:
+    """The name the project's package is imported by: the one uv's build backend is given, else the project's."""
+    module = setting(settings, "tool", "uv", "build-backend", "module-name")
+    if isinstance(module, str):
+        return module
+    name = setting(settings, "project", "name")
+    if not isinstance(name, str):
+        raise TargetError(f"{root / PYPROJECT} names no project: name the package with --package")
+    # A name may hold a dash, which a module's cannot: `my-app` is imported as `my_app`.
+    return name.replace("-", "_")
+
+
+def packages_below(root: Path, name: str) -> tuple[Path, ...]:
+    """The packages by this name one or two folders below the root, outside what is hidden, installed or built."""
+    found: list[Path] = []
+    for folder in source_folders(root):
+        found.extend(inner / name for inner in (folder, *source_folders(folder)) if is_package(inner / name))
+    return tuple(sorted(found))
+
+
+def source_folders(folder: Path) -> tuple[Path, ...]:
+    """The folders right below a folder that may hold sources: not the hidden ones, nor what is installed or built."""
+    return tuple(
+        sorted(
+            found
+            for found in folder.iterdir()
+            if found.is_dir() and not found.name.startswith(".") and found.name not in NOT_SOURCES
+        )
+    )
 
 
 def angular_packages(workspace: Path) -> tuple[Package, ...]:
@@ -353,22 +459,26 @@ def packages_named(root: Path, named: str) -> tuple[Package, ...]:
 def project_packages(root: Path) -> tuple[Package, ...]:
     """The packages of a project that names none.
 
-    A `pyproject.toml` at the root names the Python package, beside the Angular projects at the root. Without one,
-    a crate at the root or the one crate a folder below it is scanned with the Angular projects at the root and a
-    folder below: the backend and its frontends, as one system. Without a crate either, the Angular projects at the
-    root are the project, else the TypeScript a folder below it: a server and its frontend, each in a folder.
+    A `pyproject.toml` at the root names the Python packages (see `python_packages`); without one, a crate at the
+    root or the one crate a folder below it is the backend. Either is scanned with the Angular projects at the root
+    and a folder below: the backend and its frontends, as one system. Without a crate either, the Angular projects at
+    the root are the project, else the TypeScript a folder below it: a server and its frontend, each in a folder.
     """
     angular = angular_packages(root) if (root / ANGULAR).is_file() else ()
     if not (root / PYPROJECT).is_file():
         crate = project_crate(root)
         if crate is not None:
-            below = (package for workspace in folders_below(root, ANGULAR) for package in angular_packages(workspace))
-            return (crate, *angular, *below)
+            return (crate, *angular, *angular_below(root))
         if angular:
             return angular
         if typescript := typescript_below(root):
             return typescript
-    return (Package.python(package_dir(root, project_package(root))), *angular)
+    return (*python_packages(root), *angular, *angular_below(root))
+
+
+def angular_below(root: Path) -> tuple[Package, ...]:
+    """The projects of the Angular workspaces a folder below the root."""
+    return tuple(package for workspace in folders_below(root, ANGULAR) for package in angular_packages(workspace))
 
 
 def typescript_below(root: Path) -> tuple[Package, ...]:
@@ -411,16 +521,6 @@ def project_name(root: Path) -> str:
         if isinstance(name, str):
             return name
     return root.name
-
-
-def project_package(root: Path) -> str:
-    pyproject = root / "pyproject.toml"
-    if not pyproject.is_file():
-        raise TargetError(f"no pyproject.toml in {root}: name the package with --package")
-    name = tomllib.loads(pyproject.read_text(encoding="utf-8")).get("project", {}).get("name")
-    if not isinstance(name, str):
-        raise TargetError(f"{pyproject} names no project: name the package with --package")
-    return name.replace("-", "_")
 
 
 class Results:
