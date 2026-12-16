@@ -1,6 +1,7 @@
 import { mkdir } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { Acceptance } from './accept.ts'
+import { Chains } from './chains.ts'
 import { AppProxy } from './app-proxy.ts'
 import { Apps, appSurface } from './apps.ts'
 import { Markups } from './markup.ts'
@@ -46,11 +47,14 @@ await live.open()
 // The gate a chat's finished work passes: the person accepts it (the hub merges it) or sends it back.
 const acceptance = new Acceptance(store, chats, github, maps, live)
 acceptance.open()
-const link = await serveLink(chats, surfaces, acceptance)
 const push = new Push(store, config.pushSubject)
 push.listen(chats)
+// Chains of workflows, run one after another unattended, each step's work accepted once its checks pass.
+const chains = new Chains(store, chats, acceptance, { notify: (notice) => void push.notify(notice) })
+chains.open()
+const link = await serveLink(chats, surfaces, acceptance, chains)
 const speech = new Speech(config)
-const site = new Web(chats, store, config, push, maps, surfaces, github, speech, apps, acceptance)
+const site = new Web(chats, store, config, push, maps, surfaces, github, speech, apps, acceptance, chains)
 const web = await site.listen()
 // GitHub in sight is read again after a turn and every two minutes: only while the app is open somewhere.
 github.follow(chats, (path) => site.watched() && surfaces.open(path, 'github'))
@@ -58,6 +62,7 @@ console.log(`schematic hub on http://127.0.0.1:${config.port} (plugin link ${cha
 
 // The chats keep running in tmux when the hub stops; the next hub finds them again.
 const shutdown = () => {
+  void chains.close()
   chats.close()
   maps.close()
   speech.close()

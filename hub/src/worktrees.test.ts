@@ -275,6 +275,8 @@ chatsTest('a new workflow hears to choose what it builds on first, and moves its
   assert.ok(script.includes(`export CI_BASE='main'`))
   assert.ok(script.includes(`export CI_CHOOSE_BASE='1'`))
   assert.match(script, /mcp__hub-link__workflow_base/)
+  // Only a chain's step works unattended.
+  assert.doesNotMatch(script, /CI_CHAIN|chain_blocked/)
   // The project folder says how to run its app, on a branch the worktree is not on: the app says so.
   await writeFile(join(project, '.claude', 'launch.json'), '{"configurations": []}')
   assert.equal((await r.apps.view(project, chat.id)).error, LAUNCH_ELSEWHERE)

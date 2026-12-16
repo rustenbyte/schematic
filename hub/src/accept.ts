@@ -371,14 +371,18 @@ export class Acceptance {
     return { updated: true, head: (await git(folder, ['rev-parse', 'HEAD'])).trim() }
   }
 
-  /** Sends a work back: the person's note goes to Claude as their message, typed into the chat. */
-  async sendBack(chatId: string, workId: string, note: unknown): Promise<void> {
+  /**
+   * Sends a work back: the person's note goes to Claude as their message, typed into the chat. A chain sends its step's
+   * work back itself (`by`), when its checks fail or it conflicts: its note says so.
+   */
+  async sendBack(chatId: string, workId: string, note: unknown, by: 'person' | 'chain' = 'person'): Promise<void> {
     const work = this.openOf(chatId, workId)
     if (this.accepting.has(workId)) throw new UserError('it is being accepted')
     const text = line(note, 'what to change: it goes to Claude as your message', NOTE_LIMIT)
     this.store.updateWork(work.id, { state: 'returned' })
-    this.chats.addEvent(chatId, 'work.returned', { workId, note: text })
+    this.chats.addEvent(chatId, 'work.returned', { workId, note: text, ...(by === 'chain' ? { by } : {}) })
     this.chats.touch(chatId)
-    await this.chats.send(chatId, `Not accepted yet: ${text}`)
+    if (by === 'chain') await this.chats.send(chatId, `Not accepted yet, says the chain: ${text}`, false, true)
+    else await this.chats.send(chatId, `Not accepted yet: ${text}`)
   }
 }

@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net'
 import { dirname } from 'node:path'
 import type { Acceptance } from './accept.ts'
+import type { Chains } from './chains.ts'
 import { type Chats, UserError } from './chats.ts'
 import { IMAGE_LIMIT } from './images.ts'
 import type { Surfaces } from './surfaces.ts'
@@ -34,14 +35,14 @@ function send(response: ServerResponse, status: number, body: unknown): void {
  * The plugin's way in: a Unix socket in the hub's private run folder (0700), so only this user's processes reach it,
  * and each chat's secret on every request.
  */
-export async function serveLink(chats: Chats, surfaces: Surfaces, acceptance: Acceptance): Promise<Server> {
-  if (process.platform === 'win32') return serveLoopbackLink(chats, surfaces, acceptance)
+export async function serveLink(chats: Chats, surfaces: Surfaces, acceptance: Acceptance, chains?: Chains): Promise<Server> {
+  if (process.platform === 'win32') return serveLoopbackLink(chats, surfaces, acceptance, chains)
   const path = chats.socketPath
   await mkdir(dirname(path), { recursive: true, mode: 0o700 })
   await chmod(dirname(path), 0o700)
   await rm(path, { force: true })
   const server = createServer((request, response) => {
-    void handle(chats, surfaces, acceptance, request, response).catch((error: unknown) => {
+    void handle(chats, surfaces, acceptance, chains, request, response).catch((error: unknown) => {
       if (!response.headersSent) send(response, 500, { error: (error as Error).message })
       else response.end()
     })
@@ -57,12 +58,12 @@ export async function serveLink(chats: Chats, surfaces: Surfaces, acceptance: Ac
  * send one: a browser names its page in `Origin`, which the plugin never sends, and such a request is refused, as is
  * one for another host (a name rebound to 127.0.0.1).
  */
-async function serveLoopbackLink(chats: Chats, surfaces: Surfaces, acceptance: Acceptance): Promise<Server> {
+async function serveLoopbackLink(chats: Chats, surfaces: Surfaces, acceptance: Acceptance, chains: Chains | undefined): Promise<Server> {
   const wanted = Number(new URL(chats.socketPath).port)
   const server = createServer((request, response) => {
     const { port } = server.address() as AddressInfo
     if (request.headers.origin !== undefined || request.headers.host !== `127.0.0.1:${port}`) return send(response, 403, { error: 'not the plugin' })
-    void handle(chats, surfaces, acceptance, request, response).catch((error: unknown) => {
+    void handle(chats, surfaces, acceptance, chains, request, response).catch((error: unknown) => {
       if (!response.headersSent) send(response, 500, { error: (error as Error).message })
       else response.end()
     })
@@ -77,10 +78,17 @@ async function serveLoopbackLink(chats: Chats, surfaces: Surfaces, acceptance: A
   return server
 }
 
-async function handle(chats: Chats, surfaces: Surfaces, acceptance: Acceptance, request: IncomingMessage, response: ServerResponse): Promise<void> {
+async function handle(
+  chats: Chats,
+  surfaces: Surfaces,
+  acceptance: Acceptance,
+  chains: Chains | undefined,
+  request: IncomingMessage,
+  response: ServerResponse,
+): Promise<void> {
   const url = new URL(request.url ?? '/', 'http://hub')
   const pathname = url.pathname
-  const match = /^\/link\/([\w-]+)\/(?:(\w+)\/(?=show$|sight$))?(events|inbox|permission|images|show|sight|spoken|work|base)$/.exec(pathname)
+  const match = /^\/link\/([\w-]+)\/(?:(\w+)\/(?=show$|sight$))?(events|inbox|permission|images|show|sight|spoken|work|base|chain)$/.exec(pathname)
   if (match === null) return send(response, 404, { error: 'not found' })
   const [, id, named, what] = match as unknown as [string, string, string | undefined, string]
   const secret = request.headers['x-ci-secret']
@@ -146,6 +154,20 @@ async function handle(chats: Chats, surfaces: Surfaces, acceptance: Acceptance, 
     } catch (error) {
       if (error instanceof UserError) return send(response, 400, { error: error.message })
       return send(response, 400, { error: `the worktree could not be moved: ${(error as Error).message.trim().split('\n').at(-1)}` })
+    }
+  }
+  // A chain: Claude drafts one for the person (chain_plan), or a step stops it for them (chain_blocked).
+  if (what === 'chain') {
+    try {
+      if (chains === undefined) throw new UserError('this hub runs no chains')
+      const asked = (typeof body === 'object' && body !== null && !Array.isArray(body) ? body : {}) as { plan?: unknown; blocked?: unknown; toolUseId?: unknown }
+      const toolUseId = typeof asked.toolUseId === 'string' ? { toolUseId: asked.toolUseId } : {}
+      if (typeof asked.plan === 'object' && asked.plan !== null) return send(response, 200, { text: await chains.draft(id, { ...(asked.plan as Record<string, unknown>), ...toolUseId }) })
+      if (typeof asked.blocked === 'object' && asked.blocked !== null) return send(response, 200, { text: await chains.blocked(id, asked.blocked as Record<string, unknown>) })
+      throw new UserError('ask with {plan} or {blocked}')
+    } catch (error) {
+      if (error instanceof UserError) return send(response, 400, { error: error.message })
+      return send(response, 400, { error: `the chain could not be put to the person: ${(error as Error).message.trim().split('\n').at(-1)}` })
     }
   }
   if (what === 'events') {

@@ -37,6 +37,8 @@ export type ChatRecord = {
    * until it does.
    */
   baseChosen: boolean
+  /** The chain the chat is a step of (chains.ts): it works unattended while that runs. Null for any other chat. */
+  chain: string | null
 }
 
 /** One stored event of a chat, in order. */
@@ -79,7 +81,8 @@ create table if not exists chats (
   worktree text,
   branch text,
   base text,
-  base_chosen integer not null default 1
+  base_chosen integer not null default 1,
+  chain text
 );
 create index if not exists chats_project on chats (project_path, updated_at);
 create table if not exists events (
@@ -130,6 +133,15 @@ create table if not exists works (
   data text not null
 );
 create index if not exists works_chat on works (chat_id, at);
+create table if not exists chains (
+  id text primary key,
+  project_path text not null,
+  chat_id text not null,
+  state text not null,
+  at integer not null,
+  data text not null
+);
+create index if not exists chains_project on chains (project_path, at);
 `
 
 /** Where a chat's work stands at the gate: waiting for the person, accepted (merged), sent back, or presented again. */
@@ -158,6 +170,58 @@ export type WorkRecord = {
   pull: WorkPull
   map: 'pending' | 'done'
   merged: string | null
+  at: number
+}
+
+/**
+ * Where a chain stands: drafted by Claude and waiting for the person to start it, running its steps, paused for the
+ * person (by them, or because it could not go on: `reason`), done, stopped, or drafted again (`superseded`).
+ */
+export type ChainState = 'draft' | 'running' | 'paused' | 'done' | 'stopped' | 'superseded'
+
+/**
+ * Where a chain's step stands: not started, its workflow at work, its work presented and waiting on its pull request's
+ * checks, accepted (merged into the chain's branch), or dropped with the chain stopped before it.
+ */
+export type ChainStepState = 'waiting' | 'working' | 'checking' | 'accepted' | 'dropped'
+
+/** One step of a chain: a workflow of its own, started with its brief, whose work the chain accepts. */
+export type ChainStep = {
+  title: string
+  brief: string
+  /** The GitHub issue the step is, where it is one. */
+  issue: number | null
+  state: ChainStepState
+  /** Its workflow, once started. */
+  chatId: string | null
+  /** The work it presented last, its pull request, and Claude's summary of it: what the steps after it are told. */
+  workId: string | null
+  pull: WorkPull | null
+  summary: string | null
+  /** Since when its work waits on its checks; how often it was nudged to go on, and sent back by the chain. */
+  checkingSince: number | null
+  nudges: number
+  sentBack: number
+}
+
+/**
+ * A chain of workflows: steps run one after another, each in a workflow of its own on `base` (the release branch), its
+ * work accepted into it once its checks pass. Drafted by Claude in a workflow (`chatId`), started by the person.
+ */
+export type ChainRecord = {
+  id: string
+  projectPath: string
+  chatId: string
+  state: ChainState
+  title: string
+  goal: string
+  base: string
+  /** Why it is paused, or stopped, where it was not the person's own doing. */
+  reason: string | null
+  /** When it goes on by itself: waiting for the account's usage limit to reset. */
+  wakeAt: number | null
+  steps: ChainStep[]
+  createdAt: number
   at: number
 }
 
@@ -202,7 +266,13 @@ function chatOf(row: Row): ChatRecord {
     branch: row.branch === null || row.branch === undefined ? null : String(row.branch),
     base: row.base === null || row.base === undefined ? null : String(row.base),
     baseChosen: row.base_chosen !== 0,
+    chain: row.chain === null || row.chain === undefined ? null : String(row.chain),
   }
+}
+
+function chainOf(row: Row): ChainRecord {
+  const data = JSON.parse(String(row.data)) as Omit<ChainRecord, 'id' | 'projectPath' | 'chatId' | 'state' | 'at'>
+  return { ...data, id: String(row.id), projectPath: String(row.project_path), chatId: String(row.chat_id), state: String(row.state) as ChainState, at: Number(row.at) }
 }
 
 function workOf(row: Row): WorkRecord {
@@ -228,6 +298,7 @@ const COLUMNS: Record<keyof Omit<ChatRecord, 'id'>, string> = {
   branch: 'branch',
   base: 'base',
   baseChosen: 'base_chosen',
+  chain: 'chain',
 }
 
 function sqlValue(value: unknown): string | number | null {
@@ -252,6 +323,7 @@ export class Store {
     // Chats from before workflows chose their base build on the remote's default branch, as chosen.
     if (!columns.has('base')) this.db.exec('alter table chats add column base text')
     if (!columns.has('base_chosen')) this.db.exec('alter table chats add column base_chosen integer not null default 1')
+    if (!columns.has('chain')) this.db.exec('alter table chats add column chain text')
   }
 
   close(): void {
@@ -262,8 +334,8 @@ export class Store {
     this.db
       .prepare(
         `insert into chats (id, project_path, title, session_id, launched, model, effort, permission_mode, secret,
-           created_at, updated_at, last_text, archived, verbose, worktree, branch, base, base_chosen)
-           values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           created_at, updated_at, last_text, archived, verbose, worktree, branch, base, base_chosen, chain)
+           values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         chat.id,
@@ -284,6 +356,7 @@ export class Store {
         chat.branch,
         chat.base,
         chat.baseChosen ? 1 : 0,
+        chat.chain,
       )
   }
 
@@ -493,6 +566,46 @@ export class Store {
     if (work === undefined) return
     const { id: _id, chatId: _chatId, state, at, ...data } = { ...work, ...patch }
     this.db.prepare('update works set state = ?, at = ?, data = ? where id = ?').run(state, at, JSON.stringify(data), id)
+  }
+
+  /** A chat's newest work, in whatever state. */
+  latestWork(chatId: string): WorkRecord | undefined {
+    const row = this.db.prepare('select * from works where chat_id = ? order by at desc limit 1').get(chatId) as Row | undefined
+    return row === undefined ? undefined : workOf(row)
+  }
+
+  addChain(chain: ChainRecord): void {
+    const { id, projectPath, chatId, state, at, ...data } = chain
+    this.db.prepare('insert into chains (id, project_path, chat_id, state, at, data) values (?, ?, ?, ?, ?, ?)').run(id, projectPath, chatId, state, at, JSON.stringify(data))
+  }
+
+  chain(id: string): ChainRecord | undefined {
+    const row = this.db.prepare('select * from chains where id = ?').get(id) as Row | undefined
+    return row === undefined ? undefined : chainOf(row)
+  }
+
+  /** A project's chains, or every chain, newest first; those drafted again left out. */
+  chains(projectPath?: string): ChainRecord[] {
+    const rows =
+      projectPath === undefined
+        ? this.db.prepare(`select * from chains where state != 'superseded' order by at desc`).all()
+        : this.db.prepare(`select * from chains where project_path = ? and state != 'superseded' order by at desc`).all(projectPath)
+    return (rows as Row[]).map(chainOf)
+  }
+
+  /** The chains a chat planned, newest first, those drafted again included. */
+  chainsPlannedIn(chatId: string): ChainRecord[] {
+    const chains = (this.db.prepare('select * from chains where chat_id = ?').all(chatId) as Row[]).map(chainOf)
+    return chains.sort((a, b) => b.createdAt - a.createdAt)
+  }
+
+  updateChain(id: string, patch: Partial<Omit<ChainRecord, 'id' | 'projectPath' | 'chatId'>>): ChainRecord | undefined {
+    const chain = this.chain(id)
+    if (chain === undefined) return undefined
+    const next = { ...chain, ...patch, at: patch.at ?? Date.now() }
+    const { id: _id, projectPath: _projectPath, chatId: _chatId, state, at, ...data } = next
+    this.db.prepare('update chains set state = ?, at = ?, data = ? where id = ?').run(state, at, JSON.stringify(data), id)
+    return next
   }
 
   get(key: string): string | undefined {

@@ -80,6 +80,11 @@ test('a main turn that ends tells the devices; a subagent’s, an interrupted on
   assert.equal(turnNotice(chat, { turnId: 't', agentId: 'a1', reason: 'answer', answer: 'x' }), undefined)
   assert.equal(turnNotice(chat, { turnId: 't', reason: 'aborted', answer: 'x' }), undefined)
   assert.equal(turnNotice({ ...chat, queue: ['next'] }, { turnId: 't', reason: 'answer', answer: 'x' }), undefined)
+  // A step of a running chain: the chain says what needs the person. Paused, it is any workflow again; its planner too.
+  const chain = { id: 'k1', title: 'Milestone 2', step: 2, of: 3, state: 'running' } as const
+  assert.equal(turnNotice({ ...chat, chain }, { turnId: 't', reason: 'answer', answer: 'x' }), undefined)
+  assert.equal(turnNotice({ ...chat, chain: { ...chain, state: 'paused' } }, { turnId: 't', reason: 'answer', answer: 'x' })?.body, 'x')
+  assert.equal(turnNotice({ ...chat, chain: { ...chain, step: null } }, { turnId: 't', reason: 'answer', answer: 'x' })?.body, 'x')
 })
 
 test('a turn that put work to the person says so; work from an earlier turn does not', () => {

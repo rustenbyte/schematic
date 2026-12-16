@@ -59,12 +59,22 @@ function chooseBase(project: string, base: string): string {
   )
 }
 
+const UNATTENDED =
+  'This workflow is one step of a chain in schematic, which runs its workflows one after another without the person: ' +
+  'nobody reads along or answers while it runs. The first message gives your step and what the steps before it did. ' +
+  'Keep to your step: what it leaves to later steps is theirs. Decide on the merits yourself rather than asking; if you ' +
+  'do ask (AskUserQuestion), the option you mark (Recommended) is taken, or else the first, and a plan you put ' +
+  '(ExitPlanMode) is approved as written. When the step is done and checked, present it with work_ready as usual: once ' +
+  "its pull request's checks pass, the chain merges it and starts the next step; failing checks come back to you to " +
+  'fix. If the step cannot be done without the person (its brief contradicts the code, or only they can decide), call ' +
+  'chain_blocked with why: the chain stops for them.'
+
 /**
  * What a chat's claude is told as it starts: how the person sees images, how to put a choice to them, and, for a chat
  * in a worktree of its own (`project` is the project's own folder), to work there, on the branch its work builds on
- * (`base`) or first to choose it (`choose`), and how its work goes in (`gate`: on GitHub, through the app). In the
- * plugin's order.
+ * (`base`) or first to choose it (`choose`), and how its work goes in (`gate`: on GitHub, through the app); for a step
+ * of a chain (`chained`), that nobody attends it. In the plugin's order.
  */
-export function toldAtStart(project: string | null, gate: boolean, base = '', choose = false): string[] {
-  return [SHOWING_IMAGES, WEIGHING_OPTIONS, ...(project === null ? [] : [inWorktree(project, gate, base, choose)])]
+export function toldAtStart(project: string | null, gate: boolean, base = '', choose = false, chained = false): string[] {
+  return [SHOWING_IMAGES, WEIGHING_OPTIONS, ...(project === null ? [] : [inWorktree(project, gate, base, choose)]), ...(chained ? [UNATTENDED] : [])]
 }

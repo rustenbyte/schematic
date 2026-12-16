@@ -17,8 +17,8 @@ let web: Server
 let link: Server
 beforeEach(async () => {
   r = await rig()
-  web = await new Web(r.chats, r.store, r.config, r.push, r.maps, r.surfaces, r.github, r.speech, r.apps, r.acceptance).listen()
-  link = await serveLink(r.chats, r.surfaces, r.acceptance)
+  web = await new Web(r.chats, r.store, r.config, r.push, r.maps, r.surfaces, r.github, r.speech, r.apps, r.acceptance, r.chains).listen()
+  link = await serveLink(r.chats, r.surfaces, r.acceptance, r.chains)
 })
 afterEach(async () => {
   web.closeAllConnections()
@@ -54,6 +54,35 @@ function call(options: { method?: string; path: string; headers?: Record<string,
 }
 
 const app = { 'x-ci': '1' }
+
+test("a project's chains are read by the app, changed from the app only, and drafted by Claude over the link", async () => {
+  const project = ((await call({ path: '/api/projects' })).body as { id: string; path: string }[])[0]!
+  const chat = await r.chats.create({ projectPath: project.path })
+  const step = { title: 'Passkeys', brief: 'Add them.', issue: null, state: 'waiting', chatId: null, workId: null, pull: null, summary: null, checkingSince: null, nudges: 0, sentBack: 0 } as const
+  r.store.addChain({ id: 'k1', projectPath: project.path, chatId: chat.id, state: 'draft', title: 'Milestone 1', goal: 'Passkeys.', base: 'release/1', reason: null, wakeAt: null, steps: [step], createdAt: 1, at: 1 })
+  const listed = await call({ path: `/api/projects/${project.id}/chains` })
+  assert.deepEqual((listed.body as { id: string; projectId: string }[]).map((found) => [found.id, found.projectId]), [['k1', project.id]])
+  assert.equal(((await call({ path: '/api/chats/' + chat.id })).body as { chain: { id: string; step: null } }).chain.id, 'k1')
+
+  assert.equal((await call({ method: 'PATCH', path: '/api/chains/k1', body: { title: 'M1' } })).status, 403)
+  const edited = await call({ method: 'PATCH', path: '/api/chains/k1', headers: app, body: { title: 'M1', steps: [{ title: 'Docs', brief: 'Write.' }] } })
+  assert.equal(edited.status, 200)
+  assert.deepEqual((edited.body as { title: string; steps: { title: string }[] }).steps.map((found) => found.title), ['Docs'])
+  assert.equal((await call({ method: 'POST', path: '/api/chains/k1/start' })).status, 403)
+  // The project has no remote here: a chain's steps go in as pull requests.
+  assert.deepEqual(await call({ method: 'POST', path: '/api/chains/k1/start', headers: app }), { status: 400, body: { error: "the project has no remote: a chain's steps go in as pull requests" } })
+  assert.deepEqual(await call({ method: 'POST', path: '/api/chains/k1/pause', headers: app }), { status: 400, body: { error: 'this chain is not running' } })
+  assert.equal((await call({ method: 'POST', path: '/api/chains/k1/stop', headers: app })).status, 200)
+  assert.equal(r.store.chain('k1')?.state, 'stopped')
+  assert.equal((await call({ path: '/api/chains/nope' })).status, 400)
+
+  const socketPath = r.chats.socketPath
+  const secret = r.store.chat(chat.id)!.secret
+  const drafted = await call({ socketPath, method: 'POST', path: `/link/${chat.id}/chain`, headers: { 'x-ci-secret': secret }, body: { plan: { title: 'M2', goal: 'g', steps: [{ title: 't', brief: 'b' }] } } })
+  assert.deepEqual(drafted, { status: 400, body: { error: "the project has no remote: a chain's steps go in as pull requests" } })
+  const blocked = await call({ socketPath, method: 'POST', path: `/link/${chat.id}/chain`, headers: { 'x-ci-secret': secret }, body: { blocked: { why: 'x' } } })
+  assert.deepEqual(blocked, { status: 400, body: { error: 'this workflow is no step of a chain' } })
+})
 
 test('the api lists projects and makes a chat from the app', async () => {
   const projects = await call({ path: '/api/projects' })

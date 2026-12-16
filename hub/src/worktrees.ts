@@ -139,17 +139,19 @@ export type Worktree = { path: string; branch: string; base: string; baseName: s
 
 /**
  * Makes a chat's worktree, on a new branch `chat/<chat id>` from the remote's default branch: a place to start in, until
- * the chat says which branch its work builds on (`moveWorktree`).
+ * the chat says which branch its work builds on (`moveWorktree`). Given that branch (`base`, as a chain's step is), it
+ * starts from it at once.
  */
-export async function makeWorktree(project: string, chatId: string): Promise<Worktree> {
+export async function makeWorktree(project: string, chatId: string, base: string | null = null): Promise<Worktree> {
   const path = worktreePath(project, chatId)
   const branch = `chat/${chatId}`
-  const base = await baseFor(project)
+  const from = await baseFor(project, base)
+  if (base !== null && from.name !== base) throw new Error(`the remote has no branch ${base} to start from`)
   await exclude(project)
   // Not tracking the base: the branch is pushed as itself, for a pull request.
-  await git(project, ['worktree', 'add', '-q', '--no-track', '-b', branch, path, base.ref])
+  await git(project, ['worktree', 'add', '-q', '--no-track', '-b', branch, path, from.ref])
   await furnish(project, path)
-  return { path, branch, base: base.ref, baseName: base.name }
+  return { path, branch, base: from.ref, baseName: from.name }
 }
 
 /**
