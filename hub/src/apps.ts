@@ -202,11 +202,19 @@ export function parseLaunch(text: string): LaunchServer[] {
 }
 
 /**
+ * What a server runs, by name: a `program` is run by the hub's own node, whose path holds its version where Homebrew
+ * installed it. It is `node` to the person and in the print, so an upgrade of node makes no command a new one.
+ */
+function runs(server: LaunchServer): string {
+  return server.command === process.execPath ? 'node' : server.command
+}
+
+/**
  * A launch file's commands as one print: what each server runs, where, and with which variables. A name or a port
  * runs nothing, so a change of those leaves the print as it was.
  */
 export function launchPrint(servers: readonly LaunchServer[]): string {
-  const commands = servers.map((server) => [server.command, server.args, server.cwd, Object.entries(server.env).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))])
+  const commands = servers.map((server) => [runs(server), server.args, server.cwd, Object.entries(server.env).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))])
   return createHash('sha256').update(JSON.stringify(commands)).digest('base64url')
 }
 
@@ -220,8 +228,7 @@ function word(text: string): string {
 /** A server's command as one line, whole: what the person reads before they start it. */
 export function commandLine(server: LaunchServer): string {
   const env = Object.entries(server.env).map(([key, value]) => `${word(key)}=${word(value)}`)
-  const command = server.command === process.execPath ? 'node' : word(server.command)
-  return `${[...env, command, ...server.args.map(word)].join(' ')}${server.cwd === '' ? '' : `  (in ${server.cwd})`}`
+  return `${[...env, word(runs(server)), ...server.args.map(word)].join(' ')}${server.cwd === '' ? '' : `  (in ${server.cwd})`}`
 }
 
 /** A configuration's folder, inside the working folder. */

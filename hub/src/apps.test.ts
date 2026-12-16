@@ -53,6 +53,11 @@ test("a launch file's print is its commands: a name or a port changes nothing, a
   assert.notEqual(launchPrint(launch({ cwd: 'api' })), print)
   assert.notEqual(launchPrint(launch({ env: { A: '1', B: '3' } })), print)
   assert.notEqual(launchPrint([...launch({}), ...launch({})]), print)
+  // A program is run by the hub's own node, wherever that is: its path, which changes with its version, is not in it.
+  const [program] = parseLaunch(JSON.stringify({ configurations: [{ name: 'api', program: 'server.js' }] }))
+  assert.equal(program!.command, process.execPath)
+  assert.equal(launchPrint([program!]), launchPrint([{ ...program!, command: 'node' }]))
+  assert.notEqual(launchPrint([program!]), launchPrint([{ ...program!, command: '/elsewhere/node' }]))
 })
 
 test('a command is told whole, as it runs: nothing in it is left out or unseen', () => {
