@@ -133,6 +133,12 @@ as a sheet at the four C4 levels, with the HTTP routes, the call paths and the f
 - **The schema is a view**, of each workflow and of the project, as the files are: the workflow's chat, the sheets, a
   part's details and the flows are in the dock beside the drawing. The whole app is drawn in
   Paper and Blueprint (the theme switch), set in Mona Sans.
+- **Getting around**: a tree beside the drawing lists the schema's folders, the files in each and the classes in each
+  file: a row goes to its sheet, or to its part on the sheet that draws it, and the tree marks where the drawing is (on
+  a phone it is the dock's Sheets tab). The schema opens where you left it, in each workflow and on each project. A
+  sheet shown small keeps the names of its parts readable. `/` finds a folder, a file, a class or a function anywhere in the project and
+  goes there; a double-click (or Enter) goes into a part, Backspace to the folder above, and the arrow keys from part to
+  part.
 - **You talk about the schema with Claude.** In the chat beside the schema, Claude shows you what it talks about with
   `map_show`: the schema opens the sheet that holds it, lights those parts and the calls between them, zooms to them on a
   large sheet, and shows what Claude says of them. With `map_view` Claude sees what you have in sight there and what

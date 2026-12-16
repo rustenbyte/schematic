@@ -117,6 +117,12 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
   - `pages/chat.ts`: the chat view.
   - `chat/*`: the chat's parts.
   - `files/*` and `pages/files.ts`: the code browser (tree, viewer, ⌘P, search), also the chat's Files panel.
+  - `map/*`: the schema (`map-page.ts`: the open sheet, the one beside it, the scan), drawn by `view.ts` where
+    `layout.ts` places its parts, and moved by `viewport.ts`. `outline-tree.ts` is its tree beside the drawing
+    (folders, their files, the classes in each; the engine's `states/<state>/outline`; its logic in `outline.ts`), on
+    a phone the dock's Sheets tab. `far.ts` keeps the parts' names readable on a sheet shown small, `find.ts` is its
+    search (`/`, the engine's `states/<state>/find`), `place.ts` keeps where it was left, for each workflow and
+    project, and `steer.ts` is the arrow keys from part to part.
   - `github/*`: the GitHub surface (`github-page.ts`: milestones, the board, issues and PRs; the Item tab in `item.ts`),
     its pure logic in `model.ts`; `links.ts` opens a Markdown link to the project's own GitHub there, not on github.com.
     No avatars or other pictures from GitHub; labels' colours are checked to be colours.

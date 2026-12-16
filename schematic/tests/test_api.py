@@ -4,7 +4,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import pytest
 
 from schematic.api import answer
-from schematic.errors import UnknownNameError
+from schematic.errors import SchematicError, UnknownNameError
 from schematic.states import States
 from schematic.target import Results
 
@@ -104,3 +104,25 @@ def test_named_elements_are_pointed_at_on_a_sheet(states: States) -> None:
     assert pointing["unknown"] == [{"name": "basket", "candidates": []}]
     chosen = json.loads(ask(states, "states/working/point?name=shop.store&sheet=shop&level=context"))
     assert (chosen["sheet"], chosen["level"]) == ("shop", "context")
+
+
+def test_a_search_is_answered_with_what_it_found(states: States) -> None:
+    finding = json.loads(ask(states, "states/working/find?q=ShopError&limit=1"))
+    assert finding["total"] == 2
+    assert [(found["name"], found["kind"], found["id"]) for found in finding["matches"]] == [
+        ("ShopError", "class", "shop.errors"),
+    ]
+    assert json.loads(ask(states, "states/working/find")) == {"matches": [], "total": 0}
+    with pytest.raises(SchematicError, match="no limit 'many'"):
+        ask(states, "states/working/find?q=shop&limit=many")
+
+
+def test_the_outline_is_answered_with_a_class_of_data_drawn_by_its_file(states: States) -> None:
+    nodes = {node["key"]: node for node in json.loads(ask(states, "states/working/outline"))["nodes"]}
+    assert (nodes["shop"]["holder"], nodes["shop"]["kind"]) == (None, "folder")
+    assert (nodes["shop.errors"]["holder"], nodes["shop.errors"]["name"]) == ("shop", "errors.py")
+    assert (nodes["shop.errors.ShopError"]["holder"], nodes["shop.errors.ShopError"]["id"]) == (
+        "shop.errors",
+        "shop.errors",
+    )
+    assert nodes["shop.store.MemoryOrders"]["id"] == "shop.store.MemoryOrders"

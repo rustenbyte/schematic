@@ -1,3 +1,5 @@
+import { FAR } from './far';
+
 /** A point on the stage, in px from its top left corner. */
 export type At = { readonly x: number; readonly y: number };
 
@@ -66,6 +68,8 @@ export class Viewport {
   private readonly pointers = new Map<number, At>();
   private drag: { x: number; y: number; vx: number; vy: number; moved: boolean } | null = null;
   private dragged = false;
+  /** Who is told how large the drawing is shown, each time it is placed. */
+  private scaled: ((k: number) => void) | null = null;
 
   constructor(svg: SVGSVGElement, stage: Element, room: () => Room = () => ROOM) {
     this.svg = svg;
@@ -98,6 +102,12 @@ export class Viewport {
   attach(target: SVGGElement): void {
     this.target = target;
     this.apply();
+  }
+
+  /** Tells `listener` how large the drawing is shown, now and each time it is placed: what draws it follows that. */
+  onScale(listener: (k: number) => void): void {
+    this.scaled = listener;
+    listener(this.k);
   }
 
   /** The stage's room for the drawing, inside what the page keeps clear: where it stands, and how large. */
@@ -133,12 +143,15 @@ export class Viewport {
     return this.k;
   }
 
-  /** Bring a region of the drawing into the middle of the room, as large as it fits, at most a little over its size. */
-  show(region: Region, pad = 48): void {
+  /**
+   * Bring a region of the drawing into the middle of the room, as large as it fits: at most `most` times its size, a
+   * little over it by default.
+   */
+  show(region: Region, pad = 48, most = 1.2): void {
     const { room, across, down } = this.space();
     this.k = Math.max(
       0.05,
-      Math.min(across / (region.width + 2 * pad), down / (region.height + 2 * pad), 1.2),
+      Math.min(across / (region.width + 2 * pad), down / (region.height + 2 * pad), most),
     );
     this.x = room.left + (across - region.width * this.k) / 2 - region.x * this.k;
     this.y = room.top + (down - region.height * this.k) / 2 - region.y * this.k;
@@ -276,6 +289,10 @@ export class Viewport {
 
   private apply(): void {
     this.target?.setAttribute('transform', `translate(${this.x},${this.y}) scale(${this.k})`);
+    // A drawing shown small writes its names at one size on the screen (map.css): that takes its scale.
+    this.svg.style.setProperty('--k', String(this.k));
+    this.svg.classList.toggle('far', this.k < FAR);
+    this.scaled?.(this.k);
     // On a touch screen a call stays as easy to tap at any size the drawing is shown at.
     if (coarse) this.svg.style.setProperty('--hit', String(Math.max(9, 22 / this.k)));
   }

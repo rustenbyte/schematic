@@ -36,8 +36,12 @@ import {
   type Fetch,
   type FlowPath,
   type Level,
+  type Match,
+  type Outline,
+  type OutlineNode,
   type Part,
   type PartDetail,
+  type Pointing,
   type Sheet,
   type SheetComparison,
   type SheetFlows,
@@ -46,9 +50,10 @@ import {
   type StateList,
 } from './api';
 import { aboutFlow, aboutPart, aboutSheet, aboutWire } from './ask';
+import { FAR } from './far';
+import { SchemaFind } from './find';
 import { Inspector, type PanelContext, type WireData } from './inspector';
 import { LayoutEngine, type Layout as SheetLayout, type PlacedPart } from './layout';
-import { MapNav, type SheetLink } from './map-nav';
 import { isPlanned, marksLine, marksOf, proposalOf } from './proposal';
 import { type Comparison, Shows } from './shows';
 import {
@@ -71,10 +76,13 @@ import {
 } from './model';
 import { readableTest, testFile } from './names';
 import { ORIENTATIONS, SchemaOrientation } from './orientation';
+import type { Mark } from './outline';
+import { SchemaTree } from './outline-tree';
 import { fillTitleBlock, NO_FLOWS, SidePane, sheetTitle, type Drawn } from './pane';
+import { keepPlace, keptPlace, placeKey, startView } from './place';
+import { firstPart, HEADINGS, towards, type Heading } from './steer';
 import {
   besideOf,
-  childrenOf,
   nearestSheet,
   parentOf,
   pathTo,
@@ -104,18 +112,9 @@ type PaneName = 'main' | 'side';
 /** Where the map stands: loading, drawn, not scanned yet, schematic off, or failing. */
 type Phase = 'loading' | 'ready' | 'missing' | 'off' | 'failed';
 
-/** A row of the folder tree in the rail; its children are shown only on the way to the open sheet. */
-type TreeRow = {
-  id: string;
-  title: string;
-  count: string;
-  status: string;
-  number: number;
-  hint: string;
-  layerStart: boolean;
-  current: boolean;
-  children: TreeRow[] | null;
-};
+/** Where this device keeps whether the tree stands beside the drawing, and how wide. */
+const TREE_KEY = 'ci.schema.tree';
+const TREE_WIDTH_KEY = 'ci.schema.tree.width';
 
 type FlowGroup = {
   file: string;
@@ -150,13 +149,17 @@ function focusOf(sheet: Sheet, layout: Pick<SheetLayout, 'orientation' | 'width'
  *
  * Opening another sheet adds a step to the browser's history, so Back and Forward walk the sheets seen; Backspace
  * opens the sheet of the folder above. A click selects a part or a wire and shows its details, and never opens
- * anything; a right-click offers to open the sheet a part stands for in its pane or beside it. The address keeps the
- * view (`#sheet=…&level=…`), so a view can be shared as a link. The scan runs from here, and the map draws itself
- * again when a scan writes a new one.
+ * anything; a double-click, or Enter on the part selected, opens the sheet it stands for, and a right-click offers
+ * that in its pane or beside it. The arrow keys go from part to part, and `/` finds a folder, a file, a class or a
+ * function anywhere in the project (`find.ts`). The address keeps the view (`#sheet=…&level=…`), so a view can be
+ * shared as a link; without one in the address, the schema opens where it was left (`place.ts`). Beside the drawing
+ * stands the schema's tree (`outline-tree.ts`: its folders, their files and the classes in each), which goes to what
+ * is chosen in it and marks where the drawing is; on a phone it is the dock's Sheets tab. The scan runs from here,
+ * and the map draws itself again when a scan writes a new one.
  */
 @Component({
   selector: 'app-map',
-  imports: [NgTemplateOutlet, FormsModule, Icon, Workbench, DockTabBody, DockedChat],
+  imports: [NgTemplateOutlet, FormsModule, Icon, Workbench, DockTabBody, DockedChat, SchemaFind, SchemaTree],
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,
   styleUrl: './map.css',
@@ -211,6 +214,11 @@ function focusOf(sheet: Sheet, layout: Pick<SheetLayout, 'orientation' | 'width'
         }
       </div>
       @if (layout.wide()) {
+        @if (phase() === 'ready') {
+          <button type="button" class="btn small" (click)="finding.set(true)" title="Find a folder, file, class or function (/)">
+            <app-icon name="search" [size]="13" /> Find
+          </button>
+        }
         <button
           type="button"
           class="btn small"
@@ -222,6 +230,9 @@ function focusOf(sheet: Sheet, layout: Pick<SheetLayout, 'orientation' | 'width'
           Scan
         </button>
       } @else if (phase() === 'ready') {
+        <button type="button" class="icon-btn" (click)="finding.set(true)" aria-label="Find on the schema" title="Find a folder, file, class or function">
+          <app-icon name="search" [size]="18" />
+        </button>
         <select class="level-chip" aria-label="C4 level" [value]="level()" (change)="go(zoom($any($event.target).value))">
           @for (one of levels; track one) {
             <option [value]="one" [selected]="level() === one">{{ levelLabel[one] }}</option>
@@ -238,6 +249,24 @@ function focusOf(sheet: Sheet, layout: Pick<SheetLayout, 'orientation' | 'width'
       }
       </ng-container>
 
+      <div class="schema-body">
+      @if (layout.wide() && treeOpen()) {
+        <nav class="tree-col" [style.width.px]="treeWidth()" aria-label="Sheets">
+          <div class="tree-head">
+            <span class="tree-title">Sheets</span>
+            <button type="button" class="icon-btn" (click)="finding.set(true)" title="Find a folder, file, class or function (/)" aria-label="Find on the schema">
+              <app-icon name="search" [size]="15" />
+            </button>
+            <button type="button" class="icon-btn" (click)="toggleTree()" title="Hide the tree (T)" aria-label="Hide the tree">
+              <app-icon name="sidebar" [size]="15" />
+            </button>
+          </div>
+          <div class="tree-scroll">
+            <ng-container *ngTemplateOutlet="sheetTree" />
+          </div>
+        </nav>
+        <div class="tree-resize" (pointerdown)="startTreeResize($event)" title="Drag to resize" aria-hidden="true"></div>
+      }
       <main
         class="stage"
         #stage
@@ -249,6 +278,12 @@ function focusOf(sheet: Sheet, layout: Pick<SheetLayout, 'orientation' | 'width'
         <svg class="drawing" #svg aria-label="Sheet"></svg>
         @if (phase() === 'ready' && layout.wide()) {
           <div class="toolbar sheet-tools">
+            @if (!treeOpen()) {
+              <button class="tool" (click)="toggleTree()" title="Show the tree (T)" aria-label="Show the tree">
+                <app-icon name="sidebar" [size]="15" />
+              </button>
+              <span class="divider" aria-hidden="true"></span>
+            }
             <div class="segmented" role="group" aria-label="C4 level">
               @for (one of levels; track one) {
                 <button [attr.aria-pressed]="level() === one" (click)="go(zoom(one))">
@@ -362,6 +397,7 @@ function focusOf(sheet: Sheet, layout: Pick<SheetLayout, 'orientation' | 'width'
           </div>
         }
       </main>
+      </div>
 
       <ng-template dockTab="chat" fill>
         <app-docked-chat
@@ -375,19 +411,7 @@ function focusOf(sheet: Sheet, layout: Pick<SheetLayout, 'orientation' | 'width'
         />
       </ng-template>
       <ng-template dockTab="sheets">
-        <nav class="phone-sheets" aria-label="Sheets">
-          @for (sheet of sheetLinks(); track sheet.id) {
-            <button
-              type="button"
-              [class.current]="sheet.current"
-              [style.--depth]="sheet.depth"
-              (click)="bench().showSurface(); go(navigate(sheet.id))"
-            >
-              <span class="ellipsis">{{ sheet.title }}</span>
-              <span class="n">{{ sheet.count }}</span>
-            </button>
-          }
-        </nav>
+        <ng-container *ngTemplateOutlet="sheetTree" />
       </ng-template>
       <ng-template dockTab="details" keep>
         <div class="inspector" #inspector></div>
@@ -444,6 +468,23 @@ function focusOf(sheet: Sheet, layout: Pick<SheetLayout, 'orientation' | 'width'
         </section>
       </ng-template>
     </app-workbench>
+
+    @if (finding() && phase() === 'ready') {
+      <app-schema-find [ask]="ask" [state]="head()" [root]="root()" (pick)="go(goTo($event))" (closed)="finding.set(false)" />
+    }
+
+    <!-- The schema's tree: beside the drawing on a wide screen, in the dock's Sheets tab on a phone. -->
+    <ng-template #sheetTree>
+      <app-schema-tree
+        [projectId]="projectId()"
+        [nodes]="outline()"
+        [marks]="marks()"
+        [current]="openId()"
+        [selected]="pickedId()"
+        (sheet)="openFromTree($event)"
+        (part)="partFromTree($event)"
+      />
+    </ng-template>
 
     <!-- What the schema is of and how its scan stands: under its path on a wide screen, a row of its own on a phone. -->
     <ng-template #subLine>
@@ -563,11 +604,7 @@ export class MapPage implements OnDestroy {
   private readonly shows = inject(Shows);
   private readonly host: ElementRef<HTMLElement> = inject(ElementRef);
   protected readonly layout = inject(Layout);
-  private readonly nav = inject(MapNav);
   private readonly contextMenu = inject(ContextMenu);
-  /** Opens a sheet chosen in the app's sidebar. */
-  private readonly openChosen = (sheetId: string): void => this.go(this.navigate(sheetId));
-
   private readonly svg = viewChild.required<ElementRef<SVGSVGElement>>('svg');
   private readonly stage = viewChild.required<ElementRef<HTMLElement>>('stage');
   private readonly titleBlock = viewChild.required<ElementRef<HTMLDivElement>>('titleBlock');
@@ -610,6 +647,17 @@ export class MapPage implements OnDestroy {
   });
   protected readonly output = computed(() => this.map()?.scan?.output ?? []);
   protected readonly scanOpen = signal(false);
+  /** Whether the tree stands beside the drawing on a wide screen (T), and how wide: as this device keeps them. */
+  protected readonly treeOpen = signal(localStorage.getItem(TREE_KEY) !== '0');
+  protected readonly treeWidth = signal(Number(localStorage.getItem(TREE_WIDTH_KEY)) || 232);
+  /** The files and classes of the state shown, for the tree; they come after the sheets. */
+  private readonly outlined = signal<readonly OutlineNode[]>([]);
+  /** The part selected on the open sheet, by its id: the tree marks its row. */
+  protected readonly pickedId = signal<string | null>(null);
+  /** Whether the search of the schema is open: `/`, or Find in its bar. */
+  protected readonly finding = signal(false);
+  /** Reads the schema's answers for the search, as the page reads them. */
+  protected readonly ask: Fetch = <T>(path: string): Promise<T> => this.fetch<T>(path);
   /** What is selected on the open sheet, by its title, as Claude sees it there. */
   protected readonly selection = signal<string | null>(null);
   /** What a chat's Claude last showed on this map; it is lit while its sheet is open. */
@@ -673,73 +721,27 @@ export class MapPage implements OnDestroy {
   );
 
   /**
-   * The folder tree as far as it leads to the open sheet: the folders beside each step down to it, and its own
-   * subfolders. Each row keeps its sheet's number, as the title block gives it. The folders in a folder come by
-   * layer, the top layer first, and a rule stands above the first folder of each lower layer.
+   * The schema's tree: its folders as the sheets have them (of both states when comparing, as a folder may be in one
+   * only), with the files and the classes of the state shown.
    */
-  protected readonly tree = computed<TreeRow[]>(() => {
+  protected readonly outline = computed<OutlineNode[]>(() => {
+    const sheets = this.changes()?.sheets ?? this.index()?.sheets ?? [];
+    const folders = sheets.map((found): OutlineNode => ({ key: found.id, holder: found.parent, name: found.title, kind: 'folder', id: found.id }));
+    return [...folders, ...this.outlined().filter((node) => node.kind !== 'folder')];
+  });
+  /** What the tree says beside each folder: its files, or when comparing its changes and what became of it. */
+  protected readonly marks = computed(() => {
+    const marks = new Map<string, Mark>();
     const changes = this.changes();
-    const index = this.index();
-    const open = this.sheet()?.id ?? null;
-    const rows =
-      changes?.sheets.map((found) => ({
-        id: found.id,
-        parent: found.parent,
-        title: found.title,
-        count: found.changes ? String(found.changes) : '',
-        status: found.status as string,
-      })) ??
-      (index?.sheets ?? []).map((found) => ({
-        id: found.id,
-        parent: found.parent,
-        title: found.title,
-        count: String(found.files),
-        status: 'same',
-      }));
-    const numbers = new Map(rows.map((row, n) => [row.id, n + 1]));
-    const layers = new Map((index?.sheets ?? []).map((found) => [found.id, found.layer]));
-    const children = childrenOf(rows);
-    const shown = new Set(open === null ? [] : pathTo(rows, open).map((step) => step.id));
-    const branch = (parent: string | null): TreeRow[] =>
-      (children.get(parent) ?? []).map((row, n, siblings) => {
-        const layer = layers.get(row.id) ?? null;
-        const above = n === 0 ? null : (layers.get(at(siblings, n - 1).id) ?? null);
-        return {
-          id: row.id,
-          title: row.title,
-          count: row.count,
-          status: row.status,
-          number: numbers.get(row.id) ?? 1,
-          hint: layer === null ? row.id : `${row.id}, layer ${layer}`,
-          layerStart: layer !== null && above !== null && layer > above,
-          current: row.id === open,
-          children: shown.has(row.id) && children.has(row.id) ? branch(row.id) : null,
-        };
-      });
-    return branch(null);
+    if (changes !== null) {
+      for (const found of changes.sheets) marks.set(found.id, { count: found.changes ? String(found.changes) : '', status: found.status });
+    } else {
+      for (const found of this.index()?.sheets ?? []) marks.set(found.id, { count: String(found.files), status: 'same' });
+    }
+    return marks;
   });
-
-  /** The folder tree as the sidebar lists it: each row indented by its depth. */
-  protected readonly sheetLinks = computed<SheetLink[]>(() => {
-    const links: SheetLink[] = [];
-    const add = (rows: readonly TreeRow[], depth: number): void => {
-      for (const row of rows) {
-        links.push({
-          id: row.id,
-          title: row.title,
-          depth,
-          count: row.count,
-          status: row.status,
-          current: row.current,
-          layerStart: row.layerStart,
-          hint: row.hint,
-        });
-        if (row.children) add(row.children, depth + 1);
-      }
-    };
-    for (const top of this.tree()) add(top.children ?? [], 0);
-    return links;
-  });
+  /** The open sheet, by its id: the tree marks its row. */
+  protected readonly openId = computed(() => this.sheet()?.id ?? null);
 
   /** The folder above the open sheet, for the phone's ↑; null at the top. */
   protected readonly up = computed(() => {
@@ -769,13 +771,16 @@ export class MapPage implements OnDestroy {
     }));
   });
 
+  /** The folder the schema is of, on disk: what the search shows its paths below. */
+  protected readonly root = computed(() => this.index()?.root ?? '');
   protected readonly flowCount = computed(() => this.flows().flows.length);
   /** The dock beside the drawing: the workflow's chat, the sheets, the details of what is selected, the flows. */
   protected readonly tabs = computed<DockTab[]>(() => [
     this.chatId() === null
       ? { id: 'chat', label: 'Ask', icon: 'chat', title: 'A starts a workflow about what is selected' }
       : { id: 'chat', label: 'Chat', icon: 'chat', title: "The workflow's chat: Claude sees what you select here, and shows you the parts it talks about" },
-    { id: 'sheets', label: 'Sheets', icon: 'folder', title: 'Every sheet' },
+    // On a wide screen the tree stands beside the drawing; a phone has it here.
+    ...(this.layout.wide() ? [] : [{ id: 'sheets', label: 'Sheets', icon: 'folder' as const, title: 'Every sheet, with its files and classes' }]),
     { id: 'details', label: 'Details', icon: 'info', title: 'What is selected' },
     { id: 'flows', label: 'Flows', icon: 'branch', count: this.flowCount() },
   ]);
@@ -871,19 +876,6 @@ export class MapPage implements OnDestroy {
   private lastTold: object | null = inject(Live).shown()?.show ?? null;
 
   constructor() {
-    // The app's sidebar lists this map's sheets under its project, and opens the one chosen there.
-    effect(() => {
-      const id = this.projectId();
-      untracked(() => this.nav.attach(id, this.openChosen));
-    });
-    effect(() => {
-      const links = this.sheetLinks();
-      const top = this.tree()[0]?.id ?? null;
-      untracked(() => {
-        this.nav.sheets.set(links);
-        this.nav.top.set(top);
-      });
-    });
     afterNextRender(() => {
       this.mount();
       this.mounted = true;
@@ -1005,7 +997,6 @@ export class MapPage implements OnDestroy {
   }
 
   ngOnDestroy(): void {
-    this.nav.detach(this.openChosen);
     this.sight.publish(this.projectId(), 'map', null);
     clearInterval(this.ticking);
     this.contextMenu.close();
@@ -1019,6 +1010,7 @@ export class MapPage implements OnDestroy {
     this.view = new SheetView(svg, {
       part: (index) =>
         this.select('main', this.current === null ? null : pickPart(this.current, index)),
+      open: (index) => this.go(this.goThere('main', index)),
       menu: (index, x, y) => this.showMenu('main', index, x, y),
       wire: (wire) =>
         this.select('main', this.current === null ? null : pickWire(this.current, wire)),
@@ -1029,6 +1021,7 @@ export class MapPage implements OnDestroy {
       },
       dragging: () => this.viewport?.dragging ?? false,
     });
+    this.viewport.onScale((k) => this.view?.scaled(k));
     this.inspector = new Inspector(this.inspectorBox().nativeElement, {
       go: (index) => this.go(this.goThere(this.focused, index)),
       beside: (index) => this.go(this.openBeside(this.focused, index)),
@@ -1053,6 +1046,7 @@ export class MapPage implements OnDestroy {
       }),
       {
         select: (pick) => this.select('side', pick),
+        open: (index) => this.go(this.goThere('side', index)),
         menu: (index, x, y) => this.showMenu('side', index, x, y),
         close: () => this.closeBeside(),
         level: (level) => this.go(this.besideAt(level)),
@@ -1085,7 +1079,8 @@ export class MapPage implements OnDestroy {
       const states = this.named(await this.fetch<StateList>('states'));
       if (run !== this.loads) return;
       this.states.set(states);
-      const hash = new URLSearchParams(location.hash.slice(1));
+      // Without a view in the address, as when coming back from another view: where the schema was left.
+      const hash = startView(location.hash, keptPlace(placeKey(projectId, this.chatId())));
       const known = (id: string | null): string | null =>
         id !== null && states.states.some((s) => s.id === id) ? id : null;
       const branch = this.viewedBranch();
@@ -1161,6 +1156,7 @@ export class MapPage implements OnDestroy {
       this.view?.select(null);
       this.view?.point(d === null ? null : this.pointedOn(d));
       this.selection.set(null);
+      this.pickedId.set(null);
       this.renderPanel();
       this.reportSight();
     }
@@ -1386,8 +1382,12 @@ export class MapPage implements OnDestroy {
       target instanceof HTMLSelectElement ||
       target instanceof HTMLTextAreaElement ||
       target?.isContentEditable === true;
-    if (typing || event.metaKey || event.ctrlKey || event.altKey || this.phase() !== 'ready')
+    if (typing || event.metaKey || event.ctrlKey || event.altKey || this.phase() !== 'ready' || this.finding())
       return;
+    // The keys that walk the drawing are its own: not a button's or a list's beside it.
+    const onDrawing =
+      target === document.body || (target instanceof SVGElement && this.stage().nativeElement.contains(target));
+    const heading = HEADINGS[event.key];
     // The chat beside asks to be answered: y, a and n are its.
     if (this.docked()?.wantsKey(event)) return;
     // The open menu takes its own keys.
@@ -1405,7 +1405,117 @@ export class MapPage implements OnDestroy {
         event.preventDefault();
         this.go(this.navigate(up));
       }
+    } else if (event.key === '/') {
+      event.preventDefault();
+      this.scanOpen.set(false);
+      this.finding.set(true);
+    } else if ((event.key === 't' || event.key === 'T') && this.layout.wide()) {
+      this.toggleTree();
+    } else if (event.key === '+' || event.key === '=') {
+      this.viewport?.zoomBy(1.25);
+    } else if (event.key === '-') {
+      this.viewport?.zoomBy(0.8);
+    } else if (event.key === '0') {
+      this.fitSheet();
+    } else if (event.key === 'Enter' && onDrawing) {
+      const chosen = this.chosenPart(this.focused);
+      if (chosen !== null) {
+        event.preventDefault();
+        this.go(this.goThere(this.focused, chosen));
+      }
+    } else if (heading !== undefined && onDrawing && !event.shiftKey) {
+      event.preventDefault();
+      this.steer(heading);
     }
+  }
+
+  /** A folder chosen in the tree: its sheet; on a phone the drawing again, with the dock lowered. */
+  protected openFromTree(sheetId: string): void {
+    if (!this.layout.wide()) this.bench().showSurface();
+    this.go(this.navigate(sheetId));
+  }
+
+  /** A file or a class chosen in the tree: the sheet that draws it, with it selected, as when the search found it. */
+  protected partFromTree(node: OutlineNode): void {
+    this.go(this.goTo({ id: node.id, name: node.name, kind: node.kind === 'class' ? 'class' : 'file', path: '' }));
+  }
+
+  /** Shows or hides the tree beside the drawing, and fits the sheet to the room it has then. */
+  protected toggleTree(): void {
+    const open = !this.treeOpen();
+    this.treeOpen.set(open);
+    localStorage.setItem(TREE_KEY, open ? '1' : '0');
+    afterNextRender(() => this.fitSheet(), { injector: this.injector });
+  }
+
+  /** Drags the edge between the tree and the drawing: the tree keeps at least its least, and leaves the drawing room. */
+  protected startTreeResize(start: PointerEvent): void {
+    start.preventDefault();
+    const from = this.treeWidth();
+    const room = this.stage().nativeElement.clientWidth + from;
+    const move = (event: PointerEvent): void => {
+      this.treeWidth.set(Math.round(Math.min(Math.max(from + event.clientX - start.clientX, 180), Math.max(180, room - 320))));
+    };
+    const end = (): void => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', end);
+      localStorage.setItem(TREE_WIDTH_KEY, String(this.treeWidth()));
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', end);
+  }
+
+  /** The one part selected in a pane, by its place on that pane's sheet; null for none, a wire or several. */
+  private chosenPart(pane: PaneName): number | null {
+    const lit = this.drawn(pane)?.highlight ?? null;
+    return lit !== null && lit.wires.length === 0 && lit.parts.length === 1 ? (lit.parts[0] ?? null) : null;
+  }
+
+  /**
+   * An arrow key on the open sheet: from the part selected to the nearest part that way, brought into sight; with
+   * none selected, to the first of the folder's own parts. Where no part is that way, the selection stays.
+   */
+  private steer(heading: Heading): void {
+    const d = this.current;
+    if (d === null) return;
+    const from = this.chosenPart('main');
+    const next =
+      from === null || this.focused !== 'main'
+        ? (from ?? firstPart(this.laidOut, (index) => !at(d.sheet.parts, index).outside))
+        : towards(this.laidOut, from, heading);
+    if (next !== null) this.selectPart('main', next, true);
+  }
+
+  /**
+   * Goes to what the search found: a folder's own sheet; for a file, a class or a function, the sheet that draws its
+   * part (as Claude's shows choose it), with that part selected and in sight, large enough to read.
+   */
+  protected async goTo(match: Match): Promise<void> {
+    this.finding.set(false);
+    if (!this.layout.wide()) this.bench().showSurface();
+    if (match.kind === 'folder') return this.navigate(match.id);
+    const pick: Choice = { part: match.id };
+    // Where the open sheet draws the part itself, it is shown there; a folder that only holds it is not it.
+    if (!(this.sheet()?.parts.some((found) => found.id === match.id) ?? false)) {
+      const pointing = await this.fetch<Pointing>(`states/${part(this.head())}/point?name=${part(match.id)}`);
+      const target = nearestSheet(this.nodes(), pointing.sheet);
+      if (target !== this.sheet()?.id || pointing.level !== this.level()) {
+        history.pushState(history.state, '', location.href);
+        this.level.set(pointing.level);
+        await this.open(target);
+      }
+    }
+    this.select('main', pick);
+    const d = this.current;
+    this.reveal(d === null ? [] : (highlight(pick, d)?.parts ?? []));
+  }
+
+  /** Brings parts of the open sheet into sight, large enough to read: as when they were found, not picked on the drawing. */
+  private reveal(indexes: readonly number[]): void {
+    const region = this.regionOf(indexes);
+    const viewport = this.viewport;
+    if (region === null || viewport === null || (viewport.scale >= FAR && viewport.inSight(region))) return;
+    viewport.show(region, 48, 1);
   }
 
   protected popped(): void {
@@ -1509,6 +1619,17 @@ export class MapPage implements OnDestroy {
     ]);
     this.index.set(index);
     this.changes.set(changes);
+    // The tree's files and classes come after the sheets: the drawing does not wait for them. An engine that does
+    // not answer them leaves the tree its folders.
+    const shown = this.head();
+    this.fetch<Outline>(`states/${head}/outline`).then(
+      (outline) => {
+        if (shown === this.head()) this.outlined.set(outline.nodes);
+      },
+      () => {
+        if (shown === this.head()) this.outlined.set([]);
+      },
+    );
   }
 
   /** Open a folder's sheet at the current level; at the Code level every part shows its methods. */
@@ -1575,12 +1696,6 @@ export class MapPage implements OnDestroy {
       );
     }
     this.sheet.set(sheet);
-    // The list scrolls in the rail: the open sheet is kept in sight, deep as it may stand.
-    requestAnimationFrame(() =>
-      this.host.nativeElement
-        .querySelector('.sheet-list button[aria-current="true"]')
-        ?.scrollIntoView({ block: 'nearest' }),
-    );
     if (hash !== null) {
       const beside = hash.get('beside');
       const besideLevel = LEVELS.find((found) => found === hash.get('besideLevel')) ?? this.level();
@@ -1634,6 +1749,7 @@ export class MapPage implements OnDestroy {
     this.renderPanel();
     this.writeHash();
     this.selection.set(this.pickTitle());
+    this.pickedId.set(this.pick !== null && 'part' in this.pick ? this.pick.part : null);
     this.reportSight();
   }
 
@@ -1658,6 +1774,7 @@ export class MapPage implements OnDestroy {
       this.pick = pick;
       this.view?.select(this.current === null ? null : highlight(pick, this.current));
       this.selection.set(this.pickTitle());
+      this.pickedId.set(pick !== null && 'part' in pick ? pick.part : null);
       this.reportSight();
       const phone = !this.layout.wide();
       if (pick !== null && phone) this.bench().show('details', 'half');
@@ -1916,7 +2033,7 @@ export class MapPage implements OnDestroy {
     const found = at(drawn.sheet.parts, index);
     const items: MenuEntry[] = [];
     if (this.target(pane, index) !== null) {
-      items.push({ label: 'Go there', icon: 'goto', run: () => this.go(this.goThere(pane, index)) });
+      items.push({ label: 'Go there', icon: 'goto', keys: '↵', run: () => this.go(this.goThere(pane, index)) });
       // Two sheets side by side don't fit on a phone.
       if (this.layout.wide()) {
         items.push({
@@ -2060,6 +2177,7 @@ export class MapPage implements OnDestroy {
       params.set('beside', beside.sheet);
       params.set('besideLevel', beside.level);
     }
+    keepPlace(placeKey(this.projectId(), this.chatId()), params);
     // The app has a <base href="/">: a bare #… would be read against it, not against this page.
     history.replaceState(
       history.state,
