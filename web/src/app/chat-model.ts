@@ -1,4 +1,4 @@
-import type { AppShow, ChatEvent, Checkout, Delta, FilesShow, GitHubShow, MapShow, SurfaceName, WorkCommit, WorkFile, WorkMap } from './api';
+import type { AppShow, ChatEvent, Checkout, Delta, FilesShow, GitHubShow, GoingLive, MapShow, SurfaceName, WorkCommit, WorkFile, WorkMap } from './api';
 
 export type Hunk = { oldStart: number; oldLines: number; newStart: number; newLines: number; lines: string[] };
 
@@ -137,6 +137,8 @@ export type WorkItem = {
   merged: string | null;
   deleted: boolean;
   checkout: Checkout | null;
+  /** Once accepted, where the work is schematic's own: how far schematic came with it. */
+  live: GoingLive | null;
   /** What the person sent it back with. */
   note: string | null;
   /** Why accepting it failed, last time: it stays open. */
@@ -263,6 +265,7 @@ export class ChatModel {
       merged: null,
       deleted: false,
       checkout: null,
+      live: null,
       note: null,
       error: '',
     };
@@ -433,6 +436,10 @@ export class ChatModel {
             ? { ...item, state: 'accepted', merged: str(data['merged']) || null, deleted: data['deleted'] === true, checkout: (data['checkout'] ?? null) as Checkout | null, error: '' }
             : item,
         );
+      case 'work.live': {
+        const { workId, ...live } = data;
+        return this.update(list, `work:${str(workId)}`, (item) => (item.kind === 'work' ? { ...item, live: live as GoingLive } : item));
+      }
       case 'work.failed':
         return this.update(list, `work:${str(data['workId'])}`, (item) => (item.kind === 'work' ? { ...item, error: str(data['error']) } : item));
       case 'work.returned':

@@ -20,8 +20,10 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
   what the checks need (`npm ci` in `hub/` and `web/`, `uv sync` in `schematic/`).
 - When the work is done and checked, push it, open its PR, show what to look at (`app_show`, `files_show`) and put it
   to the person with `work_ready`. They accept it in the app, which merges it, or send it back with what to change.
-- The live hub runs from the main checkout, which stays on `main`; accepting fast-forwards it. Then rebuild the web app
-  there and restart the hub: `launchctl kickstart -k gui/$(id -u)/com.schematic.hub`.
+- The live hub runs from the main checkout, which stays on `main`. Accepting fast-forwards it and takes schematic live
+  with it (`live.ts`): the web app rebuilt where `web/` changed, the hub restarted by launchd where its code or the
+  engine changed. The card says how far it came; where it failed, fix it there and restart the hub:
+  `launchctl kickstart -k gui/$(id -u)/com.schematic.hub`.
 
 ## Ground rules
 
@@ -64,6 +66,8 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
   - `accept.ts`: the gate a chat's finished work passes (`work_ready`): checked to be whole (committed, pushed, an open
     PR at the same commit), kept with its base and head, compared on the map (`compareCommits` scans both commits), and
     accepted (the PR merged at the commit presented, the project folder fast-forwarded) or sent back as a message.
+  - `live.ts`: schematic going live with its own accepted work: what runs compared with the folder the hub runs from,
+    the web app built beside the one served and put in its place, the hub restarted for launchd to start again.
   - `worktrees.ts`: each chat's own git worktree and branch: made from the remote's default branch, named after the
     chat, put away when it is archived (if nothing would be lost) and made again when it is opened.
   - `apps.ts`: each chat's running app: the servers its `.claude/launch.json` names, run in the chat's worktree under a

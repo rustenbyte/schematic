@@ -65,7 +65,8 @@ export class AppUpdates {
     this.reload();
   }
 
-  private async check(): Promise<void> {
+  /** Asks the hub for a newer version now; one it has is offered as any other is. */
+  async check(): Promise<void> {
     try {
       await this.sw.checkForUpdate();
     } catch {

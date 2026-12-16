@@ -5,9 +5,10 @@ import { request, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { focusOf, parseNameStatus, parseNumstat } from './accept.ts'
+import { Acceptance, focusOf, parseNameStatus, parseNumstat } from './accept.ts'
 import type { ChatView } from './chats.ts'
 import { serveLink } from './link.ts'
+import { Live } from './live.ts'
 import { fakePullGh, fakeSchematic, linkOf, type Rig, rig } from './testing.ts'
 
 const git = (cwd: string, ...args: string[]): string =>
@@ -193,6 +194,25 @@ test('accepting merges the pull request at the commit presented, and brings the 
   await assert.rejects(r.acceptance.accept(chat.id, workId), /accepted already/)
   const log = (await readFile(join(dir, 'gh.log'), 'utf8')).trim().split('\n').map((entry) => JSON.parse(entry) as Record<string, unknown>)
   assert.deepEqual(log.find((entry) => entry.kind === 'rest'), { kind: 'rest', method: 'PUT', path: 'repos/acme/shop/pulls/7/merge', sha: git(worktree, 'rev-parse', 'HEAD'), merge_method: 'merge' })
+})
+
+test('accepting schematic’s own work brings what the hub runs up to it; another project’s stops at its folder', async () => {
+  const ran: string[] = []
+  const live = new Live(r.store, r.chats, { repo: project, supervised: false, restart: () => undefined, run: async (program, args) => void ran.push(`${program} ${args.join(' ')}`) })
+  await live.open()
+  // Its web app was built from main as it was; the work changes no part of it.
+  r.store.set('live.web', git(project, 'rev-parse', 'HEAD'))
+  const acceptance = new Acceptance(r.store, r.chats, r.github, r.maps, live)
+  await present()
+  const workId = r.chats.get(chat.id).review?.workId as string
+  await acceptance.accept(chat.id, workId)
+  for (let tries = 0; tries < 50 && events('work.live').length === 0; tries++) await new Promise((done) => setTimeout(done, 20))
+  const merged = git(remote, 'rev-parse', 'refs/heads/main')
+  assert.deepEqual(events('work.live').map((event) => event.data), [{ workId, state: 'live', built: false, head: merged }])
+  assert.deepEqual(ran, [])
+
+  // The same work of a folder the hub does not run from: nothing more than the folder.
+  assert.equal(new Live(r.store, r.chats, { repo: dir, supervised: false, restart: () => undefined }).owns(project), false)
 })
 
 test('a branch that moved after it was presented is not merged', async () => {

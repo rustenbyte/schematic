@@ -305,6 +305,16 @@ export type WorkStatus = {
 };
 /** Where the project's own folder stands after a work was accepted: brought up to the merge, or why not. */
 export type Checkout = { updated: true; head: string } | { updated: false; reason: string };
+/**
+ * How far schematic came with an accepted work of its own (`work.live`): its web app being built, the hub restarting,
+ * running it now, waiting for the person to restart it, or not taken because a step failed.
+ */
+export type GoingLive =
+  | { state: 'building' }
+  | { state: 'restarting'; built: boolean }
+  | { state: 'live'; built: boolean; head: string }
+  | { state: 'manual'; built: boolean; reason: string }
+  | { state: 'failed'; error: string };
 
 export type Answer = { allow: boolean; always?: boolean; answers?: string[]; message?: string };
 
