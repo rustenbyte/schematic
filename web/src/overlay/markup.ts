@@ -238,7 +238,8 @@ type Drawn = {
 };
 
 /** One of Claude's marks as drawn: an outline and its note. */
-type ClaudeDrawn = { mark: ClaudeMark; box: HTMLElement; label: HTMLElement };
+/** One of Claude's marks as drawn; its label's size, read once (its words do not change). */
+type ClaudeDrawn = { mark: ClaudeMark; box: HTMLElement; label: HTMLElement; size?: { width: number; height: number } };
 
 /** What the page had before a preview changed it: put back when the preview goes. */
 type Kept = { style: string | null; text: { node: Text; data: string } | null; key: string };
@@ -616,6 +617,8 @@ export function install(host: MarkupHost): Markup {
         else boxAt(node, rectBox(rect));
       });
     }
+    // Claude's labels, each where no other is: over its box, else inside its top, else under it, else further down.
+    const labelled: Box[] = [];
     for (const { one, rect, pin } of claudeReads) {
       if (rect !== null) boxAt(one.box, rectBox(rect));
       else hide(one.box);
@@ -625,8 +628,16 @@ export function install(host: MarkupHost): Markup {
         continue;
       }
       one.label.style.display = 'block';
-      one.label.style.top = `${anchor.y >= 24 ? anchor.y - 22 : anchor.y + (rect?.height ?? 0) + 4}px`;
-      one.label.style.left = `${clampLeft(anchor.x, one.label.offsetWidth, win.innerWidth)}px`;
+      one.size ??= { width: one.label.offsetWidth, height: one.label.offsetHeight || 20 };
+      const { width, height } = one.size;
+      const left = clampLeft(anchor.x, width, win.innerWidth);
+      const clear = (top: number) => !labelled.some((box) => left < box.x + box.width && box.x < left + width && top < box.y + box.height && box.y < top + height);
+      const places = [anchor.y >= height + 2 ? anchor.y - height - 2 : null, rect !== null && rect.height > height * 2 ? anchor.y + 2 : null, anchor.y + (rect?.height ?? 0) + 4];
+      let top = places.find((place): place is number => place !== null && clear(place)) ?? (places.find((place): place is number => place !== null) as number);
+      for (let tries = 0; tries < 8 && !clear(top); tries++) top += height + 2;
+      labelled.push({ x: left, y: top, width, height });
+      one.label.style.top = `${top}px`;
+      one.label.style.left = `${left}px`;
     }
     if (selection.length === 0) hide(frame, ...handles);
     else {
