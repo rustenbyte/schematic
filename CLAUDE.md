@@ -91,6 +91,9 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
     commit scanned (`scanRevision`): the folder is not touched.
   - `worktrees.ts`: each chat's own git worktree and branch: made from the remote's default branch, named after the
     chat, put away when it is archived (if nothing would be lost) and made again when it is opened.
+  - `later.ts`: on Windows, where a worktree takes seconds to make, a new chat is answered for at once, as one that
+    starts (`preparing` in its view), and gets its worktree and its claude after. What would start, stop or restart
+    it meanwhile waits for that (`runtime.preparing` in `chats.ts`).
   - `apps.ts`: each chat's running app: the servers its `.claude/launch.json` names, run in the chat's worktree under a
     watchdog (ports in `PORT` and `PORT_<NAME>`, dependencies installed first), stopped with the chat; and the app as
     a surface (what Claude shows and offers on it, what the person selected there). Launch commands the person has not

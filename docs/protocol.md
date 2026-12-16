@@ -235,7 +235,7 @@ All routes live under `/api`. Every request that changes something needs `X-CI: 
 | --- | --- |
 | `GET /api/me` | `{login, limits}` |
 | `GET /api/projects`, `GET /api/projects/:id` | projects with chat counts |
-| `GET /api/projects/:id/chats?archived=1`, `POST` the same path | list, create `{title?, model?, effort?, permissionMode?}` (the app sends `{}`) |
+| `GET /api/projects/:id/chats?archived=1`, `POST` the same path | list, create `{title?, model?, effort?, permissionMode?}` (the app sends `{}`). A hub on Windows answers before the chat's worktree is made: the chat is `starting` with `preparing: true` and its `workdir` still the project's folder, until a `chat` on the stream brings its worktree |
 | `GET /api/chats?archived=1` | every chat |
 | `GET` and `PATCH /api/chats/:id` | a chat; change `{title?, verbose?}` (rename, or every step shown) |
 | `GET /api/chats/:id/events?after=&last=` | stored events, oldest first |

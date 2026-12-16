@@ -192,6 +192,9 @@ What is different there:
 - **Projects on a network share.** Git refuses a worktree there until its folder is a `safe.directory` in your git
   settings, and each workflow has a worktree of its own: add a pattern for the project's `.claude/worktrees/*`, or set
   `worktrees` to `false`.
+- **A new workflow opens before its worktree is made.** Git starts slowly on Windows, and on a network share a
+  worktree takes seconds to make: the workflow opens at once, as one that starts, and its worktree is made and its
+  claude started while you write the first message, which waits for them as it does for any claude that starts.
 - **Under an organization's Claude plan** (Team, Enterprise), Claude Code passes by the hooks of a plugin of your own
   that answer for you or tell Claude something. Permission requests, Claude's questions and its plans then wait in
   the terminal: the chat says so, and you answer them in the Console. What Claude hears at the start of a workflow
