@@ -8,14 +8,16 @@ import { baseName } from '../files/paths';
 import { Icon } from '../icon';
 import { Layout } from '../layout';
 import { Live } from '../live';
+import { ProjectBranches } from '../workbench/branches';
 import { DockedChat, type DockIntro } from '../workbench/docked-chat';
 import { DockTabBody, Workbench, type DockTab } from '../workbench/frame';
 import { Workspace } from '../workspace';
 
-/** How a chat is told which file, and line or lines, a question is about. */
-export function aboutFile(path: string, line: number | null, end: number | null = null): string {
-  if (line === null) return `About \`${path}\`:`;
-  return end === null || end <= line ? `About \`${path}\` at line ${line}:` : `About \`${path}\` at lines ${line}–${end}:`;
+/** How a chat is told which file, and line or lines, a question is about; and on which branch, where it is not the folder's. */
+export function aboutFile(path: string, line: number | null, end: number | null = null, branch: string | null = null): string {
+  const file = branch === null ? `\`${path}\`` : `\`${path}\` on ${branch}`;
+  if (line === null) return `About ${file}:`;
+  return end === null || end <= line ? `About ${file} at line ${line}:` : `About ${file} at lines ${line}–${end}:`;
 }
 
 /** A positive line number from the address, or null. */
@@ -41,7 +43,9 @@ function typing(target: EventTarget | null): boolean {
   template: `
     <app-workbench surface="files" surfaceLabel="Files" surfaceIcon="code" initial="chat" [projectId]="projectId()" [chatId]="chatId()" [tabs]="tabs()" [back]="['/p', projectId()]">
       <ng-container ngProjectAs="[surfaceBar]">
-        <span class="where ellipsis">{{ chat() ? 'Its worktree' : 'The main checkout' }}<span class="branch">{{ branch() }}</span></span>
+        <span class="where ellipsis" [title]="viewed() ? 'Read as git has it on ' + viewed()!.name + ': the folder is not switched' : ''"
+          >{{ chat() ? 'Its worktree' : viewed() ? 'As committed, not checked out' : 'The main checkout' }}<span class="branch">{{ viewed()?.name ?? branch() }}</span></span
+        >
         <button class="btn small" (click)="browser().openQuickOpen()">
           <app-icon name="goto" [size]="14" /> Go to file
           @if (layout.desktop()) {
@@ -65,7 +69,7 @@ function typing(target: EventTarget | null): boolean {
           </button>
         </div>
       }
-      <app-files [projectId]="filesId()" [path]="path() || null" [line]="lineNumber()" [end]="endNumber()" [stamp]="stamp()" (go)="go($event)" />
+      <app-files [projectId]="filesId()" [at]="at()" [path]="path() || null" [line]="lineNumber()" [end]="endNumber()" [stamp]="stamp()" (go)="go($event)" />
       </div>
       <ng-template dockTab="chat" fill>
         <app-docked-chat [projectId]="projectId()" [chatId]="chatId()" view="files" [selection]="opened()" [intro]="intro()" (ask)="askAbout()" />
@@ -136,6 +140,10 @@ export class FilesPage {
     const id = this.chatId();
     return id === null ? null : (this.workspace.chat(id) ?? null);
   });
+  private readonly branches = inject(ProjectBranches);
+  /** The branch the project's files are read on, as git has it, where it is not the folder's; never a workflow's. */
+  protected readonly viewed = computed(() => (this.chatId() === null ? this.branches.viewed(this.projectId()) : null));
+  protected readonly at = computed(() => this.viewed()?.sha ?? null);
   /** Whose files: the workflow's worktree, by its own id, or the project's. */
   protected readonly filesId = computed(() => this.chat()?.workdirId ?? this.projectId());
   protected readonly branch = computed(() => (this.chatId() === null ? (this.project()?.branch ?? '') : (this.chat()?.branch ?? '')));
@@ -206,7 +214,7 @@ export class FilesPage {
   protected askAbout(): void {
     const path = this.path();
     if (!path) return;
-    const about = aboutFile(path, this.lineNumber(), this.endNumber());
+    const about = aboutFile(path, this.lineNumber(), this.endNumber(), this.viewed()?.name ?? null);
     this.bench().show('chat');
     const docked = this.docked();
     if (docked !== undefined) docked.draft(about);

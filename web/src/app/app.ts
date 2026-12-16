@@ -14,11 +14,13 @@ import { Sidebar } from './sidebar';
 import { Speech } from './speech';
 import { Theme } from './theme';
 import { AppUpdates } from './updates';
+import { BranchPicker } from './workbench/branch-picker';
+import { ProjectBranches } from './workbench/branches';
 
 /** On a wide screen the workspace: the sidebar beside the page. On a phone, the page alone, and on its sections the tab bar. */
 @Component({
   selector: 'app-root',
-  imports: [RouterOutlet, Sidebar, ContextMenuHost, PhoneTabs],
+  imports: [RouterOutlet, Sidebar, ContextMenuHost, PhoneTabs, BranchPicker],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'onKey($event)' },
   template: `
@@ -32,6 +34,9 @@ import { AppUpdates } from './updates';
       }
     </div>
     <app-context-menu />
+    @if (branches.picking(); as projectId) {
+      <app-branch-picker [projectId]="projectId" (closed)="branches.picking.set(null)" />
+    }
     @if (updates.ready()) {
       <div class="update" [class.wide]="layout.wide()" role="status">
         <span>schematic was updated.</span>
@@ -64,6 +69,7 @@ export class App implements OnInit {
   private readonly router = inject(Router);
   private readonly speech = inject(Speech);
   protected readonly updates = inject(AppUpdates);
+  protected readonly branches = inject(ProjectBranches);
   private readonly url = toSignal(
     this.router.events.pipe(
       filter((event) => event instanceof NavigationEnd),

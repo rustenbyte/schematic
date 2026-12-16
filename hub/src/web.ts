@@ -5,6 +5,7 @@ import type { Acceptance } from './accept.ts'
 import type { AppEvent, Apps } from './apps.ts'
 import { slotOrigins } from './app-proxy.ts'
 import { access, fromApp, ownRead } from './auth.ts'
+import { listBranches, switchBranch } from './branches.ts'
 import { type Chats, type ChatView, type HubEvent, UserError } from './chats.ts'
 import type { Config } from './config.ts'
 import { ProjectFiles } from './files.ts'
@@ -80,6 +81,9 @@ function text(value: unknown, name: string): string {
   if (typeof value !== 'string') throw new UserError(`${name} must be text`)
   return value
 }
+
+/** Why schematic's own folder is not switched to another branch from the app. */
+const HUB_FOLDER = 'schematic runs from this folder, so it stays on its branch: look at other branches here, and work on them in a workflow'
 
 /** The web app's API, its live stream and its files. */
 export class Web {
@@ -187,10 +191,22 @@ export class Web {
     })
     this.route('GET', '/api/projects/:id', async (context) => this.project(param(context, 0)))
     const path = (context: Context) => context.url.searchParams.get('path') ?? ''
-    this.route('GET', '/api/projects/:id/tree', async (context) => this.files.list(await this.folder(param(context, 0)), path(context)))
-    this.route('GET', '/api/projects/:id/file', async (context) => this.files.read(await this.folder(param(context, 0)), path(context)))
+    // `at`: a commit, whose files are read as git has them (a branch looked at), rather than the folder's.
+    const at = (context: Context) => context.url.searchParams.get('at') || null
+    this.route('GET', '/api/projects/:id/tree', async (context) => {
+      const folder = await this.folder(param(context, 0))
+      const commit = at(context)
+      return commit === null ? this.files.list(folder, path(context)) : this.files.listAt(folder, commit, path(context))
+    })
+    this.route('GET', '/api/projects/:id/file', async (context) => {
+      const folder = await this.folder(param(context, 0))
+      const commit = at(context)
+      return commit === null ? this.files.read(folder, path(context)) : this.files.readAt(folder, commit, path(context))
+    })
     this.route('GET', '/api/projects/:id/raw', async (context) => {
-      const image = await this.files.raw(await this.folder(param(context, 0)), path(context))
+      const folder = await this.folder(param(context, 0))
+      const commit = at(context)
+      const image = commit === null ? await this.files.raw(folder, path(context)) : await this.files.rawAt(folder, commit, path(context))
       // An SVG opened on its own runs no script and gets no origin of its own: sandboxed.
       context.response.writeHead(200, {
         'content-type': image.type,
@@ -215,7 +231,10 @@ export class Web {
     })
     this.route('GET', '/api/projects/:id/find', async (context) => {
       const limit = Math.min(200, Math.max(1, Number(context.url.searchParams.get('limit') ?? 50) || 50))
-      return this.files.find(await this.folder(param(context, 0)), context.url.searchParams.get('q') ?? '', limit)
+      const folder = await this.folder(param(context, 0))
+      const query = context.url.searchParams.get('q') ?? ''
+      const commit = at(context)
+      return commit === null ? this.files.find(folder, query, limit) : this.files.findAt(folder, commit, query, limit)
     })
     this.route('GET', '/api/projects/:id/grep', async (context) => {
       const folder = await this.folder(param(context, 0))
@@ -223,11 +242,27 @@ export class Web {
       // A search the app gave up on (a newer one replaced it) stops git too.
       const abort = new AbortController()
       context.response.on('close', () => abort.abort())
-      return this.files.grep(folder, query.get('q') ?? '', {
-        regex: query.get('regex') === '1',
-        caseSensitive: query.get('case') === '1',
-        signal: abort.signal,
-      })
+      const options = { regex: query.get('regex') === '1', caseSensitive: query.get('case') === '1', signal: abort.signal }
+      const commit = at(context)
+      return commit === null ? this.files.grep(folder, query.get('q') ?? '', options) : this.files.grepAt(folder, commit, query.get('q') ?? '', options)
+    })
+    // The project's branches, to look at one on its page; `fetch=1` fetches its remotes first.
+    this.route('GET', '/api/projects/:id/branches', async (context) => {
+      const project = await this.project(param(context, 0))
+      const list = await listBranches(project.path, { fetch: context.url.searchParams.get('fetch') === '1' })
+      return this.acceptance.runsHub(project.path) ? { ...list, fixed: HUB_FOLDER } : list
+    })
+    // The project's folder switched to another branch: never schematic's own, and not under anything working in it.
+    this.route('POST', '/api/projects/:id/switch', async (context) => {
+      const project = await this.project(param(context, 0))
+      const ref = text((await this.body(context)).ref, 'a branch')
+      if (this.acceptance.runsHub(project.path)) throw new UserError(HUB_FOLDER)
+      const inFolder = chats.list(project.path).find((chat) => chat.worktree === null && chat.status !== 'stopped')
+      if (inFolder !== undefined) throw new UserError(`“${inFolder.title || 'A workflow'}” works in this folder itself: stop it first`)
+      if (this.maps.scanning(project.path)) throw new UserError('the schema is being scanned from this folder: switch once the scan is done')
+      const switched = await switchBranch(project.path, ref)
+      await this.scan()
+      return { ...switched, project: await this.project(project.id) }
     })
     this.route('GET', '/api/projects/:id/chats', async (context) => {
       const project = await this.project(param(context, 0))
@@ -252,6 +287,13 @@ export class Web {
       return this.maps.setPackages(project.path, body.packages.map((name) => text(name, 'a package')))
     })
     this.route('POST', '/api/projects/:id/map/scan', async (context) => this.maps.scan((await this.project(param(context, 0))).path))
+    // A branch's commit, scanned for its schema unless it was: its state is then drawn on the project's page.
+    this.route('POST', '/api/projects/:id/map/commit', async (context) => {
+      const project = await this.project(param(context, 0))
+      const sha = text((await this.body(context)).sha, 'a commit')
+      await this.maps.scanRevision(project.path, sha)
+      return { sha }
+    })
     this.route('POST', '/api/projects/:id/map/scan/stop', async (context) => {
       const project = await this.project(param(context, 0))
       this.maps.stopScan(project.path)

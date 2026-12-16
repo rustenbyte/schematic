@@ -132,6 +132,8 @@ export function matchRuns(text: string, pattern: RegExp | null): Run[] {
 })
 export class FileSearch {
   readonly projectId = input.required<string>();
+  /** A commit searched, as git has it there; null for the folder as it is. */
+  readonly at = input<string | null>(null);
   /** The open file and line, marked in the results. */
   readonly current = input<string | null>(null);
   readonly currentLine = input<number | null>(null);
@@ -170,7 +172,7 @@ export class FileSearch {
     effect(() => {
       const projectId = this.projectId();
       const query = this.query();
-      const options = { regex: this.regex(), caseSensitive: this.caseSensitive() };
+      const options = { regex: this.regex(), caseSensitive: this.caseSensitive(), at: this.at() };
       untracked(() => {
         clearTimeout(this.timer);
         if (query.trim().length < 2) {
@@ -190,7 +192,7 @@ export class FileSearch {
   /** Enter searches at once, even for one letter. */
   protected now(): void {
     clearTimeout(this.timer);
-    if (this.query() !== '') void this.search(this.projectId(), this.query(), { regex: this.regex(), caseSensitive: this.caseSensitive() });
+    if (this.query() !== '') void this.search(this.projectId(), this.query(), { regex: this.regex(), caseSensitive: this.caseSensitive(), at: this.at() });
   }
 
   private reset(): void {
@@ -201,7 +203,7 @@ export class FileSearch {
     this.error.set('');
   }
 
-  private async search(projectId: string, query: string, options: { regex: boolean; caseSensitive: boolean }): Promise<void> {
+  private async search(projectId: string, query: string, options: { regex: boolean; caseSensitive: boolean; at: string | null }): Promise<void> {
     this.running?.abort();
     const running = new AbortController();
     this.running = running;

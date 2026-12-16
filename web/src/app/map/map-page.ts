@@ -22,6 +22,7 @@ import { Icon } from '../icon';
 import { Layout } from '../layout';
 import { Live } from '../live';
 import { ContextMenu, type MenuEntry } from '../context-menu';
+import { namesOf, ProjectBranches, type Viewed } from '../workbench/branches';
 import { DockedChat, type DockIntro } from '../workbench/docked-chat';
 import { DockTabBody, Workbench, type DockTab } from '../workbench/frame';
 import { Sight } from '../workbench/sight';
@@ -481,6 +482,12 @@ function focusOf(sheet: Sheet, layout: Pick<SheetLayout, 'orientation' | 'width'
           }
         </select>
       }
+      @if (branchScan(); as name) {
+        <span class="sep wide-only" aria-hidden="true">/</span>
+        <span class="scan-state busy" title="The branch is scanned as committed, once: the folder is not switched"
+          ><span class="spin" aria-hidden="true"></span> Scanning {{ name }}</span
+        >
+      }
       @if (scanning()) {
         <span class="sep wide-only" aria-hidden="true">/</span>
         <span class="scan-state busy"
@@ -579,6 +586,15 @@ export class MapPage implements OnDestroy {
   protected readonly orientation = inject(SchemaOrientation);
 
   protected readonly project = computed(() => this.workspace.project(this.projectId()));
+  private readonly branches = inject(ProjectBranches);
+  /** The branch the project's schema is drawn on, as committed, where it is not its folder; never a workflow's. */
+  private readonly viewedBranch = computed(() => (this.chatId() === null ? this.branches.viewed(this.projectId()) : null));
+  /** Each scanned commit's branch, to name its state by. */
+  private readonly branchNames = computed(() => namesOf(this.branches.lists().get(this.projectId())?.branches ?? [], this.viewedBranch()));
+  /** The branch whose commit is being scanned, to draw it. */
+  protected readonly branchScan = signal<string | null>(null);
+  /** The commit of the branch last followed; undefined before the first. */
+  private followed: string | null | undefined = undefined;
   /** The project's map: as last loaded or as the stream last told it, whichever came later. */
   protected readonly map = signal<MapView | null>(null);
   protected readonly scanning = computed(() => {
@@ -873,6 +889,16 @@ export class MapPage implements OnDestroy {
       this.mounted = true;
       this.go(this.start());
     });
+    // Another branch chosen in the top bar: its state is drawn, scanned first where it never was.
+    effect(() => {
+      const branch = this.viewedBranch();
+      const sha = branch?.sha ?? null;
+      untracked(() => {
+        if (sha === this.followed) return;
+        this.followed = sha;
+        if (this.mounted && this.phase() === 'ready') this.go(this.followBranch(branch));
+      });
+    });
     // Another project's map in the same page: start again.
     effect(() => {
       const id = this.projectId();
@@ -1056,13 +1082,15 @@ export class MapPage implements OnDestroy {
         this.phase.set('missing');
         return;
       }
-      const states = await this.fetch<StateList>('states');
+      const states = this.named(await this.fetch<StateList>('states'));
       if (run !== this.loads) return;
       this.states.set(states);
       const hash = new URLSearchParams(location.hash.slice(1));
       const known = (id: string | null): string | null =>
         id !== null && states.states.some((s) => s.id === id) ? id : null;
-      this.head.set(known(hash.get('head')) ?? states.current);
+      const branch = this.viewedBranch();
+      this.followed = branch?.sha ?? null;
+      this.head.set((branch === null ? null : known(branch.sha)) ?? known(hash.get('head')) ?? states.current);
       this.base.set(known(hash.get('base')));
       await this.loadIndex();
       this.phase.set('ready');
@@ -1071,6 +1099,7 @@ export class MapPage implements OnDestroy {
         hash,
       );
       const chatId = this.chatId();
+      if (branch !== null && this.head() !== branch.sha) await this.followBranch(branch);
       const comparison = chatId === null ? null : this.shows.takeComparison(chatId);
       if (comparison !== null) return await this.compareCommits(comparison);
       const asked = chatId === null ? null : this.shows.take(chatId);
@@ -1143,7 +1172,7 @@ export class MapPage implements OnDestroy {
    * at the sheet that holds the change: as choosing them in the toolbar does, as a step in the browser's history.
    */
   private async compareCommits(comparison: Comparison): Promise<void> {
-    const states = await this.fetch<StateList>('states');
+    const states = this.named(await this.fetch<StateList>('states'));
     this.states.set(states);
     const known = (id: string) => states.states.some((s) => s.id === id);
     if (!known(comparison.base) || !known(comparison.head)) {
@@ -1395,6 +1424,41 @@ export class MapPage implements OnDestroy {
     await this.open(target);
   }
 
+  /** The states with a branch's commit named after the branch, rather than its hash. */
+  private named(states: StateList): StateList {
+    const names = this.branchNames();
+    return {
+      ...states,
+      states: states.states.map((state) => {
+        const name = names.get(state.id);
+        return name === undefined ? state : { ...state, label: name, subject: `${state.label}: ${state.subject}` };
+      }),
+    };
+  }
+
+  /**
+   * Draws the branch chosen in the top bar: its commit's state, scanned first where the engine has none (the drawing
+   * stays as it was meanwhile, saying so), or the working tree again for the folder.
+   */
+  private async followBranch(branch: Viewed | null): Promise<void> {
+    if (branch !== null && !this.states().states.some((s) => s.id === branch.sha)) {
+      this.branchScan.set(branch.name);
+      try {
+        await this.api.scanCommit(this.projectId(), branch.sha);
+      } finally {
+        if (this.branchScan() === branch.name) this.branchScan.set(null);
+      }
+      // Another branch was chosen while this one was scanned: that one is drawn.
+      if (this.viewedBranch()?.sha !== branch.sha) return;
+      this.states.set(this.named(await this.fetch<StateList>('states')));
+    }
+    const head = branch?.sha ?? this.states().current;
+    if (head === this.head() && this.base() === null) return;
+    this.head.set(head);
+    this.base.set(null);
+    await this.reload();
+  }
+
   private state(id: string | null): State | null {
     return this.states().states.find((found) => found.id === id) ?? null;
   }
@@ -1412,7 +1476,7 @@ export class MapPage implements OnDestroy {
 
   /** Reads the states and the open sheets again, as a new scan wrote them or another state was chosen. */
   private async reload(): Promise<void> {
-    const states = await this.fetch<StateList>('states');
+    const states = this.named(await this.fetch<StateList>('states'));
     this.states.set(states);
     this.shownScan = this.map()?.scannedAt ?? this.shownScan;
     if (!states.states.some((s) => s.id === this.head())) this.head.set(states.current);

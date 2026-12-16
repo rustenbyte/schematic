@@ -292,6 +292,11 @@ export class Acceptance {
     return work
   }
 
+  /** Whether the hub runs from a project's folder: schematic's own, which stays on the branch it runs. */
+  runsHub(projectPath: string): boolean {
+    return this.live?.owns(projectPath) === true
+  }
+
   /** Where a work's pull request stands now: its checks, whether it conflicts, whether its branch moved since. */
   async status(chatId: string, workId: string): Promise<WorkStatus> {
     const work = this.workOf(chatId, workId)

@@ -5,6 +5,7 @@ import { Icon, type IconName } from '../icon';
 import { Layout } from '../layout';
 import { Live } from '../live';
 import { Workspace } from '../workspace';
+import { ProjectBranches } from './branches';
 
 /**
  * What the middle of the workbench can show. A workflow (a chat with its own worktree, branch and app) has its chat,
@@ -143,7 +144,10 @@ export class TitleEdit {
   }
 }
 
-/** What the workbench is of, first in its top bar: a workflow (its title alone), or a project. */
+/**
+ * What the workbench is of, first in its top bar: a workflow (its title alone), or a project with the branch its page
+ * looks at, which opens the branch picker.
+ */
 @Component({
   selector: 'app-scope-title',
   imports: [Icon],
@@ -165,8 +169,23 @@ export class TitleEdit {
       }
     } @else if (project(); as p) {
       <span class="name ellipsis">{{ p.name }}</span>
-      @if (p.branch) {
-        <span class="sub"><span class="branch ellipsis"><app-icon name="branch" [size]="12" /> {{ p.branch }}</span></span>
+      @if (p.branch || viewed()) {
+        <span class="sub">
+          <button
+            type="button"
+            class="branch"
+            aria-haspopup="dialog"
+            [attr.aria-label]="'Branch looked at: ' + (viewed()?.name ?? p.branch) + '. Choose another'"
+            [title]="branchTitle()"
+            (click)="branches.picking.set(p.id)"
+          >
+            <app-icon name="branch" [size]="12" /> <span class="ellipsis">{{ viewed()?.name ?? p.branch }}</span>
+            <app-icon name="chevron-down" [size]="12" />
+          </button>
+          @if (viewed() && p.branch) {
+            <span class="folder ellipsis">folder on {{ p.branch }}</span>
+          }
+        </span>
       }
     } @else {
       <span class="name">…</span>
@@ -178,7 +197,11 @@ export class TitleEdit {
     button.name:hover { color: var(--accent); }
     .scope-rename { font-size: var(--fs-md); font-weight: 600; height: 24px; padding: 0 6px; margin-left: -7px; border: 1px solid var(--accent); border-radius: var(--r-sm); background: var(--surface); box-shadow: 0 0 0 1px var(--accent); outline: none; }
     .sub { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; }
-    .branch { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+    .branch { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: calc(100% + 5px); height: 20px; margin-left: -5px; padding: 0 5px; border: 0; border-radius: var(--r-sm); background: none; font: inherit; color: inherit; cursor: pointer; }
+    .branch:hover { background: var(--surface-2); color: var(--text); }
+    .branch:focus-visible { outline: none; box-shadow: 0 0 0 1px var(--accent); }
+    .branch > span { font-family: var(--mono); font-size: var(--fs-xs); }
+    .folder { min-width: 0; color: var(--faint); font-size: var(--fs-xs); }
   `,
 })
 export class ScopeTitle {
@@ -193,6 +216,23 @@ export class ScopeTitle {
     return id === null ? null : (this.workspace.chat(id) ?? null);
   });
   protected readonly project = computed(() => this.workspace.project(this.projectId()) ?? null);
+  protected readonly branches = inject(ProjectBranches);
+  /** The branch the project's page looks at, where it is not its folder; never on a workflow's. */
+  protected readonly viewed = computed(() => (this.chatId() === null ? this.branches.viewed(this.projectId()) : null));
+  protected readonly branchTitle = computed(() => {
+    const viewed = this.viewed();
+    const folder = this.project()?.branch ?? 'no branch';
+    return viewed === null ? "The folder's branch: choose another to look at" : `Looking at ${viewed.name} as committed: the folder is on ${folder}`;
+  });
+
+  constructor() {
+    // The project's branches, read once its page opens: a branch looked at that moved since is followed.
+    effect(() => {
+      const projectId = this.projectId();
+      if (this.chatId() !== null) return;
+      untracked(() => void this.branches.load(projectId).catch(() => undefined));
+    });
+  }
 
   protected async save(chatId: string, title: string): Promise<void> {
     this.edit.editing.set(null);

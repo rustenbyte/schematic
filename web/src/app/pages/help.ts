@@ -194,6 +194,15 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               GitHub, to look around without a workflow. Asking about something there starts a workflow about it.
             </li>
             <li>
+              The <app-icon class="inline" name="branch" [size]="13" /> <strong>branch</strong> under a project's name in its top bar is the one
+              its folder has checked out. Click it to look at another: the folder's own branches and each remote's, fetched as the list opens.
+              The project's Schema and Files then show that branch as committed (its schema scanned for it once), and the top bar says which
+              branch the folder is on; nothing in the folder changes. Choose the folder's own branch to go back to it. While another branch is
+              shown, <strong>Switch the folder to</strong> it checks it out in the folder, as its own branch of that name: not while the folder has
+              changes not committed, a workflow works in it, or the schema is being scanned, and never for schematic's own folder, which the hub
+              runs from. A new workflow still builds on the branch its chat calls for.
+            </li>
+            <li>
               <strong>Rename</strong> a workflow by clicking its title in the top bar, or from its menu. <strong>Archive</strong> stops its Claude
               and its app, puts its worktree away if nothing would be lost, and keeps its history under Archived on the project's page; opening
               it or sending it a message brings it back.

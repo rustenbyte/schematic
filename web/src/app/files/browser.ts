@@ -46,9 +46,9 @@ const NAV_WIDTH_KEY = 'ci.files.nav';
           <button class="icon-btn" (click)="refresh()" title="Read the files again" aria-label="Refresh"><app-icon name="refresh" [size]="15" /></button>
         </div>
         <div class="pane" [hidden]="tab() !== 'tree'">
-          <app-file-tree [projectId]="projectId()" [selected]="path()" (open)="go.emit({ path: $event, line: null })" />
+          <app-file-tree [projectId]="projectId()" [at]="at()" [selected]="path()" (open)="go.emit({ path: $event, line: null })" />
         </div>
-        <app-file-search class="pane search" [hidden]="tab() !== 'search'" [projectId]="projectId()" [current]="path()" [currentLine]="line()" (open)="go.emit($event)" />
+        <app-file-search class="pane search" [hidden]="tab() !== 'search'" [projectId]="projectId()" [at]="at()" [current]="path()" [currentLine]="line()" (open)="go.emit($event)" />
       </section>
       @if (split()) {
         <div class="resize" (pointerdown)="startResize($event)" title="Drag to resize" aria-hidden="true"></div>
@@ -57,6 +57,7 @@ const NAV_WIDTH_KEY = 'ci.files.nav';
         @if (path(); as open) {
           <app-file-view
             [projectId]="projectId()"
+            [at]="at()"
             [path]="open"
             [line]="line()"
             [end]="end()"
@@ -77,7 +78,7 @@ const NAV_WIDTH_KEY = 'ci.files.nav';
       </section>
     </div>
     @if (quickOpen()) {
-      <app-quick-open [projectId]="projectId()" (pick)="picked($event)" (closed)="closeQuickOpen()" />
+      <app-quick-open [projectId]="projectId()" [at]="at()" (pick)="picked($event)" (closed)="closeQuickOpen()" />
     }
   `,
   styles: `
@@ -103,6 +104,8 @@ const NAV_WIDTH_KEY = 'ci.files.nav';
 })
 export class FileBrowser {
   readonly projectId = input.required<string>();
+  /** A commit whose files are shown, as git has them there (a branch looked at); null for the folder as it is. */
+  readonly at = input<string | null>(null);
   readonly path = input<string | null>(null);
   readonly line = input<number | null>(null);
   /** With `line`, the last of the lines marked. */

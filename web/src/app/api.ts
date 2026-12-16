@@ -62,6 +62,30 @@ export type Project = {
   updatedAt: number;
 };
 
+/** A branch of a project: one of its folder's own (`remote` null), or a remote's as last fetched. */
+export type Branch = {
+  name: string;
+  ref: string;
+  remote: string | null;
+  sha: string;
+  date: number;
+  subject: string;
+  /** One of the folder's own that follows a remote's: how many commits it has that one lacks, and lacks of it. */
+  ahead?: number;
+  behind?: number;
+};
+
+export type BranchList = {
+  /** The branch the folder has checked out, and its commit. */
+  current: string | null;
+  head: string | null;
+  branches: Branch[];
+  /** Why the remotes could not be fetched just now. */
+  fetchError?: string;
+  /** Why the folder is not switched from here (schematic's own, which the hub runs from). */
+  fixed?: string;
+};
+
 export type ChatEvent = {
   seq: number;
   chatId: string;
@@ -330,6 +354,11 @@ export type GoingLive =
 
 export type Answer = { allow: boolean; always?: boolean; answers?: string[]; message?: string };
 
+/** A commit to read the files at, as the address gives it: none for the folder as it is. */
+function atParam(at: string | null): string {
+  return at ? `&at=${encodeURIComponent(at)}` : '';
+}
+
 /** The hub's API. Every change carries `X-CI`, which another site's page cannot send. */
 @Injectable({ providedIn: 'root' })
 export class Api {
@@ -370,6 +399,18 @@ export class Api {
   }
   project(id: string) {
     return this.call<Project>('GET', `/api/projects/${id}`);
+  }
+  /** The project's branches; `fetch` fetches its remotes first. */
+  branches(projectId: string, fetch = false) {
+    return this.call<BranchList>('GET', `/api/projects/${projectId}/branches${fetch ? '?fetch=1' : ''}`);
+  }
+  /** Checks out a branch in the project's folder (`ref`: git's full name of it). */
+  switchBranch(projectId: string, ref: string) {
+    return this.call<{ branch: string; created: boolean; project: Project }>('POST', `/api/projects/${projectId}/switch`, { ref });
+  }
+  /** Scans a commit of the project for its schema, unless it was; answers once it is. */
+  scanCommit(projectId: string, sha: string) {
+    return this.call<{ sha: string }>('POST', `/api/projects/${projectId}/map/commit`, { sha });
   }
   map(projectId: string) {
     return this.call<MapView>('GET', `/api/projects/${projectId}/map`);
@@ -503,30 +544,31 @@ export class Api {
       ...(answer.message ? { message: answer.message } : {}),
     });
   }
-  /** A folder of the project. */
-  tree(projectId: string, path: string) {
-    return this.call<Listing>('GET', `/api/projects/${projectId}/tree?path=${encodeURIComponent(path)}`);
+  /** A folder of the project: as it is, or `at` a commit (a branch looked at), as git has it there. */
+  tree(projectId: string, path: string, at: string | null = null) {
+    return this.call<Listing>('GET', `/api/projects/${projectId}/tree?path=${encodeURIComponent(path)}${atParam(at)}`);
   }
-  file(projectId: string, path: string) {
-    return this.call<FileText>('GET', `/api/projects/${projectId}/file?path=${encodeURIComponent(path)}`);
+  file(projectId: string, path: string, at: string | null = null) {
+    return this.call<FileText>('GET', `/api/projects/${projectId}/file?path=${encodeURIComponent(path)}${atParam(at)}`);
   }
-  /** An image of the project, as it is, for an `<img>`. */
-  rawUrl(projectId: string, path: string): string {
-    return `/api/projects/${projectId}/raw?path=${encodeURIComponent(path)}`;
+  /** An image of the project, as it is (or `at` a commit), for an `<img>`. */
+  rawUrl(projectId: string, path: string, at: string | null = null): string {
+    return `/api/projects/${projectId}/raw?path=${encodeURIComponent(path)}${atParam(at)}`;
   }
   /** An image a tool result held (a screenshot), for an `<img>`. No file extension: the service worker keeps none of it. */
   imageUrl(id: string): string {
     return `/api/images/${encodeURIComponent(id)}`;
   }
   /** Go to file: fuzzy matches on the path, the best first; `total` counts the project's files. */
-  find(projectId: string, query: string, limit = 50) {
-    return this.call<{ files: Found[]; total: number }>('GET', `/api/projects/${projectId}/find?q=${encodeURIComponent(query)}&limit=${limit}`);
+  find(projectId: string, query: string, limit = 50, at: string | null = null) {
+    return this.call<{ files: Found[]; total: number }>('GET', `/api/projects/${projectId}/find?q=${encodeURIComponent(query)}&limit=${limit}${atParam(at)}`);
   }
   /** Search the project's files for a line; aborting the signal stops the search on the Mac too. */
-  grep(projectId: string, query: string, options: { regex?: boolean; caseSensitive?: boolean } = {}, signal?: AbortSignal) {
+  grep(projectId: string, query: string, options: { regex?: boolean; caseSensitive?: boolean; at?: string | null } = {}, signal?: AbortSignal) {
     const search = new URLSearchParams({ q: query });
     if (options.regex) search.set('regex', '1');
     if (options.caseSensitive) search.set('case', '1');
+    if (options.at) search.set('at', options.at);
     return this.call<{ matches: GrepMatch[]; truncated?: true }>('GET', `/api/projects/${projectId}/grep?${search}`, undefined, signal);
   }
   usage(days = 14) {

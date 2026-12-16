@@ -130,3 +130,85 @@ test('search finds lines in files git does not ignore, untracked ones too', asyn
 test('search in a folder that is not a repository reads its files', async () => {
   assert.deepEqual(await files.grep(plain, 'api'), { matches: [{ path: 'notes/todo.md', line: 1, text: '- write the api' }] })
 })
+
+test('at a commit, the files are as git has them there, whatever the folder holds now', async () => {
+  const root = join(dir, 'history')
+  const git = (...args: string[]) => run('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: root })
+  await mkdir(join(root, 'src', 'app'), { recursive: true })
+  await writeFile(join(root, 'src', 'app', 'api.ts'), 'export const api = 1\n')
+  await writeFile(join(root, 'src', 'main.ts'), 'import "./app/api"\n')
+  await writeFile(join(root, 'logo.png'), new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 0, 0]))
+  await writeFile(join(root, 'blob.bin'), new Uint8Array([1, 2, 0, 3]))
+  await git('init', '-q')
+  await git('add', '.')
+  // A link, as git keeps one (the path it names, mode 120000), put in straight: Windows may not make links on disk.
+  await writeFile(join(dir, 'link-target'), 'src/main.ts')
+  const target = (await git('hash-object', '-w', join(dir, 'link-target'))).stdout.trim()
+  await git('update-index', '--add', '--cacheinfo', `120000,${target},main-link`)
+  await git('commit', '-q', '-m', 'one')
+  const commit = (await git('rev-parse', 'HEAD')).stdout.trim()
+  // The folder moves on: a file changed, one gone, one new.
+  await writeFile(join(root, 'src', 'app', 'api.ts'), 'export const api = 2\n')
+  await rm(join(root, 'src', 'main.ts'))
+  await writeFile(join(root, 'new.ts'), 'export const api = 3\n')
+
+  const top = await files.listAt(root, commit, '')
+  assert.deepEqual(top.entries, [
+    { name: 'src', kind: 'dir' },
+    { name: 'blob.bin', kind: 'file' },
+    { name: 'logo.png', kind: 'file' },
+    { name: 'main-link', kind: 'file', link: true },
+  ])
+  assert.deepEqual((await files.listAt(root, commit, 'src/')).entries, [
+    { name: 'app', kind: 'dir' },
+    { name: 'main.ts', kind: 'file' },
+  ])
+  await assert.rejects(files.listAt(root, commit, 'src/main.ts'), /is a file/)
+  await assert.rejects(files.listAt(root, commit, 'new'), /is not there at/)
+
+  const api = await files.readAt(root, commit, 'src/app/api.ts')
+  assert.equal(api.text, 'export const api = 1\n')
+  assert.equal(api.size, 21)
+  assert.equal((await files.readAt(root, commit, 'src/main.ts')).text, 'import "./app/api"\n')
+  assert.equal((await files.readAt(root, commit, 'main-link')).text, 'src/main.ts')
+  assert.equal((await files.readAt(root, commit, 'logo.png')).kind, 'image')
+  assert.equal((await files.readAt(root, commit, 'blob.bin')).kind, 'binary')
+  await assert.rejects(files.readAt(root, commit, 'new.ts'), /is not there at/)
+  await assert.rejects(files.readAt(root, commit, 'src'), /is a folder/)
+  assert.deepEqual([...(await files.rawAt(root, commit, 'logo.png')).body], [0x89, 0x50, 0x4e, 0x47, 0, 0, 0])
+
+  assert.equal((await files.findAt(root, commit, 'main.ts')).files[0]?.path, 'src/main.ts')
+  assert.equal((await files.findAt(root, commit, '')).total, 5)
+  const found = await files.grepAt(root, commit, 'api')
+  assert.deepEqual(found.matches.map((match) => `${match.path}:${match.line}:${match.text}`).sort(), [
+    'src/app/api.ts:1:export const api = 1',
+    'src/main.ts:1:import "./app/api"',
+  ])
+
+  // Only a whole hash of the project's own commits is read.
+  await assert.rejects(files.readAt(root, 'HEAD', 'src/main.ts'), /not a commit/)
+  await assert.rejects(files.readAt(root, '0'.repeat(40), 'src/main.ts'), /has no commit/)
+  await assert.rejects(files.readAt(root, commit, '../secret.txt'), /outside the project/)
+})
+
+test('at a commit, a project in a folder of its repository reads its own folder there', async () => {
+  const root = join(dir, 'outer')
+  const git = (...args: string[]) => run('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: root })
+  await mkdir(join(root, 'inner', 'src'), { recursive: true })
+  await writeFile(join(root, 'inner', 'src', 'a.ts'), 'inner\n')
+  await writeFile(join(root, 'top.ts'), 'outer\n')
+  await git('init', '-q')
+  await git('add', '.')
+  await git('commit', '-q', '-m', 'one')
+  const commit = (await git('rev-parse', 'HEAD')).stdout.trim()
+  const inner = join(root, 'inner')
+  assert.deepEqual((await files.listAt(inner, commit, '')).entries, [{ name: 'src', kind: 'dir' }])
+  assert.equal((await files.readAt(inner, commit, 'src/a.ts')).text, 'inner\n')
+  assert.deepEqual((await files.findAt(inner, commit, 'a')).files.map((file) => file.path), ['src/a.ts'])
+  assert.deepEqual((await files.grepAt(inner, commit, 'er')).matches.map((match) => match.path), ['src/a.ts'])
+  // Its repository's other files are outside it.
+  await assert.rejects(files.readAt(inner, commit, '../top.ts'), /outside the project/)
+  await assert.rejects(files.readAt(inner, commit, 'src/../../top.ts'), /outside the project/)
+  await assert.rejects(files.listAt(inner, commit, '..'), /outside the project/)
+  await assert.rejects(files.rawAt(inner, commit, '../logo.png'), /outside the project/)
+})
