@@ -24,6 +24,22 @@ describe('ChatModel', () => {
     expect(items.map((item) => item.kind === 'prompt' && item.spoken)).toEqual([false, true]);
   });
 
+  it('leaves out Claude Code telling Claude that a background task ended: the person never said it', () => {
+    const items = new ChatModel().apply([
+      event('prompt', { text: 'install the dependencies', origin: { kind: 'composer' } }),
+      event('turn.end', { turnId: 't1', reason: 'end_turn' }),
+      event('prompt', { text: '<task-notification>\n<status>completed</status>\n</task-notification>', origin: { kind: 'task-notification' } }),
+      event('text', { turnId: 't2', step: 0, index: 0, text: 'Installed.' }),
+      event('prompt', { text: '<agent-message from="a1">report</agent-message>', origin: { kind: 'peer' } }),
+    ]);
+    expect(items.map((item) => (item.kind === 'prompt' ? `${item.origin}: ${item.text}` : item.kind))).toEqual([
+      'composer: install the dependencies',
+      'end',
+      'text',
+      'peer: <agent-message from="a1">report</agent-message>',
+    ]);
+  });
+
   it('joins a tool result to its call, and a permission answer to its request', () => {
     const model = new ChatModel();
     const items = model.apply([

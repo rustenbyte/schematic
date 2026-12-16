@@ -330,6 +330,9 @@ export class ChatModel {
       case 'prompt': {
         const text = str(data['text']);
         const origin = str((data['origin'] as { kind?: string } | null)?.kind) || 'composer';
+        // Claude Code telling Claude that a background task ended, in a message of the person's: not theirs, and
+        // nothing said to them.
+        if (origin === 'task-notification') return;
         list.push({ kind: 'prompt', key: `p${event.seq}`, text, command: text.startsWith('/'), origin, at: event.at, spoken: data['spoken'] === true });
         return;
       }

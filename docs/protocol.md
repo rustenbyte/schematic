@@ -23,7 +23,7 @@ The body is one event or a list of events, in order. The plugin posts:
 | `mode` | the permission mode changed (Shift+Tab, plan mode ending, …) | `mode` (`default`, `acceptEdits`, `plan`, …) |
 | `model` | a main-loop request names another model or effort than the last | `model` (a full id), `effort`? (absent where the model takes none) |
 | `state` | `session.state` | `state` (`busy`, `waiting` or `idle`), `waitingFor`? |
-| `prompt` | `prompt.submit` | `text`, `origin` (`{kind:'composer'}` for typed text) |
+| `prompt` | `prompt.submit` | `text`, `origin` (`{kind:'composer'}` for typed text; `{kind:'task-notification'}` is Claude Code telling Claude a background task ended, kept but not shown, never the chat's name or last text) |
 | `turn.start` | a turn begins | `turnId`, `agentId`? |
 | `delta` | streamed text, at most every 120 ms | `turnId`, `step`, `index`, `text`. Not stored |
 | `text`, `thinking` | a block ends | `turnId`, `step`, `index`, `text`, `agentId`? |

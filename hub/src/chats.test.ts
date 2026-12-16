@@ -201,6 +201,24 @@ test('a new chat is named after its first message, unless it was named already',
   assert.equal(r.chats.get(older.id).title, 'Rename the views')
 })
 
+test('Claude Code’s word that a background task ended is kept, but names no chat and is never its last text', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  const notification = '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>'
+  r.chats.receive(chat.id, [
+    { type: 'hello', sessionId: chat.sessionId, state: { status: 'idle' } },
+    { type: 'prompt', text: notification, origin: { kind: 'task-notification' } },
+  ])
+  assert.equal(r.chats.get(chat.id).title, 'New workflow')
+  assert.equal(r.store.chat(chat.id)?.lastText, '')
+
+  r.chats.receive(chat.id, [{ type: 'prompt', text: 'install the dependencies', origin: { kind: 'composer' } }])
+  r.chats.receive(chat.id, [{ type: 'prompt', text: notification, origin: { kind: 'task-notification' } }])
+  assert.equal(r.chats.get(chat.id).title, 'Install the dependencies')
+  assert.equal(r.store.chat(chat.id)?.lastText, 'install the dependencies')
+  const prompts = r.chats.events(chat.id).filter((event) => event.type === 'prompt')
+  assert.deepEqual(prompts.map((event) => (event.data.origin as { kind: string }).kind), ['task-notification', 'composer', 'task-notification'])
+})
+
 test("the plugin's few words become a title without quotes, a label or a full stop, cut near 48 characters", () => {
   assert.equal(shortTitle('Kortere workflow- en branchnamen'), 'Kortere workflow- en branchnamen')
   assert.equal(shortTitle('\n  Titel: "kortere namen voor workflows."\nDit is waarom.'), 'Kortere namen voor workflows')
