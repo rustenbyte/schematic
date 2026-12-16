@@ -1,5 +1,5 @@
 import type { OverlayComponent, OverlaySelection, FromOverlay } from '../../overlay/overlay';
-import type { AppRun, AppServer, AppShow, MapElement, MapShow } from '../api';
+import type { AppRun, AppServer, AppShow, AppView, MapElement, MapShow } from '../api';
 
 /** The letters Claude's options go by. */
 export const LETTERS = 'ABCD';
@@ -145,6 +145,16 @@ export function serverState(server: AppServer): string {
 /** Whether any of an app's servers is still at work: installing, starting or running. */
 export function isRunning(run: AppRun | null): boolean {
   return run !== null && run.servers.some((server) => server.state !== 'exited');
+}
+
+/**
+ * The launch commands to put to the person before they run: ones they have not started in this project before. With
+ * no run they are what the surface shows; over an app that runs (or one that stopped, its output in sight) only once
+ * a start was held back for them (`held`).
+ */
+export function commandsToConfirm(view: Pick<AppView, 'unconfirmed' | 'run'> | null, held: boolean): string[] | null {
+  if (view === null || view.unconfirmed === null) return null;
+  return view.run === null || held ? view.unconfirmed : null;
 }
 
 /** What a show of Claude's holds, in words: `/cart, button.pay, 2 options`. */

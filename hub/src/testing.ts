@@ -141,7 +141,7 @@ export async function rig(overrides: Partial<Config> = {}): Promise<Rig> {
   surfaces.register(githubSurface(github))
   github.follow(chats, (path) => surfaces.open(path, 'github'), 60_000)
   const speech = new Speech(config)
-  const apps = new Apps((id) => chats.get(id))
+  const apps = new Apps((id) => chats.get(id), store)
   apps.follow(chats)
   surfaces.register(appSurface(apps))
   const acceptance = new Acceptance(store, chats, github, maps)

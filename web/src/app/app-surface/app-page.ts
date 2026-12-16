@@ -32,6 +32,7 @@ import {
   buildOption,
   elementName,
   inProject,
+  commandsToConfirm,
   isRunning,
   LETTERS,
   mapShowOf,
@@ -154,6 +155,22 @@ export const WRITE_LAUNCH =
             <p>{{ view()?.error }}</p>
             <button type="button" class="btn primary" (click)="askForLaunch()"><app-icon name="sparkle" [size]="14" /> Ask Claude to write it</button>
           </div>
+        } @else if (toConfirm()) {
+          <div class="state empty-state">
+            <span class="glyph"><app-icon name="terminal" [size]="20" /></span>
+            <h2>{{ view()?.run ? 'The launch file changed' : 'New commands to start' }}</h2>
+            <p>
+              You have not started these in this project before. They run on this Mac as you, in the workflow's worktree, after any install its
+              folders need.
+            </p>
+            <pre class="tail commands">{{ commandText() }}</pre>
+            <div class="confirm">
+              @if (view()?.run) {
+                <button type="button" class="btn" (click)="confirming.set(false)">Not now</button>
+              }
+              <button type="button" class="btn primary" (click)="confirm()"><app-icon name="play" [size]="14" /> {{ view()?.run ? 'Start these' : 'Start' }}</button>
+            </div>
+          </div>
         } @else if (server(); as s) {
           @if (s.state === 'running' && origin()) {
             <iframe
@@ -225,6 +242,9 @@ export const WRITE_LAUNCH =
     .state-line.fault { color: var(--fault); }
     .glyph.fault { color: var(--fault); }
     .tail { align-self: stretch; max-width: 60rem; margin: 0 auto; max-height: 50vh; overflow: auto; padding: var(--s2); border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--code-bg); color: var(--text); font-size: var(--fs-xs); white-space: pre-wrap; overflow-wrap: anywhere; }
+    /* Whole, however long: a command is read before it runs, so none of it may be cut or scroll out of sight sideways. */
+    .commands { align-self: center; width: 100%; max-width: 44rem; text-align: left; font-family: var(--mono, ui-monospace, monospace); }
+    .confirm { display: flex; gap: var(--s2); }
     .pointer { display: flex; align-items: flex-start; gap: 10px; flex: none; padding: var(--s2) var(--s2) var(--s2) var(--s3); border-bottom: 1px solid var(--border); background: var(--surface); font-size: var(--fs-ui); line-height: 1.45; }
     .pointer-mark { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: var(--r-sm); background: var(--surface-2); border: 1px solid var(--border); color: var(--current); }
     .pointer-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
@@ -279,6 +299,11 @@ export class AppPage implements OnDestroy {
     return loaded?.chatId !== chatId ? null : loaded;
   });
   protected readonly failure = signal('');
+  /** A start or a restart was held back: its commands are new to this project, and wait for the person. */
+  protected readonly confirming = signal(false);
+  /** The launch commands to read before they run, where there are such. */
+  protected readonly toConfirm = computed(() => commandsToConfirm(this.view(), this.confirming()));
+  protected readonly commandText = computed(() => (this.toConfirm() ?? []).join('\n'));
   protected readonly server = computed(() => shownServer(this.view()?.run ?? null));
   protected readonly running = computed(() => isRunning(this.view()?.run ?? null));
   /** Where the app is shown: the slot's own origin, never the workbench's. */
@@ -411,6 +436,7 @@ export class AppPage implements OnDestroy {
   private reset(): void {
     this.loaded.set(null);
     this.failure.set('');
+    this.confirming.set(false);
     this.selection.set(null);
     this.shown.set(null);
     this.chosen.set(null);
@@ -446,12 +472,26 @@ export class AppPage implements OnDestroy {
     }
   }
 
+  /** Starts or restarts, and says when the hub held it back: commands new to this project are read first. */
+  private async launch(call: (projectId: string, chatId: string) => Promise<AppView>): Promise<void> {
+    await this.act(call);
+    this.confirming.set(this.view()?.unconfirmed != null);
+  }
+
   protected start(): void {
-    void this.act((projectId, chatId) => this.api.startApp(projectId, chatId));
+    void this.launch((projectId, chatId) => this.api.startApp(projectId, chatId));
   }
 
   protected restart(): void {
-    void this.act((projectId, chatId) => this.api.restartApp(projectId, chatId));
+    void this.launch((projectId, chatId) => this.api.restartApp(projectId, chatId));
+  }
+
+  /** Starts the commands shown: only here is their print sent, where the person has them in front of them. */
+  protected confirm(): void {
+    const view = this.view();
+    const print = view?.print ?? undefined;
+    if (view === null || print === undefined) return;
+    void this.launch((projectId, chatId) => (view.run === null ? this.api.startApp(projectId, chatId, print) : this.api.restartApp(projectId, chatId, print)));
   }
 
   protected stop(): void {

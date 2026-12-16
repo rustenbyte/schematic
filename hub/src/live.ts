@@ -1,0 +1,220 @@
+import { execFile } from 'node:child_process'
+import { existsSync, realpathSync } from 'node:fs'
+import { rename, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { promisify } from 'node:util'
+import type { Chats } from './chats.ts'
+import type { Store } from './store.ts'
+
+/**
+ * schematic going live with its own accepted work. Accepting brings a project's folder up to the merge (accept.ts); where
+ * that folder is the one this hub runs from, the hub then brings itself up to it as well: it builds the web app it
+ * serves where the merge changed it (installing first where its lockfile changed), and restarts itself where the merge
+ * changed its own code or the engine, for launchd to start it again (`ops/com.schematic.hub.plist`). A hub launchd does
+ * not keep running is not restarted: the work's card says so. The plugin needs neither: each chat loads it as it starts.
+ *
+ * What runs is compared with the folder, not with the one merge: the commit the web app was built from (kept), and the
+ * one this hub started at. So work merged meanwhile, or on GitHub, goes live with the next accepted work.
+ */
+
+const exec = promisify(execFile)
+
+/** The commit the web app the hub serves was built from. */
+const BUILT = 'live.web'
+/** The work a restart was for, for the next hub to say it runs it. */
+const RESTARTED = 'live.restart'
+/** The launchd job the hub runs as (`ops/com.schematic.hub.plist`). */
+const LABEL = 'com.schematic.hub'
+
+/** How one step is run: the program, its arguments, the folder; it fails with what the program said. */
+export type Runner = (program: string, args: readonly string[], cwd: string) => Promise<void>
+
+/** How far schematic came with an accepted work: `work.live{workId, …}`. */
+export type LiveState =
+  | { state: 'building' }
+  | { state: 'restarting'; built: boolean }
+  | { state: 'live'; built: boolean; head: string }
+  | { state: 'manual'; built: boolean; reason: string }
+  | { state: 'failed'; error: string }
+
+/** Whether launchd starts this hub again when it exits: its agent started it, not a shell or a chat. */
+export function keptAlive(platform: NodeJS.Platform = process.platform, parent: number = process.ppid, env: NodeJS.ProcessEnv = process.env): boolean {
+  // Whatever the hub starts inherits launchd's name for it: only the hub itself has launchd as its parent.
+  return platform === 'darwin' && parent === 1 && env.XPC_SERVICE_NAME === LABEL
+}
+
+/** The last thing a program said when it failed, for the person. */
+function said(error: unknown): string {
+  const failed = error as { stderr?: unknown; stdout?: unknown; message?: unknown }
+  const text = [failed.stderr, failed.stdout].find((out) => typeof out === 'string' && out.trim() !== '') ?? String(failed.message ?? error)
+  const lines = String(text)
+    .split('\n')
+    .map((found) => found.trim())
+    .filter((found) => found !== '')
+  return (lines.find((found) => /^(✘ )?\[?error\]?/i.test(found)) ?? lines.at(-1) ?? 'it failed').slice(0, 300)
+}
+
+const runProgram: Runner = async (program, args, cwd) => {
+  // npm is a script on Windows, which only a shell starts; its arguments here are the hub's own.
+  const windows = process.platform === 'win32' && program === 'npm'
+  await exec(windows ? 'npm.cmd' : program, args, { cwd, timeout: 15 * 60_000, maxBuffer: 32 * 1024 * 1024, shell: windows, windowsHide: true, env: { ...process.env, CI: '1' } }).catch(
+    (error: unknown) => {
+      throw new Error(`${program} ${args[0] ?? ''}: ${said(error)}`)
+    },
+  )
+}
+
+function real(path: string): string {
+  try {
+    return realpathSync(path)
+  } catch {
+    return path
+  }
+}
+
+export type LiveOptions = {
+  /** The folder the hub runs from: schematic's own checkout. */
+  repo: string
+  /** Whether launchd starts the hub again when it exits (`keptAlive`). */
+  supervised: boolean
+  /** Stops the hub, as a SIGTERM does. */
+  restart: () => void
+  run?: Runner
+}
+
+export class Live {
+  private readonly store: Store
+  private readonly chats: Chats
+  private readonly repo: string
+  private readonly supervised: boolean
+  private readonly restart: () => void
+  private readonly run: Runner
+  /** The commit this hub started at; null where the folder is no git checkout. */
+  private running: string | null = null
+  /** One work goes live at a time. */
+  private queue: Promise<void> = Promise.resolve()
+  private stopping = false
+
+  constructor(store: Store, chats: Chats, options: LiveOptions) {
+    this.store = store
+    this.chats = chats
+    this.repo = real(options.repo)
+    this.supervised = options.supervised
+    this.restart = options.restart
+    this.run = options.run ?? runProgram
+  }
+
+  /**
+   * Notes the commit the hub started at. Started again for a work, it goes on with it: what was merged while it
+   * restarted is built too, and the work's card hears that schematic runs it.
+   */
+  async open(): Promise<void> {
+    this.running = await this.head().catch(() => null)
+    const restarted = this.store.get(RESTARTED) ?? ''
+    if (restarted === '') return
+    this.store.set(RESTARTED, '')
+    let work: { chatId?: unknown; workId?: unknown }
+    try {
+      work = JSON.parse(restarted) as typeof work
+    } catch {
+      return
+    }
+    if (typeof work.chatId === 'string' && typeof work.workId === 'string') void this.follow(work.chatId, work.workId)
+  }
+
+  /** Whether a project is the folder this hub runs from. */
+  owns(projectPath: string): boolean {
+    return this.running !== null && real(projectPath) === this.repo
+  }
+
+  /** Brings what runs up to the folder after a work of it was accepted; its card hears how far it came. */
+  follow(chatId: string, workId: string): Promise<void> {
+    const next = this.queue.then(() => this.update(chatId, workId))
+    this.queue = next.catch(() => undefined)
+    return next
+  }
+
+  private async update(chatId: string, workId: string): Promise<void> {
+    if (this.stopping) return
+    try {
+      const head = await this.head()
+      const sinceBuilt = await this.changed(this.store.get(BUILT))
+      const sinceStart = await this.changed(this.running)
+      const web = join(this.repo, 'web')
+      // A folder never built here, or one whose web app changed: everything under web/ but its tests.
+      const build = sinceBuilt === null || sinceBuilt.some((path) => path.startsWith('web/') && !path.endsWith('.spec.ts'))
+      const install = build && (!existsSync(join(web, 'node_modules')) || (sinceBuilt ?? []).includes('web/package-lock.json'))
+      const sync = (sinceStart ?? []).some((path) => path === 'schematic/pyproject.toml' || path === 'schematic/uv.lock')
+      // The engine is the hub's own child: it starts again with it.
+      const restart = sync || sinceStart === null || sinceStart.some((path) => (path.startsWith('hub/src/') && !path.endsWith('.test.ts')) || path.startsWith('schematic/src/'))
+
+      if (build) {
+        this.report(chatId, workId, { state: 'building' })
+        if (install) await this.run('npm', ['ci', '--no-audit', '--no-fund'], web)
+        await this.buildWeb(web)
+        this.store.set(BUILT, head)
+      }
+      if (sync) await this.run('uv', ['sync', '--no-dev', '--inexact'], join(this.repo, 'schematic'))
+      if (!restart) {
+        this.running = head
+        return this.report(chatId, workId, { state: 'live', built: build, head })
+      }
+      if (!this.supervised) {
+        return this.report(chatId, workId, { state: 'manual', built: build, reason: 'the hub runs without launchd here, so restart it yourself' })
+      }
+      this.stopping = true
+      this.store.set(RESTARTED, JSON.stringify({ chatId, workId }))
+      this.report(chatId, workId, { state: 'restarting', built: build })
+      // The card hears it first; launchd starts the hub again.
+      setTimeout(() => this.restart(), 300).unref()
+    } catch (error) {
+      this.report(chatId, workId, { state: 'failed', error: (error as Error).message })
+    }
+  }
+
+  /**
+   * Builds the web app beside the one served, and puts it in its place once whole: a build that fails leaves the app
+   * served as it was (Angular empties its output folder first).
+   */
+  private async buildWeb(web: string): Promise<void> {
+    const dist = join(web, 'dist')
+    const next = join(dist, '.next')
+    const old = join(dist, '.previous')
+    await rm(next, { recursive: true, force: true })
+    await this.run('npm', ['run', 'build', '--', '--output-path=dist/.next'], web)
+    if (!existsSync(join(next, 'browser', 'index.html'))) throw new Error('the web app built no index.html')
+    await rm(old, { recursive: true, force: true })
+    const served = join(dist, 'web')
+    if (existsSync(served)) await rename(served, old)
+    await rename(next, served)
+    await rm(old, { recursive: true, force: true })
+  }
+
+  private async head(): Promise<string> {
+    return (await this.git(['rev-parse', 'HEAD'])).trim()
+  }
+
+  /** The files changed between a commit and the folder's; null where the commit is not known there. */
+  private async changed(from: string | null | undefined): Promise<string[] | null> {
+    if (from === null || from === undefined || from === '') return null
+    try {
+      return (await this.git(['diff', '--name-only', '-z', from, 'HEAD'])).split('\0').filter(Boolean)
+    } catch {
+      return null
+    }
+  }
+
+  private async git(args: readonly string[]): Promise<string> {
+    const { stdout } = await exec('git', ['-C', this.repo, ...args], { timeout: 60_000, maxBuffer: 32 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } })
+    return stdout
+  }
+
+  private report(chatId: string, workId: string, state: LiveState): void {
+    try {
+      this.chats.addEvent(chatId, 'work.live', { workId, ...state })
+      this.chats.touch(chatId)
+    } catch {
+      // The chat is gone.
+    }
+  }
+}

@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { promisify } from 'node:util'
 import { type Chats, UserError } from './chats.ts'
 import type { GitHub } from './github.ts'
+import type { Live } from './live.ts'
 import type { ComparisonIndex, Maps, SheetChanges } from './maps.ts'
 import type { Store, WorkRecord } from './store.ts'
 import { currentBranch, remoteOf } from './worktrees.ts'
@@ -13,8 +14,9 @@ import { currentBranch, remoteOf } from './worktrees.ts'
  * Presenting checks that the work is whole (committed, pushed, its pull request open at the same commit), keeps the
  * commit it was presented at, and shows the person a card: Claude's summary, the commits and files, the change drawn
  * on the map (main and the branch scanned and compared) and what Claude showed while presenting. Accepting merges the
- * pull request, only at that commit, and brings the project's own folder up to it. Sending back types the person's
- * note into the chat, for Claude to go on. Claude never merges.
+ * pull request, only at that commit, and brings the project's own folder up to it; where that folder is schematic's own,
+ * schematic goes live with it (live.ts). Sending back types the person's note into the chat, for Claude to go on. Claude
+ * never merges.
  */
 
 const run = promisify(execFile)
@@ -141,14 +143,17 @@ export class Acceptance {
   private readonly chats: Chats
   private readonly github: GitHub
   private readonly maps: Maps
+  /** schematic going live with its own accepted work; none where the hub runs from no checkout of its own. */
+  private readonly live: Live | undefined
   /** The works being accepted now: one click is one merge. */
   private readonly accepting = new Set<string>()
 
-  constructor(store: Store, chats: Chats, github: GitHub, maps: Maps) {
+  constructor(store: Store, chats: Chats, github: GitHub, maps: Maps, live?: Live) {
     this.store = store
     this.chats = chats
     this.github = github
     this.maps = maps
+    this.live = live
   }
 
   /** Draws on the map the works still waiting whose comparison the hub stopped before it was done. */
@@ -299,7 +304,8 @@ export class Acceptance {
   /**
    * Accepts a work: merges its pull request (a merge commit), only while its branch is at the commit presented, takes
    * the branch off the remote, and brings the project's own folder up to the merge where nothing is in the way. A pull
-   * request merged on GitHub meanwhile counts as accepted.
+   * request merged on GitHub meanwhile counts as accepted. Where that folder is the one the hub runs from, schematic
+   * then goes live with it, after the answer: the card hears how far it came (`work.live`).
    */
   async accept(chatId: string, workId: string): Promise<void> {
     const work = this.openOf(chatId, workId)
@@ -325,6 +331,7 @@ export class Acceptance {
       const checkout = await this.update(work)
       this.chats.addEvent(chatId, 'work.accepted', { workId, merged, deleted, checkout })
       this.chats.touch(chatId)
+      if (checkout.updated && this.live?.owns(work.projectPath) === true) void this.live.follow(chatId, workId)
     } catch (error) {
       const message = error instanceof UserError ? error.message : said(error)
       this.chats.addEvent(chatId, 'work.failed', { workId, error: message })

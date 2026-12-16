@@ -244,6 +244,8 @@ test('a linked session tells Claude to give each option of a question its pros a
   expect(told).toContain('"+ "')
   expect(told).toContain('"- "')
   expect(told).toContain('never because it is the least work')
+  // A choice set out in the reply, not asked, gets them too.
+  expect(told).toContain('in your reply instead')
 })
 
 test('a chat in a worktree of its own hears to work there, apart from the project folder, and to open a pull request', async ($, on) => {

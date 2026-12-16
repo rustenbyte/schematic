@@ -267,7 +267,8 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               you on a card of its own: its summary, the pull request with its checks, the commits and files, the change on the schema (the default
               branch compared with the work's branch, scanned for it) and what Claude showed you while finishing, the app included.
               <strong>Accept changes</strong> merges the pull request, only at the commit you were shown, takes the branch off GitHub and brings the
-              project's own folder up to it when it is on that branch with nothing changed. Nothing is deployed: restart what runs from it yourself.
+              project's own folder up to it when it is on that branch with nothing changed. Nothing else is deployed, but schematic's own work: schematic
+              rebuilds its web app and restarts its hub as needed, the card says when it runs the work, and the app offers to reload into it.
               Accept has no key, so a stray letter never merges. Send back <kbd>N</kbd> takes a note, which reaches Claude as your message
               (<kbd>Enter</kbd> sends it). Presented again, the old card says so. Once accepted, the card offers to archive the workflow.
             </li>
@@ -465,6 +466,10 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               The hub runs what the project's <code>.claude/launch.json</code> names, the file Claude Code's desktop app reads: each server on a free
               port of its own, given as <code>PORT</code> (and each other server's as <code>PORT_&lt;NAME&gt;</code>). A worktree without its
               dependencies gets them first (<code>npm ci</code>, <code>uv sync</code>). Without the file, Ask Claude to write it.
+            </li>
+            <li>
+              Commands you have not started in the project before, a new launch file or one whose commands changed, are shown to you first and run
+              when you press Start. Until then nothing starts them: not opening the App, and not Claude showing you something on it.
             </li>
             <li>
               The app stops when its workflow stops or is archived, and with the hub. Start, Restart and Stop are in the row above it; with several

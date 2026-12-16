@@ -3,7 +3,8 @@ import { provideRouter } from '@angular/router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Api, type Chat, type WorkStatus } from '../api';
 import type { WorkItem } from '../chat-model';
-import { blockedBy, changedSheets, checksOf, kickerOf, lineCounts, sheetChange, WorkCard } from './work-card';
+import { AppUpdates } from '../updates';
+import { blockedBy, changedSheets, checksOf, goingLiveOf, kickerOf, lineCounts, sheetChange, WorkCard } from './work-card';
 
 const work = (changes: Partial<WorkItem> = {}): WorkItem => ({
   kind: 'work',
@@ -33,6 +34,7 @@ const work = (changes: Partial<WorkItem> = {}): WorkItem => ({
   merged: null,
   deleted: false,
   checkout: null,
+  live: null,
   note: null,
   error: '',
   ...changes,
@@ -71,15 +73,20 @@ describe('WorkCard', () => {
   let accepted: string[];
   let returned: string[];
   let status: WorkStatus;
+  /** How often the app asked the hub for a newer version of itself. */
+  let checked: number;
+  const updates = { provide: AppUpdates, useValue: { check: async () => void checked++ } };
 
   beforeEach(() => {
     accepted = [];
     returned = [];
     status = clean;
+    checked = 0;
     const chat = { id: 'c', projectId: 'p', title: 'Passkeys' } as Chat;
     TestBed.configureTestingModule({
       providers: [
         provideRouter([]),
+        updates,
         {
           provide: Api,
           useValue: {
@@ -168,11 +175,11 @@ describe('WorkCard', () => {
     let { element } = await mount(work({ map: null }));
     expect(element.textContent).toContain('Scanning main and the branch');
     TestBed.resetTestingModule();
-    TestBed.configureTestingModule({ providers: [provideRouter([]), { provide: Api, useValue: { workStatus: async () => clean } }] });
+    TestBed.configureTestingModule({ providers: [provideRouter([]), updates, { provide: Api, useValue: { workStatus: async () => clean } }] });
     ({ element } = await mount(work({ map: { error: 'this project has no map yet' } })));
     expect(element.textContent).toContain('No comparison on the schema: this project has no map yet');
     TestBed.resetTestingModule();
-    TestBed.configureTestingModule({ providers: [provideRouter([]), { provide: Api, useValue: { workStatus: async () => clean } }] });
+    TestBed.configureTestingModule({ providers: [provideRouter([]), updates, { provide: Api, useValue: { workStatus: async () => clean } }] });
     const same = { base: 'b', head: 'h', top: 'shop', focus: 'shop', sheets: [{ id: 'shop', title: 'shop', parent: null, status: 'same' as const, changes: 0 }] };
     const mounted = await mount(work({ map: same }));
     expect(mounted.element.textContent).toContain('None of the changed files are on the schema');
@@ -189,12 +196,46 @@ describe('WorkCard', () => {
     expect(element.querySelector('.summary')).toBeNull();
   });
 
+  it('says how far schematic came with its own work, and asks for its new version once it runs it', async () => {
+    const merged = { state: 'accepted', merged: 'abcdef1234', deleted: true, checkout: { updated: true, head: 'abcdef1234' } } as const;
+    let { element } = await mount(work({ ...merged, live: { state: 'restarting', built: true } }));
+    const said = () => element.querySelector('.outcome.live')?.textContent?.trim();
+    expect(said()).toBe('schematic built its web app and is restarting to run it…');
+    expect(element.querySelector('.outcome.live .spin')).not.toBeNull();
+    expect(checked).toBe(0);
+
+    ({ element } = await mount(work({ ...merged, live: { state: 'live', built: false, head: 'l'.repeat(40) } })));
+    expect(said()).toBe('schematic runs it now.');
+    expect(checked).toBe(1);
+    // The same version on another card, or the card again: asked for once.
+    await mount(work({ ...merged, live: { state: 'live', built: false, head: 'l'.repeat(40) } }));
+    expect(checked).toBe(1);
+
+    ({ element } = await mount(work({ ...merged, live: { state: 'failed', error: 'npm run: ✘ [ERROR] TS2322' } })));
+    expect(said()).toBe('schematic still runs what it ran before: npm run: ✘ [ERROR] TS2322');
+    expect(element.querySelector('.outcome.live.failed')).not.toBeNull();
+    // Another project's work goes no further than its folder.
+    ({ element } = await mount(work({ ...merged })));
+    expect(element.querySelector('.outcome.live')).toBeNull();
+  });
+
+  it('says each step of going live in words', () => {
+    expect(goingLiveOf({ state: 'building' })).toMatchObject({ text: 'schematic is building its web app…', waiting: true });
+    expect(goingLiveOf({ state: 'restarting', built: false }).text).toBe('schematic is restarting to run it…');
+    expect(goingLiveOf({ state: 'live', built: true, head: 'h' }).text).toBe('schematic runs it now, its web app rebuilt.');
+    expect(goingLiveOf({ state: 'manual', built: false, reason: 'the hub runs without launchd here, so restart it yourself' })).toMatchObject({
+      text: 'schematic does not run it yet: the hub runs without launchd here, so restart it yourself.',
+      mark: 'info',
+      failed: false,
+    });
+  });
+
   it('shows a work sent back with its note, and one presented again as only its title', async () => {
     let { element } = await mount(work({ state: 'returned', note: 'Rename the button' }));
     expect(element.querySelector('.said')?.textContent).toBe('Rename the button');
     expect(element.querySelector('.summary')).toBeNull();
     TestBed.resetTestingModule();
-    TestBed.configureTestingModule({ providers: [provideRouter([]), { provide: Api, useValue: { workStatus: async () => clean } }] });
+    TestBed.configureTestingModule({ providers: [provideRouter([]), updates, { provide: Api, useValue: { workStatus: async () => clean } }] });
     ({ element } = await mount(work({ state: 'superseded' })));
     expect(element.querySelector('.kicker')?.textContent).toBe('Presented again below');
     expect(element.querySelector('.facts')).toBeNull();

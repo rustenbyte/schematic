@@ -3,7 +3,7 @@ import { createServer, type IncomingHttpHeaders, type IncomingMessage, request a
 import { stripTypeScriptTypes } from 'node:module'
 import type { Duplex } from 'node:stream'
 import type { Apps } from './apps.ts'
-import { access } from './auth.ts'
+import { access, fromSlotPage } from './auth.ts'
 import type { Config } from './config.ts'
 import { readJson } from './link.ts'
 
@@ -11,6 +11,8 @@ import { readJson } from './link.ts'
 export const OVERLAY_PATH = '/__schematic/overlay.js'
 export const LOG_PATH = '/__schematic/log'
 const OWN = '/__schematic/'
+/** What a request from a page elsewhere hears. */
+const ELSEWHERE = "A request from another site is refused: open the app from its workflow's App surface."
 /** A page larger than this goes through as it is, without the overlay. */
 const PAGE_LIMIT = 8 * 1024 * 1024
 
@@ -37,9 +39,32 @@ export function inject(html: string): string {
  */
 export function frameAncestors(headers: IncomingHttpHeaders, hubPort: number): string {
   const origins = [`http://127.0.0.1:${hubPort}`, `http://localhost:${hubPort}`]
-  const host = String(headers.host ?? '').replace(/:\d+$/, '')
-  if (headers['tailscale-user-login'] !== undefined && /^[a-z0-9.-]+$/i.test(host)) origins.push(`https://${host}`)
+  const name = tailnetName(headers)
+  if (name !== undefined) origins.push(`https://${name}`)
   return `frame-ancestors ${origins.join(' ')}`
+}
+
+/** The name a request asked for, without its port. */
+function hostName(headers: IncomingHttpHeaders): string {
+  return String(headers.host ?? '').replace(/:\d+$/, '')
+}
+
+/** The tailnet name a request through Tailscale Serve came by; undefined for one made on this machine. */
+function tailnetName(headers: IncomingHttpHeaders): string | undefined {
+  const name = hostName(headers)
+  return headers['tailscale-user-login'] !== undefined && /^[a-z0-9.-]+$/i.test(name) ? name : undefined
+}
+
+/**
+ * The slots' origins as a page of the hub frames them: the other way round from `frameAncestors`. They are on the
+ * name the page's own request came by, each slot a port of it, as the web app builds them (`slotOrigin`).
+ */
+export function slotOrigins(headers: IncomingHttpHeaders, slots: readonly number[]): string[] {
+  const name = tailnetName(headers)
+  if (name !== undefined) return slots.map((slot) => `https://${name}:${slot}`)
+  const asked = hostName(headers)
+  const local = asked === 'localhost' || asked === '[::1]' ? asked : '127.0.0.1'
+  return slots.map((slot) => `http://${local}:${slot}`)
 }
 
 /** A request's headers for the app's server: as if asked on its own address (dev servers check the Host). */
@@ -133,12 +158,13 @@ export class AppProxy {
   private async handle(slot: number, request: IncomingMessage, response: ServerResponse): Promise<void> {
     const allowed = access(request.headers, this.config.allowedLogins, slot)
     if (!allowed.ok) return plain(response, 403, allowed.reason)
+    const method = request.method ?? 'GET'
+    if (!fromSlotPage(request.headers, method)) return plain(response, 403, ELSEWHERE)
     const path = new URL(request.url ?? '/', 'http://app').pathname
     if (path === OVERLAY_PATH) return this.script(response)
     if (path === LOG_PATH) return this.log(slot, request, response)
     const target = this.apps.target(slot)
     if (target === null) return plain(response, 503, 'No app is shown on this port. Open it from the App surface of a chat.')
-    const method = request.method ?? 'GET'
     const ancestors = frameAncestors(request.headers, this.config.port)
     const upstream = forward({ host: 'localhost', port: target.port, method, path: request.url, headers: upstreamHeaders(request.headers, target.port) })
     upstream.on('response', (answer) => {
@@ -179,7 +205,8 @@ export class AppProxy {
     socket.on('error', () => socket.destroy())
     const allowed = access(request.headers, this.config.allowedLogins, slot)
     const target = this.apps.target(slot)
-    if (!allowed.ok || target === null) return void socket.destroy()
+    // A WebSocket knows no same-origin rule of its own: a page anywhere may open one, so the slot looks at who asks.
+    if (!allowed.ok || !fromSlotPage(request.headers, 'GET', true) || target === null) return void socket.destroy()
     const upstream = forward({ host: 'localhost', port: target.port, method: request.method, path: request.url, headers: upstreamHeaders(request.headers, target.port) })
     upstream.on('upgrade', (answer, theirs: Duplex, theirHead: Buffer) => {
       const lines = [`HTTP/1.1 ${answer.statusCode ?? 101} ${answer.statusMessage ?? 'Switching Protocols'}`]

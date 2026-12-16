@@ -19,7 +19,8 @@ const WEIGHING_OPTIONS =
   'per line: "+ " and what speaks for it, "- " and what speaks against it, a few words each, weighed on the same ' +
   'points across the options (effort is one point, not the deciding one). schematic shows them as a list. Mark an ' +
   'option (Recommended) only where its pros and cons, weighed, make it the better choice, never because it is the ' +
-  'least work; where none clearly is, recommend none.'
+  'least work; where none clearly is, recommend none. When you set out a choice for them in your reply instead, give ' +
+  'each option the same "+ " and "- " lines there, rather than naming only the one you would pick.'
 
 function inWorktree(project: string, gate: boolean): string {
   const finish = gate

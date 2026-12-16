@@ -115,14 +115,16 @@ const SHOWING_IMAGES =
 
 /**
  * What Claude learns at each session start: a choice it puts to the person (AskUserQuestion) comes with what speaks for
- * and against each option, which the chat shows as a list, and a recommendation stands on its merits.
+ * and against each option, which the chat shows as a list, and a recommendation stands on its merits. A choice it sets
+ * out in its reply instead gets the same lines, not one recommendation alone.
  */
 const WEIGHING_OPTIONS =
   'When you ask the person to choose (AskUserQuestion), write each option\'s description as its pros and cons, one ' +
   'per line: "+ " and what speaks for it, "- " and what speaks against it, a few words each, weighed on the same ' +
   'points across the options (effort is one point, not the deciding one). schematic shows them as a list. Mark an ' +
   'option (Recommended) only where its pros and cons, weighed, make it the better choice, never because it is the ' +
-  'least work; where none clearly is, recommend none.'
+  'least work; where none clearly is, recommend none. When you set out a choice for them in your reply instead, give ' +
+  'each option the same "+ " and "- " lines there, rather than naming only the one you would pick.'
 
 /**
  * What the plan-mode reminder gains where the schema is there: walk the plan on it before asking to leave plan mode. The
@@ -355,7 +357,7 @@ const SURFACE_TOOLS = [
     surface: 'app',
     name: 'app_show',
     description:
-      "Shows the person this project's running app, on the workbench of the schematic app beside this chat: the app as its `.claude/launch.json` runs it (its dev servers), in this chat's own worktree, so your changes show as you make them. It opens a page of the app, outlines an element there with your note, and can put 2 to 4 CSS options on the page for the person to flip between before anything is built. Use it whenever you talk about the UI: point at the element instead of describing where it is; after a change, open the page where it shows; when there is more than one good way to style something, offer the ways as options instead of picking one. It starts the app when it is not running (installing its dependencies first in a new worktree), and answers with what it showed. Without a launch file it says how to write one.",
+      "Shows the person this project's running app, on the workbench of the schematic app beside this chat: the app as its `.claude/launch.json` runs it (its dev servers), in this chat's own worktree, so your changes show as you make them. It opens a page of the app, outlines an element there with your note, and can put 2 to 4 CSS options on the page for the person to flip between before anything is built. Use it whenever you talk about the UI: point at the element instead of describing where it is; after a change, open the page where it shows; when there is more than one good way to style something, offer the ways as options instead of picking one. It starts the app when it is not running (installing its dependencies first in a new worktree), and answers with what it showed. Commands the person has not started in this project before (a launch file that is new, or whose commands you changed) it does not start: the person reads and starts those themselves on the App surface, and the answer says so. Without a launch file it says how to write one.",
     searchHint: 'app ui page element outline preview options css dev server',
     inputSchema: {
       type: 'object',
