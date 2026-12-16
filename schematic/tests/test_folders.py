@@ -12,7 +12,19 @@ from schematic.errors import UnknownNameError
 from schematic.recording import Recording
 from schematic.routes import Routes
 from schematic.scan import StaticScan
-from schematic.sheets import ROOT, Call, FunctionRef, Level, PartKind, Sheets, SheetSummary, Unknown
+from schematic.sheets import (
+    FOUND_MOST,
+    ROOT,
+    Call,
+    Finding,
+    FoundKind,
+    FunctionRef,
+    Level,
+    PartKind,
+    Sheets,
+    SheetSummary,
+    Unknown,
+)
 from schematic.target import Package, Target
 
 LAYERS = {
@@ -360,3 +372,57 @@ def test_a_class_on_a_sheet_too_large_at_the_component_level_is_shown_by_its_fil
         Level.CONTAINER,
         ["backend.services.store.Store", "common.clock"],
     )
+
+
+def found(sheets: Sheets, query: str) -> list[tuple[str, FoundKind, str]]:
+    return [(match.name, match.kind, match.id) for match in sheets.find(query).matches]
+
+
+def test_a_part_of_a_name_finds_files_classes_and_functions_the_nearest_first(sheets: Sheets) -> None:
+    assert found(sheets, "store") == [
+        ("store.py", FoundKind.FILE, "backend.services.store"),
+        ("Store", FoundKind.CLASS, "backend.services.store.Store"),
+        ("Store.add", FoundKind.FUNCTION, "backend.services.store.Store"),
+        ("Store.__init__", FoundKind.FUNCTION, "backend.services.store.Store"),
+    ]
+    assert found(sheets, "ORDER") == [
+        ("orders.py", FoundKind.FILE, "backend.controllers.orders"),
+        ("post_order", FoundKind.FUNCTION, "api.routes"),
+        ("place_order", FoundKind.FUNCTION, "backend.controllers.orders"),
+    ]
+
+
+def test_a_folder_is_found_before_what_it_holds(sheets: Sheets) -> None:
+    assert found(sheets, "serv") == [
+        ("services", FoundKind.FOLDER, "backend.services"),
+        ("store.py", FoundKind.FILE, "backend.services.store"),
+        ("Store", FoundKind.CLASS, "backend.services.store.Store"),
+        ("Store.add", FoundKind.FUNCTION, "backend.services.store.Store"),
+        ("Store.__init__", FoundKind.FUNCTION, "backend.services.store.Store"),
+    ]
+
+
+def test_words_before_the_last_say_where_and_a_path_finds_its_file_with_what_it_holds(sheets: Sheets) -> None:
+    assert found(sheets, "common now") == [("now", FoundKind.FUNCTION, "common.clock")]
+    assert found(sheets, "backend now") == []
+    assert found(sheets, "controllers\\orders.py") == [
+        ("orders.py", FoundKind.FILE, "backend.controllers.orders"),
+        ("place_order", FoundKind.FUNCTION, "backend.controllers.orders"),
+    ]
+
+
+def test_what_is_found_names_the_element_a_sheet_draws_for_it(sheets: Sheets, layers: Target) -> None:
+    (add,) = sheets.find("Store.add").matches
+    assert (add.id, add.kind) == ("backend.services.store.Store", FoundKind.FUNCTION)
+    assert Path(add.path) == layers.root / "src" / "backend" / "services" / "store.py"
+    everything = sheets.find("o", limit=FOUND_MOST).matches
+    assert {match.kind for match in everything} == set(FoundKind)
+    for match in everything:
+        assert [pointed.id for pointed in sheets.point([match.id]).found] == [match.id]
+
+
+def test_a_search_answers_as_many_as_asked_and_says_how_many_there_are(sheets: Sheets) -> None:
+    finding = sheets.find("o", limit=2)
+    assert (len(finding.matches), finding.total > 2) == (2, True)
+    assert sheets.find("   ") == Finding(matches=(), total=0)
+    assert sheets.find("basket") == Finding(matches=(), total=0)

@@ -269,6 +269,40 @@ class Pointing(BaseModel):
     unknown: tuple[Unknown, ...]
 
 
+class FoundKind(StrEnum):
+    """What a name that was searched for names."""
+
+    FOLDER = "folder"
+    FILE = "file"
+    CLASS = "class"
+    FUNCTION = "function"
+
+
+class Match(BaseModel):
+    """An element found by a part of its name.
+
+    `id` is the element a sheet draws for it, which `Sheets.point` places: the folder, the file, the class; for a
+    class of data its file, and for a function the class or file it belongs to. `name` is what was found, as the
+    code writes it: a file with its extension, a method with its class.
+    """
+
+    model_config = FROZEN
+
+    id: str
+    name: str
+    kind: FoundKind
+    path: str
+
+
+class Finding(BaseModel):
+    """What a search found: the nearest matches first, and how many there are in all."""
+
+    model_config = FROZEN
+
+    matches: tuple[Match, ...]
+    total: int
+
+
 class FunctionRef(BaseModel):
     """A function a flow ran: the part of the sheet it stands at, and its method there ("" for a box or no part)."""
 
@@ -451,6 +485,38 @@ class Place(NamedTuple):
 NOWHERE = Place(inside=False, box=False, id="")
 
 
+class Findable(NamedTuple):
+    """An element a search can find, with what a search reads of it, in lower case.
+
+    `own` are its own names (a file's with and without its extension), `dotted` is its full name and `path` its file
+    or folder below the root, with `/` between the folders.
+    """
+
+    match: Match
+    own: tuple[str, ...]
+    dotted: str
+    path: str
+
+    def nearness(self, words: Sequence[str]) -> int | None:
+        """How near the element is to what was asked, 0 the nearest; None when a word is in none of its names.
+
+        The last word is what is looked for; the words before it only say where.
+        """
+        if not all(word in self.dotted or word in self.path for word in words):
+            return None
+        asked = words[-1]
+        if asked in self.own or f".{self.dotted}".endswith(f".{asked}") or f"/{self.path}".endswith(f"/{asked}"):
+            return 0
+        if any(own.startswith(asked) for own in self.own):
+            return 1
+        return 2 if any(asked in own for own in self.own) else 3
+
+
+# The order of what is found equally near, and how many matches a search answers at most.
+FOUND_ORDER = (FoundKind.FOLDER, FoundKind.FILE, FoundKind.CLASS, FoundKind.FUNCTION)
+FOUND_MOST = 200
+
+
 class Sheets:
     """The drawings of the scanned packages: every folder, from the one that holds them all down, at every C4 level.
 
@@ -503,6 +569,7 @@ class Sheets:
         self._layers: dict[str, dict[str, int]] = {}
         self._order = tuple(self._ordered(self._top))
         self._sheets: dict[tuple[str, Level], Sheet] = {}
+        self._findables: tuple[Findable, ...] | None = None
 
     @property
     def top(self) -> str:
@@ -712,6 +779,62 @@ class Sheets:
             readable = classes and len(self.sheet(self._public(folder), Level.COMPONENT).parts) <= READABLE_PARTS
             level = Level.COMPONENT if readable else Level.CONTAINER
         return Pointing(sheet=self._public(folder), level=level, found=tuple(found), unknown=tuple(unknown))
+
+    def find(self, query: str, *, limit: int = FOUND_MOST) -> Finding:
+        """The folders, files, classes and functions whose names hold every word of `query`, whatever their case.
+
+        A word is looked for in an element's full name (`backend.services.store.Store.add`) and in its path below
+        the root (`backend/services/store.py`). The nearest come first: a name that is the last word, then one that
+        starts with it, then one that holds it, then the rest; among those as near, a folder before a file, a class
+        and a function, and a short name before a long one.
+        """
+        words = query.replace("\\", "/").lower().split()
+        findables = self._findable()
+        found = sorted(
+            (near, FOUND_ORDER.index(findable.match.kind), len(findable.dotted), findable.dotted, n)
+            for n, findable in enumerate(findables)
+            if words and (near := findable.nearness(words)) is not None
+        )
+        most = max(0, min(limit, FOUND_MOST))
+        return Finding(matches=tuple(findables[n].match for *_, n in found[:most]), total=len(found))
+
+    def _findable(self) -> tuple[Findable, ...]:
+        """What a search can find: the folders, the files that define something, the classes, and the functions
+        that are not nested in another; each with the element a sheet draws for it."""
+        if self._findables is None:
+            root = slashed(self._root()).rstrip("/")
+
+            def entry(element: str, name: str, kind: FoundKind, dotted: str, path: str, *own: str) -> Findable:
+                below = slashed(path).removeprefix(f"{root}/")
+                return Findable(
+                    match=Match(id=element, name=name, kind=kind, path=path),
+                    own=tuple(found.lower() for found in own or (name.rpartition(".")[2],)),
+                    dotted=dotted.lower(),
+                    path=below.lower(),
+                )
+
+            folders = (
+                entry(folder, self._title(folder), FoundKind.FOLDER, folder, self._folder_paths[folder])
+                for folder in sorted(self._folders)
+                if folder
+            )
+            files = (
+                entry(module, self._modules[module], FoundKind.FILE, module, self._paths[module], self._name(module))
+                for module in sorted(self._defining)
+                if module in self._modules and module not in self._folders
+            )
+            classes = (
+                entry(self.part_of(name), name[len(module) + 1 :], FoundKind.CLASS, name, self._paths[module])
+                for name in sorted(self._classes)
+                if (module := self.module_of(name)) and name != module
+            )
+            functions = (
+                entry(self.part_of(name), name[len(module) + 1 :], FoundKind.FUNCTION, name, self._paths[module])
+                for name in sorted(self._functions)
+                if outer(name) == name and (module := self.module_of(name)) and name != module
+            )
+            self._findables = (*folders, *files, *classes, *functions)
+        return self._findables
 
     def _named_element(self, name: str) -> str | tuple[str, ...]:
         """The element a name names, or what it may have meant when it names none or several."""

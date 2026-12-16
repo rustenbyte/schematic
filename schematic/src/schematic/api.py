@@ -40,12 +40,19 @@ def _state(sheets: Sheets, rest: list[str], query: dict[str, list[str]]) -> Base
             return sheets.sheet(sheet_id, level_of(query))
         case ["sheets", sheet_id, "flows"]:
             return sheets.flows(sheet_id, level_of(query))
-        case ["point"]:
-            sheet = query.get("sheet", [None])[-1]
-            return sheets.point(query.get("name", []), sheet=sheet, level=level_of(query) if "level" in query else None)
+        case ["point" | "find" as asked]:
+            return _named(sheets, asked, query)
         case ["parts", part_id]:
             return sheets.detail(part_id, folder=query.get("kind") == ["package"])
     return None
+
+
+def _named(sheets: Sheets, asked: str, query: dict[str, list[str]]) -> BaseModel:
+    """Where the elements `?name=` names stand (`point`), or what a part of a name finds (`find`, with `?q=`)."""
+    if asked == "find":
+        return sheets.find(query.get("q", [""])[-1], limit=limit_of(query))
+    sheet = query.get("sheet", [None])[-1]
+    return sheets.point(query.get("name", []), sheet=sheet, level=level_of(query) if "level" in query else None)
 
 
 def _planned(sheets: Sheets, state: str, rest: list[str], query: dict[str, list[str]]) -> BaseModel | None:
@@ -75,6 +82,14 @@ def read[T: BaseModel](model: type[T], query: dict[str, list[str]]) -> T:
         return model.model_validate_json(query.get("proposal", ["{}"])[-1])
     except ValidationError as error:
         raise SchematicError(f"not a proposal: {error.errors()[0]['msg']}") from None
+
+
+def limit_of(query: dict[str, list[str]]) -> int:
+    """How many matches a search is asked for with `?limit=`, 50 when it says none."""
+    asked = query.get("limit", ["50"])[-1]
+    if not asked.isascii() or not asked.isdigit():
+        raise SchematicError(f"no limit {asked!r}")
+    return int(asked)
 
 
 def level_of(query: dict[str, list[str]]) -> Level:
