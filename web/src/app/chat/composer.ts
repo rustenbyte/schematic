@@ -56,7 +56,10 @@ type Suggestion = { key: string; label: string; description: string; fill: strin
 /** The model and effort a chat runs on, in words, and whether the chat set them itself or runs on the defaults. */
 export type Engine = { model: string; effort: string | null; own: boolean; title: string };
 
-/** The message box: Enter sends on a keyboard, `/` lists the chat's commands, Esc stops Claude. */
+/**
+ * The message box: Enter sends on a keyboard (in an empty box while Claude works, it sends what is queued now), `/` lists
+ * the chat's commands, Esc stops Claude.
+ */
 @Component({
   selector: 'app-composer',
   imports: [Icon],
@@ -69,6 +72,9 @@ export type Engine = { model: string; effort: string | null; own: boolean; title
             <div class="queued">
               <span class="tag">Queued</span>
               <span class="ellipsis grow">{{ queued }}</span>
+              @if ($first && sendable()) {
+                <button class="btn small now" (click)="sendNow.emit()" [title]="nowTitle()">{{ nowLabel() }}</button>
+              }
               <button class="icon-btn small-x" (click)="unqueue.emit($index)" aria-label="Remove from the queue"><app-icon name="x" [size]="14" /></button>
             </div>
           }
@@ -262,6 +268,7 @@ export type Engine = { model: string; effort: string | null; own: boolean; title
     .tips span { display: inline-flex; align-items: center; gap: 5px; }
     .queue { display: flex; flex-direction: column; gap: var(--s1); margin-bottom: var(--s2); }
     .queued { display: flex; align-items: center; gap: 10px; padding: 3px var(--s1) 3px var(--s3); border-radius: var(--r); background: var(--surface-2); border: 1px dashed var(--border-strong); font-size: var(--fs-ui); animation: rise var(--t) var(--ease-out); }
+    .now { flex: none; }
     .tag { flex: none; font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--accent); }
     .grow { flex: 1; min-width: 0; }
     .small-x { width: 26px; height: 26px; }
@@ -298,6 +305,8 @@ export class Composer {
   readonly failed = output<string>();
   readonly interrupt = output<void>();
   readonly unqueue = output<number>();
+  /** Send now, or Enter in an empty box while messages wait: Claude stops, and what is queued goes to it at once. */
+  readonly sendNow = output<void>();
   /** Shift+Tab, or a click on the mode line: the next permission mode, as at the terminal. */
   readonly cycleMode = output<void>();
 
@@ -352,6 +361,21 @@ export class Composer {
       .slice(0, 40)
       .map((command) => ({ key: command.name, label: `/${command.name}`, description: command.description, fill: `/${command.name} ` }));
   });
+
+  /** How many queued messages Send now takes while Claude works: those before a slash command, which keeps its turn. */
+  protected readonly sendable = computed(() => {
+    if (!this.busy()) return 0;
+    const queue = this.queue();
+    const command = queue.findIndex((message) => message.startsWith('/'));
+    return command === -1 ? queue.length : command;
+  });
+  protected readonly nowLabel = computed(() => {
+    const count = this.sendable();
+    return count === 1 ? 'Send now' : count === this.queue().length ? 'Send all now' : `Send ${count} now`;
+  });
+  protected readonly nowTitle = computed(
+    () => `Stop Claude and send ${this.sendable() === 1 ? 'it' : 'them'} now, as one message${this.layout.desktop() ? ' (Enter in an empty box)' : ''}`,
+  );
 
   protected readonly shownMode = computed(() => {
     const id = this.mode();
@@ -572,7 +596,11 @@ export class Composer {
 
   protected submit(): void {
     const text = this.text().trim();
-    if (!text) return;
+    if (!text) {
+      // Send now, as Ctrl+X Ctrl+S does at the terminal.
+      if (this.sendable() > 0) this.sendNow.emit();
+      return;
+    }
     this.send.emit(text);
     this.setText('');
   }

@@ -123,7 +123,7 @@ test('a session whose host is gone is not listed, and its file is cleared away',
 
 test('the keys are what a terminal sends for them, and a session starts without the variables of another claude', windows, () => {
   assert.ok(conpty !== undefined)
-  assert.deepEqual(['Enter', 'Escape', 'Up', 'Down', 'Right', 'Left', 'Tab', 'BTab', 'Space', 'BSpace', 'C-c', 'y', '3'].map(conpty.keyBytes), ['\r', '\x1b', '\x1b[A', '\x1b[B', '\x1b[C', '\x1b[D', '\t', '\x1b[Z', ' ', '\x7f', '\x03', 'y', '3'])
+  assert.deepEqual(['Enter', 'Escape', 'Up', 'Down', 'Right', 'Left', 'Tab', 'BTab', 'Space', 'BSpace', 'C-c', 'C-x', 'C-s', 'y', '3'].map(conpty.keyBytes), ['\r', '\x1b', '\x1b[A', '\x1b[B', '\x1b[C', '\x1b[D', '\t', '\x1b[Z', ' ', '\x7f', '\x03', '\x18', '\x13', 'y', '3'])
   const kept = conpty.sessionEnvironment({ Path: 'C:\\bin', CLAUDECODE: '1', CLAUDE_CODE_ENTRYPOINT: 'cli', claude_code_sse_port: '1', CLAUDE_CODE_GIT_BASH_PATH: 'C:\\git\\bash.exe', CLAUDE_CONFIG_DIR: 'H:\\claude', CI_DATA_DIR: 'x', CI_PORT: '4455', CI_KEPT_BY: 'hub.ps1', USERPROFILE: 'C:\\Users\\me' })
   assert.deepEqual(kept, { Path: 'C:\\bin', CLAUDE_CODE_GIT_BASH_PATH: 'C:\\git\\bash.exe', CLAUDE_CONFIG_DIR: 'H:\\claude', USERPROFILE: 'C:\\Users\\me' })
 })

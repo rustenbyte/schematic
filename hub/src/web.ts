@@ -385,6 +385,10 @@ export class Web {
       chats.unqueue(param(context, 0), Number(body.index))
       return chats.get(param(context, 0))
     })
+    this.route('POST', '/api/chats/:id/send-now', async (context) => {
+      await chats.sendNow(param(context, 0))
+      return chats.get(param(context, 0))
+    })
     this.route('POST', '/api/chats/:id/interrupt', async (context) => chats.interrupt(param(context, 0)))
     this.route('POST', '/api/chats/:id/keys', async (context) => {
       const body = await this.body(context)

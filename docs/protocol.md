@@ -206,6 +206,9 @@ that presented it notifies "Work to accept: <title>".
 
 The hub types into the chat's tmux session: `load-buffer`, then `paste-buffer -p`, then `Enter`. It types the next
 queued message only when the chat is connected and idle and no permission request is open. Escape interrupts a turn.
+Send now (`send-now`) types the queued messages into claude while it works, as one message with a blank line between
+them, up to the first slash command (which keeps a turn of its own): Claude Code queues it, and its own send now
+(Ctrl+X Ctrl+S) stops the turn and sends it. Not Escape, which leaves the stopped turn's prompt in claude's box.
 Shift+Tab (`BTab`) steps to the next permission mode, but only while the chat is connected and no question or permission
 dialog is open, where the key would answer it. The Console sends only the keys on a fixed list. On Windows the session
 is a pseudoconsole (`conpty.ts`): the hub writes the same to it, the message between the marks of a pasted text
@@ -237,7 +240,7 @@ All routes live under `/api`. Every request that changes something needs `X-CI: 
 | `GET` and `PATCH /api/chats/:id` | a chat; change `{title?, verbose?}` (rename, or every step shown) |
 | `GET /api/chats/:id/events?after=&last=` | stored events, oldest first |
 | `GET /api/chats/:id/commands`, `GET /api/chats/:id/screen` | slash commands; the terminal's text |
-| `POST /api/chats/:id/{send,unqueue,interrupt,keys,mode,start,stop,archive}` | `{text}`, `{index}`, `{}`, `{keys}`, `{}` (Shift+Tab), … |
+| `POST /api/chats/:id/{send,unqueue,send-now,interrupt,keys,mode,start,stop,archive}` | `{text}`, `{index}`, `{}` (the queue now), `{}`, `{keys}`, `{}` (Shift+Tab), … |
 | `POST /api/chats/:id/discard` | `{}`: takes away a new chat left with nothing sent (no message, none waiting, no name, model or effort of its own, no changes in its worktree) with its worktree, branch and events; `{discarded}` says whether it went |
 | `POST /api/chats/:id/asks/:ask` | `{allow, always, message?}`; Claude's questions: `{allow: true, answers}` or `{allow: false}`; its plan: `{allow: true}` or `{allow: false, message?}` |
 | `GET /api/chats/:id/works/:work` | where the work's pull request stands now: `{state: open\|closed\|merged, checks: passing\|failing\|running\|none, mergeable: yes\|conflicts\|unknown, draft, moved}` |

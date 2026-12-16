@@ -25,6 +25,8 @@ const KEY_BYTES: Record<string, string> = {
   Space: ' ',
   BSpace: '\x7f',
   'C-c': '\x03',
+  'C-s': '\x13',
+  'C-x': '\x18',
 }
 
 export function keyBytes(key: string): string {

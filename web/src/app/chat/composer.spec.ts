@@ -60,4 +60,48 @@ describe('Composer', () => {
     const { element } = await mount(null);
     expect(element.querySelector('button.mode')).toBeNull();
   });
+
+  it('sends the queue now from its first row, or by Enter in an empty box, while Claude works', async () => {
+    const { element, fixture } = await mount(null);
+    let now = 0;
+    const sent: string[] = [];
+    fixture.componentInstance.sendNow.subscribe(() => now++);
+    fixture.componentInstance.send.subscribe((text) => sent.push(text));
+    const area = element.querySelector('textarea') as HTMLTextAreaElement;
+    const enter = () => area.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }));
+    fixture.componentRef.setInput('queue', ['look at the toolbar instead']);
+    await fixture.whenStable();
+    // Claude is not at work: nothing to send now, and an empty Enter does nothing.
+    expect(element.querySelector('button.now')).toBeNull();
+    enter();
+    expect(now).toBe(0);
+    fixture.componentRef.setInput('busy', true);
+    await fixture.whenStable();
+    expect(element.querySelector('button.now')?.textContent?.trim()).toBe('Send now');
+    enter();
+    expect(now).toBe(1);
+    // Several queued: one button, on the first, for them all.
+    fixture.componentRef.setInput('queue', ['look at the toolbar instead', 'the one on the map']);
+    await fixture.whenStable();
+    const buttons = element.querySelectorAll<HTMLButtonElement>('button.now');
+    expect(buttons.length).toBe(1);
+    expect(buttons[0]?.textContent?.trim()).toBe('Send all now');
+    buttons[0]?.click();
+    expect(now).toBe(2);
+    // A slash command keeps a turn of its own: only what comes before it goes now, and with it first, nothing does.
+    fixture.componentRef.setInput('queue', ['look at the toolbar instead', 'the one on the map', '/compact']);
+    await fixture.whenStable();
+    expect(element.querySelector('button.now')?.textContent?.trim()).toBe('Send 2 now');
+    fixture.componentRef.setInput('queue', ['/compact', 'the one on the map']);
+    await fixture.whenStable();
+    expect(element.querySelector('button.now')).toBeNull();
+    enter();
+    expect(now).toBe(2);
+    // Something in the box: Enter queues it, as before.
+    area.value = 'and the footer';
+    area.dispatchEvent(new Event('input'));
+    enter();
+    expect(sent).toEqual(['and the footer']);
+    expect(now).toBe(2);
+  });
 });
