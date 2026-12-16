@@ -963,8 +963,14 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
         return
       }
       case 'prompt': {
-        runtime.typedAt = undefined
         const text = str(event.text)
+        if ((event.origin as { kind?: unknown } | null | undefined)?.kind === 'task-notification') {
+          // Claude Code telling Claude that a background task ended, in a message of the person's: kept, but it is
+          // neither what the hub typed nor what the person said, so it names nothing and is not the chat's last word.
+          this.add(id, 'prompt', { text, origin: event.origin })
+          return
+        }
+        runtime.typedAt = undefined
         this.add(id, 'prompt', { text, origin: event.origin ?? null, ...(this.wasSpoken(id, text) ? { spoken: true } : {}) })
         if (!text.startsWith('/')) this.store.updateChat(id, { lastText: clip(text), updatedAt: Date.now() })
         // Typed at the terminal: what the web app sends was named by then.
