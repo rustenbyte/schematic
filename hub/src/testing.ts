@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { Apps, appSurface, freePort } from './apps.ts'
 import { Acceptance } from './accept.ts'
-import { Chats } from './chats.ts'
+import { Chats, type ChatView } from './chats.ts'
 import type { Config } from './config.ts'
 import { filesSurface, ProjectFiles } from './files.ts'
 import { GitHub, githubSurface } from './github.ts'
@@ -169,6 +169,17 @@ export async function rig(overrides: Partial<Config> = {}): Promise<Rig> {
       await removeFolder(dir)
     },
   }
+}
+
+/**
+ * A new chat as the tests of worktrees want it: with its worktree and its claude. On Windows the hub answers for a chat
+ * before its worktree is made (later.ts): there this waits for that, and gives the chat as it is then.
+ */
+export async function newChat(chats: Chats, input: Parameters<Chats['create']>[0]): Promise<ChatView> {
+  const chat = await chats.create(input)
+  if (process.platform !== 'win32') return chat
+  await chats.prepared(chat.id)
+  return chats.get(chat.id)
 }
 
 /**

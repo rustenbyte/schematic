@@ -4,7 +4,7 @@ import { lstat, mkdir, mkdtemp, readFile, readlink, realpath, rm, writeFile } fr
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { type Rig, rig } from './testing.ts'
+import { newChat, type Rig, rig } from './testing.ts'
 import { branchFor, canBranch, currentBranch, makeWorktree, nameBranch, removeWorktree, restoreWorktree, worktreePath } from './worktrees.ts'
 
 const git = (cwd: string, ...args: string[]): string =>
@@ -147,7 +147,7 @@ const chatsTest = (name: string, body: () => Promise<void>) =>
   })
 
 chatsTest("a new chat's claude runs in its own worktree, and Claude hears where the project's folder is", async () => {
-  const chat = await r.chats.create({ projectPath: project })
+  const chat = await newChat(r.chats, { projectPath: project })
   const path = worktreePath(project, chat.id)
   assert.deepEqual([chat.worktree, chat.branch, chat.workdir], [path, `chat/${chat.id}`, path])
   assert.notEqual(chat.workdirId, chat.projectId)
@@ -157,7 +157,7 @@ chatsTest("a new chat's claude runs in its own worktree, and Claude hears where 
 })
 
 chatsTest('the few words of its first message name its branch, and archiving puts the worktree away until the chat is opened again', async () => {
-  const chat = await r.chats.create({ projectPath: project })
+  const chat = await newChat(r.chats, { projectPath: project })
   await r.chats.send(chat.id, 'The toolbar wraps on a phone and its buttons overlap the title, can you fix that')
   // The branch waits for the plugin's few words.
   assert.equal(r.chats.get(chat.id).branch, `chat/${chat.id}`)
@@ -174,14 +174,14 @@ chatsTest('the few words of its first message name its branch, and archiving put
 })
 
 chatsTest('a new workflow left with nothing sent goes with its worktree and branch; one whose worktree has changes stays', async () => {
-  const left = await r.chats.create({ projectPath: project })
+  const left = await newChat(r.chats, { projectPath: project })
   assert.equal(await exists(left.worktree!), true)
   assert.equal(await r.chats.discard(left.id), true)
   assert.equal(await exists(left.worktree!), false)
   assert.throws(() => git(project, 'rev-parse', '--verify', '-q', left.branch!))
   assert.equal(r.store.chat(left.id), undefined)
 
-  const touched = await r.chats.create({ projectPath: project })
+  const touched = await newChat(r.chats, { projectPath: project })
   await writeFile(join(touched.worktree!, 'README.md'), 'by hand\n')
   assert.equal(await r.chats.discard(touched.id), false)
   assert.equal(await readFile(join(touched.worktree!, 'README.md'), 'utf8'), 'by hand\n')
@@ -192,8 +192,75 @@ chatsTest('a new workflow left with nothing sent goes with its worktree and bran
 chatsTest('a project folder that is no repository keeps its chats in the folder itself', async () => {
   const plain = join(dir, 'plain')
   await mkdir(plain)
-  const chat = await r.chats.create({ projectPath: plain })
+  const chat = await newChat(r.chats, { projectPath: plain })
   assert.deepEqual([chat.worktree, chat.branch, chat.workdir, chat.workdirId], [null, null, plain, chat.projectId])
   assert.equal(r.terminal.started[0]!.cwd, plain)
   assert.doesNotMatch(await readFile(r.terminal.started[0]!.script, 'utf8'), /CI_PROJECT/)
+})
+
+// On Windows the hub answers for a new chat before its worktree is made, which takes seconds there (later.ts).
+const windows = { skip: process.platform !== 'win32' && 'only Windows answers for a chat before its worktree is made' }
+const windowsTest = (name: string, body: () => Promise<void>) =>
+  test(name, windows, async () => {
+    r = await rig({ worktrees: true, roots: [dir] })
+    try {
+      await body()
+    } finally {
+      await r.done()
+    }
+  })
+
+windowsTest('on Windows a new chat is there before its worktree: it starts, its first message waits, and its claude runs in the worktree', async () => {
+  const chat = await r.chats.create({ projectPath: project })
+  // Answered for at once: no worktree and no claude yet, and it counts as starting.
+  assert.deepEqual([chat.worktree, chat.branch, chat.workdir, chat.status, chat.preparing], [null, null, project, 'starting', true])
+  assert.equal(r.terminal.started.length, 0)
+  await r.chats.send(chat.id, 'hello there')
+  assert.deepEqual(r.chats.get(chat.id).queue, ['hello there'])
+  // The hub's look at the terminals finds none for it, and it is not taken for ended.
+  await r.chats.reconcile()
+  assert.equal(r.chats.get(chat.id).status, 'starting')
+  assert.equal(r.terminal.started.length, 0)
+
+  await r.chats.prepared(chat.id)
+  const path = worktreePath(project, chat.id)
+  const now = r.chats.get(chat.id)
+  assert.deepEqual([now.worktree, now.branch, now.workdir, now.status, now.preparing], [path, `chat/${chat.id}`, path, 'starting', undefined])
+  assert.deepEqual(r.terminal.started.map((started) => started.cwd), [path])
+  assert.ok((await readFile(r.terminal.started[0]!.script, 'utf8')).includes(`export CI_PROJECT='${project}'`))
+  assert.match(JSON.stringify(r.chats.events(chat.id)), /own worktree, on branch chat\//)
+  // Its claude says hello: the message that waited is typed in.
+  r.chats.receive(chat.id, [{ type: 'hello', sessionId: now.sessionId, state: { status: 'idle' } }])
+  for (let i = 0; i < 100 && r.terminal.typed.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.deepEqual(r.terminal.typed.map((typed) => typed.text), ['hello there'])
+})
+
+windowsTest('on Windows a new chat left while its worktree is made goes with the worktree and its branch, once they are there', async () => {
+  const chat = await r.chats.create({ projectPath: project })
+  assert.equal(chat.worktree, null)
+  assert.equal(await r.chats.discard(chat.id), true)
+  assert.equal(await exists(worktreePath(project, chat.id)), false)
+  assert.throws(() => git(project, 'rev-parse', '--verify', '-q', `chat/${chat.id}`))
+  assert.equal(r.store.chat(chat.id), undefined)
+  assert.equal(r.terminal.running.size, 0)
+})
+
+windowsTest('on Windows a model set while the worktree is made waits for it: claude restarts with the model, in the worktree', async () => {
+  const chat = await r.chats.create({ projectPath: project })
+  await r.chats.send(chat.id, '/model sonnet')
+  const path = worktreePath(project, chat.id)
+  // The start that ended its preparing, then the restart with the model: never one in the project's own folder.
+  assert.deepEqual(r.terminal.started.map((started) => started.cwd), [path, path])
+  assert.match(await readFile(r.terminal.started[1]!.script, 'utf8'), /'--model' 'sonnet'/)
+  assert.equal(r.chats.get(chat.id).model, 'sonnet')
+})
+
+windowsTest('on Windows a new chat in a folder that is no repository starts in the folder itself, after it is answered for', async () => {
+  const plain = join(dir, 'plain')
+  await mkdir(plain)
+  const chat = await r.chats.create({ projectPath: plain })
+  assert.equal(chat.status, 'starting')
+  await r.chats.prepared(chat.id)
+  assert.deepEqual([r.chats.get(chat.id).worktree, r.terminal.started.map((started) => started.cwd)], [null, [plain]])
+  assert.doesNotMatch(JSON.stringify(r.chats.events(chat.id)), /worktree/)
 })

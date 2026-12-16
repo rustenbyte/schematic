@@ -196,7 +196,11 @@ const FIRST_EVENTS = 800;
                 <div class="empty-state intro">
                   <span class="glyph"><app-icon name="chat" [size]="20" /></span>
                   <h2>New workflow in {{ projectName() }}</h2>
-                  <p>Its own claude session, in <code>{{ root() }}</code>.</p>
+                  @if (chat()?.preparing) {
+                    <p>Its own claude session. Its folder is made ready while you write.</p>
+                  } @else {
+                    <p>Its own claude session, in <code>{{ root() }}</code>.</p>
+                  }
                   <p class="hint">Your first message names the workflow. Its worktree, branch and app are its own. <code>/model</code> and <code>/effort</code> set its model and effort; <kbd>/</kbd> lists every command.</p>
                 </div>
               } @else {

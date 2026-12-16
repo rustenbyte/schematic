@@ -41,6 +41,8 @@ export type ChatView = Omit<ChatRecord, 'secret'> & {
   workdirId: string
   /** Work its Claude put to the person to accept, while it waits for them (accept.ts). */
   review: { workId: string; title: string; at: number } | null
+  /** Windows: it is new, and its worktree is still being made: `workdir` is not yet where its claude will work (later.ts). */
+  preparing?: true
 }
 
 /** What the web app hears. */
@@ -146,6 +148,8 @@ type Runtime = {
   ended?: boolean
   /** The hub answered, or tried to answer, Claude Code's folder trust question in this launch: it does so once. */
   trustTried?: boolean
+  /** Windows: the new chat's worktree is being made and its claude started, the chat answered for already (later.ts). */
+  preparing?: Promise<void>
 }
 
 /**
@@ -358,6 +362,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
       asking: firstAsk(runtime.asks),
       reported: { model: runtime.model, effort: runtime.effort },
       review: work === undefined ? null : { workId: work.id, title: work.title, at: work.at },
+      ...(runtime.preparing === undefined ? {} : { preparing: true as const }),
     }
   }
 
@@ -399,6 +404,11 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     return this.add(id, type, data)
   }
 
+  /** Waits until a new chat that is being prepared (Windows, later.ts) has its worktree and its claude. */
+  async prepared(id: string): Promise<void> {
+    await this.runtimes.get(id)?.preparing
+  }
+
   /** Tells the app the chat changed outside its own doing: its work was presented, accepted or sent back. */
   touch(id: string): void {
     this.changed(id)
@@ -427,6 +437,27 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
       worktree: null,
       branch: null,
     }
+    // On Windows a worktree takes seconds to make, and the person would look at a button all the while: there the chat
+    // is answered for at once, as one that starts, and gets its worktree and its claude after (later.ts). Its first
+    // message waits in the queue, as for any claude that starts.
+    if (process.platform === 'win32' && this.config.worktrees) {
+      const { prepare } = await import('./later.ts')
+      this.store.createChat(chat)
+      const runtime = this.runtime(chat.id)
+      Object.assign(runtime, { status: 'starting', startedAt: Date.now(), lastActivity: Date.now() })
+      runtime.preparing = prepare(chat.projectPath, chat.id, {
+        made: (worktree, branch) => {
+          this.store.updateChat(chat.id, { worktree, branch })
+          this.changed(chat.id)
+        },
+        notice: (text, level) => this.notice(chat.id, text, level),
+        start: () => this.start(chat.id, true),
+      }).finally(() => {
+        runtime.preparing = undefined
+        this.changed(chat.id)
+      })
+      return this.get(chat.id)
+    }
     let unmade: string | undefined
     if (this.config.worktrees && (await canBranch(chat.projectPath))) {
       try {
@@ -443,11 +474,16 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     return this.get(chat.id)
   }
 
-  /** Starts the chat's claude in its terminal: a new session the first time, a resume after that. */
-  async start(id: string): Promise<void> {
+  /**
+   * Starts the chat's claude in its terminal: a new session the first time, a resume after that. `prepared` is the
+   * start that ends a new chat's preparing (Windows, later.ts): such a chat counts as starting all the while, and
+   * every other start waits for that one.
+   */
+  async start(id: string, prepared = false): Promise<void> {
+    if (!prepared && this.runtimes.get(id)?.preparing !== undefined) await this.runtimes.get(id)?.preparing
     const chat = this.record(id)
     const runtime = this.runtime(id)
-    if (runtime.status !== 'stopped') return
+    if (runtime.status !== 'stopped' && !prepared) return
     if (chat.archived) this.store.updateChat(id, { archived: false })
     if (chat.worktree !== null && chat.branch !== null) {
       // Archiving took it away: back on its branch, or anew where that went too.
@@ -522,6 +558,8 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
 
   async stop(id: string, reason = 'Stopped.'): Promise<void> {
     this.record(id)
+    // Windows: a chat still being prepared gets its worktree and its claude first (later.ts), then stops as any other.
+    if (this.runtimes.get(id)?.preparing !== undefined) await this.runtimes.get(id)?.preparing
     await this.terminal.kill(this.terminalName(id))
     this.stopped(id, reason)
   }
@@ -691,6 +729,8 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
 
   /** Sets the chat's model or effort, and restarts its claude with it (the conversation resumes). */
   private async apply(id: string, key: 'model' | 'effort', value: string | null): Promise<void> {
+    // Windows: a chat still being prepared gets its worktree and its claude first (later.ts), then restarts as any other.
+    if (this.runtimes.get(id)?.preparing !== undefined) await this.runtimes.get(id)?.preparing
     const chat = this.record(id)
     const label = key === 'model' ? 'Model' : 'Effort'
     if (chat[key] === value) {
@@ -1142,6 +1182,8 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     for (const chat of this.store.chats()) {
       const runtime = this.runtime(chat.id)
       const name = this.terminalName(chat.id)
+      // Windows: a chat being prepared has no terminal yet, and has not ended (later.ts).
+      if (runtime.preparing !== undefined) continue
       if (runtime.status !== 'stopped' && !running.has(name)) {
         this.stopped(chat.id, 'Claude exited.')
       } else if (runtime.status === 'stopped' && running.has(name)) {

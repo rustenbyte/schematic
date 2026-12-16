@@ -18,6 +18,11 @@ const run = promisify(execFile)
 const FETCH_MS = 10_000
 /** At most this many files of `.worktreeinclude` are copied into a new worktree. */
 const INCLUDE_LIMIT = 2000
+/**
+ * On Windows a project is often on a network share, where a checkout that writes its files one by one takes seconds:
+ * there git writes them with several workers at once (two seconds for a few hundred files, where one worker took five).
+ */
+const CHECKOUT = process.platform === 'win32' ? ['-c', 'checkout.workers=8'] : []
 /** Read in a chat's worktree from the project's own folder, so that every chat keeps what "always allow" adds. */
 const SHARED = '.claude/settings.local.json'
 
@@ -137,7 +142,7 @@ export async function makeWorktree(project: string, chatId: string): Promise<Wor
   const base = await baseOf(project)
   await exclude(project)
   // Not tracking the base: the branch is pushed as itself, for a pull request.
-  await git(project, ['worktree', 'add', '-q', '--no-track', '-b', branch, path, base])
+  await git(project, [...CHECKOUT, 'worktree', 'add', '-q', '--no-track', '-b', branch, path, base])
   await furnish(project, path)
   return { path, branch, base }
 }
@@ -150,8 +155,8 @@ export async function restoreWorktree(project: string, path: string, branch: str
   if (await exists(join(path, '.git'))) return null
   await git(project, ['worktree', 'prune'])
   const kept = await hasBranch(project, branch)
-  if (kept) await git(project, ['worktree', 'add', '-q', path, branch])
-  else await git(project, ['worktree', 'add', '-q', '--no-track', '-b', branch, path, await baseOf(project)])
+  if (kept) await git(project, [...CHECKOUT, 'worktree', 'add', '-q', path, branch])
+  else await git(project, [...CHECKOUT, 'worktree', 'add', '-q', '--no-track', '-b', branch, path, await baseOf(project)])
   await furnish(project, path)
   return kept ? 'branch' : 'new'
 }
