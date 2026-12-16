@@ -93,7 +93,7 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
     chat, put away when it is archived (if nothing would be lost) and made again when it is opened.
   - `markup.ts`: the person's marks on an app, sent (`POST /api/chats/:id/markup`): checked, worded as one message of
     theirs, kept for `app_view` with `mark` to tell one in full, and the picture of a drawing kept in the chat's
-    `shots/` folder (its newest 12, gone with the chat; claude reads it by `--add-dir`).
+    `shots/` folder (its newest 12, gone with the chat; claude may read it by a rule in `--allowedTools`, not `--add-dir`, which asks to trust it at each start).
   - `apps.ts`: each chat's running app: the servers its `.claude/launch.json` names, run in the chat's worktree under a
     watchdog (ports in `PORT` and `PORT_<NAME>`, dependencies installed first), stopped with the chat; and the app as
     a surface (what Claude shows and offers on it, what the person selected there). Launch commands the person has not

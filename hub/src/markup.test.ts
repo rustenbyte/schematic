@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { shotsFolder } from './config.ts'
 import { type AppSelection, type Mark, Markups, PICTURES, readClaudeMarks, readMarks, readMarkup, tellMark, tellMarkup } from './markup.ts'
+import { readRule } from './chats.ts'
 import { png, type Rig, rig } from './testing.ts'
 import { Web } from './web.ts'
 
@@ -115,6 +116,11 @@ test('marks from the page are checked and capped; so are the marks Claude puts o
   assert.throws(() => readClaudeMarks(Array.from({ length: 9 }, () => ({ selector: 'a', note: '' }))), /at most 8/)
 })
 
+test('a folder claude may read is a rule in the form Claude Code matches, on each platform', () => {
+  assert.equal(readRule('/Users/dev/.schematic/shots/c1', 'darwin'), 'Read(//Users/dev/.schematic/shots/c1/**)')
+  assert.equal(readRule('C:\\Users\\Jo Ann\\.schematic\\shots\\c1', 'win32'), 'Read(//c/Users/Jo Ann/.schematic/shots/c1/**)')
+})
+
 test('pictures are known by their bytes, a chat keeps its newest twelve, and none once it is gone', async () => {
   const markups = new Markups(r.dir)
   const folder = shotsFolder(r.dir, 'c1')
@@ -159,9 +165,10 @@ test("Send types the marks into the chat as the person's message; Claude reads t
   const path = join(r.dir, 'projects', 'alpha')
   await mkdir(path, { recursive: true })
   const chat = await r.chats.create({ projectPath: path })
-  // Its claude may read the pictures without asking: their folder is one of its own.
+  // Its claude may read the pictures without asking, by a rule (a folder added would ask to be trusted at each start).
   const script = await readFile(r.terminal.started[0]?.script ?? '', 'utf8')
-  assert.match(script, new RegExp(`'--add-dir' '${shotsFolder(r.dir, chat.id).replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}'`))
+  assert.ok(script.includes(`,${readRule(shotsFolder(r.dir, chat.id))}'`))
+  assert.doesNotMatch(script, /--add-dir/)
 
   const picture = png(1280, 800).toString('base64')
   const refused = await call('POST', `/api/chats/${chat.id}/markup`, { path: '/cart', marks: [{ kind: 'scribble' }] })

@@ -327,7 +327,7 @@ function pictureName(at: number, type: string): string {
 
 /**
  * The marks each chat's person sent lately, for app_view to tell one in full (in memory: a restart of the hub forgets
- * them), and the pictures that came with them, in a folder of the chat's own that its claude may read (`--add-dir`).
+ * them), and the pictures that came with them, in a folder of the chat's own that its claude may read (`readRule` in `chats.ts`).
  */
 export class Markups {
   private readonly dataDir: string
