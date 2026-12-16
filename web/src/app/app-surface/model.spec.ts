@@ -4,15 +4,18 @@ import type { AppRun, AppShow } from '../api';
 import {
   aboutElement,
   buildOption,
+  commentOn,
   elementName,
   inProject,
   commandsToConfirm,
   isRunning,
   mapShowOf,
+  reactTo,
   readOverlayMessage,
   readSelection,
   serverState,
   shownServer,
+  shownName,
   showWhat,
   slotOrigin,
   sourcePath,
@@ -144,6 +147,22 @@ describe('Claude’s show', () => {
     expect(showWhat({ ...show, path: null, selector: null, options: [] })).toBe('');
     expect(buildOption(show, 1)).toBe('Build option B (“Wide”) of what you showed on the app.');
     expect(buildOption(show, 5)).toBe('');
+  });
+});
+
+describe('what the person thinks of Claude’s show', () => {
+  it('names the show back to Claude by its note, page and element, or the option by its letter and label', () => {
+    expect(shownName({ ...show, note: 'The total is cut off' })).toBe('what you showed on the app (“The total is cut off”, /cart, #pay)');
+    expect(shownName({ ...show, path: null, selector: null })).toBe('what you showed on the app');
+    expect(shownName(show, 0)).toBe('option A (“Right”) of what you showed on the app');
+    expect(shownName(show, 7)).toBe('what you showed on the app (/cart, #pay)');
+  });
+
+  it('tells the chat a like or a dislike, and starts a comment', () => {
+    expect(reactTo(show, 'like')).toBe('I like what you showed on the app (/cart, #pay).');
+    expect(reactTo(show, 'dislike', 1)).toBe('I don’t like option B (“Wide”) of what you showed on the app.');
+    expect(commentOn(show)).toBe('About what you showed on the app (/cart, #pay):');
+    expect(commentOn(show, 1)).toBe('About option B (“Wide”) of what you showed on the app:');
   });
 });
 
