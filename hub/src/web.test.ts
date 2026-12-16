@@ -9,7 +9,7 @@ import { serveLink } from './link.ts'
 import type { FilesShow } from './files.ts'
 import type { MapShow } from './maps.ts'
 import type { ShowEvent } from './surfaces.ts'
-import { fakeBrowser, fakeSchematic, fakeWhisper, png, type Rig, rig, wav } from './testing.ts'
+import { fakeBrowser, fakeSchematic, fakeWhisper, linkOf, png, type Rig, rig, wav } from './testing.ts'
 import { Web } from './web.ts'
 
 let r: Rig
@@ -37,6 +37,7 @@ function call(options: { method?: string; path: string; headers?: Record<string,
         host: '127.0.0.1',
         port: options.socketPath === undefined ? r.config.port : undefined,
         socketPath: options.socketPath,
+        ...(options.socketPath === undefined ? {} : linkOf(options.socketPath)),
         method: options.method ?? 'GET',
         path: options.path,
         headers: { 'content-type': 'application/json', ...options.headers },
@@ -139,7 +140,7 @@ test('the plugin link needs the chat secret, and its events reach the chat', asy
 function bytes(options: { method?: string; path: string; headers?: Record<string, string>; body?: Buffer; socketPath?: string }) {
   return new Promise<{ status: number; headers: Record<string, unknown>; body: Buffer }>((resolve, reject) => {
     const sent = request(
-      { host: '127.0.0.1', port: options.socketPath === undefined ? r.config.port : undefined, socketPath: options.socketPath, method: options.method ?? 'GET', path: options.path, headers: options.headers },
+      { host: '127.0.0.1', port: options.socketPath === undefined ? r.config.port : undefined, socketPath: options.socketPath, ...(options.socketPath === undefined ? {} : linkOf(options.socketPath)), method: options.method ?? 'GET', path: options.path, headers: options.headers },
       (response) => {
         const chunks: Buffer[] = []
         response.on('data', (chunk: Buffer) => chunks.push(chunk))
@@ -448,7 +449,7 @@ test('speech off says so: the app hides the mic, and a recording is refused with
   assert.equal((await call({ method: 'POST', path: '/api/speech/warm', headers: app })).status, 409)
 })
 
-test('a recording from the app comes back as what was said, told the project; another site cannot send one', async () => {
+test('a recording from the app comes back as what was said, told the project; another site cannot send one', { skip: process.platform === 'win32' && 'speech is not on Windows yet' }, async () => {
   // The hub's speech reads the config it was given when asked: whisper.cpp is there from now on.
   r.config.whisperServer = await fakeWhisper(r.dir)
   await writeFile(join(r.dir, 'model.bin'), 'weights')

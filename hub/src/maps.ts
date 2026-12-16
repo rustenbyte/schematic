@@ -1,4 +1,5 @@
 import { type ChildProcess, execFile, spawn } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { access, constants, stat } from 'node:fs/promises'
 import { request } from 'node:http'
@@ -6,6 +7,7 @@ import { homedir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { UserError } from './chats.ts'
+import { commandOf, endTree, OWN_GROUP } from './command.ts'
 import type { Config } from './config.ts'
 import type { ScanRun, Store } from './store.ts'
 import type { Surface } from './surfaces.ts'
@@ -124,7 +126,7 @@ const SHOWN_NAMES = 40
 const SIGHT_PARTS = 120
 
 /** A scan running: its process, its run as the app sees it, and its end. */
-type ScanJob = { child: ChildProcess; run: ScanRun; timer?: ReturnType<typeof setTimeout>; done: Promise<ScanRun>; finished: (run: ScanRun) => void }
+type ScanJob = { child: ChildProcess; run: ScanRun; timer?: ReturnType<typeof setTimeout>; done: Promise<ScanRun>; finished: (run: ScanRun) => void; stopped?: true }
 
 /** What the engine answered: its status and its JSON, as it sent them. */
 export type EngineReply = { status: number; body: Buffer }
@@ -138,7 +140,8 @@ export type ComparisonIndex = { base: string; head: string; top: string; sheets:
 /**
  * schematic in the hub: one engine answers the sheets of every project, and each project's scan runs as a job.
  *
- * The engine is `schematic engine`, on a Unix socket in the hub's private run folder. It starts when it is first asked
+ * The engine is `schematic engine`, on a Unix socket in the hub's private run folder (on Windows, which has none, on a
+ * port of 127.0.0.1, to a token). It starts when it is first asked
  * and stops with the hub: it ends when its standard input closes. A scan is `schematic scan` in the project's folder;
  * one runs per project at a time, and its output reaches the app as it goes.
  */
@@ -146,6 +149,8 @@ export class Maps extends EventEmitter<{ map: [MapEvent] }> {
   private readonly store: Store
   private readonly config: Config
   readonly socketPath: string
+  /** On Windows, where the engine has no socket: the port it listens on, and the token its requests carry. */
+  private loopback: { port: number; token: string } | undefined
   private engine: { child: ChildProcess; ready: Promise<void> } | undefined
   private readonly scans = new Map<string, ScanJob>()
   /** The scans of commits for comparisons, by project: the last one asked for, which runs after those before it. */
@@ -201,7 +206,7 @@ export class Maps extends EventEmitter<{ map: [MapEvent] }> {
     const record = this.store.map(projectPath)
     const args = ['--project', projectPath, 'scan', ...record.packages.flatMap((name) => ['--package', name])]
     // In a group of its own, so that stopping it also stops what it started (mypy, node, rust-analyzer).
-    const child = spawn(this.config.schematicBin, args, { cwd: projectPath, env: scanEnvironment(), stdio: ['ignore', 'pipe', 'pipe'], detached: true })
+    const child = spawn(...commandOf(this.config.schematicBin, args), { cwd: projectPath, env: schematicEnvironment(), stdio: ['ignore', 'pipe', 'pipe'], detached: OWN_GROUP, windowsHide: true })
     const ended = Promise.withResolvers<ScanRun>()
     const job: ScanJob = {
       child,
@@ -234,7 +239,11 @@ export class Maps extends EventEmitter<{ map: [MapEvent] }> {
       void this.announce(projectPath)
     }
     child.on('error', (error) => finish(false, `schematic did not start: ${error.message}`))
-    child.on('close', (code, signal) => finish(code === 0, signal ? `stopped (${signal})` : undefined))
+    child.on('close', (code, signal) => {
+      // Windows ends a scan's programs without a signal to name: one the person stopped is said to be, all the same.
+      const by = signal ?? (process.platform === 'win32' && job.stopped ? 'SIGTERM' : null)
+      finish(code === 0, by ? `stopped (${by})` : undefined)
+    })
     return this.announce(projectPath)
   }
 
@@ -409,7 +418,7 @@ export class Maps extends EventEmitter<{ map: [MapEvent] }> {
     const packages = this.store.map(projectPath).packages.flatMap((name) => ['--package', name])
     const args = ['--project', projectPath, 'scan', '--revision', sha, ...packages]
     return new Promise((resolve, reject) => {
-      const child = spawn(this.config.schematicBin, args, { cwd: projectPath, env: scanEnvironment(), stdio: ['ignore', 'pipe', 'pipe'], detached: true })
+      const child = spawn(...commandOf(this.config.schematicBin, args), { cwd: projectPath, env: schematicEnvironment(), stdio: ['ignore', 'pipe', 'pipe'], detached: OWN_GROUP, windowsHide: true })
       this.commitJobs.add(child)
       let said = ''
       const take = (chunk: Buffer) => {
@@ -437,6 +446,7 @@ export class Maps extends EventEmitter<{ map: [MapEvent] }> {
   stopScan(projectPath: string): void {
     const job = this.scans.get(projectPath)
     if (job === undefined) throw new UserError('no scan of this project is running')
+    job.stopped = true
     killGroup(job.child)
   }
 
@@ -463,7 +473,7 @@ export class Maps extends EventEmitter<{ map: [MapEvent] }> {
   private async send(target: string): Promise<EngineReply> {
     await this.startEngine()
     return new Promise((resolve, reject) => {
-      const sent = request({ socketPath: this.socketPath, path: target, method: 'GET', timeout: ASK_TIMEOUT_MS }, (response) => {
+      const sent = request({ ...this.engineAt(), path: target, method: 'GET', timeout: ASK_TIMEOUT_MS }, (response) => {
         const chunks: Buffer[] = []
         response.on('data', (chunk: Buffer) => chunks.push(chunk))
         response.on('end', () => resolve({ status: response.statusCode ?? 502, body: Buffer.concat(chunks) }))
@@ -475,8 +485,18 @@ export class Maps extends EventEmitter<{ map: [MapEvent] }> {
     })
   }
 
+  /**
+   * Where the engine is asked: on its Unix socket or, on Windows, which has none, at the port of 127.0.0.1 it said
+   * it took, with the token it was started with.
+   */
+  private engineAt(): { socketPath: string } | { host: string; port: number; headers: Record<string, string> } {
+    if (this.loopback === undefined) return { socketPath: this.socketPath }
+    return { host: '127.0.0.1', port: this.loopback.port, headers: { 'x-engine-token': this.loopback.token } }
+  }
+
   private startEngine(): Promise<void> {
     if (this.engine !== undefined) return this.engine.ready
+    if (process.platform === 'win32') return this.startLoopbackEngine()
     const child = spawn(this.config.schematicBin, ['engine', '--socket', this.socketPath, '--until-eof'], {
       env: scanEnvironment(),
       stdio: ['pipe', 'pipe', 'pipe'],
@@ -492,6 +512,53 @@ export class Maps extends EventEmitter<{ map: [MapEvent] }> {
         clearTimeout(timer)
         resolve()
       })
+      child.once('error', (error) => {
+        clearTimeout(timer)
+        reject(new Error(`schematic engine did not start: ${error.message}`))
+      })
+      child.once('exit', (code) => {
+        clearTimeout(timer)
+        reject(new Error(`schematic engine stopped (${code ?? 'signal'}): ${said.trim().split('\n').at(-1) ?? ''}`))
+      })
+    })
+    child.once('exit', () => {
+      if (this.engine?.child === child) this.engine = undefined
+    })
+    // A failed start is not kept: the next request tries again.
+    ready.catch(() => {
+      if (this.engine?.child === child) this.engine = undefined
+    })
+    this.engine = { child, ready }
+    return ready
+  }
+
+  /**
+   * The engine on Windows: `schematic engine --tcp` takes a free port of 127.0.0.1 and says which in its first line.
+   * Its token reaches it in its environment, and each request carries it.
+   */
+  private startLoopbackEngine(): Promise<void> {
+    const token = randomBytes(24).toString('base64url')
+    const [command, args] = commandOf(this.config.schematicBin, ['engine', '--tcp', '--until-eof'])
+    const child = spawn(command, args, { env: { ...schematicEnvironment(), SCHEMATIC_ENGINE_TOKEN: token }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+    let said = ''
+    child.stderr?.on('data', (chunk: Buffer) => {
+      said = (said + chunk.toString('utf8')).slice(-4000)
+      process.stderr.write(`schematic engine: ${chunk.toString('utf8')}`)
+    })
+    const ready = new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('schematic engine did not start')), ENGINE_START_MS)
+      let line = ''
+      const hear = (chunk: Buffer) => {
+        line += chunk.toString('utf8')
+        if (!line.includes('\n')) return
+        child.stdout?.off('data', hear)
+        clearTimeout(timer)
+        const port = /^schematic engine on http:\/\/127\.0\.0\.1:(\d+) /.exec(line)?.[1]
+        if (port === undefined) return reject(new Error(`schematic engine did not say where it listens: ${line.trim()}`))
+        this.loopback = { port: Number(port), token }
+        resolve()
+      }
+      child.stdout?.on('data', hear)
       child.once('error', (error) => {
         clearTimeout(timer)
         reject(new Error(`schematic engine did not start: ${error.message}`))
@@ -639,6 +706,7 @@ function names(value: unknown, what: string): string[] {
 
 function killGroup(child: ChildProcess): void {
   if (child.pid === undefined || child.exitCode !== null) return
+  if (process.platform === 'win32') return endTree(child.pid)
   try {
     process.kill(-child.pid, 'SIGTERM')
   } catch {
@@ -656,6 +724,18 @@ export function scanEnvironment(env: NodeJS.ProcessEnv = process.env): NodeJS.Pr
     if (!path.includes(wanted)) path.push(wanted)
   }
   return { ...env, PATH: path.join(delimiter) }
+}
+
+/**
+ * What schematic runs with: a scan's environment. On Windows without `PYTHONPATH` and `PYTHONHOME`: where a workplace
+ * sets them for the whole machine, their packages come before the engine's own and before the scanned project's, and
+ * neither starts.
+ */
+export function schematicEnvironment(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
+  const clean = scanEnvironment(env)
+  if (platform !== 'win32') return clean
+  for (const key of Object.keys(clean)) if (/^PYTHON(PATH|HOME)$/i.test(key)) delete clean[key]
+  return clean
 }
 
 /** The code files of a git project changed since `since` (ms): tracked ones, and new ones git does not ignore. */

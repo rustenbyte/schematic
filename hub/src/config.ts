@@ -1,6 +1,6 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { delimiter, join, resolve } from 'node:path'
 
 /** Settings of the hub, from `<dataDir>/config.json` over these defaults. */
 export type Config = {
@@ -54,16 +54,48 @@ export type Config = {
   appPorts: number[]
   /** The script the app proxy adds to an app's pages, for pointing at its elements (TypeScript, its types stripped). */
   overlayFile: string
+  /**
+   * Windows only, where the plugin's link is no Unix socket: the port it listens on, on 127.0.0.1 only (link.ts).
+   * 0 takes a free one at each start, which the chats that run then lose.
+   */
+  linkPort: number
+  /** Windows only, where there is no tmux: the Python that runs each chat's terminal (conpty.ts). Any Python 3.11 or later. */
+  pythonBin: string
 }
 
 export function expandHome(path: string): string {
   if (path === '~') return homedir()
+  if (process.platform === 'win32' && path.startsWith('~\\')) return join(homedir(), path.slice(2))
   return path.startsWith('~/') ? join(homedir(), path.slice(2)) : path
 }
 
 const repo = resolve(import.meta.dirname, '../..')
 
-export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+/** A program on the PATH, by its file's name; an empty string when it is not there. */
+function onPath(name: string, env: NodeJS.ProcessEnv): string {
+  for (const folder of (env.PATH ?? env.Path ?? '').split(delimiter)) {
+    if (folder !== '' && existsSync(join(folder, name))) return join(folder, name)
+  }
+  return ''
+}
+
+/**
+ * What differs on Windows: there is no tmux and no Homebrew, a Python environment keeps its programs in `Scripts`,
+ * claude and gh are where the person put them (the PATH), and speech is off (whisper.cpp is set up for the Mac).
+ */
+function windowsDefaults(env: NodeJS.ProcessEnv): Partial<Config> {
+  const claude = '~/.local/bin/claude.exe'
+  return {
+    claudeBin: existsSync(expandHome(claude)) ? claude : onPath('claude.exe', env) || claude,
+    tmuxBin: '',
+    schematicBin: join(repo, 'schematic/.venv/Scripts/schematic.exe'),
+    pythonBin: join(repo, 'schematic/.venv/Scripts/python.exe'),
+    ghBin: onPath('gh.exe', env),
+    whisperServer: '',
+  }
+}
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): Config {
   const dataDir = expandHome(env.CI_DATA_DIR ?? '~/.schematic')
   let file: Partial<Config> = {}
   try {
@@ -95,6 +127,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     speechIdleMinutes: 10,
     appPorts: [4410, 4411, 4412, 4413, 4414, 4415, 4416, 4417, 4418, 4419],
     overlayFile: join(repo, 'web/src/overlay/overlay.ts'),
+    linkPort: 4399,
+    pythonBin: '',
+    ...(platform === 'win32' ? windowsDefaults(env) : {}),
     ...file,
   }
   if (env.CI_PORT !== undefined) config.port = Number(env.CI_PORT)
@@ -112,5 +147,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     whisperModel: expandHome(config.whisperModel),
     whisperVadModel: config.whisperVadModel === '' ? '' : expandHome(config.whisperVadModel),
     overlayFile: expandHome(config.overlayFile),
+    pythonBin: config.pythonBin === '' ? '' : expandHome(config.pythonBin),
   }
 }

@@ -3,10 +3,23 @@ import { promisify } from 'node:util'
 
 const run = promisify(execFile)
 
+/** A program for a session to run, where no shell runs a launcher: where, its arguments, and its own variables. */
+export type Launch = {
+  cwd: string
+  argv: string[]
+  /** These may hold a chat's secret: they reach the program in its environment, never on a command line. */
+  env: Record<string, string>
+}
+
 /** The terminals the chats' claude processes run in: one named session each. */
 export interface Terminal {
   /** Starts `/bin/sh <script>` detached in `cwd`, in a session called `name`. */
   start(name: string, cwd: string, script: string): Promise<void>
+  /**
+   * Starts the program itself, detached, in a session called `name`: only a terminal without `/bin/sh` has this
+   * (Windows, conpty.ts), and it is then started with this and never with `start`.
+   */
+  launch?(name: string, launch: Launch): Promise<void>
   /** The names of the sessions that are running. */
   list(): Promise<string[]>
   kill(name: string): Promise<void>

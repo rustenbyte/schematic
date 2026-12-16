@@ -78,7 +78,10 @@ test("a chat's worktree starts from the remote's main as merged last, on a branc
   assert.equal(await readFile(join(project, 'README.md'), 'utf8'), 'one\n')
   assert.equal(git(project, 'status', '--porcelain', '--', '.claude/worktrees'), '')
   // What git does not carry: the local settings by a link, and what .worktreeinclude names, copied.
-  assert.equal(await readlink(join(made.path, '.claude', 'settings.local.json')), join(project, '.claude', 'settings.local.json'))
+  // Windows lets only some accounts make a link: there the settings may be a copy.
+  const shared = join(made.path, '.claude', 'settings.local.json')
+  if (process.platform === 'win32' && !(await lstat(shared)).isSymbolicLink()) assert.equal(await readFile(shared, 'utf8'), await readFile(join(project, '.claude', 'settings.local.json'), 'utf8'))
+  else assert.equal(await readlink(join(made.path, '.claude', 'settings.local.json')), join(project, '.claude', 'settings.local.json'))
   assert.equal(await readFile(join(made.path, '.env'), 'utf8'), 'SECRET=1\n')
 })
 
@@ -149,7 +152,7 @@ chatsTest("a new chat's claude runs in its own worktree, and Claude hears where 
   assert.deepEqual([chat.worktree, chat.branch, chat.workdir], [path, `chat/${chat.id}`, path])
   assert.notEqual(chat.workdirId, chat.projectId)
   assert.equal(r.terminal.started[0]!.cwd, path)
-  assert.match(await readFile(r.terminal.started[0]!.script, 'utf8'), new RegExp(`export CI_PROJECT='${project}'`))
+  assert.ok((await readFile(r.terminal.started[0]!.script, 'utf8')).includes(`export CI_PROJECT='${project}'`))
   assert.match(JSON.stringify(r.chats.events(chat.id)), /own worktree, on branch chat\//)
 })
 

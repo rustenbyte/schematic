@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { mkdir, readFile, realpath, utimes, writeFile } from 'node:fs/promises'
 import { request, type Server } from 'node:http'
-import { join } from 'node:path'
+import { delimiter, dirname, join, sep } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { promisify } from 'node:util'
 import { changedSince, type MapEvent, type MapView, scanEnvironment } from './maps.ts'
@@ -146,10 +146,11 @@ test('the code changed since a scan is what git tracks or would track, newest fi
 })
 
 test('a scan finds node and the Rust toolchain, even under launchd\'s short PATH', () => {
-  const path = scanEnvironment({ PATH: '/usr/bin:/bin' }).PATH!.split(':')
+  // With each platform's own separators: `/usr/bin:/bin`, node's folder and `/.cargo/bin` where they are `:` and `/`.
+  const path = scanEnvironment({ PATH: ['/usr/bin', '/bin'].join(delimiter) }).PATH!.split(delimiter)
   assert.equal(path[0], '/usr/bin')
-  assert.ok(path.includes(process.execPath.replace(/\/node$/, '')))
-  assert.ok(path.some((part) => part.endsWith('/.cargo/bin')))
+  assert.ok(path.includes(dirname(process.execPath)))
+  assert.ok(path.some((part) => part.endsWith(`${sep}${join('.cargo', 'bin')}`)))
 })
 
 test('two commits are compared on the map, each scanned once and one scan at a time, after a scan of the working tree', async () => {
