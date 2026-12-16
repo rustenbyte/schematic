@@ -86,9 +86,10 @@ const ALIGNS: readonly { value: string; label: string }[] = [
           <app-scrub-field label="Line" title="Line height" [value]="value('line-height')" [min]="0" (changed)="set('line-height', $event)" (settled)="m.settle()" />
         </div>
         <div class="grid two">
-          <select class="input" [value]="weight()" (change)="pick('font-weight', $any($event.target).value)" aria-label="Weight" title="Weight">
-            @for (weight of weights; track weight) {
-              <option [value]="weight">{{ weight }}</option>
+          <select class="input" (change)="pick('font-weight', $any($event.target).value)" aria-label="Weight" title="Weight">
+            <!-- Selected by each option: a value bound on the select comes before its options are there. -->
+            @for (one of weights; track one) {
+              <option [value]="one" [selected]="one === weight()">{{ one }}</option>
             }
           </select>
           <div class="seg" role="group" aria-label="Align">

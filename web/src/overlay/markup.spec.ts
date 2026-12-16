@@ -24,6 +24,9 @@ describe('strokes', () => {
 
   it('say what they are: a circle round something, a line under it, a line, else a scribble', () => {
     expect(strokeShape(circle())).toBe('circle');
+    // A wide loop round a line of words is a circle too.
+    const oval = Array.from({ length: 41 }, (_, index) => [200 + Math.cos((index / 40) * Math.PI * 2) * 90, 50 + Math.sin((index / 40) * Math.PI * 2) * 22]).flat();
+    expect(strokeShape(oval)).toBe('circle');
     expect(strokeShape([10, 100, 60, 102, 120, 101, 200, 103])).toBe('underline');
     expect(strokeShape([10, 10, 60, 60, 120, 120])).toBe('line');
     expect(strokeShape([10, 10, 80, 90, 20, 60, 100, 15, 30, 100])).toBe('scribble');
@@ -186,6 +189,17 @@ describe('Mark up', () => {
     expect(app.heard).toEqual([]);
   });
 
+  it("switches to a tool at its key, before the workbench answers: a click right after it is that tool's", async () => {
+    const app = await page('<button class="pay">Pay now</button>');
+    const button = app.doc.querySelector('button') as HTMLButtonElement;
+    app.send({ kind: 'markup', on: true, tool: 'select' });
+    await app.settle();
+    app.key(app.doc.body, 'c');
+    app.click(button);
+    expect(app.last('picked')).toBeUndefined();
+    expect(app.root().querySelector('.note textarea')).not.toBeNull();
+  });
+
   it("takes the keys on a click from a field of the app's, so that the tools' keys come to it", async () => {
     const app = await page('<input class="search"><button class="pay">Pay now</button>');
     const search = app.doc.querySelector('input') as HTMLInputElement;
@@ -194,6 +208,17 @@ describe('Mark up', () => {
     search.focus();
     app.click(app.doc.querySelector('button') as HTMLButtonElement);
     expect(app.doc.activeElement).not.toBe(search);
+  });
+
+  it('takes a click on the label inside a button as the button', async () => {
+    const app = await page('<button class="pay"><span class="label">Pay now</span></button>');
+    app.send({ kind: 'markup', on: true, tool: 'note' });
+    await app.settle();
+    app.click(app.doc.querySelector('span') as HTMLElement);
+    const box = app.root().querySelector('.note textarea') as HTMLTextAreaElement;
+    box.value = 'bigger';
+    app.key(box, 'Enter');
+    expect((app.last('mark')?.['mark'] as Mark).targets[0]?.tag).toBe('button');
   });
 
   it("an empty note on an element is no mark; Esc drops a note", async () => {

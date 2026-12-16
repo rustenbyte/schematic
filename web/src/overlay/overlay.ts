@@ -321,7 +321,8 @@ export function describe(element: Element, win: Window): OverlaySelection {
     tag: element.tagName.toLowerCase(),
     id: element.id === '' ? null : element.id,
     classes: [...element.classList].filter((name) => !name.startsWith('ng-')).slice(0, 20),
-    text: (element.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 120),
+    // As it reads on the page, its blocks apart ("Projects Example plant"), where the browser lays it out.
+    text: (typeof (element as HTMLElement).innerText === 'string' ? (element as HTMLElement).innerText : (element.textContent ?? '')).replace(/\s+/g, ' ').trim().slice(0, 120),
     selector: selectorFor(element),
     box: { x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height) },
     viewport: { width: win.innerWidth, height: win.innerHeight },

@@ -138,7 +138,14 @@ export function strokeShape(flat: readonly number[]): Shape {
   const last = points[points.length - 1] as Point;
   const gap = Math.hypot(last.x - first.x, last.y - first.y);
   const across = Math.hypot(box.width, box.height) || 1;
-  if (box.width > 12 && box.height > 12 && gap < 0.35 * across && length > 2.2 * Math.max(box.width, box.height)) return 'circle';
+  // A loop round something, however wide: closed, and holding most of its box (a back-and-forth holds little).
+  let area = 0;
+  for (let index = 0; index < points.length; index++) {
+    const here = points[index] as Point;
+    const next = points[(index + 1) % points.length] as Point;
+    area += here.x * next.y - next.x * here.y;
+  }
+  if (box.width > 12 && box.height > 12 && gap < 0.35 * across && Math.abs(area) / 2 > 0.45 * box.width * box.height) return 'circle';
   if (length > 0 && gap / length > 0.85) return box.height < 0.25 * box.width ? 'underline' : 'line';
   return 'scribble';
 }
@@ -183,10 +190,16 @@ function hasChanges(mark: Mark): boolean {
   return mark.changes.text !== null || mark.changes.move !== null || Object.keys(mark.changes.style).length > 0;
 }
 
+/** An element's words as they read on the page (its blocks apart), where the browser lays it out; else its text. */
+function wordsOf(element: Element): string {
+  const laid = (element as HTMLElement).innerText;
+  return (typeof laid === 'string' ? laid : (element.textContent ?? '')).replace(/\s+/g, ' ').trim();
+}
+
 /** An element, briefly, for the words of where something landed: `<li.row> "Website redesign"`, so one of its kind is told apart. */
 function brief(element: Element): string {
   const first = [...element.classList].find((name) => !/^(ng-|cdk-)/.test(name));
-  const words = (element.textContent ?? '').replace(/\s+/g, ' ').trim();
+  const words = wordsOf(element);
   const said = words === '' ? '' : ` "${words.length > 30 ? `${words.slice(0, 29)}…` : words}"`;
   return `<${element.tagName.toLowerCase()}${first === undefined ? '' : `.${first}`}>${said}`;
 }
@@ -197,6 +210,12 @@ function clampLeft(left: number, width: number, page: number): number {
 }
 
 /** What the page's cursor is for each tool. */
+/** What a click inside is taken as a whole: a control, with the label and icon inside it. */
+const CONTROLS = 'button, a[href], [role=button], [role=link], [role=tab], [role=menuitem], [role=option], label, summary, select';
+
+/** Illustrator's keys for the tools, as the workbench has them (`TOOLS` in app-surface/marks.ts). */
+const TOOL_KEYS: Record<string, Tool> = { v: 'select', c: 'note', t: 'text', p: 'pen', l: 'arrow' };
+
 const CURSORS: Record<Tool, string> = { select: 'default', note: 'crosshair', text: 'text', pen: 'crosshair', arrow: 'crosshair' };
 
 type Gesture =
@@ -320,12 +339,21 @@ export function install(host: MarkupHost): Markup {
     }
     return null;
   };
-  /** The app's element an event is on: the innermost, through the app's own open shadow roots. */
+  /** An element, or the control it is in. */
+  const unit = (element: Element): Element => {
+    const control = element.closest(CONTROLS);
+    return control !== null && control !== doc.body ? control : element;
+  };
+  /**
+   * The app's element an event is on: the innermost, through the app's own open shadow roots; but a control it is in
+   * (a button, a link, a field), as a designer's click takes a group: its label's span is part of it. ⌥↑ and ⌥↓ go
+   * up and back down.
+   */
   const targetOf = (event: Event): Element | null => {
     const first = event.composedPath()[0] ?? event.target;
-    if (first instanceof win.Element && first !== holder && first !== doc.documentElement && !holder.contains(first)) return first;
     const mouse = event as MouseEvent;
-    return elementAt(mouse.clientX, mouse.clientY);
+    const at = first instanceof win.Element && first !== holder && first !== doc.documentElement && !holder.contains(first) ? first : elementAt(mouse.clientX, mouse.clientY);
+    return at === null ? null : unit(at);
   };
   /** What of ours is at a point: a pin, a handle, the note box. */
   const oursAt = (x: number, y: number): HTMLElement | null => {
@@ -1012,14 +1040,14 @@ export function install(host: MarkupHost): Markup {
           if (mark !== null) openNote(mark, true);
           return;
         }
-        if (step.target !== null) noteOn(step.target, { x, y });
+        if (step.target !== null) noteOn(step.target);
         return;
       }
       case 'tap': {
         if (Math.hypot(x - step.x0, y - step.y0) > 6) return;
         if (tool === 'note') {
           const target = elementAt(x, y);
-          if (target !== null) noteOn(target, { x, y });
+          if (target !== null) noteOn(target);
           return;
         }
         const node = textAt(x, y);
@@ -1040,17 +1068,17 @@ export function install(host: MarkupHost): Markup {
         const from = { x: step.x0, y: step.y0 };
         const to = { x, y };
         if (Math.hypot(to.x - from.x, to.y - from.y) < 8) return;
-        const ends = [elementAt(from.x, from.y), elementAt(to.x, to.y)].filter((one): one is Element => one !== null);
+        const ends = [elementAt(from.x, from.y), elementAt(to.x, to.y)].filter((one): one is Element => one !== null).map(unit);
         const mark = placedMark('arrow', from, [from, to], ends, null, null);
         if (mark !== null) newDrawing(mark);
         return;
       }
     }
   };
-  /** A note on an element clicked: on its own mark if it has one. */
-  const noteOn = (target: Element, at: Point) => {
+  /** A note on an element clicked: on its own mark if it has one; a new one's pin at its corner, clear of its words. */
+  const noteOn = (target: Element) => {
     const mark = markOn([target]);
-    openNote(mark ?? elementMark([target], at), mark === undefined);
+    openNote(mark ?? elementMark([target], null), mark === undefined);
   };
   /** A stroke or an arrow is a mark as it is drawn; its note is the person's to add. */
   const newDrawing = (mark: Mark) => {
@@ -1187,6 +1215,10 @@ export function install(host: MarkupHost): Markup {
     let used = local(key);
     if (!used && workbenchKey(key)) {
       host.post({ kind: 'key', key });
+      // A tool's key takes the page to it at once, as the workbench will: a click right after it is that tool's,
+      // not the one before the workbench answers.
+      const chosen = key.meta || key.shift ? undefined : TOOL_KEYS[key.key.toLowerCase()];
+      if (chosen !== undefined) set(true, chosen);
       used = true;
     }
     if (used) {
