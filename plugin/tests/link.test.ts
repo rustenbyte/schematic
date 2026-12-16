@@ -225,24 +225,34 @@ test('a linked session tells Claude that reading an image file shows it', async 
   world(on)
   await $.session.start(start)
   const answer = await $.classic.SessionStart({ source: 'startup' } as never)
-  expect(answer.additionalContext?.length).toBe(1)
+  expect(answer.additionalContext?.length).toBe(2)
   expect(answer.additionalContext?.[0]).toContain('Read its file')
+})
+
+test('a linked session tells Claude to give each option of a question its pros and cons, and to recommend on merit', async ($, on) => {
+  world(on)
+  await $.session.start(start)
+  const told = (await $.classic.SessionStart({ source: 'startup' } as never)).additionalContext?.[1] ?? ''
+  expect(told).toContain('AskUserQuestion')
+  expect(told).toContain('"+ "')
+  expect(told).toContain('"- "')
+  expect(told).toContain('never because it is the least work')
 })
 
 test('a chat in a worktree of its own hears to work there, apart from the project folder, and to open a pull request', async ($, on) => {
   world(on, { project: '/tmp/project' })
   await $.session.start(start)
   const answer = await $.classic.SessionStart({ source: 'startup' } as never)
-  expect(answer.additionalContext?.length).toBe(2)
-  expect(answer.additionalContext?.[1]).toContain('own git worktree')
-  expect(answer.additionalContext?.[1]).toContain('never in /tmp/project')
-  expect(answer.additionalContext?.[1]).toContain('pull request')
+  expect(answer.additionalContext?.length).toBe(3)
+  expect(answer.additionalContext?.[2]).toContain('own git worktree')
+  expect(answer.additionalContext?.[2]).toContain('never in /tmp/project')
+  expect(answer.additionalContext?.[2]).toContain('pull request')
 })
 
 test('a worktree chat on GitHub hears to put its finished work to the person, who accepts it in the app', async ($, on) => {
   world(on, { project: '/tmp/project', github: 'acme/shop' })
   await $.session.start(start)
-  const told = (await $.classic.SessionStart({ source: 'startup' } as never)).additionalContext?.[1] ?? ''
+  const told = (await $.classic.SessionStart({ source: 'startup' } as never)).additionalContext?.[2] ?? ''
   expect(told).toContain('work_ready')
   expect(told).toContain('Never merge it yourself')
   expect(told).not.toContain('leave merging to the person')

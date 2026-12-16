@@ -38,7 +38,9 @@ hub ─ 127.0.0.1:4410…4419  a port of its own for each chat's running app (it
   for you as long as it takes: until you answer, Claude stops or the turn ends.
 - **Claude's questions** (AskUserQuestion) are a form in the chat: pick an option for each question, several where it
   asks for several, or type your own answer; Decline answers none. On the Mac, digits pick an option and Enter sends.
-  The terminal asks at the same time, and an answer given there shows in the chat.
+  The terminal asks at the same time, and an answer given there shows in the chat. Each option comes with what speaks
+  for it (+) and against it (−): every chat's Claude is told to weigh its options that way, and to recommend one only
+  on its merits, never for being the least work.
 - **Permission modes**: Shift+Tab in the message box steps through them as it does in the terminal (manual, accept
   edits, plan, auto…), and the line under the box shows the mode the way the terminal's footer does. Click it, or tap
   it on the phone, for the next mode. A chat keeps its mode when it is stopped and resumed.

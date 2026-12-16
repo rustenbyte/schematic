@@ -16,6 +16,7 @@ const ICONS: Record<IconName, readonly string[]> = {
   'chevron-right': ['M9 18l6-6-6-6'],
   'chevron-down': ['M6 9l6 6 6-6'],
   plus: ['M12 5v14', 'M5 12h14'],
+  minus: ['M5 12h14'],
   x: ['M18 6L6 18', 'M6 6l12 12'],
   check: ['M20 6L9 17l-5-5'],
   'arrow-up': ['M12 19V5', 'M5 12l7-7 7 7'],
@@ -71,7 +72,7 @@ const ICONS: Record<IconName, readonly string[]> = {
 };
 
 export type IconName =
-  | 'chevron-left' | 'chevron-right' | 'chevron-down' | 'plus' | 'x' | 'check' | 'arrow-up' | 'more' | 'search'
+  | 'chevron-left' | 'chevron-right' | 'chevron-down' | 'plus' | 'minus' | 'x' | 'check' | 'arrow-up' | 'more' | 'search'
   | 'terminal' | 'diff' | 'file' | 'pencil' | 'globe' | 'bolt' | 'list' | 'agent' | 'sparkle' | 'shield' | 'alert'
   | 'info' | 'x-circle' | 'check-circle' | 'question' | 'folder' | 'branch' | 'chat' | 'grid' | 'gauge' | 'copy' | 'archive'
   | 'play' | 'power' | 'stop' | 'logo' | 'panel' | 'sun' | 'moon' | 'monitor' | 'folder-open' | 'code' | 'goto'

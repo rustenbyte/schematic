@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { describe, expect, it } from 'vitest';
 import { questionsOf, type Item, type Question } from '../chat-model';
-import { answerOf, pickOption, QuestionCard, typeOther, type Choice } from './question-card';
+import { answerOf, considerationsOf, pickOption, QuestionCard, typeOther, type Choice } from './question-card';
 
 const question = (multiSelect: boolean, free: Question['free'] = null): Question => ({
   question: 'Which?',
@@ -44,6 +44,25 @@ describe('answers to Claude’s questions', () => {
     expect(answerOf(question(false), none)).toBe('');
     expect(answerOf(question(true), typeOther(question(true), none, '   '))).toBe('');
     expect(answerOf(question(false, 'number'), typeOther(question(false, 'number'), none, '4'))).toBe('4');
+  });
+});
+
+describe('an option’s pros and cons', () => {
+  it('reads each line as a pro (+), a con (-, −, –) or plain words, blank lines left out', () => {
+    expect(considerationsOf('+ Fast to build\n- Breaks the phone layout\n\n − Needs a migration\n– Two more files\nWorks today')).toEqual([
+      { sign: 'pro', text: 'Fast to build' },
+      { sign: 'con', text: 'Breaks the phone layout' },
+      { sign: 'con', text: 'Needs a migration' },
+      { sign: 'con', text: 'Two more files' },
+      { sign: null, text: 'Works today' },
+    ]);
+  });
+
+  it('takes a sign only with a space after it, so numbers stay words', () => {
+    expect(considerationsOf('-1 on the bundle size')).toEqual([{ sign: null, text: '-1 on the bundle size' }]);
+    expect(considerationsOf('+50% faster')).toEqual([{ sign: null, text: '+50% faster' }]);
+    expect(considerationsOf('+ ')).toEqual([{ sign: null, text: '+' }]);
+    expect(considerationsOf('')).toEqual([]);
   });
 });
 
@@ -108,6 +127,29 @@ describe('QuestionCard', () => {
     expect(send().disabled).toBe(false);
     send().click();
     expect(sent).toEqual([{ allow: true, answers: ['Blue', 'Apple, Plum, Fig'] }]);
+  });
+
+  it('shows an option’s pros and cons as lines, each with its mark and, for a screen reader, its word', async () => {
+    const item = asked({
+      questions: questionsOf({
+        questions: [
+          {
+            question: 'Where does the cache live?',
+            header: 'Cache',
+            options: [{ label: 'In memory (Recommended)', description: '+ No new service\n- Lost on restart' }, { label: 'Redis', description: 'A service to run' }],
+            multiSelect: false,
+          },
+        ],
+      }),
+    });
+    const { element } = await mount(item, false);
+    const [memory, redis] = [...element.querySelectorAll<HTMLButtonElement>('button.option')];
+    const lines = [...memory.querySelectorAll('.about .line')];
+    expect(lines.map((line) => line.className.replace('line', '').trim())).toEqual(['pro', 'con']);
+    expect(lines.map((line) => line.textContent?.replace(/\s+/g, ' ').trim())).toEqual(['For: No new service', 'Against: Lost on restart']);
+    expect(lines.every((line) => line.querySelector('app-icon'))).toBe(true);
+    expect(redis.querySelector('.about')?.textContent?.trim()).toBe('A service to run');
+    expect(redis.querySelector('.about app-icon')).toBeNull();
   });
 
   it('on a keyboard, digits pick in the question in focus, the next one after a single pick, and Enter sends', async () => {
