@@ -47,7 +47,8 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
 - `hub/`: Node 24 runs the `.ts` files directly (type stripping, so erasable syntax only: no parameter properties or
   enums). It uses `node:http` and `node:sqlite` with no framework.
   - `chats.ts`: chat lifecycle and the events coming from the plugin.
-  - `web.ts`: the REST API and SSE.
+  - `web.ts`: the REST API and SSE, and the web app's files with their content policy (`contentPolicy`): a page runs
+    the hub's own files only, so no inline script or handler in `index.html`, and no `eval`.
   - `link.ts`: the plugin's Unix socket.
   - `surfaces.ts`: the workbench's surfaces as Claude meets them: what it shows the person on each (`<name>_show`) and
     what they have in sight there (`<name>_view`), by project. A surface registers its own; the hub keeps the sights.
@@ -55,7 +56,8 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
     surface (what Claude shows and proposes on it, what the person has in sight there). A proposal is a plan drawn on
     the map as it is now (`schematic/src/schematic/proposals.py`): what it adds, changes and removes, marked as a
     comparison is. In plan mode the plugin's reminder asks Claude to walk its plan on the map before ExitPlanMode.
-  - `auth.ts`: Tailscale identity checks and CSRF.
+  - `auth.ts`: who may ask what: Tailscale identity (`access`), changes from the app only (`fromApp`), no reads for a
+    page elsewhere (`ownRead`), and a slot's own pages only (`fromSlotPage`).
   - `files.ts`: a project's files, read only and never outside it: folders, text, Go to file, search; and the files as a
     surface (the lines Claude shows, the file the person has open).
   - `github.ts`: each project's GitHub, read with `gh api graphql` (`ghBin`): milestones, open and recently closed
@@ -72,10 +74,12 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
     chat, put away when it is archived (if nothing would be lost) and made again when it is opened.
   - `apps.ts`: each chat's running app: the servers its `.claude/launch.json` names, run in the chat's worktree under a
     watchdog (ports in `PORT` and `PORT_<NAME>`, dependencies installed first), stopped with the chat; and the app as
-    a surface (what Claude shows and offers on it, what the person selected there).
+    a surface (what Claude shows and offers on it, what the person selected there). Launch commands the person has not
+    started in the project before (`launchPrint`) start only by their Start, where they are shown: never by the page
+    opening or by `app_show`, which does not ask.
   - `app-proxy.ts`: the slots a running app is shown on (`appPorts`), each an origin of its own so the app can never
-    reach the hub's API: it forwards to the app's server, lets only the hub frame it, adds the overlay to its pages and
-    keeps its failed requests and console errors.
+    reach the hub's API: it forwards to the app's server, lets only the hub frame it, refuses what a page elsewhere
+    asks (a WebSocket too), adds the overlay to its pages and keeps its failed requests and console errors.
   - `images.ts`: the images tool results held (screenshots), known by their bytes: PNG, JPEG, GIF, WebP only.
   - `push.ts`: notifications when a turn ends (Web Push: VAPID and aes128gcm with `node:crypto`), and who is using
     which chat.

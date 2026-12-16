@@ -468,6 +468,10 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               dependencies gets them first (<code>npm ci</code>, <code>uv sync</code>). Without the file, Ask Claude to write it.
             </li>
             <li>
+              Commands you have not started in the project before, a new launch file or one whose commands changed, are shown to you first and run
+              when you press Start. Until then nothing starts them: not opening the App, and not Claude showing you something on it.
+            </li>
+            <li>
               The app stops when its workflow stops or is archived, and with the hub. Start, Restart and Stop are in the row above it; with several
               servers, choose which to see there.
             </li>

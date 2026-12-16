@@ -257,8 +257,20 @@ export type AppServer = { name: string; cwd: string; port: number; state: AppSer
 export type AppProblem = { at: number; kind: 'console' | 'request'; text: string };
 /** A chat's app while it runs: its servers, the one shown, and the hub's port it is shown on (null: none free). */
 export type AppRun = { servers: AppServer[]; shown: string; slot: number | null; problems: AppProblem[]; startedAt: number };
-/** A chat's app: the servers its `.claude/launch.json` names (or why it names none), and its run. */
-export type AppView = { chatId: string; workdir: string; servers: string[]; error: string | null; run: AppRun | null };
+/**
+ * A chat's app: the servers its `.claude/launch.json` names (or why it names none), and its run. `unconfirmed` lists
+ * the launch file's commands while the person has not started them in this project before, and `print` names them:
+ * such commands start only when the person asks with their print, from where they are shown.
+ */
+export type AppView = {
+  chatId: string;
+  workdir: string;
+  servers: string[];
+  error: string | null;
+  print: string | null;
+  unconfirmed: string[] | null;
+  run: AppRun | null;
+};
 /** CSS Claude offers to try on the app's page; `component` scopes it to that Angular component's elements. */
 export type AppOption = { label: string; css: string; component: string | null };
 /** What a chat's Claude showed on its app: a page to open, an element to outline, options to try. */
@@ -395,11 +407,12 @@ export class Api {
   app(projectId: string, chatId: string) {
     return this.call<AppView>('GET', `/api/projects/${projectId}/app?chat=${encodeURIComponent(chatId)}`);
   }
-  startApp(projectId: string, chatId: string) {
-    return this.call<AppView>('POST', `/api/projects/${projectId}/app/start`, { chat: chatId });
+  /** Starts the app. Commands the person has not started before start only with `print`: they read them first. */
+  startApp(projectId: string, chatId: string, print?: string) {
+    return this.call<AppView>('POST', `/api/projects/${projectId}/app/start`, { chat: chatId, print });
   }
-  restartApp(projectId: string, chatId: string) {
-    return this.call<AppView>('POST', `/api/projects/${projectId}/app/restart`, { chat: chatId });
+  restartApp(projectId: string, chatId: string, print?: string) {
+    return this.call<AppView>('POST', `/api/projects/${projectId}/app/restart`, { chat: chatId, print });
   }
   stopApp(projectId: string, chatId: string) {
     return this.call<AppView>('POST', `/api/projects/${projectId}/app/stop`, { chat: chatId });

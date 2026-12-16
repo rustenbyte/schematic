@@ -30,7 +30,7 @@ surfaces.register(filesSurface(new ProjectFiles()))
 const github = new GitHub(config)
 surfaces.register(githubSurface(github))
 // Each chat's app, run in its worktree and shown on a port of its own (never the hub's origin).
-const apps = new Apps((id) => chats.get(id))
+const apps = new Apps((id) => chats.get(id), store)
 apps.follow(chats)
 surfaces.register(appSurface(apps))
 const proxy = new AppProxy(config, apps)

@@ -228,17 +228,24 @@ or `/effort` into a chat, because they would save the value as your default for 
 - The hub listens on 127.0.0.1 only. Through `tailscale serve`, only your tailnet can reach it, and every request must
   carry a login listed in `allowedLogins`. Funnel requests, other proxies and unexpected Host headers are refused.
 - Every request that changes something needs the `X-CI` header and a same-origin `Origin`. A web page you open
-  elsewhere therefore can't send prompts to your chats.
+  elsewhere therefore can't send prompts to your chats. It can't make the hub read anything either: a read asked by
+  a page elsewhere is refused.
 - The plugin connects through a Unix socket that only your user can open. Each chat has its own secret, which never
   appears on a command line.
 - Claude's markdown is sanitized: raw HTML shows as text, and images show as links, so a page never loads a remote URL
   by itself.
+- The app's pages run the hub's own files and nothing else (a content security policy): script written into a page
+  would not run, even if the sanitizing ever failed. On this origin such script could send prompts.
 - Files open read only and only inside the project: the hub refuses a path that leaves it, by `..` or through a link.
 - Speech is turned into text on the Mac. A recording travels over the tailnet to the hub, which hands it to whisper.cpp
   on a private socket. It is never written to disk or kept, and the microphone is let go as soon as you stop.
 - A project's app never runs under the hub's address: each is shown on a port of its own, an origin of its own, so
   nothing in it (or in the packages it loads) can call the hub's API, which the hub refuses from any other origin. Its
-  ports check your login as the hub does and let only the hub's own pages frame them.
+  ports check your login as the hub does, let only the hub's own pages frame them, and refuse what a page on another
+  site asks of them, a WebSocket included.
+- The commands a project's `.claude/launch.json` names run on the Mac as you, and the file is in the worktree, where
+  Claude writes. Commands you have not started in the project before are shown to you first and wait for your Start.
+  Nothing else starts them: not opening the App, and not Claude's `app_show`, which never asks.
 - There is no telemetry and nothing loads from third parties. Data stays in `~/.schematic` (`hub.db` is SQLite).
 - GitHub is read by the hub, with `gh` as you are logged in, and only for a project with a GitHub remote. The app shows
   no pictures from GitHub (people are their initials), descriptions and comments go through the same sanitized
@@ -248,6 +255,22 @@ or `/effort` into a chat, because they would save the value as your default for 
   (RFC 8291) and signed with the hub's own key (VAPID, kept in `hub.db`), so the push service carries the chat's title
   and the start of the answer without being able to read them. It does see when they are sent. The hub posts only to
   Apple's, Google's, Mozilla's and Microsoft's push services.
+
+### What it trusts
+
+The checks above keep out the internet, other people on your tailnet and the websites you visit. These are inside
+them, and schematic does not guard against them:
+
+- **Every program on the Mac.** The hub asks for no login on 127.0.0.1, so a program running as you, or as another
+  account of the Mac, can use the API as the app does: answer a permission request, send a prompt, accept work. It can
+  also give the hub any Tailscale login. Use schematic on a Mac that is yours alone.
+- **Every device logged in to your tailnet as an allowed login.** An unlocked phone is a shell on the Mac: there is no
+  second step. In Tailscale's admin console, turn on device approval, and let only your own devices reach the Mac on
+  443 and 4410–4419 with an ACL.
+- **The code in a worktree, once its app runs.** A permission prompt guards a tool call of Claude's. The app Claude
+  wrote is your code by then: it runs with your rights, reads your files and can reach the hub.
+- **The disk.** `hub.db` holds every chat in plain text, with whatever a tool printed, and the notifications' key.
+  Turn on FileVault.
 
 ## Development
 

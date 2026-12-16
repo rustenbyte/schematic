@@ -3,7 +3,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { extname, join, normalize, sep } from 'node:path'
 import type { Acceptance } from './accept.ts'
 import type { AppEvent, Apps } from './apps.ts'
-import { access, fromApp } from './auth.ts'
+import { slotOrigins } from './app-proxy.ts'
+import { access, fromApp, ownRead } from './auth.ts'
 import { type Chats, type ChatView, type HubEvent, UserError } from './chats.ts'
 import type { Config } from './config.ts'
 import { ProjectFiles } from './files.ts'
@@ -34,6 +35,30 @@ const SECURITY_HEADERS = {
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'no-referrer',
   'x-frame-options': 'SAMEORIGIN',
+  // No page elsewhere loads anything of the hub's, not even as a picture it cannot read.
+  'cross-origin-resource-policy': 'same-origin',
+}
+
+/**
+ * What the app's own pages may load and run: the hub's own files, and nothing written into a page. Script that ran on
+ * this origin could send prompts, which is a shell on this Mac. The markdown's escaping and Angular's sanitizer keep
+ * it out; this stops it running if they ever fail. Styles may be inline (Angular writes each component's as a
+ * `<style>`), pictures may be `data:` (the icons in the stylesheets), and the only frames are the apps' slots.
+ */
+export function contentPolicy(frames: readonly string[]): string {
+  return [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data:",
+    "connect-src 'self'",
+    "worker-src 'self'",
+    `frame-src ${frames.length === 0 ? "'none'" : frames.join(' ')}`,
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'none'",
+    "frame-ancestors 'self'",
+  ].join('; ')
 }
 
 type Context = {
@@ -250,22 +275,23 @@ export class Web {
       return this.github.edit(project.path, number, readGitHubEdit(await this.body(context)))
     })
     // A chat's app: what its launch file names and how its servers are doing; started, stopped, another server shown.
+    // `print` names the launch commands the page showed the person, where they start ones they have not started before.
     const chatOf = async (context: Context) => {
       const project = await this.project(param(context, 0))
-      const chat = context.request.method === 'GET' ? context.url.searchParams.get('chat') : (await this.body(context)).chat
-      return { project, chat: text(chat, 'chat') }
+      const body = context.request.method === 'GET' ? { chat: context.url.searchParams.get('chat') } : await this.body(context)
+      return { project, chat: text(body.chat, 'chat'), print: 'print' in body && typeof body.print === 'string' ? body.print : undefined }
     }
     this.route('GET', '/api/projects/:id/app', async (context) => {
       const { project, chat } = await chatOf(context)
       return this.apps.view(project.path, chat)
     })
     this.route('POST', '/api/projects/:id/app/start', async (context) => {
-      const { project, chat } = await chatOf(context)
-      return this.apps.start(project.path, chat)
+      const { project, chat, print } = await chatOf(context)
+      return this.apps.start(project.path, chat, print)
     })
     this.route('POST', '/api/projects/:id/app/restart', async (context) => {
-      const { project, chat } = await chatOf(context)
-      return this.apps.restart(project.path, chat)
+      const { project, chat, print } = await chatOf(context)
+      return this.apps.restart(project.path, chat, print)
     })
     this.route('POST', '/api/projects/:id/app/stop', async (context) => {
       const { project, chat } = await chatOf(context)
@@ -402,6 +428,7 @@ export class Web {
     if (!allowed.ok) return json(response, 403, { error: allowed.reason })
     const url = new URL(request.url ?? '/', 'http://hub')
     const method = request.method ?? 'GET'
+    if (url.pathname.startsWith('/api/') && !ownRead(request.headers)) return json(response, 403, { error: 'a page elsewhere cannot ask the hub' })
     if (url.pathname === '/api/stream') return this.stream(request, response, url)
     const sheets = /^\/api\/projects\/([\w-]+)\/map\/((?:states|compare)(?:\/.*)?)$/.exec(url.pathname)
     if (sheets !== null && method === 'GET') return this.sheets(response, sheets[1] as string, sheets[2] as string, url.search)
@@ -423,7 +450,7 @@ export class Web {
       }
       return json(response, 404, { error: 'not found' })
     }
-    return this.file(url.pathname, response)
+    return this.file(url.pathname, request, response)
   }
 
   /**
@@ -530,7 +557,7 @@ export class Web {
     })
   }
 
-  private async file(pathname: string, response: ServerResponse): Promise<void> {
+  private async file(pathname: string, request: IncomingMessage, response: ServerResponse): Promise<void> {
     const root = this.config.webDir
     const wanted = normalize(join(root, decodeURIComponent(pathname)))
     if (wanted !== root && !wanted.startsWith(root + sep)) return json(response, 404, { error: 'not found' })
@@ -551,6 +578,9 @@ export class Web {
     response.writeHead(200, {
       'content-type': TYPES[extname(path)] ?? 'application/octet-stream',
       'cache-control': hashed ? 'public, max-age=31536000, immutable' : 'no-cache',
+      'content-security-policy': contentPolicy(slotOrigins(request.headers, this.config.appPorts)),
+      // A tab the app opens, or one that opened the app, keeps no handle on it.
+      'cross-origin-opener-policy': 'same-origin',
       ...SECURITY_HEADERS,
     })
     response.end(body)

@@ -3,7 +3,7 @@ import { Icon, IconName } from './icon';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 
-/** Also read by the script in index.html, which pins the theme before the first paint. */
+/** Also read by `public/theme-init.js`, which index.html loads to pin the theme before the first paint. */
 const KEY = 'ci.theme';
 
 function parse(value: string | null): ThemeMode {

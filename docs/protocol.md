@@ -286,8 +286,8 @@ schematic runs the work, and offers to reload into it.
 
 | | |
 | --- | --- |
-| `GET /api/projects/:id/app?chat=` | `{chatId, workdir, servers, error, run}`: the chat's app. `servers` are the names its launch file gives, `error` why it gives none; `run` is null when it is not running, else `{servers: [{name, cwd, port, state, code, output}], shown, slot, problems: [{at, kind, text}], startedAt}` |
-| `POST /api/projects/:id/app/start`, `…/restart`, `…/stop` | with `{chat}`: runs the chat's app (unless it runs), runs it anew, or stops it; answers the app |
+| `GET /api/projects/:id/app?chat=` | `{chatId, workdir, servers, error, print, unconfirmed, run}`: the chat's app. `servers` are the names its launch file gives, `error` why it gives none; `print` names the launch file's commands as they are now, and `unconfirmed` lists them, a line each, while the person has not started them in this project before (else null); `run` is null when it is not running, else `{servers: [{name, cwd, port, state, code, output}], shown, slot, problems: [{at, kind, text}], startedAt}` |
+| `POST /api/projects/:id/app/start`, `…/restart`, `…/stop` | with `{chat}`: runs the chat's app (unless it runs), runs it anew, or stops it; answers the app. Commands that are `unconfirmed` start only with `{chat, print}`, the print of the commands the person was shown: without it, or with one the launch file no longer has, nothing starts or stops, and the app answered says which commands wait |
 | `POST /api/projects/:id/app/server` | with `{chat, server}`: shows that server of the app on its slot |
 
 A chat's app is what `.claude/launch.json` in its worktree names (the file Claude Code's desktop app reads, comments

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createServer, request, type IncomingHttpHeaders, type Server } from 'node:http'
 import type { Socket } from 'node:net'
 import { after, before, test } from 'node:test'
-import { AppProxy, downstreamHeaders, frameAncestors, inject, LOG_PATH, OVERLAY_PATH, upstreamHeaders } from './app-proxy.ts'
+import { AppProxy, downstreamHeaders, frameAncestors, inject, LOG_PATH, OVERLAY_PATH, slotOrigins, upstreamHeaders } from './app-proxy.ts'
 import { type Apps, freePort } from './apps.ts'
 import { loadConfig } from './config.ts'
 
@@ -20,6 +20,16 @@ test('only the hub frames an app: on this machine, and on the tailnet name a req
     'frame-ancestors http://127.0.0.1:4400 http://localhost:4400 https://mac.tail1.ts.net',
   )
   assert.equal(frameAncestors({ host: 'evil host', 'tailscale-user-login': 'me@example.com' }, 4400), 'frame-ancestors http://127.0.0.1:4400 http://localhost:4400')
+})
+
+test("the hub's pages frame the slots on the name they were asked by, as the web app builds them", () => {
+  assert.deepEqual(slotOrigins({ host: '127.0.0.1:4400' }, [4410, 4411]), ['http://127.0.0.1:4410', 'http://127.0.0.1:4411'])
+  assert.deepEqual(slotOrigins({ host: 'localhost:4400' }, [4410]), ['http://localhost:4410'])
+  assert.deepEqual(slotOrigins({ host: '[::1]:4400' }, [4410]), ['http://[::1]:4410'])
+  assert.deepEqual(slotOrigins({ host: 'mac.tail1.ts.net', 'tailscale-user-login': 'me@example.com' }, [4410]), ['https://mac.tail1.ts.net:4410'])
+  // A name that is none: nothing of it reaches the header.
+  assert.deepEqual(slotOrigins({ host: 'evil; script-src *', 'tailscale-user-login': 'me@example.com' }, [4410]), ['http://127.0.0.1:4410'])
+  assert.deepEqual(slotOrigins({}, []), [])
 })
 
 test("a request reaches the app's server as if asked on its own address, without the person's identity or the hop it came by", () => {
@@ -169,6 +179,38 @@ test('a WebSocket goes through both ways', async () => {
   socket.write('ping')
   assert.equal(await reply, 'echo ping')
   socket.destroy()
+})
+
+test('what a page on another site asks of a slot stops there: the app never hears it', async () => {
+  const own = `http://127.0.0.1:${slot}`
+  const heard = () => seenHosts.length
+  const before = heard()
+  assert.equal((await get('/cart', { headers: { 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate' } })).status, 403)
+  assert.equal((await get('/script.js', { headers: { 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'no-cors' } })).status, 403)
+  assert.equal((await get('/api/orders', { method: 'POST', headers: { origin: 'https://evil.example', 'content-type': 'text/plain' }, body: 'x' })).status, 403)
+  // Another port of this machine reads nothing either: only a frame or a tab of it opens.
+  assert.equal((await get('/script.js', { headers: { 'sec-fetch-site': 'same-site', 'sec-fetch-mode': 'no-cors' } })).status, 403)
+  assert.equal(heard(), before)
+  // The workbench's frame, and the app's own page changing something.
+  assert.equal((await get('/cart', { headers: { 'sec-fetch-site': 'same-site', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'iframe' } })).status, 200)
+  assert.equal((await get('/api/orders', { method: 'POST', headers: { origin: own, 'sec-fetch-site': 'same-origin' }, body: 'x' })).status, 200)
+  assert.equal(heard(), before + 2)
+})
+
+test('a WebSocket a page elsewhere opens is closed; the app\'s own goes through', async () => {
+  const open = (origin: string) =>
+    new Promise<Socket | null>((resolve) => {
+      const sent = request({ host: '127.0.0.1', port: slot, path: '/ws', headers: { connection: 'Upgrade', upgrade: 'websocket', origin } })
+      sent.on('upgrade', (_response, socket: Socket) => resolve(socket))
+      sent.on('error', () => resolve(null))
+      sent.on('close', () => resolve(null))
+      sent.end()
+    })
+  assert.equal(await open('https://evil.example'), null)
+  assert.equal(await open(`http://127.0.0.1:${slot + 1}`), null)
+  const own = await open(`http://127.0.0.1:${slot}`)
+  assert.notEqual(own, null)
+  own?.destroy()
 })
 
 test('with nothing shown, or a server that does not answer, the slot says so', async () => {

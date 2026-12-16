@@ -6,6 +6,7 @@ import {
   buildOption,
   elementName,
   inProject,
+  commandsToConfirm,
   isRunning,
   mapShowOf,
   readOverlayMessage,
@@ -122,6 +123,18 @@ describe('a run', () => {
     expect(run.servers.map(serverState)).toEqual(['Running on port 51000', 'Stopped (exit 1)']);
     expect(isRunning(run)).toBe(true);
     expect(isRunning({ ...run, servers: [run.servers[1]!] })).toBe(false);
+  });
+});
+
+describe('launch commands the person has not started before', () => {
+  const run: AppRun = { servers: [], shown: 'web', slot: null, problems: [], startedAt: 1 };
+
+  it('are put to them where nothing runs, and over an app only once a start was held back for them', () => {
+    expect(commandsToConfirm(null, false)).toBeNull();
+    expect(commandsToConfirm({ unconfirmed: null, run: null }, true)).toBeNull();
+    expect(commandsToConfirm({ unconfirmed: ['npm start'], run: null }, false)).toEqual(['npm start']);
+    expect(commandsToConfirm({ unconfirmed: ['npm start'], run }, false)).toBeNull();
+    expect(commandsToConfirm({ unconfirmed: ['npm start'], run }, true)).toEqual(['npm start']);
   });
 });
 
