@@ -107,7 +107,9 @@ hub ─ 127.0.0.1:4410…4419  a port of its own for each chat's running app (it
   holds Claude's summary, the commits and files, the pull request's checks, the change on the schema (the default
   branch and the work's branch scanned and compared) and what Claude showed you while finishing, the app included.
   **Accept changes** merges the pull request at the commit you were shown and brings the project's folder up to date;
-  **Send back** (N) tells Claude what to change, as your own message. Claude never merges.
+  **Send back** (N) tells Claude what to change, as your own message. Claude never merges. Work on schematic itself
+  goes live as it is accepted: the hub rebuilds its web app where that changed and restarts where its own code did,
+  and the card says when schematic runs it.
 - **Stopped workflows** resume with `claude --resume`. Workflows left idle for an hour are stopped to save memory (their
   apps with them), and your next message starts them again.
 - **Menus**: right-click a workflow or a project in the sidebar, or a part of the schema (Shift+F10 or the menu key from

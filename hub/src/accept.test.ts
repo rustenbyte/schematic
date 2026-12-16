@@ -5,10 +5,11 @@ import { request, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { focusOf, parseNameStatus, parseNumstat } from './accept.ts'
+import { Acceptance, focusOf, parseNameStatus, parseNumstat } from './accept.ts'
 import type { ChatView } from './chats.ts'
 import { serveLink } from './link.ts'
-import { fakePullGh, fakeSchematic, type Rig, rig } from './testing.ts'
+import { Live } from './live.ts'
+import { fakePullGh, fakeSchematic, linkOf, type Rig, rig } from './testing.ts'
 
 const git = (cwd: string, ...args: string[]): string =>
   execFileSync('git', ['-C', cwd, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args], {
@@ -195,6 +196,25 @@ test('accepting merges the pull request at the commit presented, and brings the 
   assert.deepEqual(log.find((entry) => entry.kind === 'rest'), { kind: 'rest', method: 'PUT', path: 'repos/acme/shop/pulls/7/merge', sha: git(worktree, 'rev-parse', 'HEAD'), merge_method: 'merge' })
 })
 
+test('accepting schematic’s own work brings what the hub runs up to it; another project’s stops at its folder', async () => {
+  const ran: string[] = []
+  const live = new Live(r.store, r.chats, { repo: project, supervised: false, restart: () => undefined, run: async (program, args) => void ran.push(`${program} ${args.join(' ')}`) })
+  await live.open()
+  // Its web app was built from main as it was; the work changes no part of it.
+  r.store.set('live.web', git(project, 'rev-parse', 'HEAD'))
+  const acceptance = new Acceptance(r.store, r.chats, r.github, r.maps, live)
+  await present()
+  const workId = r.chats.get(chat.id).review?.workId as string
+  await acceptance.accept(chat.id, workId)
+  for (let tries = 0; tries < 50 && events('work.live').length === 0; tries++) await new Promise((done) => setTimeout(done, 20))
+  const merged = git(remote, 'rev-parse', 'refs/heads/main')
+  assert.deepEqual(events('work.live').map((event) => event.data), [{ workId, state: 'live', built: false, head: merged }])
+  assert.deepEqual(ran, [])
+
+  // The same work of a folder the hub does not run from: nothing more than the folder.
+  assert.equal(new Live(r.store, r.chats, { repo: dir, supervised: false, restart: () => undefined }).owns(project), false)
+})
+
 test('a branch that moved after it was presented is not merged', async () => {
   await present()
   const workId = r.chats.get(chat.id).review?.workId as string
@@ -240,7 +260,7 @@ test('the plugin puts work to the person over the link, and hears why it was ref
     const post = (body: unknown) =>
       new Promise<{ status: number; body: Record<string, unknown> }>((resolve, reject) => {
         const sent = request(
-          { socketPath: r.chats.socketPath, method: 'POST', path: `/link/${chat.id}/work`, headers: { 'content-type': 'application/json', 'x-ci-secret': secret } },
+          { ...linkOf(r.chats.socketPath), method: 'POST', path: `/link/${chat.id}/work`, headers: { 'content-type': 'application/json', 'x-ci-secret': secret } },
           (response) => {
             let text = ''
             response.on('data', (chunk) => (text += chunk))

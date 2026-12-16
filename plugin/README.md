@@ -3,9 +3,12 @@
 The Claude Code plugin (mod) that connects one chat of the schematic hub to its `claude` session. The hub starts
 each chat with `--plugin-dir` pointing at this folder and puts these variables in its environment:
 
-- `CI_SOCKET`, `CI_CHAT` and `CI_SECRET`: the hub's Unix socket, the chat's id and the chat's secret;
+- `CI_SOCKET`, `CI_CHAT` and `CI_SECRET`: the hub's Unix socket (on Windows, which has none, the address of its link:
+  `http://127.0.0.1:<port>`), the chat's id and the chat's secret;
 - `CI_PROJECT`: the project folder, for a chat that works in a worktree of its own (optional);
-- `CI_SCHEMATIC`: the schematic CLI (optional).
+- `CI_SCHEMATIC`: the schematic CLI (optional);
+- `CI_TOLD`: set where the hub told Claude at the start itself what this plugin tells it (on Windows): the plugin then
+  does not say it a second time.
 
 When these variables are missing, the plugin does nothing.
 

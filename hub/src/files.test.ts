@@ -72,7 +72,7 @@ test('a path is relative to the project, and may not leave it', async () => {
   await assert.rejects(files.resolve(repo, 'src/../../secret.txt'), UserError)
   await assert.rejects(files.resolve(repo, 'escape.txt'), /leads outside the project/)
   await assert.rejects(files.resolve(repo, 'missing.ts'), /not there/)
-  assert.match(await files.resolve(repo, 'app-link/api.ts'), /src\/app\/api\.ts$/)
+  assert.match(await files.resolve(repo, 'app-link/api.ts'), /src[\\/]app[\\/]api\.ts$/)
 })
 
 test('a folder lists its folders first, then its files in natural order, without .git, marking what git ignores', async () => {

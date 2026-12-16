@@ -262,8 +262,8 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
   private readonly store: Store
   private readonly terminal: Terminal
   private readonly config: Config
-  /** The link socket the plugin reaches the hub on. */
-  readonly socketPath: string
+  /** The link socket the plugin reaches the hub on. On Windows, which has none, the link's loopback address. */
+  socketPath: string
 
   constructor(store: Store, terminal: Terminal, config: Config) {
     super()
@@ -271,6 +271,12 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     this.terminal = terminal
     this.config = config
     this.socketPath = join(config.dataDir, 'run', 'link.sock')
+    if (process.platform === 'win32') this.socketPath = `http://127.0.0.1:${config.linkPort}`
+  }
+
+  /** Where the link listens, once it does: a link told to take any free port (`linkPort` 0) says which it took. */
+  linkAt(address: string): void {
+    this.socketPath = address
   }
 
   /** Finds the chats still running from before a restart, and starts the timers. */
@@ -455,6 +461,14 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     const env: Record<string, string> = { CI_SOCKET: this.socketPath, CI_CHAT: id, CI_SECRET: secret, CI_SCHEMATIC: this.config.schematicBin, CI_GITHUB: github }
     // A chat in a worktree: the plugin tells Claude where the project's own folder is, which it leaves alone.
     if (chat.worktree !== null) env.CI_PROJECT = chat.projectPath
+    // Where no shell runs a launcher (Windows), the terminal starts claude itself, the secret in its environment.
+    if (this.terminal.launch !== undefined) {
+      Object.assign(runtime, { status: 'starting', connected: false, hint: undefined, waitingFor: undefined, startedAt: Date.now(), lastActivity: Date.now(), typedAt: undefined, ended: false })
+      await this.terminal.launch(this.terminalName(id), { cwd: chat.worktree ?? chat.projectPath, argv: args, env })
+      this.notice(id, chat.launched ? 'Resumed.' : 'Started.')
+      this.changed(id)
+      return
+    }
     // The launcher holds the chat's secret, so it is the session's to read once: it removes itself first.
     const script = join(this.config.dataDir, 'run', `launch-${id}.sh`)
     await writeFile(

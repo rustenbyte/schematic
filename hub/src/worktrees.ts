@@ -111,7 +111,11 @@ async function exclude(project: string): Promise<void> {
 async function furnish(project: string, path: string): Promise<void> {
   if ((await exists(join(project, SHARED))) && !(await exists(join(path, SHARED)))) {
     await mkdir(dirname(join(path, SHARED)), { recursive: true })
-    await symlink(join(project, SHARED), join(path, SHARED))
+    await symlink(join(project, SHARED), join(path, SHARED)).catch(async (error: NodeJS.ErrnoException) => {
+      // Windows lets only some accounts make a link: the worktree then has the settings as they are now, copied.
+      if (process.platform !== 'win32' || error.code !== 'EPERM') throw error
+      await copyFile(join(project, SHARED), join(path, SHARED))
+    })
   }
   if (!(await exists(join(project, '.worktreeinclude')))) return
   const listed = await git(project, ['ls-files', '-z', '--others', '--ignored', '--exclude-from=.worktreeinclude']).catch(() => '')

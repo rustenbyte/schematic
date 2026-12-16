@@ -1,5 +1,6 @@
 import { chmod, mkdir, rm } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { dirname } from 'node:path'
 import type { Acceptance } from './accept.ts'
 import { type Chats, UserError } from './chats.ts'
@@ -34,6 +35,7 @@ function send(response: ServerResponse, status: number, body: unknown): void {
  * and each chat's secret on every request.
  */
 export async function serveLink(chats: Chats, surfaces: Surfaces, acceptance: Acceptance): Promise<Server> {
+  if (process.platform === 'win32') return serveLoopbackLink(chats, surfaces, acceptance)
   const path = chats.socketPath
   await mkdir(dirname(path), { recursive: true, mode: 0o700 })
   await chmod(dirname(path), 0o700)
@@ -46,6 +48,32 @@ export async function serveLink(chats: Chats, surfaces: Surfaces, acceptance: Ac
   })
   await new Promise<void>((resolve) => server.listen(path, resolve))
   await chmod(path, 0o600)
+  return server
+}
+
+/**
+ * The plugin's way in on Windows, which has no Unix socket a plugin can reach: a port on 127.0.0.1. Any program on
+ * this machine can open it, so what keeps the others out is each chat's secret, on every request. A web page cannot
+ * send one: a browser names its page in `Origin`, which the plugin never sends, and such a request is refused, as is
+ * one for another host (a name rebound to 127.0.0.1).
+ */
+async function serveLoopbackLink(chats: Chats, surfaces: Surfaces, acceptance: Acceptance): Promise<Server> {
+  const wanted = Number(new URL(chats.socketPath).port)
+  const server = createServer((request, response) => {
+    const { port } = server.address() as AddressInfo
+    if (request.headers.origin !== undefined || request.headers.host !== `127.0.0.1:${port}`) return send(response, 403, { error: 'not the plugin' })
+    void handle(chats, surfaces, acceptance, request, response).catch((error: unknown) => {
+      if (!response.headersSent) send(response, 500, { error: (error as Error).message })
+      else response.end()
+    })
+  })
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', (error: NodeJS.ErrnoException) => {
+      reject(error.code === 'EADDRINUSE' ? new Error(`the plugin's link cannot listen on 127.0.0.1:${wanted}: the port is in use (another hub? set linkPort in config.json)`) : error)
+    })
+    server.listen(wanted, '127.0.0.1', resolve)
+  })
+  chats.linkAt(`http://127.0.0.1:${(server.address() as AddressInfo).port}`)
   return server
 }
 

@@ -5,7 +5,7 @@
   "engines": { "node": ">=24.15" },
   "scripts": {
     "start": "node src/main.ts",
-    "test": "node --test 'src/**/*.test.ts'",
+    "test": "node --test \"src/**/*.test.ts\"",
     "check": "tsc -p ."
   },
   "devDependencies": {

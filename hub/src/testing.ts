@@ -1,4 +1,5 @@
 import { createDecipheriv, createECDH, hkdfSync, randomBytes } from 'node:crypto'
+import { realpathSync } from 'node:fs'
 import { chmod, mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -94,7 +95,7 @@ export type Rig = {
 }
 
 export async function rig(overrides: Partial<Config> = {}): Promise<Rig> {
-  const dir = await mkdtemp(join(tmpdir(), 'ci-hub-'))
+  const dir = await mkdtemp(join(temporary(), 'ci-hub-'))
   await mkdir(join(dir, 'run'), { mode: 0o700 })
   await mkdir(join(dir, 'projects', 'alpha', '.git'), { recursive: true })
   const config: Config = {
@@ -121,6 +122,8 @@ export async function rig(overrides: Partial<Config> = {}): Promise<Rig> {
     speechIdleMinutes: 10,
     appPorts: [],
     overlayFile: resolve(import.meta.dirname, '../../web/src/overlay/overlay.ts'),
+    linkPort: 0,
+    pythonBin: '',
     ...overrides,
   }
   const store = new Store(join(dir, 'hub.db'))
@@ -161,9 +164,38 @@ export async function rig(overrides: Partial<Config> = {}): Promise<Rig> {
       github.close()
       maps.close()
       store.close()
-      await rm(dir, { recursive: true, force: true })
+      // Windows keeps a folder while a program still has it as its own: an app's servers take a moment to end.
+      await rm(dir, { recursive: true, force: true, ...(process.platform === 'win32' ? { maxRetries: 40, retryDelay: 100 } : {}) })
     },
   }
+}
+
+/**
+ * The file a stand-in for a program is written to. It is a script of Node's, started by its first line; Windows
+ * starts no file that way, so there it has the name `commandOf` runs with Node (command.ts).
+ */
+export function standIn(name: string): string {
+  return process.platform === 'win32' ? `${name}.cjs` : name
+}
+
+/**
+ * How a test reaches the plugin's link, as the plugin does: over the hub's socket or, on Windows, where the link is
+ * an address on 127.0.0.1, at its port.
+ */
+export function linkOf(address: string): { socketPath: string | undefined; host?: string; port?: number } {
+  return address.startsWith('http://') ? { socketPath: undefined, host: '127.0.0.1', port: Number(new URL(address).port) } : { socketPath: address }
+}
+
+// The tests write files with `\n` and read them back as git checks them out. Git for Windows is often set to check
+// out `\r\n` (core.autocrlf): for the tests and the git that the hub under test runs, it is not.
+if (process.platform === 'win32') Object.assign(process.env, { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.autocrlf', GIT_CONFIG_VALUE_0: 'false' })
+
+/**
+ * The folder for a test's files. On Windows the temporary folder's name may be a short one (`RUSTEN~1`), which a
+ * program started in it reads back so and `realpath` reads back long: the tests compare the two, so it is made long.
+ */
+export function temporary(): string {
+  return process.platform === 'win32' ? realpathSync.native(tmpdir()) : tmpdir()
 }
 
 /** The start of a PNG: its signature and IHDR chunk, all `imageOf` reads. */
@@ -187,7 +219,7 @@ export function png(width: number, height: number): Buffer {
  * compares two states as one changed sheet, `shop.cart`. The commit `bad…` fails to scan.
  */
 export async function fakeSchematic(dir: string): Promise<string> {
-  const path = join(dir, 'schematic')
+  const path = join(dir, standIn('schematic'))
   const scans = join(dir, 'scans.log')
   await writeFile(
     path,
@@ -199,8 +231,14 @@ const scans = ${JSON.stringify(scans)}
 const scanned = () => (fs.existsSync(scans) ? fs.readFileSync(scans, 'utf8').split('\\n').filter(Boolean) : [])
 if (args[0] === 'engine') {
   const socket = args[args.indexOf('--socket') + 1]
-  require('node:fs').rmSync(socket, { force: true })
+  // On Windows the hub asks for a port of 127.0.0.1 (--tcp), and its requests carry the token it started this with.
+  const tcp = args.includes('--tcp')
+  if (!tcp) require('node:fs').rmSync(socket, { force: true })
   const server = http.createServer((request, response) => {
+    if (tcp && request.headers['x-engine-token'] !== process.env.SCHEMATIC_ENGINE_TOKEN) {
+      response.statusCode = 403
+      return response.end(JSON.stringify({ detail: 'not the hub', kind: 'forbidden' }))
+    }
     const url = new URL(request.url, 'http://engine')
     const project = url.searchParams.get('project')
     response.setHeader('content-type', 'application/json')
@@ -249,7 +287,8 @@ if (args[0] === 'engine') {
     }
     response.end(JSON.stringify({ path: url.pathname, query: [...url.searchParams], project }))
   })
-  server.listen(socket, () => console.log('schematic engine on ' + socket))
+  if (tcp) server.listen(0, '127.0.0.1', () => console.log('schematic engine on http://127.0.0.1:' + server.address().port + ' (pid ' + process.pid + ')'))
+  else server.listen(socket, () => console.log('schematic engine on ' + socket))
   process.stdin.on('data', () => {})
   process.stdin.on('end', () => process.exit(0))
 } else {
@@ -257,12 +296,15 @@ if (args[0] === 'engine') {
   console.log('scanning ' + args[args.indexOf('--project') + 1] + ' in ' + process.cwd())
   console.log('packages ' + (packages.join(',') || 'found'))
   if (packages.includes('broken')) {
+    // Windows hands over what two pipes hold in no order: what was said so far arrives before the error is said.
+    if (process.platform === 'win32') Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 150)
     console.error('schematic: no package broken')
     process.exit(2)
   }
   if (packages.includes('slow')) setInterval(() => {}, 1000)
   const revision = args.includes('--revision') ? args[args.indexOf('--revision') + 1] : null
   if (revision !== null && revision.startsWith('bad')) {
+    if (process.platform === 'win32') Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 150)
     console.error('schematic: no package in that commit')
     process.exit(2)
   }
@@ -281,7 +323,7 @@ if (args[0] === 'engine') {
  * remote's `into`, refused when `sha` is not the branch's head. Each call goes to `gh.log` in `dir`, one JSON line.
  */
 export async function fakePullGh(dir: string, remote: string): Promise<string> {
-  const path = join(dir, 'gh')
+  const path = join(dir, standIn('gh'))
   await writeFile(
     path,
     `#!${process.execPath}
@@ -361,7 +403,7 @@ if (/markPullRequestReadyForReview/.test(query)) {
  * `gh.log`, one JSON line each. The owner `broken` fails as GitHub would.
  */
 export async function fakeGh(dir: string): Promise<string> {
-  const path = join(dir, 'gh')
+  const path = join(dir, standIn('gh'))
   await writeFile(
     path,
     `#!${process.execPath}
@@ -468,7 +510,7 @@ process.stdout.write(JSON.stringify({ data }))
  * Whisper makes up on silence.
  */
 export async function fakeWhisper(dir: string): Promise<string> {
-  const path = join(dir, 'whisper-server')
+  const path = join(dir, standIn('whisper-server'))
   await writeFile(
     path,
     `#!${process.execPath}

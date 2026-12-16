@@ -389,6 +389,11 @@ def behaves(found: ClassScan | None) -> bool:
     return found is not None and not (set(found.kinds) & VALUE_KINDS)
 
 
+def slashed(path: str) -> str:
+    """A path with `/` between its folders, as a person and git write one, where the platform writes `\\` (Windows)."""
+    return path.replace("\\", "/") if os.sep == "\\" else path
+
+
 def by_path(route: str) -> tuple[str, str]:
     """The order of routes on a wire: by their paths, then by their methods."""
     method, _, path = route.partition(" ")
@@ -718,11 +723,11 @@ class Sheets:
         library = bare.removeprefix(LIBRARY)
         if library in self._owners or any(library_of(call.target) == library for call in self._calls_out()):
             return f"{LIBRARY}{library}"
-        relative = bare.removeprefix("./").rstrip("/")
+        relative = slashed(bare).removeprefix("./").rstrip("/")
         by_path = [
             element
             for element, path in (*self._paths.items(), *self._folder_paths.items())
-            if element and (path == relative or path.endswith(f"/{relative}"))
+            if element and (slashed(path) == relative or slashed(path).endswith(f"/{relative}"))
         ]
         ends = by_path or sorted(
             {

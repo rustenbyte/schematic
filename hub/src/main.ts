@@ -1,5 +1,5 @@
 import { mkdir } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { Acceptance } from './accept.ts'
 import { AppProxy } from './app-proxy.ts'
 import { Apps, appSurface } from './apps.ts'
@@ -8,6 +8,7 @@ import { loadConfig } from './config.ts'
 import { filesSurface, ProjectFiles } from './files.ts'
 import { GitHub, githubSurface } from './github.ts'
 import { serveLink } from './link.ts'
+import { keptAlive, Live } from './live.ts'
 import { Maps, mapSurface } from './maps.ts'
 import { Push } from './push.ts'
 import { Speech } from './speech.ts'
@@ -34,8 +35,11 @@ apps.follow(chats)
 surfaces.register(appSurface(apps))
 const proxy = new AppProxy(config, apps)
 apps.useSlots(await proxy.listen())
+// schematic's own accepted work goes live: the web app built, the hub restarted by launchd where its code changed.
+const live = new Live(store, chats, { repo: resolve(import.meta.dirname, '../..'), supervised: keptAlive(), restart: () => shutdown() })
+await live.open()
 // The gate a chat's finished work passes: the person accepts it (the hub merges it) or sends it back.
-const acceptance = new Acceptance(store, chats, github, maps)
+const acceptance = new Acceptance(store, chats, github, maps, live)
 acceptance.open()
 const link = await serveLink(chats, surfaces, acceptance)
 const push = new Push(store, config.pushSubject)

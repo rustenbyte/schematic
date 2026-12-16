@@ -31,6 +31,19 @@ let chat: string | undefined
 let secret: string | undefined
 let polling = false
 
+/**
+ * Where the hub's link is: `http://hub`, over its Unix socket, or, where `CI_SOCKET` is a loopback address (Windows
+ * has no socket a plugin reaches), that address itself.
+ */
+function hub(): string {
+  return socket?.startsWith('http://') ? socket : 'http://hub'
+}
+
+/** The socket a request to the hub goes over; none where its link is a loopback address. */
+function overSocket() {
+  return socket?.startsWith('http://') ? {} : { socketPath: socket }
+}
+
 const TEXT_LIMIT = 4000
 const PATCH_LINES = 800
 const DELTA_MS = 120
@@ -102,14 +115,16 @@ const SHOWING_IMAGES =
 
 /**
  * What Claude learns at each session start: a choice it puts to the person (AskUserQuestion) comes with what speaks for
- * and against each option, which the chat shows as a list, and a recommendation stands on its merits.
+ * and against each option, which the chat shows as a list, and a recommendation stands on its merits. A choice it sets
+ * out in its reply instead gets the same lines, not one recommendation alone.
  */
 const WEIGHING_OPTIONS =
   'When you ask the person to choose (AskUserQuestion), write each option\'s description as its pros and cons, one ' +
   'per line: "+ " and what speaks for it, "- " and what speaks against it, a few words each, weighed on the same ' +
   'points across the options (effort is one point, not the deciding one). schematic shows them as a list. Mark an ' +
   'option (Recommended) only where its pros and cons, weighed, make it the better choice, never because it is the ' +
-  'least work; where none clearly is, recommend none.'
+  'least work; where none clearly is, recommend none. When you set out a choice for them in your reply instead, give ' +
+  'each option the same "+ " and "- " lines there, rather than naming only the one you would pick.'
 
 /**
  * What the plan-mode reminder gains where the schema is there: walk the plan on it before asking to leave plan mode. The
@@ -410,9 +425,9 @@ function trim(value: unknown, limit = 2000, depth = 0): unknown {
 async function post($: EngineInterface, events: Event | Event[]): Promise<void> {
   if (!linked()) return
   try {
-    await $.http.fetch(`http://hub/link/${chat}/events`, {
+    await $.http.fetch(`${hub()}/link/${chat}/events`, {
       method: 'POST',
-      socketPath: socket,
+      ...overSocket(),
       headers: { 'content-type': 'application/json', 'x-ci-secret': secret as string },
       body: JSON.stringify(Array.isArray(events) ? events : [events]),
       timeoutMs: 10_000,
@@ -510,8 +525,8 @@ function poll($: EngineInterface): void {
   $.clock.after(0, async () => {
     try {
       const began = await $.clock.now()
-      const response = await $.http.fetch(`http://hub/link/${chat}/inbox`, {
-        socketPath: socket,
+      const response = await $.http.fetch(`${hub()}/link/${chat}/inbox`, {
+        ...overSocket(),
         headers: { 'x-ci-secret': secret as string },
         timeoutMs: 40_000,
       })
@@ -587,9 +602,9 @@ async function ownTool($: EngineInterface, name: string, input: Record<string, u
 /** Whether the hub typed this prompt for the person speaking it, in voice mode. */
 async function spokenPrompt($: EngineInterface, prompt: string): Promise<boolean> {
   try {
-    const response = await $.http.fetch(`http://hub/link/${chat}/spoken`, {
+    const response = await $.http.fetch(`${hub()}/link/${chat}/spoken`, {
       method: 'POST',
-      socketPath: socket,
+      ...overSocket(),
       headers: { 'content-type': 'application/json', 'x-ci-secret': secret as string },
       body: JSON.stringify({ prompt: trim(prompt, 20_000) }),
       timeoutMs: 5_000,
@@ -607,9 +622,9 @@ async function presentWork($: EngineInterface, input: Record<string, unknown>) {
   const asked = { title: input.title, summary: input.summary, ...(typeof input.tool_use_id === 'string' ? { toolUseId: input.tool_use_id } : {}) }
   let response: { ok: boolean; status: number; text: string }
   try {
-    response = await $.http.fetch(`http://hub/link/${chat}/work`, {
+    response = await $.http.fetch(`${hub()}/link/${chat}/work`, {
       method: 'POST',
-      socketPath: socket,
+      ...overSocket(),
       headers: { 'content-type': 'application/json', 'x-ci-secret': secret as string },
       body: JSON.stringify(asked),
       timeoutMs: 120_000,
@@ -633,9 +648,9 @@ async function surfaceTool($: EngineInterface, name: string, input: Record<strin
   const asked = Object.fromEntries(keys.filter((key) => input[key] !== undefined).map((key) => [key, input[key]]))
   let response: { ok: boolean; status: number; text: string }
   try {
-    response = await $.http.fetch(`http://hub/link/${chat}/${spec.surface}/${show ? 'show' : 'sight'}`, {
+    response = await $.http.fetch(`${hub()}/link/${chat}/${spec.surface}/${show ? 'show' : 'sight'}`, {
       method: show ? 'POST' : 'GET',
-      socketPath: socket,
+      ...overSocket(),
       headers: { 'content-type': 'application/json', 'x-ci-secret': secret as string },
       body: show ? JSON.stringify(asked) : undefined,
       timeoutMs: 300_000,
@@ -659,7 +674,9 @@ async function schematic($: EngineInterface, name: string, input: Record<string,
   const argument = 'argument' in spec ? input[spec.argument] : undefined
   if ('argument' in spec && (typeof argument !== 'string' || argument === '')) return { deny: `${spec.argument} is required` }
   const argv = [schematicBin, '--project', await $.session.cwd(), spec.verb, ...(typeof argument === 'string' ? [argument] : [])]
-  const run = await $.process.run(argv, { timeoutMs: 180_000 })
+  // schematic has its own packages: a Python path set for the whole machine (some Windows workplaces do) would come
+  // before them. Empty, the two are as if not set, which is how they are in a chat on the Mac.
+  const run = await $.process.run(argv, { timeoutMs: 180_000, env: { PYTHONPATH: '', PYTHONHOME: '' } })
   const output = (run.stdout + (run.stderr ? `\n${run.stderr}` : '')).trim() || '(no output)'
   const text = (run.exitCode === 0 ? '' : `schematic exited with ${run.exitCode}\n`) + trim(output, SCHEMATIC_LIMIT)
   return { result: text, content: [{ type: 'text' as const, text }] }
@@ -775,10 +792,10 @@ async function askChat($: EngineInterface, body: Record<string, unknown>, signal
 async function permissionRequest($: EngineInterface, body: Record<string, unknown>, signal: AbortSignal): Promise<(ChatAnswer & { wait?: unknown }) | undefined> {
   try {
     const feed = $.http.stream(
-      `http://hub/link/${chat}/permission`,
+      `${hub()}/link/${chat}/permission`,
       {
         method: 'POST',
-        socketPath: socket,
+        ...overSocket(),
         headers: { 'content-type': 'application/json', 'x-ci-secret': secret as string },
         body: JSON.stringify(body),
         timeoutMs: 600_000,
@@ -798,9 +815,9 @@ async function permissionRequest($: EngineInterface, body: Record<string, unknow
 async function upload($: EngineInterface, picture: Picture): Promise<Record<string, unknown> | undefined> {
   if (!linked() || (picture.base64.length * 3) / 4 > IMAGE_BYTES) return undefined
   try {
-    const response = await $.http.fetch(`http://hub/link/${chat}/images`, {
+    const response = await $.http.fetch(`${hub()}/link/${chat}/images`, {
       method: 'POST',
-      socketPath: socket,
+      ...overSocket(),
       headers: { 'content-type': picture.type, 'x-ci-secret': secret as string },
       body: { base64: picture.base64 },
       timeoutMs: 20_000,
@@ -971,6 +988,8 @@ export const register: Register = (on) => {
     const result = await next(e)
     // It may come before `session.start` has read the environment.
     if (!linked() && !(await $.env.get('CI_CHAT'))) return result
+    // The hub said it already, as it started claude: on Windows, where a person's plugin may not be let to.
+    if (await $.env.get('CI_TOLD')) return result
     const project = await $.env.get('CI_PROJECT')
     const told = [SHOWING_IMAGES, WEIGHING_OPTIONS, ...(project ? [inWorktree(project, Boolean(await $.env.get('CI_GITHUB')))] : [])]
     return { ...result, additionalContext: [...(result.additionalContext ?? []), ...told] }

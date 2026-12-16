@@ -267,7 +267,8 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               you on a card of its own: its summary, the pull request with its checks, the commits and files, the change on the schema (the default
               branch compared with the work's branch, scanned for it) and what Claude showed you while finishing, the app included.
               <strong>Accept changes</strong> merges the pull request, only at the commit you were shown, takes the branch off GitHub and brings the
-              project's own folder up to it when it is on that branch with nothing changed. Nothing is deployed: restart what runs from it yourself.
+              project's own folder up to it when it is on that branch with nothing changed. Nothing else is deployed, but schematic's own work: schematic
+              rebuilds its web app and restarts its hub as needed, the card says when it runs the work, and the app offers to reload into it.
               Accept has no key, so a stray letter never merges. Send back <kbd>N</kbd> takes a note, which reaches Claude as your message
               (<kbd>Enter</kbd> sends it). Presented again, the old card says so. Once accepted, the card offers to archive the workflow.
             </li>

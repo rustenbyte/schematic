@@ -14,7 +14,8 @@ afterEach(async () => {
 })
 
 const project = () => join(r.dir, 'projects', 'alpha')
-const settle = () => new Promise((resolve) => setTimeout(resolve, 10))
+// Windows writes a file and starts git more slowly, the more so while the other tests run: there a restart gets longer.
+const settle = () => new Promise((resolve) => setTimeout(resolve, process.platform === 'win32' ? 250 : 10))
 
 test('a new chat starts its own claude with a new session id, and its launcher holds the secret', async () => {
   const chat = await r.chats.create({ projectPath: project(), title: 'Fix the toolbar', model: 'sonnet', permissionMode: 'acceptEdits' })
