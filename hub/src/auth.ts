@@ -38,6 +38,14 @@ export function fromApp(headers: IncomingHttpHeaders): boolean {
   if (header(headers, 'x-ci') !== '1') return false
   const site = header(headers, 'sec-fetch-site')
   if (site !== undefined && site !== 'same-origin' && site !== 'none') return false
+  return ownOrigin(headers)
+}
+
+/**
+ * Whether the page that asks is on the address it asks: its `Origin` names the host the request came by (the one
+ * Tailscale Serve was asked for, else the Host). A request without an `Origin` is no other page's.
+ */
+export function ownOrigin(headers: IncomingHttpHeaders): boolean {
   const origin = header(headers, 'origin')
   if (origin === undefined) return true
   const host = header(headers, 'x-forwarded-host') ?? header(headers, 'host')
@@ -46,4 +54,33 @@ export function fromApp(headers: IncomingHttpHeaders): boolean {
   } catch {
     return false
   }
+}
+
+/**
+ * Whether the hub answers a read: not one a page elsewhere asks. Such a page cannot see the answer (the hub grants no
+ * CORS), but the read would run, and its timing and its failing tell. The app's own reads are `same-origin`, an
+ * address opened or typed is `none`, and what is no browser sends nothing.
+ */
+export function ownRead(headers: IncomingHttpHeaders): boolean {
+  const site = header(headers, 'sec-fetch-site')
+  return site === undefined || site === 'same-origin' || site === 'none'
+}
+
+/**
+ * Whether a slot answers a request: one of its app's own pages, the workbench's frame, or no page at all. A page on
+ * another site reaches a slot as the person does (their device carries the login), and the slot hands the app's
+ * server its own `Origin`, so what another site asks must stop at the slot:
+ * - `Sec-Fetch-Site: cross-site` is refused;
+ * - `same-site` (another port of this machine: the hub, another chat's app) passes only as a navigation, which is the
+ *   workbench's frame or a tab opened from it;
+ * - a request that changes something, and every WebSocket (`upgrade`), needs the slot's own `Origin` where it has one:
+ *   browsers send it with both.
+ * What sends neither header (curl, a server's own client) is no page and passes, as checked as before.
+ */
+export function fromSlotPage(headers: IncomingHttpHeaders, method: string, upgrade = false): boolean {
+  const site = header(headers, 'sec-fetch-site')
+  if (site === 'cross-site') return false
+  if (site === 'same-site' && header(headers, 'sec-fetch-mode') !== 'navigate') return false
+  if (upgrade || (method !== 'GET' && method !== 'HEAD')) return ownOrigin(headers)
+  return true
 }

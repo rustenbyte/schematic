@@ -1,4 +1,5 @@
 import { type ChildProcess, spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { access, readFile } from 'node:fs/promises'
 import { connect, createServer, type AddressInfo } from 'node:net'
@@ -17,7 +18,8 @@ export const NO_LAUNCH =
   '"runtimeExecutable": "npm", "runtimeArgs": ["run", "start", "--", "--port", "4200"], "cwd": "frontend", "port": 4200}]}. ' +
   'Each configuration is a server the app needs, the one to show first. Each gets a free port of its own, as PORT and in ' +
   'a --port or -p argument, and the ports of the others as PORT_<NAME> (PORT_API for one named api): a dev proxy should ' +
-  'read those rather than a fixed port.'
+  'read those rather than a fixed port. The person starts a new launch file themselves the first time, on the App surface, ' +
+  'where they read its commands.'
 
 /** The lines of a server's output that are kept. */
 const OUTPUT_LINES = 300
@@ -30,6 +32,8 @@ const READY_MS = 120_000
 const READY_POLL_MS = 300
 /** The problems kept for each app: console errors and failed requests. */
 const PROBLEMS = 50
+/** How many launch files' commands a project remembers the person started: its branches may differ in theirs. */
+const KNOWN_LAUNCHES = 8
 
 /** A server of a project's app, as its launch file describes it. */
 export type LaunchServer = {
@@ -50,8 +54,20 @@ export type ServerView = { name: string; cwd: string; port: number; state: Serve
 export type Problem = { at: number; kind: 'console' | 'request'; text: string }
 /** A chat's app while it runs: its servers, the one shown, and the proxy port it is shown on. */
 export type AppRunView = { servers: ServerView[]; shown: string; slot: number | null; problems: Problem[]; startedAt: number }
-/** A chat's app as the web app sees it: what its launch file names, and its run, if it has one. */
-export type AppView = { chatId: string; workdir: string; servers: string[]; error: string | null; run: AppRunView | null }
+/**
+ * A chat's app as the web app sees it: what its launch file names, and its run, if it has one. `print` tells the
+ * launch file's commands as they are now; `unconfirmed` lists them, each as a line, while the person has not started
+ * them in this project before: until they do, only they can.
+ */
+export type AppView = {
+  chatId: string
+  workdir: string
+  servers: string[]
+  error: string | null
+  print: string | null
+  unconfirmed: string[] | null
+  run: AppRunView | null
+}
 export type AppEvent = { kind: 'app'; projectPath: string; chatId: string; app: AppView }
 
 type Server = {
@@ -78,6 +94,12 @@ type Run = {
 
 /** The chat an app belongs to: its project, and the folder it works in. */
 export type AppChat = Pick<ChatView, 'id' | 'projectPath' | 'workdir'>
+
+/** Where the commands the person started are remembered, by project: the hub's store. */
+export type Kept = { get(key: string): string | undefined; set(key: string, value: string): void }
+
+/** What a chat's launch file last read as: its print, and its commands while the person has not started them. */
+type Launch = Pick<AppView, 'print' | 'unconfirmed'>
 
 /**
  * What runs each of an app's commands: it starts the command in a process group of its own, and ends the whole group
@@ -179,6 +201,29 @@ export function parseLaunch(text: string): LaunchServer[] {
   return servers
 }
 
+/**
+ * A launch file's commands as one print: what each server runs, where, and with which variables. A name or a port
+ * runs nothing, so a change of those leaves the print as it was.
+ */
+export function launchPrint(servers: readonly LaunchServer[]): string {
+  const commands = servers.map((server) => [server.command, server.args, server.cwd, Object.entries(server.env).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))])
+  return createHash('sha256').update(JSON.stringify(commands)).digest('base64url')
+}
+
+/** A word of a command as the person reads it: quoted where a shell would need it, nothing in it unseen. */
+function word(text: string): string {
+  if (/^[\w@%+=:,./-]+$/.test(text)) return text
+  // A line break, an escape or a mark that turns the reading direction would show a command other than the one run.
+  return JSON.stringify(text).replaceAll(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, (char) => `\\u{${char.codePointAt(0)!.toString(16)}}`)
+}
+
+/** A server's command as one line, whole: what the person reads before they start it. */
+export function commandLine(server: LaunchServer): string {
+  const env = Object.entries(server.env).map(([key, value]) => `${word(key)}=${word(value)}`)
+  const command = server.command === process.execPath ? 'node' : word(server.command)
+  return `${[...env, command, ...server.args.map(word)].join(' ')}${server.cwd === '' ? '' : `  (in ${server.cwd})`}`
+}
+
 /** A configuration's folder, inside the working folder. */
 function folderOf(value: unknown, name: string): string {
   if (value === undefined) return ''
@@ -269,18 +314,26 @@ export function answers(port: number): Promise<boolean> {
  * Each chat's app: the servers its launch file names, run in the chat's own worktree on ports of their own, and shown
  * through a proxy port of the hub's (a slot, app-proxy.ts), so the app never shares the hub's origin. An app starts
  * when the person opens it or Claude shows something on it, and stops when its chat stops.
+ *
+ * A launch file is in the worktree, where Claude writes, and its commands run on this Mac as the person. So commands
+ * start by themselves (the page opening, Claude's show, which never asks) only once the person has started those very
+ * commands in the project: new or changed ones wait for them, shown as they are.
  */
 export class Apps extends EventEmitter<{ app: [AppEvent] }> {
   private readonly runs = new Map<string, Run>()
   private readonly chatOf: (chatId: string) => AppChat
+  private readonly kept: Kept
+  /** Each chat's launch file as last read, for what is told between two reads. */
+  private readonly launches = new Map<string, Launch>()
   /** The proxy ports listening: an app is shown on one of them. */
   private slots: number[] = []
   /** Each chat's status as last heard, to see it stop. */
   private readonly statuses = new Map<string, string>()
 
-  constructor(chatOf: (chatId: string) => AppChat) {
+  constructor(chatOf: (chatId: string) => AppChat, kept: Kept) {
     super()
     this.chatOf = chatOf
+    this.kept = kept
   }
 
   useSlots(slots: readonly number[]): void {
@@ -290,7 +343,10 @@ export class Apps extends EventEmitter<{ app: [AppEvent] }> {
   /** Stops a chat's app when the chat stops: archived, idle, or by hand. */
   follow(chats: Chats): void {
     chats.on('hub', (event) => {
-      if (event.kind === 'gone') this.statuses.delete(event.chatId)
+      if (event.kind === 'gone') {
+        this.statuses.delete(event.chatId)
+        this.launches.delete(event.chatId)
+      }
       if (event.kind !== 'chat') return
       const before = this.statuses.get(event.chat.id)
       this.statuses.set(event.chat.id, event.chat.status)
@@ -304,28 +360,110 @@ export class Apps extends EventEmitter<{ app: [AppEvent] }> {
     return chat
   }
 
+  /** The prints of the commands the person started in a project, the last first. */
+  private known(projectPath: string): string[] {
+    try {
+      const prints = JSON.parse(this.kept.get(`launch:${projectPath}`) ?? '[]') as unknown
+      return Array.isArray(prints) ? prints.filter((print): print is string => typeof print === 'string') : []
+    } catch {
+      return []
+    }
+  }
+
+  /** A chat's launch file as it is now: read, and remembered for what is told until it is read again. */
+  private async launchOf(chat: AppChat): Promise<{ specs: LaunchServer[]; print: string; known: boolean }> {
+    try {
+      const specs = await readLaunch(chat.workdir)
+      const print = launchPrint(specs)
+      const known = this.known(chat.projectPath).includes(print)
+      this.launches.set(chat.id, { print, unconfirmed: known ? null : specs.map(commandLine) })
+      return { specs, print, known }
+    } catch (error) {
+      this.launches.set(chat.id, { print: null, unconfirmed: null })
+      throw error
+    }
+  }
+
   /** A chat's app: what its launch file names, and how its run is doing. */
   async view(projectPath: string, chatId: string): Promise<AppView> {
     const chat = this.chat(projectPath, chatId)
     let servers: string[] = []
     let error: string | null = null
     try {
-      servers = (await readLaunch(chat.workdir)).map((server) => server.name)
+      servers = (await this.launchOf(chat)).specs.map((server) => server.name)
     } catch (failure) {
       if (!(failure instanceof UserError)) throw failure
       error = failure.message
     }
     const run = this.runs.get(chatId)
-    return { chatId, workdir: chat.workdir, servers, error, run: run === undefined ? null : runView(run) }
+    return { chatId, workdir: chat.workdir, servers, error, ...this.launch(chatId), run: run === undefined ? null : runView(run) }
   }
 
-  /** Starts a chat's app, unless it runs: installs what its folders need, then starts every server. */
-  async start(projectPath: string, chatId: string): Promise<AppView> {
-    const chat = this.chat(projectPath, chatId)
-    const running = this.runs.get(chatId)
-    if (running !== undefined && running.servers.some((server) => server.state !== 'exited')) return this.view(projectPath, chatId)
+  private launch(chatId: string): Launch {
+    return this.launches.get(chatId) ?? { print: null, unconfirmed: null }
+  }
+
+  private alive(chatId: string): boolean {
+    return this.runs.get(chatId)?.servers.some((server) => server.state !== 'exited') === true
+  }
+
+  /**
+   * The servers a start may run, or null where it may not: commands the person has not started in this project run
+   * only when they name them, by the print of what they were shown (`confirmed`). A print the launch file no longer
+   * has names nothing: the file changed since they read it.
+   */
+  private async cleared(chat: AppChat, confirmed: string | undefined): Promise<LaunchServer[] | null> {
     if (!(await exists(chat.workdir))) throw new UserError("the workflow's worktree is put away: open it to bring it back")
-    const specs = await readLaunch(chat.workdir)
+    const { specs, print, known } = await this.launchOf(chat)
+    if (!known && confirmed !== print) return null
+    if (confirmed === print) {
+      const prints = [print, ...this.known(chat.projectPath).filter((found) => found !== print)].slice(0, KNOWN_LAUNCHES)
+      this.kept.set(`launch:${chat.projectPath}`, JSON.stringify(prints))
+      this.launches.set(chat.id, { print, unconfirmed: null })
+    }
+    return specs
+  }
+
+  /**
+   * Starts a chat's app, unless it runs: installs what its folders need, then starts every server. Commands the
+   * person has not started before start only with their `print`, which the page sends from where it shows them.
+   */
+  async start(projectPath: string, chatId: string, print?: string): Promise<AppView> {
+    const chat = this.chat(projectPath, chatId)
+    if (this.alive(chatId)) return this.view(projectPath, chatId)
+    const specs = await this.cleared(chat, print)
+    return specs === null ? this.view(projectPath, chatId) : this.begin(chat, specs)
+  }
+
+  /** Stops a chat's app and starts it again; one whose commands wait for the person is left as it runs. */
+  async restart(projectPath: string, chatId: string, print?: string): Promise<AppView> {
+    const chat = this.chat(projectPath, chatId)
+    const specs = await this.cleared(chat, print)
+    if (specs === null) return this.view(projectPath, chatId)
+    this.stop(chatId)
+    return this.begin(chat, specs)
+  }
+
+  /**
+   * Starts a chat's app for Claude, whose show never asks: only with commands the person started before. Others wait
+   * for the person, and an app that runs is left running; the page, where it is open, is told so at once.
+   */
+  async startKnown(projectPath: string, chatId: string, restart = false): Promise<AppView> {
+    const chat = this.chat(projectPath, chatId)
+    if (!restart && this.alive(chatId)) return this.view(projectPath, chatId)
+    const specs = await this.cleared(chat, undefined)
+    if (specs === null) {
+      const view = await this.view(projectPath, chatId)
+      this.emit('app', { kind: 'app', projectPath, chatId, app: view })
+      return view
+    }
+    if (restart) this.stop(chatId)
+    return this.begin(chat, specs)
+  }
+
+  private async begin(chat: AppChat, specs: LaunchServer[]): Promise<AppView> {
+    const { id: chatId, projectPath } = chat
+    const running = this.runs.get(chatId)
     if (running !== undefined) this.end(running)
     const servers: Server[] = []
     for (const spec of specs) {
@@ -345,14 +483,8 @@ export class Apps extends EventEmitter<{ app: [AppEvent] }> {
       stopped: false,
     }
     this.runs.set(chatId, run)
-    void this.launch(run)
+    void this.launchRun(run)
     return this.view(projectPath, chatId)
-  }
-
-  async restart(projectPath: string, chatId: string): Promise<AppView> {
-    this.chat(projectPath, chatId)
-    this.stop(chatId)
-    return this.start(projectPath, chatId)
   }
 
   /** Stops a chat's app; nothing when it has none. */
@@ -361,7 +493,12 @@ export class Apps extends EventEmitter<{ app: [AppEvent] }> {
     if (run === undefined) return
     this.end(run)
     this.runs.delete(chatId)
-    this.emit('app', { kind: 'app', projectPath: run.projectPath, chatId, app: { chatId, workdir: run.workdir, servers: run.servers.map((server) => server.spec.name), error: null, run: null } })
+    this.emit('app', {
+      kind: 'app',
+      projectPath: run.projectPath,
+      chatId,
+      app: { chatId, workdir: run.workdir, servers: run.servers.map((server) => server.spec.name), error: null, ...this.launch(chatId), run: null },
+    })
   }
 
   /** Shows another of the app's servers on its slot. */
@@ -419,7 +556,7 @@ export class Apps extends EventEmitter<{ app: [AppEvent] }> {
     }
   }
 
-  private async launch(run: Run): Promise<void> {
+  private async launchRun(run: Run): Promise<void> {
     // Each folder first gets what it needs installed (a new worktree has none of it); its servers wait for it.
     const failed = new Set<string>()
     for (const folder of [...new Set(run.servers.map((server) => server.spec.cwd))]) {
@@ -514,7 +651,7 @@ export class Apps extends EventEmitter<{ app: [AppEvent] }> {
       kind: 'app',
       projectPath: run.projectPath,
       chatId: run.chatId,
-      app: { chatId: run.chatId, workdir: run.workdir, servers: run.servers.map((server) => server.spec.name), error: null, run: runView(run) },
+      app: { chatId: run.chatId, workdir: run.workdir, servers: run.servers.map((server) => server.spec.name), error: null, ...this.launch(run.chatId), run: runView(run) },
     }
   }
 
@@ -763,7 +900,8 @@ export function appSurface(apps: Apps): Surface<AppSight, AppShow> {
       const selector = asked.selector === undefined ? null : asked.selector
       if (selector !== null && (typeof selector !== 'string' || selector.trim() === '')) throw new UserError('selector is a CSS selector of the element to outline')
       const options = readOptions(asked.options)
-      const view = asked.restart === true ? await apps.restart(projectPath, chatId) : await apps.start(projectPath, chatId)
+      const restart = asked.restart === true
+      const view = await apps.startKnown(projectPath, chatId, restart)
       const show: AppShow = {
         chatId,
         path: path === null ? null : path.slice(0, 1000),
@@ -779,11 +917,16 @@ export function appSurface(apps: Apps): Surface<AppSight, AppShow> {
       ].filter((part) => part !== '')
       const run = view.run
       const servers = run?.servers ?? []
-      const state = servers.some((server) => server.state === 'installing')
-        ? '\nThe app is installing its dependencies, then starts: the person sees it once its server answers.'
-        : servers.some((server) => server.state === 'starting')
-          ? '\nThe app is starting: the person sees it once its server answers.'
-          : ''
+      const runs = servers.some((server) => server.state !== 'exited')
+      // Commands the person has not started in this project are theirs to start: the App surface shows them there.
+      const held = view.unconfirmed !== null && (restart || !runs)
+      const state = held
+        ? `\nThe app was not ${runs ? 'restarted: it runs as it was started' : 'started'}. The commands of ${LAUNCH_FILE} are new or changed, and such commands the person starts themselves, on the App surface, where they read them first. Tell them so; they see what you showed once it runs.`
+        : servers.some((server) => server.state === 'installing')
+          ? '\nThe app is installing its dependencies, then starts: the person sees it once its server answers.'
+          : servers.some((server) => server.state === 'starting')
+            ? '\nThe app is starting: the person sees it once its server answers.'
+            : ''
       const slot = run !== null && run.slot === null ? '\nEvery proxy port is taken by other chats\' apps: the person has to stop one to see this.' : ''
       const closed = open ? '' : '\nThe app is not open now: the person sees this when they open it from your message.'
       return { text: `Shown on the app: ${what.length === 0 ? 'the app' : what.join('; ')}.${state}${slot}${closed}`, show }

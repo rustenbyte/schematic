@@ -10,7 +10,7 @@ import type { FilesShow } from './files.ts'
 import type { MapShow } from './maps.ts'
 import type { ShowEvent } from './surfaces.ts'
 import { fakeBrowser, fakeSchematic, fakeWhisper, png, type Rig, rig, wav } from './testing.ts'
-import { Web } from './web.ts'
+import { contentPolicy, Web } from './web.ts'
 
 let r: Rig
 let web: Server
@@ -82,6 +82,49 @@ test('a change without the app header is refused, so another site cannot send pr
   assert.equal(refused.status, 403)
   const foreign = await call({ method: 'POST', path: `/api/projects/${alpha!.id}/chats`, headers: { ...app, origin: 'https://evil.example' }, body: {} })
   assert.equal(foreign.status, 403)
+})
+
+test('a page elsewhere cannot make the hub read: not another site, not an app on another port of this machine', async () => {
+  assert.equal((await call({ path: '/api/chats', headers: { 'sec-fetch-site': 'cross-site' } })).status, 403)
+  assert.equal((await call({ path: '/api/chats', headers: { 'sec-fetch-site': 'same-site' } })).status, 403)
+  assert.equal((await call({ path: '/api/stream', headers: { 'sec-fetch-site': 'cross-site' } })).status, 403)
+  const [alpha] = (await call({ path: '/api/projects' })).body as { id: string }[]
+  assert.equal((await call({ path: `/api/projects/${alpha!.id}/map/states`, headers: { 'sec-fetch-site': 'cross-site' } })).status, 403)
+  // The app's own reads, and an address opened in a tab.
+  assert.equal((await call({ path: '/api/chats', headers: { 'sec-fetch-site': 'same-origin' } })).status, 200)
+  assert.equal((await call({ path: '/api/chats', headers: { 'sec-fetch-site': 'none' } })).status, 200)
+})
+
+test("the app's pages run the hub's own files only, and frame the slots on the name they were asked by", async () => {
+  assert.equal(
+    contentPolicy(['http://127.0.0.1:4410']),
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; frame-src http://127.0.0.1:4410; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'self'",
+  )
+  assert.match(contentPolicy([]), /frame-src 'none'/)
+  await mkdir(r.config.webDir, { recursive: true })
+  await writeFile(join(r.config.webDir, 'index.html'), '<!doctype html><app-root></app-root>')
+  const page = (headers: Record<string, string>) =>
+    new Promise<Record<string, unknown>>((resolve, reject) => {
+      request({ host: '127.0.0.1', port: r.config.port, path: '/c/abc', headers }, (response) => {
+        response.resume()
+        resolve({ status: response.statusCode, ...response.headers })
+      })
+        .on('error', reject)
+        .end()
+    })
+  // No slot, no frame; with slots, theirs alone.
+  assert.match(String((await page({}))['content-security-policy']), /frame-src 'none';/)
+  const slots = (r.config.appPorts = [4410, 4411])
+  const local = await page({})
+  assert.equal(local.status, 200)
+  assert.match(String(local['content-security-policy']), /script-src 'self';/)
+  assert.ok(String(local['content-security-policy']).includes(`frame-src ${slots.map((slot) => `http://127.0.0.1:${slot}`).join(' ')};`))
+  assert.equal(local['cross-origin-opener-policy'], 'same-origin')
+  assert.equal(local['cross-origin-resource-policy'], 'same-origin')
+  const named = await page({ host: `localhost:${r.config.port}` })
+  assert.ok(String(named['content-security-policy']).includes(`frame-src ${slots.map((slot) => `http://localhost:${slot}`).join(' ')};`))
+  const tailnet = await page({ host: 'mac.tail1.ts.net', 'tailscale-user-login': 'me@example.com', 'x-forwarded-for': '100.64.0.9' })
+  assert.ok(String(tailnet['content-security-policy']).includes(`frame-src ${slots.map((slot) => `https://mac.tail1.ts.net:${slot}`).join(' ')};`))
 })
 
 test('a tailnet request needs an allowed login', async () => {
