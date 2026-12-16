@@ -823,7 +823,7 @@ export const register: Register = (on) => {
     // A chat in a worktree of its own, on GitHub: its work goes in through the gate.
     if (github && (await $.env.get('CI_PROJECT')) && !gated) {
       gated = true
-      await $.tool.register({ ...WORK_TOOL, isReadOnly: true, isConcurrencySafe: false })
+      await $.tool.register({ ...WORK_TOOL, isReadOnly: true })
     }
     await hello($)
     if (!polling) {

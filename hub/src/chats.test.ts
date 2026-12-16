@@ -118,12 +118,16 @@ test('/model and /effort are the chat’s own: claude restarts with them, resumi
   assert.doesNotMatch(await readFile(r.terminal.started[3]!.script, 'utf8'), /--model/)
 })
 
-test('/model before the first message starts the new session again, as there is none to resume', async () => {
+test('/model before the first message starts a new session, as there is none to resume', async () => {
   const chat = await r.chats.create({ projectPath: project() })
   r.chats.receive(chat.id, [{ type: 'hello', sessionId: chat.sessionId, state: { status: 'idle' } }])
   await r.chats.send(chat.id, '/model sonnet')
+  // Not the first one's id: the claude that ran kept a transcript of its start, and `--session-id` refuses an id in use.
+  const sessionId = r.store.chat(chat.id)!.sessionId
+  assert.notEqual(sessionId, chat.sessionId)
   const script = await readFile(r.terminal.started[1]!.script, 'utf8')
-  assert.match(script, new RegExp(`'--session-id' '${chat.sessionId}' '--model' 'sonnet'`))
+  assert.match(script, new RegExp(`'--session-id' '${sessionId}' '--model' 'sonnet'`))
+  assert.doesNotMatch(script, /--resume/)
 })
 
 test('/model while claude works waits its turn in the queue; on a stopped chat it waits for the next start', async () => {
@@ -231,11 +235,13 @@ test('a claude that ends before its first turn (an untrusted folder, an idle sto
   const chat = await r.chats.create({ projectPath: project() })
   await r.chats.stop(chat.id)
   await r.chats.send(chat.id, 'try again')
+  const sessionId = r.store.chat(chat.id)!.sessionId
+  assert.notEqual(sessionId, chat.sessionId)
   const script = await readFile(r.terminal.started[1]!.script, 'utf8')
-  assert.match(script, new RegExp(`'--session-id' '${chat.sessionId}'`))
+  assert.match(script, new RegExp(`'--session-id' '${sessionId}'`))
   assert.doesNotMatch(script, /--resume/)
-  // connected, but no turn yet: claude keeps no transcript until then, and `--resume` of it would fail
-  r.chats.receive(chat.id, [{ type: 'hello', sessionId: chat.sessionId, state: { status: 'idle' } }, { type: 'turn.start', turnId: 's1', agentId: 'a1' }])
+  // connected, but no turn of its own yet (a subagent's does not count): there is no conversation to resume
+  r.chats.receive(chat.id, [{ type: 'hello', sessionId, state: { status: 'idle' } }, { type: 'turn.start', turnId: 's1', agentId: 'a1' }])
   await r.chats.stop(chat.id)
   await r.chats.start(chat.id)
   assert.doesNotMatch(await readFile(r.terminal.started[2]!.script, 'utf8'), /--resume/)
