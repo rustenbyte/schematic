@@ -13,6 +13,9 @@ restarts itself when accepted work changed its code.
   ops\hub.ps1 status
   ops\hub.ps1 run        what the shortcut runs: the hub in this window, again when it stops
 
+start and restart start the hub apart from the terminal they are typed in. A workflow's terminal ends all it started
+when the workflow stops: a hub a chat restarted there would stop with it.
+
 What the hub writes is in hub.log in its data folder (%USERPROFILE%\.schematic).
 #>
 param([Parameter(Position = 0)][ValidateSet('start', 'stop', 'restart', 'status', 'run')][string]$Verb = 'status')
@@ -56,11 +59,56 @@ function Stop-Hub {
   if ($running.Count -gt 0) { 'The hub is stopped. Its workflows keep running.' } else { 'The hub was not running.' }
 }
 
+# Starts a program in a hidden console of its own, outside the job this shell may be in. A workflow's terminal is a job
+# that ends all it started when the workflow stops (hub\src\conpty_host.py): a hub a chat restarted there would stop
+# with it. Says the new process's id, or the Windows error as a negative number: 5 where the job lets nothing leave it.
+function Start-OutsideJob([string]$program, [string]$arguments) {
+  Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class HubStart {
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  struct StartupInfo {
+    public int cb; public string lpReserved, lpDesktop, lpTitle;
+    public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
+    public short wShowWindow, cbReserved2; public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;
+  }
+  [StructLayout(LayoutKind.Sequential)]
+  struct ProcessInformation { public IntPtr hProcess, hThread; public int dwProcessId, dwThreadId; }
+  [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+  static extern bool CreateProcessW(string application, StringBuilder commandLine, IntPtr processAttributes, IntPtr threadAttributes, bool inheritHandles, uint flags, IntPtr environment, string directory, ref StartupInfo startup, out ProcessInformation started);
+  [DllImport("kernel32.dll")]
+  static extern bool CloseHandle(IntPtr handle);
+  const uint CREATE_NEW_CONSOLE = 0x10, CREATE_BREAKAWAY_FROM_JOB = 0x01000000;
+  const int STARTF_USESHOWWINDOW = 1;
+  const short SW_HIDE = 0;
+  public static int Start(string program, string arguments, string directory) {
+    StartupInfo startup = new StartupInfo { cb = Marshal.SizeOf(typeof(StartupInfo)), dwFlags = STARTF_USESHOWWINDOW, wShowWindow = SW_HIDE };
+    ProcessInformation started;
+    StringBuilder line = new StringBuilder("\"" + program + "\" " + arguments);
+    if (!CreateProcessW(program, line, IntPtr.Zero, IntPtr.Zero, false, CREATE_NEW_CONSOLE | CREATE_BREAKAWAY_FROM_JOB, IntPtr.Zero, directory, ref startup, out started)) return -Marshal.GetLastWin32Error();
+    CloseHandle(started.hThread);
+    CloseHandle(started.hProcess);
+    return started.dwProcessId;
+  }
+}
+'@
+  return [HubStart]::Start($program, $arguments, $repo)
+}
+
 function Start-Hub {
   if (@(Get-HubProcesses).Count -gt 0) { 'The hub runs already.'; return }
   $shell = (Get-Process -Id $PID).Path
   $arguments = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}" run' -f $PSCommandPath
-  Start-Process -FilePath $shell -ArgumentList $arguments -WindowStyle Hidden | Out-Null
+  $started = Start-OutsideJob $shell $arguments
+  if ($started -eq -5) {
+    # A workflow's terminal from before its job let anything leave: the hub runs, until that workflow stops.
+    Start-Process -FilePath $shell -ArgumentList $arguments -WorkingDirectory $repo -WindowStyle Hidden | Out-Null
+    'This terminal ends all it started when it stops, the hub too: start the hub again from a terminal outside schematic.'
+  } elseif ($started -lt 0) {
+    throw "the hub did not start: Windows error $(-$started)"
+  }
   "The hub starts: its output is in $log"
 }
 
