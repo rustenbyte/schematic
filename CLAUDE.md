@@ -91,6 +91,9 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
     commit scanned (`scanRevision`): the folder is not touched.
   - `worktrees.ts`: each chat's own git worktree and branch: made from the remote's default branch, named after the
     chat, put away when it is archived (if nothing would be lost) and made again when it is opened.
+  - `markup.ts`: the person's marks on an app, sent (`POST /api/chats/:id/markup`): checked, worded as one message of
+    theirs, kept for `app_view` with `mark` to tell one in full, and the picture of a drawing kept in the chat's
+    `shots/` folder (its newest 12, gone with the chat; claude may read it by a rule in `--allowedTools`, not `--add-dir`, which asks to trust it at each start).
   - `apps.ts`: each chat's running app: the servers its `.claude/launch.json` names, run in the chat's worktree under a
     watchdog (ports in `PORT` and `PORT_<NAME>`, dependencies installed first), stopped with the chat; and the app as
     a surface (what Claude shows and offers on it, what the person selected there). Launch commands the person has not
@@ -138,11 +141,16 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
     (`[surfaceBar]`). The workflow's chat is docked beside its other views (`docked-chat.ts`; on a project's, A starts
     a workflow), and `sight.ts` keeps what the person has in sight, for Claude. A new view is another view on the
     frame, not a page with a side panel of its own; Claude's shows on it offer, and never switch.
-  - `app-surface/*`: the app surface (`app-page.ts`: the app framed from its slot, the Element and Log tabs, Claude's
-    options), its pure logic in `model.ts`. What comes from the app's page is checked and cut to size there.
+  - `app-surface/*`: the app surface (`app-page.ts`: the app framed from its slot, the Marks, Element and Log tabs,
+    Claude's options and marks), its pure logic in `model.ts`. What comes from the app's page is checked and cut to
+    size there. Mark up's state is `marks.ts` (the person's marks, undo, kept for the tab), its tab `marks-list.ts`,
+    Properties `properties.ts` (a design tool's words, not CSS's), the picture of a drawing `capture.ts` (the browser
+    shares the tab, cropped to the frame).
   - `../overlay/overlay.ts`: the script the slots add to the app's pages, plain TypeScript with no imports (the hub
     serves it with its types stripped): Alt+click selects an element with its Angular components, Claude's outlines and
-    options show there. It talks to the workbench only, by `postMessage`, after its hello.
+    options show there. It talks to the workbench only, by `postMessage`, after its hello. `../overlay/markup.ts` is
+    Mark up's tools on the page (Select, Note, Text, Pen, Arrow), loaded by the overlay the first time it is wanted and
+    lent its helpers, so it imports nothing either; it stays light (no timer at rest, one frame per move, a few nodes).
   - `notify.ts` (this device's push subscription, the Off/On switch) and `presence.ts` (tells the hub which chat
     someone is using). Angular's own service worker shows the notifications; there is no worker code of ours.
   - `speech.ts`: dictation: this device's microphone (MediaRecorder), turned into the 16 kHz WAV the hub's

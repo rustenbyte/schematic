@@ -374,7 +374,7 @@ test('a chat of a project on GitHub gets the GitHub tools, allowed, with gh set 
   await call({ method: 'POST', path: `/api/projects/${alpha.id}/chats`, headers: app, body: {} })
   const script = await readFile(r.terminal.started[0]!.script, 'utf8')
   assert.match(script, /export CI_GITHUB='acme\/shop'/)
-  assert.match(script, /mcp__hub-link__github_show,mcp__hub-link__github_view'/)
+  assert.match(script, /mcp__hub-link__github_show,mcp__hub-link__github_view,Read\(\/\/[^']+\/shots\/[\w-]+\/\*\*\)'/)
   r.config.ghBin = ''
   await call({ method: 'POST', path: `/api/projects/${alpha.id}/chats`, headers: app, body: {} })
   const plain = await readFile(r.terminal.started[1]!.script, 'utf8')

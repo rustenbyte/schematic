@@ -9,6 +9,7 @@ import { Layout } from '../layout';
 import { Live } from '../live';
 import { Sight } from '../workbench/sight';
 import { Workspace } from '../workspace';
+import type { Mark } from '../../overlay/overlay';
 import { AppPage } from './app-page';
 
 const show: AppShow = {
@@ -28,8 +29,9 @@ const view: AppView = { chatId: 'c1', workdir: '/w/c1', servers: [], error: 'No 
  * The App view with what Claude showed on it. The workbench's frame, the docked chat and the dock's tabs are left
  * out: only the card and its options are looked at, with the app's one menu drawn beside them.
  */
-async function mount(send: () => Promise<unknown> = () => Promise.resolve({})) {
-  const api = { app: vi.fn(() => Promise.resolve(view)), send: vi.fn(send) };
+async function mount(send: () => Promise<unknown> = () => Promise.resolve({}), shownNow: AppShow = show) {
+  const api = { app: vi.fn(() => Promise.resolve(view)), send: vi.fn(send), sendMarkup: vi.fn(send) };
+  const sight = { publish: vi.fn() };
   const shown = signal<Shown | null>(null);
   TestBed.configureTestingModule({
     providers: [
@@ -37,7 +39,7 @@ async function mount(send: () => Promise<unknown> = () => Promise.resolve({})) {
       { provide: Api, useValue: api },
       { provide: Live, useValue: { apps: signal(new Map()), shown } },
       { provide: Workspace, useValue: { project: () => ({ id: 'p1', name: 'Shop', path: '/p/shop' }), chat: () => ({ id: 'c1', title: 'Cart' }), sending: vi.fn() } },
-      { provide: Sight, useValue: { publish: vi.fn() } },
+      { provide: Sight, useValue: sight },
       { provide: Layout, useValue: { wide: signal(true), desktop: signal(true) } },
     ],
   });
@@ -49,7 +51,7 @@ async function mount(send: () => Promise<unknown> = () => Promise.resolve({})) {
   const element = fixture.nativeElement as HTMLElement;
   document.body.append(element, host.nativeElement as HTMLElement);
   await fixture.whenStable();
-  shown.set({ projectPath: '/p/shop', surface: 'app', show });
+  shown.set({ projectPath: '/p/shop', surface: 'app', show: shownNow });
   await fixture.whenStable();
 
   const stable = async () => {
@@ -71,7 +73,7 @@ async function mount(send: () => Promise<unknown> = () => Promise.resolve({})) {
   };
   const card = () => element.querySelector<HTMLElement>('.pointer')!;
   const option = (index: number) => element.querySelectorAll<HTMLButtonElement>('.options .seg button')[index]!;
-  return { fixture, api, page: fixture.componentInstance, rightClick, choose, labels, items, card, option, stable };
+  return { fixture, api, sight, page: fixture.componentInstance, rightClick, choose, labels, items, card, option, stable };
 }
 
 afterEach(() => {
@@ -129,5 +131,79 @@ describe('what Claude showed on the app', () => {
     await choose('Comment on option B…');
     expect(draft).toHaveBeenLastCalledWith('About option B (“Wide”) of what you showed on the app:');
     expect(api.send).not.toHaveBeenCalled();
+  });
+});
+
+const mark: Mark = {
+  id: 'm1',
+  n: 1,
+  kind: 'element',
+  note: 'full width',
+  targets: [
+    {
+      tag: 'button',
+      id: null,
+      classes: ['pay'],
+      text: 'Pay now',
+      selector: 'button.pay',
+      box: { x: 0, y: 0, width: 200, height: 40 },
+      viewport: { width: 1280, height: 800 },
+      styles: { display: 'block' },
+      parent: {},
+      html: '<button class="pay">Pay now</button>',
+      components: [],
+    },
+  ],
+  changes: { text: null, style: {}, move: null },
+  anchor: 'button.pay',
+  points: [200, 0],
+  box: null,
+  shape: null,
+  path: '/',
+};
+
+describe('Mark up on the app', () => {
+  /** The workbench's frame is not drawn here: what the page asks of it is taken by a stand-in. */
+  const benched = (page: AppPage) => {
+    const bench = { show: vi.fn(), showSurface: vi.fn() };
+    vi.spyOn(page as unknown as { bench: () => unknown }, 'bench').mockReturnValue(bench);
+    return bench;
+  };
+
+  it("draws Claude's marks with its show, lettered in the card's words, and clears them with it", async () => {
+    const { page, card } = await mount(undefined, { ...show, marks: [{ selector: 'button.pay', mark: null, note: 'Wider' }, { selector: null, mark: 2, note: 'Done' }] });
+    const markup = (page as unknown as { markup: { claude: () => unknown[] } }).markup;
+    expect(markup.claude().length).toBe(2);
+    expect(card().querySelector('.pointer-what')?.textContent).toContain('2 marks');
+    (page as unknown as { clearShown: () => void }).clearShown();
+    expect(markup.claude()).toEqual([]);
+  });
+
+  it("sends the marks to the workflow's chat in one go: dimmed once sent, and Claude sees those not sent yet, briefly", async () => {
+    const { page, api, sight, fixture } = await mount();
+    const bench = benched(page);
+    const markup = (page as unknown as { markup: { add: (mark: Mark) => void; drafts: () => Mark[]; sent: () => Mark[] } }).markup;
+    markup.add(mark);
+    await fixture.whenStable();
+    const told = sight.publish.mock.lastCall?.[2] as { marks: Mark[] };
+    expect(told.marks[0]?.note).toBe('full width');
+    expect(told.marks[0]?.targets[0]).toMatchObject({ styles: {}, html: '' });
+
+    await (page as unknown as { sendMarks: () => Promise<void> }).sendMarks();
+    expect(api.sendMarkup).toHaveBeenCalledExactlyOnceWith('c1', { path: '/', title: '', frame: null, marks: [mark] });
+    expect(markup.drafts()).toEqual([]);
+    expect(markup.sent().map((one) => one.id)).toEqual(['m1']);
+    expect(bench.show).toHaveBeenCalledWith('chat');
+  });
+
+  it('keeps the marks and says why when they were not sent', async () => {
+    const { page } = await mount(() => Promise.reject(new Error('The hub could not be reached')));
+    const bench = benched(page);
+    const markup = (page as unknown as { markup: { add: (mark: Mark) => void; drafts: () => Mark[]; fault: () => string } }).markup;
+    markup.add(mark);
+    await (page as unknown as { sendMarks: () => Promise<void> }).sendMarks();
+    expect(markup.drafts().length).toBe(1);
+    expect(markup.fault()).toBe('Not sent: The hub could not be reached');
+    expect(bench.show).toHaveBeenCalledWith('marks');
   });
 });

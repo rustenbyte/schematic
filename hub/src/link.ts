@@ -78,7 +78,8 @@ async function serveLoopbackLink(chats: Chats, surfaces: Surfaces, acceptance: A
 }
 
 async function handle(chats: Chats, surfaces: Surfaces, acceptance: Acceptance, request: IncomingMessage, response: ServerResponse): Promise<void> {
-  const pathname = new URL(request.url ?? '/', 'http://hub').pathname
+  const url = new URL(request.url ?? '/', 'http://hub')
+  const pathname = url.pathname
   const match = /^\/link\/([\w-]+)\/(?:(\w+)\/(?=show$|sight$))?(events|inbox|permission|images|show|sight|spoken|work)$/.exec(pathname)
   if (match === null) return send(response, 404, { error: 'not found' })
   const [, id, named, what] = match as unknown as [string, string, string | undefined, string]
@@ -90,7 +91,7 @@ async function handle(chats: Chats, surfaces: Surfaces, acceptance: Acceptance, 
   if (what === 'show' || what === 'sight') {
     const surface = named ?? 'map'
     try {
-      if (what === 'sight' && request.method === 'GET') return send(response, 200, surfaces.sight(chat.projectPath, surface, id))
+      if (what === 'sight' && request.method === 'GET') return send(response, 200, surfaces.sight(chat.projectPath, surface, id, Object.fromEntries(url.searchParams)))
       if (what === 'show' && request.method === 'POST') {
         const asked = await readJson(request)
         if (typeof asked !== 'object' || asked === null || Array.isArray(asked)) throw new UserError('ask with an object')

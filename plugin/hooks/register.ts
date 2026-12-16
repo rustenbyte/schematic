@@ -357,13 +357,28 @@ const SURFACE_TOOLS = [
     surface: 'app',
     name: 'app_show',
     description:
-      "Shows the person this project's running app, on the workbench of the schematic app beside this chat: the app as its `.claude/launch.json` runs it (its dev servers), in this chat's own worktree, so your changes show as you make them. It opens a page of the app, outlines an element there with your note, and can put 2 to 4 CSS options on the page for the person to flip between before anything is built. Use it whenever you talk about the UI: point at the element instead of describing where it is; after a change, open the page where it shows; when there is more than one good way to style something, offer the ways as options instead of picking one. It starts the app when it is not running (installing its dependencies first in a new worktree), and answers with what it showed. Commands the person has not started in this project before (a launch file that is new, or whose commands you changed) it does not start: the person reads and starts those themselves on the App surface, and the answer says so. Without a launch file it says how to write one.",
+      "Shows the person this project's running app, on the workbench of the schematic app beside this chat: the app as its `.claude/launch.json` runs it (its dev servers), in this chat's own worktree, so your changes show as you make them. It opens a page of the app, outlines an element there with your note, marks up to 8 things on the page with a note each (an element, or one of the person's own marks by its number: answer their marks where they are), and can put 2 to 4 CSS options on the page for the person to flip between before anything is built. Use it whenever you talk about the UI: point at the element instead of describing where it is; after a change, open the page where it shows; when there is more than one good way to style something, offer the ways as options instead of picking one. It starts the app when it is not running (installing its dependencies first in a new worktree), and answers with what it showed. Commands the person has not started in this project before (a launch file that is new, or whose commands you changed) it does not start: the person reads and starts those themselves on the App surface, and the answer says so. Without a launch file it says how to write one.",
     searchHint: 'app ui page element outline preview options css dev server',
     inputSchema: {
       type: 'object',
       properties: {
         path: { type: 'string', description: 'A page of the app to open, from its root: `/settings`.' },
         selector: { type: 'string', description: 'A CSS selector of the element to outline, such as app_view gives for the selected one.' },
+        marks: {
+          type: 'array',
+          maxItems: 8,
+          items: {
+            type: 'object',
+            properties: {
+              selector: { type: 'string', description: 'A CSS selector of the element to mark.' },
+              mark: { type: 'integer', minimum: 1, description: "One of the person's marks, by its number in their \"Marked up on the app\" message: your note goes beside it." },
+              note: { type: 'string', description: 'A few words beside it: what you did or ask there.' },
+            },
+            required: ['note'],
+            additionalProperties: false,
+          },
+          description: 'Things to mark on the page, each with a note: the person reads them in place, numbered, and in the dock.',
+        },
         options: {
           type: 'array',
           minItems: 2,
@@ -393,9 +408,13 @@ const SURFACE_TOOLS = [
     surface: 'app',
     name: 'app_view',
     description:
-      "What the person has in sight in this project's running app, on the workbench beside the chat: the page, the element they selected with Alt+click (its selector, text, box, layout, HTML, and the Angular components it is in with their source files), how the app's servers are doing, and what went wrong lately (console errors, failed requests, the last lines of a server that stopped). Call it before you answer when they refer to the app: \"this\", \"this button\", \"here\", \"why does this fail\", \"what I'm looking at\". The source files it names go to files_show and map_show.",
-    searchHint: 'app ui selected element page console errors failed requests sight',
-    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      "What the person has in sight in this project's running app, on the workbench beside the chat: the page, the element they selected (Alt+click, or Select in Mark up: its selector, text, box, layout, HTML, and the Angular components it is in with their source files), the marks they made on the page and have not sent yet, how the app's servers are doing, and what went wrong lately (console errors, failed requests, the last lines of a server that stopped). Call it before you answer when they refer to the app: \"this\", \"this button\", \"here\", \"why does this fail\", \"what I'm looking at\". The source files it names go to files_show and map_show. A message of theirs that starts \"Marked up on the app\" is their marks, sent: a line for each, numbered; with `mark` it tells one of them in full (its elements' selectors, components, boxes, layout and HTML). A picture it names is a file to Read.",
+    searchHint: 'app ui selected element page console errors failed requests sight markup marks',
+    inputSchema: {
+      type: 'object',
+      properties: { mark: { type: 'integer', minimum: 1, description: 'One of the marks the person sent, by its number: told in full.' } },
+      additionalProperties: false,
+    },
   },
 ] as const
 
@@ -646,9 +665,11 @@ async function surfaceTool($: EngineInterface, name: string, input: Record<strin
   const show = spec.name.endsWith('_show')
   const keys = Object.keys(spec.inputSchema.properties)
   const asked = Object.fromEntries(keys.filter((key) => input[key] !== undefined).map((key) => [key, input[key]]))
+  // A view's input is a question beyond the sight (the app's `mark`): it goes as the query.
+  const query = show || Object.keys(asked).length === 0 ? '' : `?${new URLSearchParams(Object.entries(asked).map(([key, value]) => [key, String(value)]))}`
   let response: { ok: boolean; status: number; text: string }
   try {
-    response = await $.http.fetch(`${hub()}/link/${chat}/${spec.surface}/${show ? 'show' : 'sight'}`, {
+    response = await $.http.fetch(`${hub()}/link/${chat}/${spec.surface}/${show ? 'show' : 'sight'}${query}`, {
       method: show ? 'POST' : 'GET',
       ...overSocket(),
       headers: { 'content-type': 'application/json', 'x-ci-secret': secret as string },

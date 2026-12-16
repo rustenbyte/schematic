@@ -6,7 +6,10 @@ import { connect, createServer, type AddressInfo } from 'node:net'
 import { isAbsolute, join, normalize, sep } from 'node:path'
 import { type Chats, type ChatView, UserError } from './chats.ts'
 import { scanEnvironment } from './maps.ts'
+import { type AppSelection, type ClaudeMark, type Mark, type Markups, type Sent, markLine, readClaudeMarks, readMarks, readSelection, tellMark, tellSelection } from './markup.ts'
 import type { Surface } from './surfaces.ts'
+
+export { type AppComponent, type AppSelection, elementName, readSelection } from './markup.ts'
 
 /** Where a project says how its app is run: the file Claude Code's desktop app reads for its previews too. */
 export const LAUNCH_FILE = '.claude/launch.json'
@@ -336,11 +339,14 @@ export class Apps extends EventEmitter<{ app: [AppEvent] }> {
   private slots: number[] = []
   /** Each chat's status as last heard, to see it stop. */
   private readonly statuses = new Map<string, string>()
+  /** The person's markup each chat's app was sent lately, and its pictures; null where the hub keeps none. */
+  readonly markups: Markups | null
 
-  constructor(chatOf: (chatId: string) => AppChat, kept: Kept) {
+  constructor(chatOf: (chatId: string) => AppChat, kept: Kept, markups: Markups | null = null) {
     super()
     this.chatOf = chatOf
     this.kept = kept
+    this.markups = markups
   }
 
   useSlots(slots: readonly number[]): void {
@@ -353,6 +359,7 @@ export class Apps extends EventEmitter<{ app: [AppEvent] }> {
       if (event.kind === 'gone') {
         this.statuses.delete(event.chatId)
         this.launches.delete(event.chatId)
+        void this.markups?.forget(event.chatId).catch(() => undefined)
       }
       if (event.kind !== 'chat') return
       const before = this.statuses.get(event.chat.id)
@@ -710,28 +717,8 @@ export function plain(line: string): string {
   return line.replaceAll(/\u001b\[[0-9;?]*[A-Za-z]|\u001b\][^\u0007]*\u0007/g, '').replaceAll('\r', '')
 }
 
-/** An Angular component an element belongs to, as the page tells it: its class, its source file and line, its host. */
-export type AppComponent = { name: string; file: string | null; line: number | null; host: string }
-
-/** An element the person selected in the app, as the overlay describes it. */
-export type AppSelection = {
-  tag: string
-  id: string | null
-  classes: string[]
-  text: string
-  selector: string
-  box: { x: number; y: number; width: number; height: number }
-  viewport: { width: number; height: number }
-  /** Its layout as computed, and its parent's. */
-  styles: Record<string, string>
-  parent: Record<string, string>
-  html: string
-  /** The components it is in, the innermost first (Angular dev builds only). */
-  components: AppComponent[]
-}
-
-/** What the person has in sight on the app: whose app, which server, which page, and the element selected. */
-/** What the person has in sight on the app; `frame` is the size the app lays itself out in (CSS pixels), when known. */
+/** What the person has in sight on the app: whose app, which server and page, the element selected, the marks not
+ * sent yet, and `frame`, the size the app lays itself out in (CSS pixels), when known. */
 export type AppSight = {
   chatId: string
   server: string
@@ -739,68 +726,34 @@ export type AppSight = {
   title: string
   selection: AppSelection | null
   frame: { width: number; height: number } | null
+  /** The person's marks on the page they have not sent yet: their elements told briefly (no layout or HTML). */
+  marks: Mark[]
   at: number
 }
 
 /** CSS Claude offers to try on the page: one option, previewed live; `component` scopes it to that component's elements. */
 export type AppOption = { label: string; css: string; component: string | null }
 
-/** What a chat's Claude showed on its app: a page to open, an element to outline, options to try. */
-export type AppShow = { chatId: string; path: string | null; selector: string | null; note: string; options: AppOption[]; at: number }
-
-const STYLES = 40
+/** What a chat's Claude showed on its app: a page to open, an element to outline, marks of its own, options to try. */
+export type AppShow = { chatId: string; path: string | null; selector: string | null; note: string; marks: ClaudeMark[]; options: AppOption[]; at: number }
 
 function text(value: unknown, limit: number): string {
   return typeof value === 'string' ? value.slice(0, limit) : ''
-}
-
-function styles(value: unknown): Record<string, string> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return {}
-  return Object.fromEntries(
-    Object.entries(value)
-      .filter((entry): entry is [string, string] => /^[a-z-]{1,40}$/.test(entry[0]) && typeof entry[1] === 'string')
-      .slice(0, STYLES)
-      .map(([key, found]) => [key, found.slice(0, 200)]),
-  )
 }
 
 function size(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : 0
 }
 
-/** The element selected, as the app sends it: from the person's page, so checked and cut to size. */
-export function readSelection(value: unknown): AppSelection | null {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
-  const given = value as Record<string, unknown>
-  const box = (given.box ?? {}) as Record<string, unknown>
-  const viewport = (given.viewport ?? {}) as Record<string, unknown>
-  const components = Array.isArray(given.components) ? given.components : []
-  return {
-    tag: text(given.tag, 40),
-    id: typeof given.id === 'string' && given.id !== '' ? given.id.slice(0, 200) : null,
-    classes: (Array.isArray(given.classes) ? given.classes : []).filter((name): name is string => typeof name === 'string').slice(0, 20).map((name) => name.slice(0, 100)),
-    text: text(given.text, 200),
-    selector: text(given.selector, 1000),
-    box: { x: size(box.x), y: size(box.y), width: size(box.width), height: size(box.height) },
-    viewport: { width: size(viewport.width), height: size(viewport.height) },
-    styles: styles(given.styles),
-    parent: styles(given.parent),
-    html: text(given.html, 1200),
-    components: components.slice(0, 20).map((item: unknown) => {
-      const component = (item ?? {}) as Record<string, unknown>
-      return {
-        name: text(component.name, 200),
-        file: typeof component.file === 'string' && component.file !== '' ? component.file.slice(0, 500) : null,
-        line: Number.isInteger(component.line) && (component.line as number) > 0 ? (component.line as number) : null,
-        host: text(component.host, 100),
-      }
-    }),
-  }
-}
-
 /** A sight of the app as the web app sends it, checked. */
 export function readAppSight(given: Record<string, unknown>): AppSight {
   if (typeof given.chatId !== 'string' || given.chatId === '') throw new UserError('chatId names the chat whose app is open')
+  let marks: Mark[] = []
+  try {
+    marks = Array.isArray(given.marks) && given.marks.length > 0 ? readMarks(given.marks) : []
+  } catch {
+    marks = [] // a sight is never refused for its marks: they are told again with the next
+  }
   return {
     chatId: given.chatId.slice(0, 64),
     server: text(given.server, 100),
@@ -808,6 +761,7 @@ export function readAppSight(given: Record<string, unknown>): AppSight {
     title: text(given.title, 300),
     selection: readSelection(given.selection),
     frame: readFrame(given.frame),
+    marks,
     at: Date.now(),
   }
 }
@@ -823,21 +777,11 @@ function clock(at: number): string {
   return new Date(at).toTimeString().slice(0, 8)
 }
 
-/** An element, as Claude reads it: `<button#save.btn.primary> "Save"`. */
-export function elementName(selection: Pick<AppSelection, 'tag' | 'id' | 'classes' | 'text'>): string {
-  const name = `<${selection.tag}${selection.id === null ? '' : `#${selection.id}`}${selection.classes.map((found) => `.${found}`).join('')}>`
-  const words = selection.text.replace(/\s+/g, ' ').trim()
-  return words === '' ? name : `${name} "${words.length > 60 ? `${words.slice(0, 59)}…` : words}"`
-}
-
-function styleLine(found: Record<string, string>): string {
-  return Object.entries(found)
-    .map(([key, value]) => `${key}: ${value}`)
-    .join('; ')
-}
-
-/** What the person has in sight on the app, told for Claude: with how the app's servers are doing, and its problems. */
-export function tellAppSight(sight: AppSight, run: AppRunView | null, asking: string | null): string {
+/**
+ * What the person has in sight on the app, told for Claude: with their marks not sent yet, what they sent last, how the
+ * app's servers are doing, and its problems.
+ */
+export function tellAppSight(sight: AppSight, run: AppRunView | null, asking: string | null, sent: Sent | null = null): string {
   const whose = asking === null || asking === sight.chatId ? 'its app' : `the app of another chat (${sight.chatId}), not yours`
   const page = sight.path === '' ? '' : ` at ${sight.path}${sight.title === '' ? '' : ` ("${sight.title}")`}`
   const lines = [`The person has ${whose} open on the workbench, ${sight.server === '' ? 'its first server' : `the server ${sight.server}`}${page}.`]
@@ -846,17 +790,16 @@ export function tellAppSight(sight: AppSight, run: AppRunView | null, asking: st
   }
   const selection = sight.selection
   if (selection === null) {
-    lines.push('Nothing is selected: they select an element with Alt+click.')
+    lines.push('Nothing is selected: they select an element with Alt+click, or with Select in Mark up.')
   } else {
-    lines.push(`Selected: ${elementName(selection)}, found by \`${selection.selector}\`.`)
-    if (selection.components.length > 0) {
-      const chain = selection.components.map((component) => `${component.name}${component.file === null ? '' : ` (${component.file}${component.line === null ? '' : `:${component.line}`})`}`)
-      lines.push(`In: ${chain.join(' › ')}.`)
-    }
-    lines.push(`Box: ${selection.box.width}×${selection.box.height} at ${selection.box.x},${selection.box.y} in a ${selection.viewport.width}×${selection.viewport.height} viewport.`)
-    if (Object.keys(selection.styles).length > 0) lines.push(`Its layout: ${styleLine(selection.styles)}.`)
-    if (Object.keys(selection.parent).length > 0) lines.push(`Its parent's: ${styleLine(selection.parent)}.`)
-    if (selection.html !== '') lines.push(`HTML: ${selection.html}`)
+    const [first, ...rest] = tellSelection(selection)
+    lines.push(`Selected: ${first ?? ''}`, ...rest)
+  }
+  if (sight.marks.length > 0) {
+    lines.push('Marked up on the page, not sent yet (they come to you as a message when the person sends them):', ...sight.marks.map((mark) => `  ${markLine(mark)}`))
+  }
+  if (sent !== null) {
+    lines.push(`They last sent marks ${sent.marks.map((mark) => mark.n).join(', ')} at ${clock(sent.at)}, on ${sent.path}: app_view with mark: n tells one in full.`)
   }
   lines.push(...tellRun(run))
   return lines.join('\n')
@@ -896,19 +839,32 @@ function readOptions(value: unknown): AppOption[] {
 
 const LETTERS = 'ABCD'
 
-/** The app as a surface of the workbench: Claude opens a page of the chat's app, outlines an element, offers options. */
+/**
+ * The app as a surface of the workbench: Claude opens a page of the chat's app, outlines an element, marks the page,
+ * offers options; and asks what the person has in sight there, or one of the marks they sent, in full.
+ */
 export function appSurface(apps: Apps): Surface<AppSight, AppShow> {
   return {
     name: 'app',
     title: "the project's app",
     readSight: readAppSight,
-    tell: (sight, asking) => tellAppSight(sight, apps.running(sight.chatId), asking ?? null),
+    tell: (sight, asking) => tellAppSight(sight, apps.running(sight.chatId), asking ?? null, apps.markups?.last(asking ?? sight.chatId) ?? null),
+    ask(asking, asked) {
+      if (asked.mark === undefined) return null
+      const n = Number(asked.mark)
+      if (!Number.isInteger(n) || n < 1) throw new UserError('mark is the number of a mark the person sent: 1 and on')
+      const found = asking === null ? null : (apps.markups?.find(asking, n) ?? null)
+      return found === null
+        ? `The person sent no mark ${n} from this chat's app lately. The hub keeps their last five messages of marks, until it restarts; the message itself has each mark's line.`
+        : tellMark(found.sent, found.mark)
+    },
     async show(projectPath, chatId, asked, open) {
       const path = asked.path === undefined ? null : asked.path
       if (path !== null && (typeof path !== 'string' || !path.startsWith('/'))) throw new UserError('path is a page of the app, from its root: /settings')
       const selector = asked.selector === undefined ? null : asked.selector
       if (selector !== null && (typeof selector !== 'string' || selector.trim() === '')) throw new UserError('selector is a CSS selector of the element to outline')
       const options = readOptions(asked.options)
+      const marks = readClaudeMarks(asked.marks)
       const restart = asked.restart === true
       const view = await apps.startKnown(projectPath, chatId, restart)
       const show: AppShow = {
@@ -916,12 +872,14 @@ export function appSurface(apps: Apps): Surface<AppSight, AppShow> {
         path: path === null ? null : path.slice(0, 1000),
         selector: selector === null ? null : selector.trim().slice(0, 1000),
         note: typeof asked.note === 'string' ? asked.note.slice(0, 500) : '',
+        marks,
         options,
         at: Date.now(),
       }
       const what = [
         show.path === null ? '' : `the page ${show.path}`,
         show.selector === null ? '' : `\`${show.selector}\` outlined (the person sees whether it was found)`,
+        marks.length === 0 ? '' : `${marks.length === 1 ? 'a mark' : `${marks.length} marks`} of yours on the page (${marks.map((mark) => (mark.mark === null ? `\`${mark.selector}\`` : `on their mark ${mark.mark}`)).join(', ')})`,
         options.length === 0 ? '' : `${options.length} options to try on the page (${options.map((option, index) => `${LETTERS[index]}: ${option.label}`).join(', ')}): the person flips between them, and Build this asks you to build one`,
       ].filter((part) => part !== '')
       const run = view.run

@@ -7,8 +7,9 @@ import { access, fromSlotPage } from './auth.ts'
 import type { Config } from './config.ts'
 import { readJson } from './link.ts'
 
-/** Where the proxy answers itself, in every app: the overlay script, and the console errors it sends. */
+/** Where the proxy answers itself, in every app: the overlay script, Mark up's, and the console errors it sends. */
 export const OVERLAY_PATH = '/__schematic/overlay.js'
+export const MARKUP_PATH = '/__schematic/markup.js'
 export const LOG_PATH = '/__schematic/log'
 const OWN = '/__schematic/'
 /** What a request from a page elsewhere hears. */
@@ -115,7 +116,8 @@ export class AppProxy {
   private readonly servers: Server[] = []
   /** The WebSockets passing through: the servers do not count them as theirs once upgraded. */
   private readonly sockets = new Set<Duplex>()
-  private overlay: { mtime: number; code: string } | null = null
+  /** The scripts served, their types stripped: read again when their file changes. */
+  private readonly scripts = new Map<string, { mtime: number; code: string }>()
 
   constructor(config: Config, apps: Apps) {
     this.config = config
@@ -161,7 +163,8 @@ export class AppProxy {
     const method = request.method ?? 'GET'
     if (!fromSlotPage(request.headers, method)) return plain(response, 403, ELSEWHERE)
     const path = new URL(request.url ?? '/', 'http://app').pathname
-    if (path === OVERLAY_PATH) return this.script(response)
+    if (path === OVERLAY_PATH) return this.script(response, this.config.overlayFile)
+    if (path === MARKUP_PATH) return this.script(response, this.config.markupFile)
     if (path === LOG_PATH) return this.log(slot, request, response)
     const target = this.apps.target(slot)
     if (target === null) return plain(response, 503, 'No app is shown on this port. Open it from the App surface of a chat.')
@@ -238,13 +241,16 @@ export class AppProxy {
     upstream.end()
   }
 
-  /** The overlay, its types stripped: read again when its file changes. */
-  private async script(response: ServerResponse): Promise<void> {
-    const file = this.config.overlayFile
+  /** A script of the overlay's, its types stripped: read again when its file changes. */
+  private async script(response: ServerResponse, file: string): Promise<void> {
     const changed = (await stat(file)).mtimeMs
-    if (this.overlay?.mtime !== changed) this.overlay = { mtime: changed, code: stripTypeScriptTypes(await readFile(file, 'utf8')) }
+    let script = this.scripts.get(file)
+    if (script?.mtime !== changed) {
+      script = { mtime: changed, code: stripTypeScriptTypes(await readFile(file, 'utf8')) }
+      this.scripts.set(file, script)
+    }
     response.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' })
-    response.end(this.overlay.code)
+    response.end(script.code)
   }
 
   /** An error from the page's console, as the overlay sends it: only from the app's own page. */

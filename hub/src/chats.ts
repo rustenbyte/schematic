@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { Config } from './config.ts'
+import { type Config, shotsFolder } from './config.ts'
 import { imageOf } from './images.ts'
 import { githubRepo, projectId } from './projects.ts'
 import type { ChatEvent, ChatRecord, Store } from './store.ts'
@@ -261,6 +261,15 @@ const POLL_MS = 25_000
 /** How long an open request waits for the plugin to ask again after `{wait}`, before it counts the plugin as gone. */
 const REJOIN_MS = 30_000
 
+/**
+ * A permission rule that lets claude read a folder outside its project, as Claude Code spells an absolute path: `//`
+ * and the path, a Windows one in the POSIX form it matches (`C:\\Users\\a` as `//c/Users/a`).
+ */
+export function readRule(folder: string, platform: NodeJS.Platform = process.platform): string {
+  const path = platform === 'win32' ? `/${folder.replace(/^([A-Za-z]):/, (_, drive: string) => drive.toLowerCase()).replaceAll('\\', '/')}` : folder
+  return `Read(/${path}/**)`
+}
+
 function quote(value: string): string {
   return `'${value.replaceAll("'", `'\\''`)}'`
 }
@@ -476,7 +485,9 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
       ...(github ? GITHUB_TOOLS : []),
       ...(github && chat.worktree !== null ? GATE_TOOLS : []),
     ]
-    args.push('--allowedTools', allowed.map((tool) => `mcp__hub-link__${tool}`).join(','))
+    // And the pictures the person's markup of its app comes with, read without asking: a rule, not --add-dir, which
+    // would ask the person to trust the folder at every start.
+    args.push('--allowedTools', [...allowed.map((tool) => `mcp__hub-link__${tool}`), readRule(shotsFolder(this.config.dataDir, id))].join(','))
     // A new secret for each launch: the claude a restart (/model, /effort) replaced lives on a moment, polls and says
     // hello again, and must not pass for the new one.
     const secret = randomBytes(24).toString('base64url')

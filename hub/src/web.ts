@@ -10,13 +10,18 @@ import { type Chats, type ChatView, type HubEvent, UserError } from './chats.ts'
 import type { Config } from './config.ts'
 import { ProjectFiles } from './files.ts'
 import { type GitHub, type GitHubEvent, readGitHubEdit } from './github.ts'
+import { IMAGE_LIMIT } from './images.ts'
 import { readBytes, readJson } from './link.ts'
+import { readMarkup, tellMarkup } from './markup.ts'
 import type { MapEvent, Maps } from './maps.ts'
 import { type Project, scanProjects } from './projects.ts'
 import type { Push } from './push.ts'
 import type { Store } from './store.ts'
 import { SPEECH_LIMIT, type Speech } from './speech.ts'
 import type { ShowEvent, Surfaces } from './surfaces.ts'
+
+/** A message of marks may bring the picture of a drawing, in base 64: an image's limit and a third more. */
+const MARKUP_BODY = Math.ceil((IMAGE_LIMIT * 4) / 3) + 1024 * 1024
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -380,6 +385,22 @@ export class Web {
       await chats.send(param(context, 0), text(body.text, 'text'), body.spoken === true)
       return chats.get(param(context, 0))
     })
+    // The person's marks on the app, sent: kept (with the picture of a drawing) and typed into the chat as their message.
+    this.route('POST', '/api/chats/:id/markup', async (context) => {
+      const id = param(context, 0)
+      chats.get(id)
+      const markups = this.apps.markups
+      if (markups === null) throw new UserError('this hub keeps no markup')
+      const body = await readJson(context.request, MARKUP_BODY)
+      if (typeof body !== 'object' || body === null || Array.isArray(body)) throw new UserError('the body must be an object')
+      const given = body as Record<string, unknown>
+      const markup = readMarkup(given)
+      const picture = typeof given.picture === 'string' && given.picture !== '' ? Buffer.from(given.picture, 'base64') : null
+      if (picture !== null && picture.length > IMAGE_LIMIT) throw new UserError('the picture is too large')
+      const sent = await markups.keep(id, markup, picture)
+      await chats.send(id, tellMarkup(sent))
+      return chats.get(id)
+    })
     this.route('POST', '/api/chats/:id/unqueue', async (context) => {
       const body = await this.body(context)
       chats.unqueue(param(context, 0), Number(body.index))
@@ -410,6 +431,8 @@ export class Web {
     })
     this.route('POST', '/api/chats/:id/archive', async (context) => {
       await chats.archive(param(context, 0))
+      // The pictures its markup came with go with it.
+      await this.apps.markups?.forget(param(context, 0))
       return chats.get(param(context, 0))
     })
     // A new workflow the person left with nothing sent in it goes; one used in any way stays.
