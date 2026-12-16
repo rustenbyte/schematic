@@ -1,5 +1,7 @@
 """A plan drawn on the sheets: what it adds, changes and removes, marked as a comparison marks it."""
 
+from pathlib import Path
+
 import pytest
 from drawn import call, class_, function, module, scan, sheets_of
 
@@ -48,7 +50,7 @@ def test_a_planned_file_is_drawn_added_in_its_folder_below_the_files_there(sheet
     planning = plan(sheets, Asked(added=(Addition(name="notes.py", into="shop/billing"),)))
     assert (planning.sheet, planning.level) == ("shop.billing", Level.CONTAINER)
     assert [(p.id, p.kind, p.holder, p.path) for p in planning.proposal.added] == [
-        ("shop.billing.notes", PartKind.MODULE, "shop.billing", "/p/src/shop/billing/notes.py")
+        ("shop.billing.notes", PartKind.MODULE, "shop.billing", str(Path("/p/src/shop/billing/notes.py")))
     ]
     found = propose(sheets, planning.sheet, planning.level, planning.proposal, state="working")
     assert statuses(found) == {

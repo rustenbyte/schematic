@@ -6,6 +6,7 @@ it, as a `SheetComparison` from the scanned state to the planned one: a planned 
 or holding something planned is changed, a part named removed is removed, and so are the planned calls.
 """
 
+import os
 from collections import Counter
 from pathlib import PurePosixPath
 from typing import Literal
@@ -30,6 +31,7 @@ from schematic.sheets import (
     Unknown,
     child_of,
     parent_of,
+    slashed,
     within,
 )
 
@@ -221,7 +223,7 @@ class _Planner:
             stem = bare if kind == "folder" else PurePosixPath(bare).stem
             folder = "" if holder_id == ROOT else holder_id
             planned_id = f"{folder}.{stem}" if folder else stem
-            path = f"{holder_path}/{bare}" if holder_path else bare
+            path = f"{holder_path}{os.sep}{bare.replace('/', os.sep)}" if holder_path else bare
         else:
             stem = bare
             planned_id = f"{holder_id}.{bare}"
@@ -261,7 +263,7 @@ class _Planner:
             "/" in bare
             or found.kind not in (PartKind.CLASS, PartKind.MODULE)
             or last == found.id.rpartition(".")[2]
-            or (found.path != "" and found.path.endswith(bare.removeprefix("./")))
+            or (found.path != "" and slashed(found.path).endswith(slashed(bare).removeprefix("./")))
         )
         return found.id, "" if own else last
 
@@ -441,7 +443,7 @@ class _Drawing:
                 kind=planned.kind,
                 role=ROLES[planned.kind],
                 outside=not inside,
-                file=PurePosixPath(planned.path).name if planned.kind is PartKind.MODULE else "",
+                file=PurePosixPath(slashed(planned.path)).name if planned.kind is PartKind.MODULE else "",
                 path=planned.path,
                 service="",
                 methods=(),
@@ -457,7 +459,7 @@ class _Drawing:
             kind=found.kind,
             role=ROLES.get(found.kind, Role.LIBRARY),
             outside=not inside,
-            file=PurePosixPath(found.path).name if found.kind in (PartKind.MODULE, PartKind.CLASS) else "",
+            file=PurePosixPath(slashed(found.path)).name if found.kind in (PartKind.MODULE, PartKind.CLASS) else "",
             path=found.path,
             service="",
             methods=(),

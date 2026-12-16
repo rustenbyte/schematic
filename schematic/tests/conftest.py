@@ -16,6 +16,9 @@ from schematic.target import Package, Results, Target
 
 RUST_SAMPLE = Path(__file__).parent / "rust_sample"
 
+# The engine on a Unix socket: Windows has none, and test_engine_loopback.py tests the engine there.
+collect_ignore = ["test_engine.py"] if sys.platform == "win32" else []
+
 SAMPLE = {
     "pyproject.toml": """
 [project]

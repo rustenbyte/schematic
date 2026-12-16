@@ -2,6 +2,7 @@ import io
 import json
 import os
 import socket
+import sys
 import tempfile
 import threading
 from collections.abc import Iterator
@@ -11,8 +12,11 @@ from urllib.parse import quote
 
 import pytest
 
-from schematic.engine import Engine, EngineServer, stop_at_end_of
-from schematic.target import Results
+# Windows has no Unix socket: conftest.py leaves this file out there, and test_engine_loopback.py tests the engine.
+assert sys.platform != "win32"
+
+from schematic.engine import Engine, EngineServer, stop_at_end_of  # noqa: E402 - after the platform is known
+from schematic.target import Results  # noqa: E402
 
 
 class UnixConnection(HTTPConnection):
