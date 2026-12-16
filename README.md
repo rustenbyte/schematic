@@ -103,7 +103,8 @@ hub ─ 127.0.0.1:4410…4419  a port of its own for each chat's running app (it
   (`chat/fix-the-toolbar`) and shows under its title. The worktree shares the project's local Claude
   settings and copies what `.worktreeinclude` names (an `.env`, say); dependencies are installed in it as needed. The
   workflow's Files view reads the worktree. Archiving a workflow puts its worktree away if nothing would be lost, and its
-  branch too when all of it is merged; opening the workflow again brings the worktree back.
+  branch too when all of it is merged; opening the workflow again brings the worktree back. Claude Code asks whether
+  to trust each new worktree: the hub answers Yes, as the worktree is the project's own, and says so in the chat.
 - **Work to accept.** When a workflow's work is done, Claude pushes it, opens its pull request and puts it to you
   (`work_ready`): a card of its own in the chat, and "Work to accept" in the sidebar and in a notification. The card
   holds Claude's summary, the commits and files, the pull request's checks, the change on the schema (the default
@@ -310,6 +311,9 @@ them, and schematic does not guard against them:
 - **Every device logged in to your tailnet as an allowed login.** An unlocked phone is a shell on the Mac: there is no
   second step. In Tailscale's admin console, turn on device approval, and let only your own devices reach the Mac on
   443 and 4410–4419 with an ACL.
+- **A project's repository, in each worktree of it.** Claude Code asks whether to trust a folder before it works there,
+  as its settings and hooks can run commands. In a workflow's own worktree the hub answers Yes for you: it made the
+  worktree from the project you chose. The question for the project's own folder stays yours.
 - **The code in a worktree, once its app runs.** A permission prompt guards a tool call of Claude's. The app Claude
   wrote is your code by then: it runs with your rights, reads your files and can reach the hub.
 - **The disk.** `hub.db` holds every chat in plain text, with whatever a tool printed, and the notifications' key.

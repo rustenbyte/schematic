@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, mock, test } from 'node:test'
-import { type HubEvent, shortTitle } from './chats.ts'
+import { type HubEvent, shortTitle, trustQuestion } from './chats.ts'
 import { type Rig, rig } from './testing.ts'
 
 let r: Rig
@@ -458,6 +458,60 @@ test('a chat whose terminal ended is stopped; one idle too long is stopped', asy
   r.chats.receive(idle.id, [{ type: 'hello', sessionId: idle.sessionId, state: { status: 'idle' } }])
   await r.chats.stopIdle(Date.now() + 61 * 60_000)
   assert.equal(r.chats.get(idle.id).status, 'stopped')
+})
+
+/** Claude Code's folder trust question as its terminal shows it, the cursor on No (as it starts) or on Yes. */
+const trustScreen = (cursorOnYes: boolean) =>
+  [
+    ' Accessing workspace:',
+    ' /dev/projects/alpha/.claude/worktrees/x',
+    ' Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known open source',
+    ' This folder is part of the repository at:',
+    ' │ /dev/projects/alpha',
+    ' Saying yes trusts that whole repository, including anything added there later, and its settings can run commands.',
+    cursorOnYes ? '   No, exit' : ' ❯ No, exit',
+    cursorOnYes ? ' ❯ Yes, I trust this folder and its repository' : '   Yes, I trust this folder and its repository',
+    ' enter to confirm · esc to cancel',
+  ].join('\n')
+
+test('the trust question is read with the answer its cursor is on, and not once claude exited after it', () => {
+  assert.deepEqual(trustQuestion(trustScreen(false)), { choice: 'no' })
+  assert.deepEqual(trustQuestion(trustScreen(true)), { choice: 'yes' })
+  assert.equal(trustQuestion(' Welcome to Claude Code\n ❯ '), null)
+  assert.equal(trustQuestion(`${trustScreen(false)}\n\n claude exited with code 1\n`), null)
+})
+
+test("Claude Code's trust question is answered Yes in a chat's own worktree, once; in a project's folder it is the person's", async () => {
+  const folder = await r.chats.create({ projectPath: project() })
+  const own = await r.chats.create({ projectPath: project() })
+  r.store.updateChat(own.id, { worktree: join(project(), '.claude', 'worktrees', own.id), branch: `chat/${own.id}` })
+  r.terminal.screenText = trustScreen(false)
+  // Down moves the cursor to Yes, as in Claude Code's terminal.
+  const press = r.terminal.keys.bind(r.terminal)
+  r.terminal.keys = async (name, keys) => {
+    await press(name, keys)
+    if (keys.includes('Down')) r.terminal.screenText = trustScreen(true)
+  }
+  await r.chats.reconcile()
+  assert.deepEqual(r.terminal.pressed, [
+    { name: `ci-${own.id}`, keys: ['Down'] },
+    { name: `ci-${own.id}`, keys: ['Enter'] },
+  ])
+  const notices = r.chats.events(own.id).flatMap((event) => (event.type === 'notice' ? [event.data['text']] : []))
+  assert.match(String(notices.at(-1)), /answered Yes/)
+
+  // Still asked a moment later: the person's to answer, on the app's card, in both.
+  r.terminal.screenText = trustScreen(false)
+  const now = Date.now()
+  mock.method(Date, 'now', () => now + 5000)
+  try {
+    await r.chats.reconcile()
+  } finally {
+    mock.restoreAll()
+  }
+  assert.equal(r.terminal.pressed.length, 2)
+  assert.match(r.chats.get(folder.id).hint ?? '', /trust this folder/)
+  assert.match(r.chats.get(own.id).hint ?? '', /trust this folder/)
 })
 
 test('a new chat left with nothing sent goes, with all that was kept of it', async () => {

@@ -7,8 +7,9 @@ import { promisify } from 'node:util'
 /**
  * Each chat's own git worktree of its project, on a branch of its own: chats then work side by side without changing
  * each other's files or branch, and each one's work goes in through a pull request. They lie where `claude --worktree`
- * puts its own, in the project's `.claude/worktrees/`: the project's folder trust and Claude's memory of the project
- * cover them, and the map's scans pass over them.
+ * puts its own, in the project's `.claude/worktrees/`: Claude's memory of the project covers them, and the map's scans
+ * pass over them. Claude Code asks whether to trust each new one all the same, and the hub answers that itself
+ * (`trustWorktree` in chats.ts).
  */
 
 const run = promisify(execFile)
