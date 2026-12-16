@@ -162,6 +162,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
             <li>
               <strong>A new workflow</strong>: the <app-icon class="inline" name="plus" [size]="13" /> beside a project in the sidebar, or New workflow
               on the project's page or the Overview (which asks for the project). It opens at once; your first message names it.
+              Leave it with nothing sent and nothing in its box, and it goes again.
             </li>
             <li>
               Every workflow's chat is an ordinary <code>claude</code> in its own terminal on the Mac, on your own subscription. What you send reaches

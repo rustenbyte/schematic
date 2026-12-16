@@ -459,6 +459,48 @@ test('a chat whose terminal ended is stopped; one idle too long is stopped', asy
   assert.equal(r.chats.get(idle.id).status, 'stopped')
 })
 
+test('a new chat left with nothing sent goes, with all that was kept of it', async () => {
+  const heard: HubEvent[] = []
+  r.chats.on('hub', (event) => heard.push(event))
+  const chat = await r.chats.create({ projectPath: project() })
+  r.chats.receive(chat.id, [{ type: 'hello', sessionId: chat.sessionId, state: { status: 'idle' } }])
+  const secret = r.store.chat(chat.id)!.secret
+  assert.ok(r.chats.linked(chat.id, secret))
+  assert.equal(await r.chats.discard(chat.id), true)
+  assert.equal(r.store.chat(chat.id), undefined)
+  assert.deepEqual(r.store.events(chat.id), [])
+  assert.equal(r.terminal.running.size, 0)
+  assert.deepEqual(heard.at(-1), { kind: 'gone', chatId: chat.id })
+  assert.deepEqual(r.chats.list(), [])
+  assert.throws(() => r.chats.get(chat.id), /no chat/)
+  // Its claude, gone, can no longer reach the hub.
+  assert.equal(r.chats.linked(chat.id, secret), undefined)
+})
+
+test('a chat used in any way stays when left: a message, one waiting, one typed at the terminal, a name, a model', async () => {
+  const sent = await r.chats.create({ projectPath: project() })
+  r.chats.receive(sent.id, [{ type: 'hello', sessionId: sent.sessionId, state: { status: 'idle' } }])
+  await r.chats.send(sent.id, 'hello there')
+  r.chats.receive(sent.id, [{ type: 'prompt', text: 'hello there', origin: { kind: 'composer' } }])
+  const waiting = await r.chats.create({ projectPath: project() })
+  await r.chats.send(waiting.id, '/compact')
+  const typed = await r.chats.create({ projectPath: project() })
+  r.chats.receive(typed.id, [
+    { type: 'hello', sessionId: typed.sessionId, state: { status: 'idle' } },
+    { type: 'prompt', text: '/help', origin: { kind: 'terminal' } },
+  ])
+  const named = await r.chats.create({ projectPath: project() })
+  r.chats.rename(named.id, 'Later: the toolbar')
+  const model = await r.chats.create({ projectPath: project() })
+  await r.chats.send(model.id, '/model haiku')
+  for (const chat of [sent, waiting, typed, named, model]) {
+    assert.equal(await r.chats.discard(chat.id), false, chat.id)
+    assert.ok(r.store.chat(chat.id))
+  }
+  // Their claude runs on.
+  assert.equal(r.chats.get(sent.id).status, 'idle')
+})
+
 test('a chat the hub stopped stays stopped when its dying plugin polls once more, with no second notice', async () => {
   const chat = await r.chats.create({ projectPath: project() })
   r.chats.receive(chat.id, [{ type: 'hello', sessionId: chat.sessionId, state: { status: 'idle' } }])

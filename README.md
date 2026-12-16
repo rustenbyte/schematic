@@ -211,9 +211,10 @@ All settings live in `~/.schematic/config.json`. Everything is optional:
 | `appPorts` | `[4410, …, 4419]` | the ports a chat's running app is shown on, one each, on 127.0.0.1; `ops/tailscale-serve.sh` serves them on the tailnet |
 | `overlayFile` | `web/src/overlay/overlay.ts` of this repository | the script added to the app's pages, to point at its elements |
 
-New workflow opens one at once, with nothing to fill in: its first message names it. Its first line stands for a
-moment, until the chat's own claude has said the message in a few words (Haiku, through your subscription, as Claude
-Code names its sessions); those words become the workflow's name and its branch's. The chat shows the model
+New workflow opens one at once, with nothing to fill in: its first message names it. Left with nothing sent and an
+empty box, it goes again, with its claude, worktree and branch. Its first line stands for a moment, until the chat's
+own claude has said the message in a few words (Haiku, through your subscription, as Claude Code names its sessions);
+those words become the workflow's name and its branch's. The chat shows the model
 and effort it runs on. `/model opus` or `/effort high` (or `default`) changes them for that chat alone: the hub restarts
 its claude with `--model` and `--effort`, and the conversation goes on. The app never types Claude Code's own `/model`
 or `/effort` into a chat, because they would save the value as your default for every new session.

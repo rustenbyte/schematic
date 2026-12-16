@@ -340,6 +340,8 @@ export class Web {
       await chats.archive(param(context, 0))
       return chats.get(param(context, 0))
     })
+    // A new workflow the person left with nothing sent in it goes; one used in any way stays.
+    this.route('POST', '/api/chats/:id/discard', async (context) => ({ discarded: await chats.discard(param(context, 0)) }))
     this.route('POST', '/api/chats/:id/asks/:ask', async (context) => {
       const body = await this.body(context)
       chats.answer(param(context, 0), param(context, 1), {

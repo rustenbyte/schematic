@@ -64,6 +64,18 @@ test('the api lists projects and makes a chat from the app', async () => {
   assert.equal((made.body as { title: string }).title, 'One')
 })
 
+test('the app discards a new chat it left with nothing sent; one with a message stays', async () => {
+  const [alpha] = (await call({ path: '/api/projects' })).body as { id: string }[]
+  const made = (await call({ method: 'POST', path: `/api/projects/${alpha!.id}/chats`, headers: app, body: {} })).body as { id: string }
+  const kept = (await call({ method: 'POST', path: `/api/projects/${alpha!.id}/chats`, headers: app, body: {} })).body as { id: string }
+  await call({ method: 'POST', path: `/api/chats/${kept.id}/send`, headers: app, body: { text: 'hello' } })
+  assert.equal((await call({ method: 'POST', path: `/api/chats/${made.id}/discard`, body: {} })).status, 403)
+  assert.deepEqual(await call({ method: 'POST', path: `/api/chats/${made.id}/discard`, headers: app, body: {} }), { status: 200, body: { discarded: true } })
+  assert.equal((await call({ path: `/api/chats/${made.id}` })).status, 400)
+  assert.deepEqual(await call({ method: 'POST', path: `/api/chats/${kept.id}/discard`, headers: app, body: {} }), { status: 200, body: { discarded: false } })
+  assert.deepEqual(((await call({ path: '/api/chats' })).body as { id: string }[]).map((chat) => chat.id), [kept.id])
+})
+
 test('a change without the app header is refused, so another site cannot send prompts', async () => {
   const [alpha] = (await call({ path: '/api/projects' })).body as { id: string }[]
   const refused = await call({ method: 'POST', path: `/api/projects/${alpha!.id}/chats`, body: {} })

@@ -281,6 +281,24 @@ export class Store {
     return (rows as Row[]).map(chatOf)
   }
 
+  /** Takes a chat away with everything kept of it: its events, turns and work. */
+  removeChat(id: string): void {
+    this.db.exec('begin')
+    try {
+      for (const table of ['events', 'turns', 'works']) this.db.prepare(`delete from ${table} where chat_id = ?`).run(id)
+      this.db.prepare('delete from chats where id = ?').run(id)
+      this.db.exec('commit')
+    } catch (error) {
+      this.db.exec('rollback')
+      throw error
+    }
+  }
+
+  /** Whether a chat has an event of this type. */
+  hasEvent(chatId: string, type: string): boolean {
+    return this.db.prepare('select 1 from events where chat_id = ? and type = ? limit 1').get(chatId, type) !== undefined
+  }
+
   updateChat(id: string, patch: Partial<Omit<ChatRecord, 'id'>>): void {
     const entries = Object.entries(patch) as [keyof typeof COLUMNS, unknown][]
     if (entries.length === 0) return
