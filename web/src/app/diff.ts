@@ -75,14 +75,15 @@ export function diffStats(lines: readonly DiffLine[]): { added: number; removed:
     .diff { overflow-x: auto; font: var(--fs-sm)/1.6 var(--mono); background: var(--surface); }
     table { border-collapse: collapse; min-width: 100%; }
     td { padding: 0 var(--s2); vertical-align: top; }
-    .num { width: 1%; min-width: 36px; color: var(--faint); text-align: right; user-select: none; white-space: nowrap; font-size: var(--fs-xs); opacity: 0.8; }
+    /* The numbers and the marks are dimmed in their colours, never with opacity: that makes each cell a layer of its own for the browser to put together, thousands in a long workflow, at every key typed. */
+    .num { width: 1%; min-width: 36px; color: color-mix(in srgb, var(--faint) 80%, transparent); text-align: right; user-select: none; white-space: nowrap; font-size: var(--fs-xs); }
     tr:not(.gap) .num + .num { border-right: 1px solid var(--border); }
     .code { white-space: pre; padding-left: 0; }
-    .mark { display: inline-block; width: 1.6em; text-align: center; user-select: none; opacity: 0.75; }
+    .mark { display: inline-block; width: 1.6em; text-align: center; user-select: none; color: color-mix(in srgb, currentColor 75%, transparent); }
     tr.add { background: var(--add); color: var(--add-text); }
-    tr.add .num { background: var(--add-strong); color: var(--add-text); opacity: 0.75; }
+    tr.add .num { background: color-mix(in srgb, var(--add-strong) 75%, transparent); color: color-mix(in srgb, var(--add-text) 75%, transparent); }
     tr.del { background: var(--del); color: var(--del-text); }
-    tr.del .num { background: var(--del-strong); color: var(--del-text); opacity: 0.75; }
+    tr.del .num { background: color-mix(in srgb, var(--del-strong) 75%, transparent); color: color-mix(in srgb, var(--del-text) 75%, transparent); }
     .gap { color: var(--faint); background: var(--surface-2); padding: 3px var(--s3); font-size: var(--fs-xs); }
     .more { padding: 6px var(--s3); color: var(--faint); font: var(--fs-xs) var(--sans); border-top: 1px solid var(--border); }
   `,

@@ -271,7 +271,8 @@ const FIRST_EVENTS = 800;
     .ctx-pct { font-variant-numeric: tabular-nums; min-width: 28px; }
     .cost { font-size: var(--fs-sm); color: var(--muted); font-variant-numeric: tabular-nums; padding: 0 var(--s1); }
     .conversation { flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
-    .scroller { flex: 1; overflow-y: auto; overscroll-behavior: contain; scroll-padding-bottom: var(--s6); }
+    /* As tall as the room the box leaves it, whatever it holds (contain: size). Otherwise each key typed in the box has the browser size it by what it holds first: its scrollbar goes and comes back, and where a scrollbar takes room (Windows) the whole conversation is laid out and drawn again. */
+    .scroller { flex: 1; overflow-y: auto; overscroll-behavior: contain; scroll-padding-bottom: var(--s6); contain: size; }
     .items { max-width: var(--measure); margin: 0 auto; padding: var(--s6) var(--s5) var(--s4); display: flex; flex-direction: column; gap: var(--s3); font-size: var(--fs-body); line-height: 1.65; }
     @media (max-width: 640px) { .items { padding: var(--s4) var(--s3) var(--s3); } }
     .earlier { align-self: center; margin-bottom: var(--s2); }
