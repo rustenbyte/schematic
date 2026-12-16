@@ -115,3 +115,14 @@ def test_a_search_is_answered_with_what_it_found(states: States) -> None:
     assert json.loads(ask(states, "states/working/find")) == {"matches": [], "total": 0}
     with pytest.raises(SchematicError, match="no limit 'many'"):
         ask(states, "states/working/find?q=shop&limit=many")
+
+
+def test_the_outline_is_answered_with_a_class_of_data_drawn_by_its_file(states: States) -> None:
+    nodes = {node["key"]: node for node in json.loads(ask(states, "states/working/outline"))["nodes"]}
+    assert (nodes["shop"]["holder"], nodes["shop"]["kind"]) == (None, "folder")
+    assert (nodes["shop.errors"]["holder"], nodes["shop.errors"]["name"]) == ("shop", "errors.py")
+    assert (nodes["shop.errors.ShopError"]["holder"], nodes["shop.errors.ShopError"]["id"]) == (
+        "shop.errors",
+        "shop.errors",
+    )
+    assert nodes["shop.store.MemoryOrders"]["id"] == "shop.store.MemoryOrders"

@@ -40,7 +40,7 @@ def _state(sheets: Sheets, rest: list[str], query: dict[str, list[str]]) -> Base
             return sheets.sheet(sheet_id, level_of(query))
         case ["sheets", sheet_id, "flows"]:
             return sheets.flows(sheet_id, level_of(query))
-        case ["point" | "find" as asked]:
+        case ["point" | "find" | "outline" as asked]:
             return _named(sheets, asked, query)
         case ["parts", part_id]:
             return sheets.detail(part_id, folder=query.get("kind") == ["package"])
@@ -48,7 +48,10 @@ def _state(sheets: Sheets, rest: list[str], query: dict[str, list[str]]) -> Base
 
 
 def _named(sheets: Sheets, asked: str, query: dict[str, list[str]]) -> BaseModel:
-    """Where the elements `?name=` names stand (`point`), or what a part of a name finds (`find`, with `?q=`)."""
+    """What a state's names answer: where the elements `?name=` names stand (`point`), what a part of a name finds
+    (`find`, with `?q=`), or all of them as a tree (`outline`)."""
+    if asked == "outline":
+        return sheets.outline()
     if asked == "find":
         return sheets.find(query.get("q", [""])[-1], limit=limit_of(query))
     sheet = query.get("sheet", [None])[-1]

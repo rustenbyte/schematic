@@ -426,3 +426,27 @@ def test_a_search_answers_as_many_as_asked_and_says_how_many_there_are(sheets: S
     assert (len(finding.matches), finding.total > 2) == (2, True)
     assert sheets.find("   ") == Finding(matches=(), total=0)
     assert sheets.find("basket") == Finding(matches=(), total=0)
+
+
+def test_the_outline_is_the_folders_then_their_files_then_the_classes_in_each_file(sheets: Sheets) -> None:
+    assert [(node.key, node.holder, node.name, node.kind) for node in sheets.outline().nodes] == [
+        (ROOT, None, "layers", FoundKind.FOLDER),
+        ("api", ROOT, "api", FoundKind.FOLDER),
+        ("backend", ROOT, "backend", FoundKind.FOLDER),
+        ("backend.controllers", "backend", "controllers", FoundKind.FOLDER),
+        ("backend.services", "backend", "services", FoundKind.FOLDER),
+        ("common", ROOT, "common", FoundKind.FOLDER),
+        ("common.clock", "common", "clock.py", FoundKind.FILE),
+        ("backend.controllers.orders", "backend.controllers", "orders.py", FoundKind.FILE),
+        ("api.routes", "api", "routes.py", FoundKind.FILE),
+        ("backend.services.store", "backend.services", "store.py", FoundKind.FILE),
+        ("backend.vocabulary", "backend", "vocabulary.py", FoundKind.FILE),
+        ("backend.services.store.Store", "backend.services.store", "Store", FoundKind.CLASS),
+    ]
+
+
+def test_a_node_of_the_outline_names_the_element_a_sheet_draws_for_it(sheets: Sheets) -> None:
+    nodes = sheets.outline().nodes
+    assert [node.id for node in nodes] == [node.key for node in nodes]
+    for node in nodes:
+        assert [pointed.id for pointed in sheets.point([node.id]).found] == [node.id]

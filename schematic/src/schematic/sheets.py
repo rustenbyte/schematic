@@ -303,6 +303,31 @@ class Finding(BaseModel):
     total: int
 
 
+class OutlineNode(BaseModel):
+    """A folder, a file that defines something, or a class, in the outline of the code.
+
+    `key` names the node and `holder` the node that holds it: a folder is held by the folder above it (the top one
+    by none), a file by its folder and a class by its file. `id` is the element a sheet draws for it, as a `Match`
+    has it: a folder's own sheet goes by it, and a class of data is drawn by its file.
+    """
+
+    model_config = FROZEN
+
+    key: str
+    holder: str | None
+    name: str
+    kind: FoundKind
+    id: str
+
+
+class Outline(BaseModel):
+    """The code as a tree: every folder, then the files of each, then the classes of each file."""
+
+    model_config = FROZEN
+
+    nodes: tuple[OutlineNode, ...]
+
+
 class FunctionRef(BaseModel):
     """A function a flow ran: the part of the sheet it stands at, and its method there ("" for a box or no part)."""
 
@@ -797,6 +822,51 @@ class Sheets:
         )
         most = max(0, min(limit, FOUND_MOST))
         return Finding(matches=tuple(findables[n].match for *_, n in found[:most]), total=len(found))
+
+    def outline(self) -> Outline:
+        """The folders, the files in each that define something, and the classes in each file.
+
+        The folders come first, each after the folder that holds it and the subfolders of a folder by layer, as the
+        index has them; then the files, by their names; then the classes, each file's as the file writes them. A
+        folder's own module is the folder, so it is no file here.
+        """
+        folders = (
+            OutlineNode(
+                key=self._public(folder),
+                holder=None if folder == self._top else self._public(parent_of(folder)),
+                name=self._title(folder),
+                kind=FoundKind.FOLDER,
+                id=self._public(folder),
+            )
+            for folder in self._order
+        )
+        modules = sorted(
+            (module for module in self._defining if module in self._modules and module not in self._folders),
+            key=lambda module: (self._modules[module].lower(), module),
+        )
+        files = (
+            OutlineNode(
+                key=module,
+                holder=self._public(self._holder(module)),
+                name=self._modules[module],
+                kind=FoundKind.FILE,
+                id=module,
+            )
+            for module in modules
+        )
+        listed = frozenset(modules)
+        classes = (
+            OutlineNode(
+                key=found.fullname,
+                holder=found.module,
+                name=found.fullname[len(found.module) + 1 :],
+                kind=FoundKind.CLASS,
+                id=self.part_of(found.fullname),
+            )
+            for found in sorted(self._classes.values(), key=lambda found: (found.module, found.line, found.fullname))
+            if found.module in listed
+        )
+        return Outline(nodes=(*folders, *files, *classes))
 
     def _findable(self) -> tuple[Findable, ...]:
         """What a search can find: the folders, the files that define something, the classes, and the functions
