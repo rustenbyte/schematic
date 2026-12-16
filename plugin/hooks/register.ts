@@ -115,14 +115,16 @@ const SHOWING_IMAGES =
 
 /**
  * What Claude learns at each session start: a choice it puts to the person (AskUserQuestion) comes with what speaks for
- * and against each option, which the chat shows as a list, and a recommendation stands on its merits.
+ * and against each option, which the chat shows as a list, and a recommendation stands on its merits. A choice it sets
+ * out in its reply instead gets the same lines, not one recommendation alone.
  */
 const WEIGHING_OPTIONS =
   'When you ask the person to choose (AskUserQuestion), write each option\'s description as its pros and cons, one ' +
   'per line: "+ " and what speaks for it, "- " and what speaks against it, a few words each, weighed on the same ' +
   'points across the options (effort is one point, not the deciding one). schematic shows them as a list. Mark an ' +
   'option (Recommended) only where its pros and cons, weighed, make it the better choice, never because it is the ' +
-  'least work; where none clearly is, recommend none.'
+  'least work; where none clearly is, recommend none. When you set out a choice for them in your reply instead, give ' +
+  'each option the same "+ " and "- " lines there, rather than naming only the one you would pick.'
 
 /**
  * What the plan-mode reminder gains where the schema is there: walk the plan on it before asking to leave plan mode. The
