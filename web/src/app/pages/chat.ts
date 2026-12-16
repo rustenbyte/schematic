@@ -253,6 +253,7 @@ const FIRST_EVENTS = 800;
             (failed)="error.set($event)"
             (interrupt)="interrupt()"
             (unqueue)="unqueue($event)"
+            (sendNow)="sendNow()"
             (cycleMode)="cycleMode()"
           />
         </div>
@@ -687,6 +688,12 @@ export class ChatPage implements OnDestroy {
 
   protected unqueue(index: number): void {
     void this.act(() => this.api.unqueue(this.chatId(), index));
+  }
+
+  /** Claude stops, and the queued messages go to it now, together. */
+  protected sendNow(): void {
+    this.stick = true;
+    void this.act(() => this.api.sendNow(this.chatId()));
   }
 
   protected start(): void {
