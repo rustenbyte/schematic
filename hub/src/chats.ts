@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { type Config, shotsFolder } from './config.ts'
 import { imageOf } from './images.ts'
 import { githubRepo, projectId } from './projects.ts'
-import type { ChainRecord, ChainState, ChatEvent, ChatRecord, Store } from './store.ts'
+import type { ChainRecord, ChainStepState, ChainState, ChatEvent, ChatRecord, Store } from './store.ts'
 import type { Terminal } from './tmux.ts'
 import { canBranch, currentBranch, makeWorktree, moveWorktree, nameBranch, removeWorktree, restoreWorktree } from './worktrees.ts'
 
@@ -46,10 +46,10 @@ export type ChatView = Omit<ChatRecord, 'secret' | 'chain'> & {
 }
 
 /**
- * What a chat is of a chain: one of its steps (`step`, from 1, of `of`), or the workflow that planned it (`step` null).
- * `state` is the chain's.
+ * What a chat is of a chain: one of its steps (`step`, from 1, of `of`, where the step stands `stepState`), or the
+ * workflow that planned it (`step` null). `state` is the chain's; `plannedIn` the workflow that planned it.
  */
-export type ChatChain = { id: string; title: string; step: number | null; of: number; state: ChainState }
+export type ChatChain = { id: string; title: string; step: number | null; of: number; state: ChainState; plannedIn: string; stepState: ChainStepState | null }
 
 /**
  * How the chains reach into the chats (chains.ts): what a chat is of one, and the answer a request gets when nobody is

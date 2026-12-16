@@ -235,7 +235,15 @@ export class Chains {
     const chain = chat.chain === null ? this.store.chainsPlannedIn(chatId).find((planned) => planned.state !== 'superseded') : this.store.chain(chat.chain)
     if (chain === undefined) return null
     const index = chat.chain === null ? -1 : chain.steps.findIndex((step) => step.chatId === chatId)
-    return { id: chain.id, title: chain.title, step: index === -1 ? null : index + 1, of: chain.steps.length, state: chain.state }
+    return {
+      id: chain.id,
+      title: chain.title,
+      step: index === -1 ? null : index + 1,
+      of: chain.steps.length,
+      state: chain.state,
+      plannedIn: chain.chatId,
+      stepState: index === -1 ? null : (chain.steps[index]?.state ?? null),
+    }
   }
 
   /** The chain and step a chat is, where it is one. */

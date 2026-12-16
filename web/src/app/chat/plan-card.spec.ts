@@ -19,6 +19,7 @@ const shown: ToolItem = {
 
 const planned = (changes: Partial<PlanItem> = {}): PlanItem => ({
   kind: 'plan',
+  auto: false,
   key: 'tool:p1',
   id: 'p1',
   askId: 'k1',

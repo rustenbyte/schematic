@@ -1,5 +1,5 @@
 import { Injectable, signal } from '@angular/core';
-import type { AppView, Chat, ChatEvent, Delta, GitHubView, Limits, MapView, Shown } from './api';
+import type { AppView, Chain, Chat, ChatEvent, Delta, GitHubView, Limits, MapView, Shown } from './api';
 
 type Listener = { onEvent: (event: ChatEvent) => void; onDelta: (delta: Delta) => void };
 
@@ -20,6 +20,8 @@ export class Live {
   readonly github = signal<ReadonlyMap<string, GitHubView>>(new Map());
   /** The latest of each chat's app the stream told of: its servers starting, running, stopping, their output. */
   readonly apps = signal<ReadonlyMap<string, AppView>>(new Map());
+  /** The latest of each chain the stream told of, by its id: drafted, edited, a step on, paused, done. */
+  readonly chains = signal<ReadonlyMap<string, Chain>>(new Map());
   /** The latest thing a chat's Claude showed on a surface of a project (its map, its files), with the project's folder. */
   readonly shown = signal<Shown | null>(null);
   /** When each chat's Claude last showed something on each surface (`chatId surface`), as this device heard it. */
@@ -68,6 +70,9 @@ export class Live {
       const { chatId, app } = JSON.parse((message as MessageEvent).data) as { chatId: string; app: AppView };
       this.apps.update((all) => new Map(all).set(chatId, app));
     });
+    source.addEventListener('chain', (message) => {
+      this.rememberChain((JSON.parse((message as MessageEvent).data) as { chain: Chain }).chain);
+    });
     source.addEventListener('show', (message) => {
       const { projectPath, surface, show } = JSON.parse((message as MessageEvent).data) as Shown;
       this.shown.set({ projectPath, surface, show } as Shown);
@@ -89,6 +94,13 @@ export class Live {
   remember(chat: Chat): void {
     if (this.gone().has(chat.id)) return;
     this.chats.update((chats) => new Map(chats).set(chat.id, chat));
+  }
+
+  /** A chain as the hub has it now, from the stream or an answer: the newest of the two stays. */
+  rememberChain(chain: Chain): void {
+    const known = this.chains().get(chain.id);
+    if (known !== undefined && known.at > chain.at) return;
+    this.chains.update((chains) => new Map(chains).set(chain.id, chain));
   }
 
   /** A chat taken away: no list shows it any more. */

@@ -54,7 +54,11 @@ plugin's events, the hub stores:
   `work.superseded{workId, by}`. A work of schematic itself, accepted into the folder the hub runs from, then records
   how far schematic came with it, each step replacing the last: `work.live{workId, state: 'building'}`,
   `{state: 'restarting', built}`, `{state: 'live', built, head}`, `{state: 'manual', built, reason}` (a hub launchd
-  does not keep running is not restarted) or `{state: 'failed', error}`.
+  does not keep running is not restarted) or `{state: 'failed', error}`;
+- the chains' (below): `chain.draft{chainId, toolUseId?}` in the workflow that drafted one, `chain.superseded{chainId}`
+  when it drafted another in its place, and `chain.step{chainId, step, of, title, plannedIn}` as a step's workflow's
+  first event. A message the chain typed has `chain: true` on its `prompt` (as one spoken has `spoken: true`), an answer
+  it gave has `auto: true` on its `permission.answer`, and a work it sent back has `by: 'chain'` on its `work.returned`.
 
 The mode a `hello` or `mode` reports becomes the chat's `permissionMode`, so that a resume (after an idle stop, say)
 starts claude in it again. The model and effort a `hello` or `model` reports are only shown (the chat's `reported`);
@@ -225,6 +229,40 @@ each container above them; a sheet counts the changes inside it, and draws a nei
 The chat's `review` is `{workId, title, at}` while it has open work: it counts as waiting for the person, and the turn
 that presented it notifies "Work to accept: <title>".
 
+### `POST /link/:chat/chain`
+
+Chains of workflows (`hub/src/chains.ts`): steps run one after another, each in a workflow of its own (its own context),
+unattended, each one's work merged into the chain's branch (`base`, a release branch) before the next starts.
+
+Claude drafts one with the plugin's `chain_plan {title, goal, base?, steps: [{title, brief, issue?}]}`, which posts
+`{plan, toolUseId?}` here. The plugin offers it beside `work_ready`, and like it, it never asks. The hub checks the
+draft (1 to 20 steps, each with a title and a brief; `base`, by default the workflow's own, a branch of the remote as
+`git ls-remote` has it), stands the workflow's draft before it aside (`superseded`, `chain.superseded`), keeps it in
+`chains` as a `draft`, records `chain.draft` and answers 200 `{text}`. The person changes the draft and starts it from
+the app (below); a step's workflow cannot draft one.
+
+A chain that runs makes each step's workflow when the one before it was accepted: on `<remote>/<base>` as fetched then
+(`baseChosen`), in the `auto` permission mode, its `chain` the chain's id, its branch named after the step. Its claude
+starts with `CI_CHAIN` (on Windows the words themselves, `--append-system-prompt`): nobody attends it, a question takes
+the option marked recommended, a plan is approved, the step ends with `work_ready`, and `chain_blocked {why}` (which the
+plugin offers with `CI_CHAIN` only, and which posts `{blocked: {why}}` here) stops the chain for the person. The hub
+types the step's prompt as the chain's (`chain: true`): which step it is, the goal, the steps before it with their pull
+requests and summaries, its brief and issue, and the titles of the steps after it.
+
+While the chain runs, the hub answers a step's AskUserQuestion at once, each question with the options whose label says
+`(Recommended)` (several joined by `, ` where it may pick more), else the first, and approves its ExitPlanMode; the
+answer has `auto: true`. Any other request waits for the person, and notifies "Step N needs you". On `work.ready` it
+reads the pull request every 30 s: checks passing (or none, after 90 s) and mergeable, it accepts it as the person's
+Accept does, and starts the next step; failing checks or a conflict go back as the chain's message (`sendBack` with
+`by: 'chain'`, typed as `Not accepted yet, says the chain: …`), three times at most; a pull request closed, a branch
+moved, checks still running after an hour, or a fourth send-back pause the chain. A step whose turn ends with nothing
+presented, nothing queued and nothing asked is told to go on, twice at most, or, where the account's usage limit is
+used up, is told so once it resets (`wakeAt`). Whatever the chain cannot get past pauses it with its `reason`, a notice
+in the step's workflow, and a notification. After the last step it is `done`.
+
+Chains are kept in the database (`chains`, and the `chain` of each step's chat) and go on after the hub restarts: a
+step's work accepted meanwhile moves the chain on, an open one is checked again.
+
 ## Hub → claude
 
 The hub types into the chat's tmux session: `load-buffer`, then `paste-buffer -p`, then `Enter`. It types the next
@@ -269,6 +307,9 @@ All routes live under `/api`. Every request that changes something needs `X-CI: 
 | `GET /api/chats/:id/works/:work` | where the work's pull request stands now: `{state: open\|closed\|merged, checks: passing\|failing\|running\|none, mergeable: yes\|conflicts\|unknown, draft, moved}` |
 | `POST /api/chats/:id/works/:work/accept` | `{}`: accepts the open work, answering the chat (below) |
 | `POST /api/chats/:id/works/:work/return` | `{note}` (required): sends it back, typing `Not accepted yet: <note>` into the chat as the person's message |
+| `GET /api/projects/:id/chains` | the project's chains, the newest first, those drafted again left out: `[{id, projectId, projectPath, chatId, state: draft\|running\|paused\|done\|stopped\|superseded, title, goal, base, reason, wakeAt, steps: [{title, brief, issue, state: waiting\|working\|checking\|accepted\|dropped, chatId, workId, pull, summary, checkingSince, nudges, sentBack}], createdAt, at}]` |
+| `GET /api/chains/:id`, `PATCH` the same path | a chain; change `{title?, goal?, steps?: [{title, brief, issue?}]}`: in a draft all its steps, once started the steps not started yet |
+| `POST /api/chains/:id/{start,pause,resume,stop}` | `{}`: starts a draft (its first step at once), pauses a running chain (nothing more is answered, accepted or started for it), resumes it at the step it stopped at, stops it (the steps not started are dropped); each answers the chain |
 | `GET /api/usage?days=` | `{limits, days: [{day, projectPath, turns, …tokens}]}` |
 | `GET /api/projects/:id/tree?path=` | a folder: `{path, entries: [{name, kind: dir\|file, link?, ignored?}], truncated?}` |
 | `GET /api/projects/:id/file?path=` | `{path, size, modifiedAt, kind: text\|binary\|image, text?, truncated?}` (the first MiB) |
@@ -420,6 +461,9 @@ The stream sends:
   note, at}`, on `github` `{chatId, view, milestone, project, lit: [{number, title}], where, note, at}`, on the `app`
   `{chatId, path, selector, note, options, at}`;
 - `app` (`{projectPath, chatId, app}`) when a chat's app changes;
+- `chain` (`{chain}`, as `GET /api/chains/:id` has it) when a chain changes: drafted, edited, started, a step on,
+  paused, done. A chat's `chain` is `{id, title, step, of, state, plannedIn, stepState}` where it is a step of one
+  (`step` from 1) or planned one (`step` null, its newest);
 - with `chat=`, that chat's `event` messages (each with `id: seq`, so `Last-Event-ID` resumes) and its `delta`
   messages;
 - `ready` once it has caught up, and a ping every 20 s.
@@ -436,6 +480,8 @@ too. The hub posts only to the push services of Apple, Google, Mozilla and Micro
 When a main-loop `turn.end` arrives, the hub sends a notification to every device, unless:
 
 - the turn was a subagent's (`agentId`), or was interrupted (`reason: 'aborted'`);
+- the chat is a step of a chain that runs: the chain notifies what needs the person instead (a step's request, a
+  pause and why, the chain done), each opening the workflow it is about;
 - more messages are queued, so the next turn starts at once;
 - someone is using the chat. Each open app names the chat it shows with `POST /api/presence` while its window is
   visible, focused and had a key, click, touch or scroll in the last two minutes. It renews that every 20 s and says

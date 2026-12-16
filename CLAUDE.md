@@ -91,6 +91,13 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
     project's page, and its folder switched to one (`switchBranch`): never schematic's own (`runsHub`), never under
     changes not committed. A branch looked at is read from git at its commit (`files.ts`, `at=`) and its schema is that
     commit scanned (`scanRevision`): the folder is not touched.
+  - `chains.ts`: chains of workflows: a milestone's steps run one after another, each in a workflow of its own (its own
+    context), unattended, each one's work merged into the chain's branch (a release branch) before the next starts.
+    Claude drafts one (`chain_plan`), the person changes and starts it on its card. While it runs, a step's questions
+    take the recommended option and its plan is approved (`answerFor`, through `Chats.useChains`); its work is accepted
+    once its checks pass, failing checks and conflicts go back to it as the chain's message, a step that stops is told
+    to go on; what it cannot get past (a request auto mode leaves, `chain_blocked`) pauses it and notifies. Kept in the
+    database, it goes on after a restart (`recover`).
   - `worktrees.ts`: each chat's own git worktree and branch: made from the remote's default branch for a start, then
     moved in place onto the branch the work builds on, as the chat's Claude chooses it from the request
     (`workflow_base`; the chat's `base`, which its PR goes into), named after the chat, put away when it is archived
@@ -119,6 +126,10 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
   Results go to `~/.cache/schematic/`, never into the project.
 - `web/`: an Angular 22 app (zoneless, signals, OnPush, standalone, no NgModules) with Vitest.
   - `chat-model.ts`: turns events into items.
+  - `chat/chain-card.ts`: a chain Claude drafted: the draft to change (title, goal, steps moved with Alt+↑/↓ or taken
+    out) and Start chain (no key, as Accept); once started, each step's state in words with one mark, its workflow and
+    pull request, Pause, Resume and Stop (asked first). A step's workflow opens with which step it is
+    (`chain-step`), and the sidebar nests the steps under the workflow that planned them (`withSteps`).
   - `chat/work-card.ts`: work to accept: Claude's summary, the PR and its checks, the change on the schema, Claude's
     walk, Accept changes (no key: a stray letter must never merge) and Send back (N).
   - `pages/chat.ts`: the chat view.

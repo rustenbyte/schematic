@@ -62,6 +62,8 @@ const ICONS: Record<IconName, readonly string[]> = {
   play: ['M7 4l13 8-13 8z'],
   power: ['M12 3v9', 'M18.4 6.6a9 9 0 1 1-12.8 0'],
   stop: ['M7 7h10v10H7z'],
+  pause: ['M9 5v14', 'M15 5v14'],
+  chain: ['M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7', 'M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7'],
   mic: ['M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z', 'M19 11a7 7 0 0 1-14 0', 'M12 18v3'],
   logo: ['M7 5h10a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z', 'M10 5a2 2 0 0 0 4 0', 'M2 9h4M2 12h4M2 15h4M18 9h4M18 12h4M18 15h4'],
   panel: ['M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z', 'M15 3v18'],
@@ -89,7 +91,7 @@ export type IconName =
   | 'info' | 'x-circle' | 'check-circle' | 'question' | 'folder' | 'branch' | 'chat' | 'thumbs-up' | 'thumbs-down' | 'grid' | 'gauge' | 'copy' | 'archive'
   | 'play' | 'power' | 'stop' | 'logo' | 'panel' | 'sun' | 'moon' | 'monitor' | 'folder-open' | 'code' | 'goto'
   | 'refresh' | 'sheet' | 'open' | 'issue' | 'pull' | 'milestone' | 'board' | 'mic' | 'pointer' | 'sidebar' | 'settings'
-  | 'landscape' | 'portrait' | 'markup' | 'pin' | 'type' | 'pen' | 'arrow' | 'undo' | 'redo' | 'camera' | 'send';
+  | 'landscape' | 'portrait' | 'markup' | 'pin' | 'type' | 'pen' | 'arrow' | 'undo' | 'redo' | 'camera' | 'send' | 'pause' | 'chain';
 
 /** Which icon each of Claude's tools gets in a tool row. */
 export function toolIcon(tool: string): IconName {

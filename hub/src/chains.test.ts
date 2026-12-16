@@ -153,7 +153,7 @@ test("Claude's draft is checked, put to the person on a card, and a new draft ta
   const first = r.chains.list(project)[0] as ChainRecord
   assert.equal(first.state, 'draft')
   assert.deepEqual(events(planner.id, 'chain.draft').map((event) => event.data.chainId), [first.id])
-  assert.deepEqual(r.chats.get(planner.id).chain, { id: first.id, title: 'Milestone 1', step: null, of: 2, state: 'draft' })
+  assert.deepEqual(r.chats.get(planner.id).chain, { id: first.id, title: 'Milestone 1', step: null, of: 2, state: 'draft', plannedIn: planner.id, stepState: null })
 
   await draft({ title: 'Milestone 1, again', steps: [STEPS[0]] })
   const second = r.chains.list(project)
@@ -192,7 +192,7 @@ test("starting a chain makes its first step on the chain's branch, in auto mode,
   const id = await started()
   const stepId = chain(id).steps[0]?.chatId as string
   const step = r.chats.get(stepId)
-  assert.deepEqual(step.chain, { id, title: 'Milestone 1', step: 1, of: 2, state: 'running' })
+  assert.deepEqual(step.chain, { id, title: 'Milestone 1', step: 1, of: 2, state: 'running', plannedIn: planner.id, stepState: 'working' })
   assert.equal(step.base, 'release/1')
   assert.equal(step.title, 'Passkeys')
   assert.equal(git(step.worktree as string, 'rev-parse', 'HEAD'), git(project, 'rev-parse', 'origin/release/1'))

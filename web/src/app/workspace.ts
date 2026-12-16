@@ -33,6 +33,43 @@ export function untouched(chat: Chat, draft: string): boolean {
   );
 }
 
+/**
+ * A row of a project's workflows, as the sidebar lists them: a workflow (`step`: a chain's, under the workflow that
+ * planned it), or a chain's accepted steps folded into one line.
+ */
+export type WorkflowRow =
+  | { kind: 'chat'; key: string; chat: Chat; step: number | null }
+  | { kind: 'folded'; key: string; plannedIn: string; count: number; title: string };
+
+/**
+ * The workflows in their order, each chain's steps under the workflow that planned it, in the chain's order. Its
+ * accepted steps fold into one line, so that the step at work and anything that needs the person stay in sight; the
+ * workflow open (`open`) never folds. A step whose planner is not listed stays in its own place.
+ */
+export function withSteps(chats: readonly Chat[], open: string | null = null): WorkflowRow[] {
+  const listed = new Set(chats.map((chat) => chat.id));
+  const stepsOf = new Map<string, Chat[]>();
+  for (const chat of chats) {
+    const chain = chat.chain ?? null;
+    if (chain === null || chain.step === null || chain.plannedIn === chat.id || !listed.has(chain.plannedIn)) continue;
+    stepsOf.set(chain.plannedIn, [...(stepsOf.get(chain.plannedIn) ?? []), chat]);
+  }
+  const nested = new Set([...stepsOf.values()].flat().map((chat) => chat.id));
+  const rows: WorkflowRow[] = [];
+  for (const chat of chats) {
+    if (nested.has(chat.id)) continue;
+    rows.push({ kind: 'chat', key: chat.id, chat, step: null });
+    const steps = stepsOf.get(chat.id) ?? [];
+    for (const chainId of new Set(steps.map((step) => step.chain?.id ?? ''))) {
+      const own = steps.filter((step) => step.chain?.id === chainId).sort((a, b) => (a.chain?.step ?? 0) - (b.chain?.step ?? 0));
+      const folded = own.filter((step) => step.chain?.stepState === 'accepted' && step.id !== open && !needsYou(step));
+      if (folded.length > 0) rows.push({ kind: 'folded', key: `folded:${chainId}`, plannedIn: chat.id, count: folded.length, title: folded[0]?.chain?.title ?? '' });
+      for (const step of own) if (!folded.includes(step)) rows.push({ kind: 'chat', key: step.id, chat: step, step: step.chain?.step ?? null });
+    }
+  }
+  return rows;
+}
+
 /** The projects and their current chats, kept up to date from the live stream; the sidebar and pages read them. */
 @Injectable({ providedIn: 'root' })
 export class Workspace {

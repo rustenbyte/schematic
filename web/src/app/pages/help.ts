@@ -11,6 +11,7 @@ export const SECTIONS: readonly { id: string; title: string }[] = [
   { id: 'workflows', title: 'Workflows' },
   { id: 'chats', title: 'The chat' },
   { id: 'answers', title: 'Answering Claude' },
+  { id: 'chains', title: 'Chains of workflows' },
   { id: 'speech', title: 'Speaking instead of typing' },
   { id: 'workbench', title: 'The workbench' },
   { id: 'panels', title: 'Changes, Console and Files' },
@@ -64,6 +65,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
       { keys: ['1–9'], what: 'Pick an option of Claude’s question, while the message box is empty; the number after the last option types your own. Enter sends' },
       { keys: ['Y', 'N'], what: 'Approve Claude’s plan, or keep planning: N opens a note for Claude, Enter sends it back, Esc cancels' },
       { keys: ['N'], what: 'Send back the work Claude put to you, with what to change: Enter sends it, Esc cancels. Accept changes has no key' },
+      { keys: ['Alt+↑', 'Alt+↓'], what: 'Move a step of a chain to start up or down, from its title or brief. Start chain has no key' },
       { keys: ['⌘P'], what: 'Go to a file, in the Files view' },
       { keys: ['⇧⌘F'], what: 'Search the workflow’s files' },
       { keys: ['←', '→'], what: 'The screenshots shown full size, one by one. Esc closes them' },
@@ -306,6 +308,37 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
             <li>
               The workflows waiting for an answer, or with work to accept, are counted in the sidebar (on the phone, on its Workflows tab), and
               listed under Needs you on the Overview.
+            </li>
+          </ul>
+        </section>
+
+        <section id="chains" aria-labelledby="chains-title">
+          <h2 id="chains-title">Chains of workflows</h2>
+          <ul>
+            <li>
+              A <strong>chain</strong> runs a milestone's packages one after another, each in a workflow of its own, so that each starts with a clean
+              context. Ask for one in a workflow on GitHub (“plan milestone 2 as a chain”): Claude reads the milestone, its issues, the schema and the
+              code, and puts the chain to you on a card. Its steps go into one branch, the release branch the work builds on.
+            </li>
+            <li>
+              The card is yours to change before it starts: the chain's title, the goal every step reads, and each step's title and brief, moved with
+              its arrows or <kbd>Alt+↑</kbd> <kbd>Alt+↓</kbd>, or taken out. <strong>Start chain</strong> starts the first step; it has no key.
+              Claude drafting again puts a new card in place of the old one.
+            </li>
+            <li>
+              Each step's workflow starts on the branch with the steps before it merged in, is told its brief and what those steps did, and runs
+              unattended, in auto mode: a question takes the option Claude recommends (or the first), and a plan is approved as written. Its card says
+              “Chosen for the chain”. Anything else it asks waits for you, and a notification says which step needs you.
+            </li>
+            <li>
+              When a step presents its work, the chain waits for its pull request's checks and accepts it, and the next step starts. Failing checks
+              and conflicts go back to the step, as the chain's message, a few times; a step that stops without presenting is told to go on, or waits
+              for your usage limit to reset. What the chain cannot get past pauses it and tells you why, as a step that needs you to decide does.
+            </li>
+            <li>
+              The card follows the chain: each step's state, its workflow and its pull request. <strong>Pause</strong> leaves each workflow to you;
+              <strong>Resume</strong> goes on with the step it stopped at; <strong>Stop</strong> drops the steps not started. In the sidebar a chain's
+              steps are under the workflow that planned it, those accepted folded into one line, and a project's page lists its chains.
             </li>
           </ul>
         </section>

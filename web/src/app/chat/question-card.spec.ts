@@ -70,6 +70,7 @@ type QuestionItem = Extract<Item, { kind: 'question' }>;
 
 const asked = (changes: Partial<QuestionItem> = {}): QuestionItem => ({
   kind: 'question',
+  auto: false,
   key: 'tool:q1',
   id: 'q1',
   askId: 'k1',
