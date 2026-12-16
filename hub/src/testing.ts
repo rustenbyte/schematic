@@ -4,6 +4,7 @@ import { chmod, mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { Apps, appSurface, freePort } from './apps.ts'
+import { Markups } from './markup.ts'
 import { Acceptance } from './accept.ts'
 import { Chats } from './chats.ts'
 import type { Config } from './config.ts'
@@ -124,6 +125,7 @@ export async function rig(overrides: Partial<Config> = {}): Promise<Rig> {
     speechIdleMinutes: 10,
     appPorts: [],
     overlayFile: resolve(import.meta.dirname, '../../web/src/overlay/overlay.ts'),
+    markupFile: resolve(import.meta.dirname, '../../web/src/overlay/markup.ts'),
     linkPort: 0,
     pythonBin: '',
     ...overrides,
@@ -141,7 +143,7 @@ export async function rig(overrides: Partial<Config> = {}): Promise<Rig> {
   surfaces.register(githubSurface(github))
   github.follow(chats, (path) => surfaces.open(path, 'github'), 60_000)
   const speech = new Speech(config)
-  const apps = new Apps((id) => chats.get(id), store)
+  const apps = new Apps((id) => chats.get(id), store, new Markups(dir))
   apps.follow(chats)
   surfaces.register(appSurface(apps))
   const acceptance = new Acceptance(store, chats, github, maps)

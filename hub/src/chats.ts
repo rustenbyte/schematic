@@ -1,8 +1,8 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { writeFile } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { Config } from './config.ts'
+import { type Config, shotsFolder } from './config.ts'
 import { imageOf } from './images.ts'
 import { githubRepo, projectId } from './projects.ts'
 import type { ChatEvent, ChatRecord, Store } from './store.ts'
@@ -477,6 +477,10 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
       ...(github && chat.worktree !== null ? GATE_TOOLS : []),
     ]
     args.push('--allowedTools', allowed.map((tool) => `mcp__hub-link__${tool}`).join(','))
+    // The pictures the person's markup of its app comes with: its claude reads them without asking.
+    const shots = shotsFolder(this.config.dataDir, id)
+    await mkdir(shots, { recursive: true })
+    args.push('--add-dir', shots)
     // A new secret for each launch: the claude a restart (/model, /effort) replaced lives on a moment, polls and says
     // hello again, and must not pass for the new one.
     const secret = randomBytes(24).toString('base64url')

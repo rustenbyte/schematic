@@ -6,6 +6,9 @@
  * Alt+click selects it), outlines what Claude shows, and tries Claude's CSS options on the page. Wherever the page is
  * open, its console errors go to the hub, for Claude. It talks to the workbench only, and only once the workbench has
  * said hello: the proxy lets no other page frame the app.
+ *
+ * Mark up, the person's tools for marking the page (markup.ts), is a file of its own: loaded the first time it is
+ * wanted, as the person turns it on or Claude marks the page, so that a page nobody marks carries none of it.
  */
 
 /** A component an element is in, as Angular's dev build tells it: its class, its source file and line, its host. */
@@ -28,13 +31,80 @@ export type OverlaySelection = {
   components: OverlayComponent[];
 };
 
+/** A box on the page, in CSS pixels from the top left of the viewport. */
+export type Box = { x: number; y: number; width: number; height: number };
+
+/** The tools of Mark up, as Illustrator names them: Select (V), Note (C), Text (T), Pen (P), Arrow (L). */
+export type Tool = 'select' | 'note' | 'text' | 'pen' | 'arrow';
+export const TOOLS: readonly Tool[] = ['select', 'note', 'text', 'pen', 'arrow'];
+
+/** What the person changed on a mark's elements, each from what it was to what they made it. */
+export type MarkChanges = {
+  /** A text of the element, rewritten in place. */
+  text: { before: string; after: string } | null;
+  /** CSS properties, by name: `background-color`, `width`. */
+  style: Record<string, { before: string; after: string }>;
+  /** Dragged or nudged, in CSS pixels; where it landed among its siblings, in words: `before <ul.items>`. */
+  move: { dx: number; dy: number; landing: string | null } | null;
+};
+
+/** What a stroke of the pen looks like it means. */
+export type Shape = 'circle' | 'underline' | 'line' | 'scribble';
+
+/**
+ * A mark the person made on the app's page: a note on elements (with what they changed on them), an area dragged, a
+ * stroke of the pen, or an arrow. It is placed by an element (`anchor`, found again by its selector), so it follows the
+ * page as it scrolls and reflows: its `points` are offsets from that element's top left, x and y in turn.
+ */
+export type Mark = {
+  id: string;
+  /** Its number on the page and in the message: the person and Claude name it by that. */
+  n: number;
+  kind: 'element' | 'area' | 'draw' | 'arrow';
+  note: string;
+  /** element: the elements marked; area: what is in it; draw: what the stroke is over; arrow: its start, then its end. */
+  targets: OverlaySelection[];
+  changes: MarkChanges;
+  anchor: string;
+  /** element: where its pin is; area: two corners; draw: the stroke; arrow: its start and its end. */
+  points: number[];
+  /** area and draw: their box in the viewport, as it was when made (or measured last). */
+  box: Box | null;
+  shape: Shape | null;
+  /** The page it was made on. */
+  path: string;
+};
+
+/** What Claude marked on the page (app_show): an element by its selector, or one of the person's marks by its number. */
+export type ClaudeMark = { selector: string | null; mark: number | null; note: string };
+
+/** A colour of the project's own: a custom property on its root, and what it is now. */
+export type Swatch = { name: string; value: string };
+
+/** A key pressed in Mark up, as it goes between the page and the workbench. */
+export type MarkupKey = { key: string; shift: boolean; alt: boolean; meta: boolean };
+
 /** What the overlay tells the workbench. */
 export type FromOverlay =
   | { source: 'schematic'; kind: 'ready'; path: string; title: string }
   | { source: 'schematic'; kind: 'route'; path: string; title: string }
   | { source: 'schematic'; kind: 'select'; selection: OverlaySelection }
   | { source: 'schematic'; kind: 'outlined'; found: boolean }
-  | { source: 'schematic'; kind: 'cleared' };
+  | { source: 'schematic'; kind: 'cleared' }
+  /** Mark up: what Select has selected, and how the first is drawn now (`DESIGN`). */
+  | { source: 'schematic'; kind: 'picked'; selection: OverlaySelection[]; design: Record<string, string> }
+  /** A new mark, as the person kept it. */
+  | { source: 'schematic'; kind: 'mark'; mark: Mark }
+  /** A mark's note, rewritten. */
+  | { source: 'schematic'; kind: 'note'; id: string; note: string }
+  /** Elements changed on the page: moved, resized, their text rewritten. `pin` is where a new mark's pin goes. */
+  | { source: 'schematic'; kind: 'change'; targets: OverlaySelection[]; pin: [number, number]; changes: MarkChanges }
+  /** A mark's pin, clicked. */
+  | { source: 'schematic'; kind: 'chose'; id: string }
+  /** A key of the workbench's, pressed in the page. */
+  | { source: 'schematic'; kind: 'key'; key: MarkupKey }
+  | { source: 'schematic'; kind: 'measured'; boxes: Record<string, Box | null>; viewport: { width: number; height: number } }
+  | { source: 'schematic'; kind: 'palette'; swatches: Swatch[] };
 
 /** What the workbench tells the overlay. */
 export type ToOverlay =
@@ -42,11 +112,45 @@ export type ToOverlay =
   | { source: 'schematic'; kind: 'outline'; selector: string; note: string }
   | { source: 'schematic'; kind: 'clear' }
   | { source: 'schematic'; kind: 'css'; css: string | null; component: string | null }
-  | { source: 'schematic'; kind: 'pick'; on: boolean };
+  | { source: 'schematic'; kind: 'pick'; on: boolean }
+  /** Mark up on or off, and its tool. */
+  | { source: 'schematic'; kind: 'markup'; on: boolean; tool: Tool }
+  /** The marks to draw: the person's not sent yet (their changes previewed), those sent, and Claude's. */
+  | { source: 'schematic'; kind: 'marks'; drafts: Mark[]; sent: Mark[]; claude: ClaudeMark[]; selected: string | null }
+  /** A key the workbench heard that is the page's: arrows, Enter, Escape. */
+  | { source: 'schematic'; kind: 'key'; key: MarkupKey }
+  /** Where the marks are now, for the message and its picture: the page's own marks are put out of sight for it. */
+  | { source: 'schematic'; kind: 'measure' }
+  /** A mark brought into sight. */
+  | { source: 'schematic'; kind: 'focus'; id: string };
 
-/** The address the overlay is served at, and where it sends console errors. */
+/** The address the overlay is served at, Mark up's, and where the overlay sends console errors. */
 export const OVERLAY_PATH = '/__schematic/overlay.js';
+export const MARKUP_PATH = '/__schematic/markup.js';
 export const LOG_PATH = '/__schematic/log';
+
+/**
+ * The computed styles Select's Properties shows of the first element selected, as a designer names them: its size,
+ * fill, stroke, corners, opacity, type and spacing.
+ */
+export const DESIGN = [
+  'width',
+  'height',
+  'background-color',
+  'border-color',
+  'border-width',
+  'border-style',
+  'border-radius',
+  'opacity',
+  'color',
+  'font-size',
+  'font-weight',
+  'line-height',
+  'text-align',
+  'padding',
+  'gap',
+  'margin',
+] as const;
 
 /** The computed styles of a selected element that say how it is laid out. */
 export const LAYOUT = [
@@ -202,6 +306,13 @@ function picked(style: CSSStyleDeclaration, names: readonly string[]): Record<st
   return out;
 }
 
+/** How an element is drawn now, as Properties shows it (`DESIGN`): every value, the quiet ones too. */
+export function designOf(style: CSSStyleDeclaration): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const name of DESIGN) out[name] = style.getPropertyValue(name).trim();
+  return out;
+}
+
 /** An element as the person selected it: what it is, where, how it is laid out, and the components it is in. */
 export function describe(element: Element, win: Window): OverlaySelection {
   const box = element.getBoundingClientRect();
@@ -341,9 +452,9 @@ const STYLE = `
   .label b { font-weight: 650; }
 `;
 
-type Mark = { box: HTMLElement; label: HTMLElement; target: Element | null; text: string };
+type Outline = { box: HTMLElement; label: HTMLElement; target: Element | null; text: string };
 /** A message without its envelope: each kind as it is. */
-type Unsourced<T> = T extends unknown ? Omit<T, 'source'> : never;
+export type Unsourced<T> = T extends unknown ? Omit<T, 'source'> : never;
 
 /** An element, briefly, for the label over it: the component it is in, and its tag and first class. */
 export function labelFor(element: Element, ng: AngularDebug | null): string {
@@ -353,11 +464,85 @@ export function labelFor(element: Element, ng: AngularDebug | null): string {
   return component === undefined ? tag : `${component.name}  ${tag}`;
 }
 
+/** Mark up, as the overlay drives it (markup.ts). */
+export type Markup = {
+  /** Mark up on or off, and its tool. */
+  set(on: boolean, tool: Tool): void;
+  /** The marks to draw, and to preview the changes of. */
+  marks(marks: { drafts: Mark[]; sent: Mark[]; claude: ClaudeMark[]; selected: string | null }): void;
+  /** A key the workbench passed on: true when the page had a use for it. */
+  key(key: MarkupKey): boolean;
+  /** Where each mark not sent is now, with the page's own marks put out of sight until the pointer moves. */
+  measure(): { boxes: Record<string, Box | null>; viewport: { width: number; height: number } };
+  focus(id: string): void;
+  /** An event the window heard first, before the app's listeners: while Mark up is on, the app hears none of its own. */
+  intercept(event: Event): void;
+};
+
+/** What the overlay lends Mark up: the page, its layer, and its ways of telling and outlining an element. */
+export type MarkupHost = {
+  win: Window & typeof globalThis;
+  /** The overlay's layer on the page: events from inside it come to the window as if from it. */
+  holder: HTMLElement;
+  root: ShadowRoot;
+  post(message: Unsourced<FromOverlay>): void;
+  describe(element: Element): OverlaySelection;
+  /** How it is drawn now (`designOf`). */
+  design(element: Element): Record<string, string>;
+  selectorFor(element: Element): string;
+  label(element: Element): string;
+  /** Outlines the element under the pointer with its label, as Alt+hover does; null for none. */
+  hover(target: Element | null): void;
+  /** The page in sight: its path, query and hash. */
+  path(): string;
+};
+
+/** How Mark up is loaded: from the slot, the first time it is wanted. */
+export type MarkupLoader = () => Promise<{ install(host: MarkupHost): Markup }>;
+
+/** The events Mark up hears before the app does: the pointer's, the mouse's, the keys' and the editing's. */
+const INTERCEPTED = [
+  'pointerdown',
+  'pointermove',
+  'pointerup',
+  'pointercancel',
+  'pointerover',
+  'pointerout',
+  'pointerenter',
+  'pointerleave',
+  'mousedown',
+  'mousemove',
+  'mouseup',
+  'mouseover',
+  'mouseout',
+  'mouseenter',
+  'mouseleave',
+  'click',
+  'dblclick',
+  'auxclick',
+  'contextmenu',
+  'dragstart',
+  'keydown',
+  'keyup',
+  'keypress',
+  'beforeinput',
+  'input',
+] as const;
+
+/** Mark up's file, from the slot that served the page. */
+const fromSlot: MarkupLoader = () => import(/* @vite-ignore */ MARKUP_PATH) as Promise<{ install(host: MarkupHost): Markup }>;
+
 /** Puts the overlay on the page: its marks, the person's pointing, and the workbench's messages. */
-export function start(win: Window & typeof globalThis): void {
+export function start(win: Window & typeof globalThis, load: MarkupLoader = fromSlot): void {
   const doc = win.document;
   reportConsole(win);
   if (win.parent === win) return; // opened on its own: only its console is told
+
+  // Mark up hears the pointer and the keys at the window before anything of the app's (this script runs before the
+  // app's own): once it is on, the app hears none of its tools. Until it is loaded, each event only passes by.
+  let markup: Markup | null = null;
+  const first = (event: Event) => markup?.intercept(event);
+  for (const type of INTERCEPTED) win.addEventListener(type, first, { capture: true });
 
   const holder = doc.createElement('div');
   holder.setAttribute('data-schematic-overlay', '');
@@ -366,7 +551,7 @@ export function start(win: Window & typeof globalThis): void {
   const style = doc.createElement('style');
   style.textContent = STYLE;
   root.append(style);
-  const mark = (kind: string): Mark => {
+  const outline = (kind: string): Outline => {
     const box = doc.createElement('div');
     box.className = `box ${kind}`;
     const label = doc.createElement('div');
@@ -374,10 +559,10 @@ export function start(win: Window & typeof globalThis): void {
     root.append(box, label);
     return { box, label, target: null, text: '' };
   };
-  const hover = mark('hover');
-  const selected = mark('selected');
-  const shown = mark('shown');
-  const marks = [hover, selected, shown];
+  const hover = outline('hover');
+  const selected = outline('selected');
+  const shown = outline('shown');
+  const outlines = [hover, selected, shown];
   doc.documentElement.append(holder);
 
   let parentOrigin: string | null = null;
@@ -386,7 +571,7 @@ export function start(win: Window & typeof globalThis): void {
   const post = (message: Unsourced<FromOverlay>) => {
     if (parentOrigin !== null) win.parent.postMessage({ source: 'schematic', ...message }, parentOrigin);
   };
-  const place = (one: Mark) => {
+  const place = (one: Outline) => {
     const target = one.target;
     if (target === null || !target.isConnected) {
       one.box.style.display = one.label.style.display = 'none';
@@ -404,11 +589,20 @@ export function start(win: Window & typeof globalThis): void {
     // In the page: an element at its right edge has its label end there, not past it.
     one.label.style.left = `${labelLeft(rect.left, one.label.offsetWidth, win.innerWidth)}px`;
   };
-  const placeAll = () => marks.forEach(place);
-  const show = (one: Mark, target: Element | null, text = '') => {
+  const placeAll = () => outlines.forEach(place);
+  // While something is outlined, it is placed again twice a second (the page may move it without a scroll); at rest,
+  // with nothing outlined, the overlay does nothing at all.
+  let ticking: number | undefined;
+  const show = (one: Outline, target: Element | null, text = '') => {
     one.target = target;
     one.text = text;
     place(one);
+    const any = outlines.some((found) => found.target !== null);
+    if (any && ticking === undefined) ticking = win.setInterval(placeAll, 500);
+    if (!any && ticking !== undefined) {
+      win.clearInterval(ticking);
+      ticking = undefined;
+    }
   };
   const at = (event: MouseEvent): Element | null => {
     const found = doc.elementFromPoint(event.clientX, event.clientY);
@@ -418,7 +612,6 @@ export function start(win: Window & typeof globalThis): void {
 
   win.addEventListener('scroll', placeAll, { capture: true, passive: true });
   win.addEventListener('resize', placeAll, { passive: true });
-  win.setInterval(placeAll, 500);
   win.addEventListener(
     'mousemove',
     (event) => {
@@ -469,16 +662,52 @@ export function start(win: Window & typeof globalThis): void {
     post({ kind: 'cleared' });
   });
 
-  // The page in sight: Angular and most routers change it without a reload, so it is looked at twice a second.
+  // The page in sight: Angular and most routers change it without a reload. The Navigation API tells of each change
+  // and a mutation of the head of a new title; a browser without it is looked at twice a second.
   let route = '';
   const where = () => ({ path: `${win.location.pathname}${win.location.search}${win.location.hash}`, title: doc.title });
-  win.setInterval(() => {
+  const tellRoute = () => {
     const now = where();
     const said = `${now.path}\n${now.title}`;
     if (said === route || parentOrigin === null) return;
     route = said;
     post({ kind: 'route', ...now });
-  }, 500);
+  };
+  const navigation = (win as unknown as { navigation?: EventTarget }).navigation;
+  if (navigation !== undefined && typeof navigation.addEventListener === 'function' && typeof win.MutationObserver === 'function') {
+    navigation.addEventListener('currententrychange', tellRoute);
+    new win.MutationObserver(tellRoute).observe(doc.head, { childList: true, subtree: true, characterData: true });
+  } else {
+    win.setInterval(tellRoute, 500);
+  }
+
+  const host: MarkupHost = {
+    win,
+    holder,
+    root,
+    post,
+    describe: (element) => describe(element, win),
+    design: (element) => designOf(win.getComputedStyle(element)),
+    selectorFor,
+    label: (element) => labelFor(element, angularOf(win)),
+    hover: (target) => {
+      if (target !== hover.target) show(hover, target, target === null ? '' : labelFor(target, angularOf(win)));
+    },
+    path: () => where().path,
+  };
+  // Mark up is loaded once, the first time it is wanted; what is asked meanwhile is done in turn once it is there.
+  let loading: Promise<Markup | null> | null = null;
+  const withMarkup = (wanted: boolean, act: (loaded: Markup) => void) => {
+    if (markup !== null) return act(markup);
+    if (!wanted) return;
+    loading ??= load()
+      .then((module) => (markup = module.install(host)))
+      .catch(() => {
+        loading = null;
+        return null;
+      });
+    void loading.then((loaded) => loaded !== null && act(loaded));
+  };
 
   win.addEventListener('message', (event) => {
     if (event.source !== win.parent) return;
@@ -517,6 +746,22 @@ export function start(win: Window & typeof globalThis): void {
       options.setAttribute('data-schematic-option', '');
       options.textContent = host === null ? data.css : scopeCss(data.css, host);
       doc.head.append(options);
+    } else if (data.kind === 'markup') {
+      const on = data.on === true;
+      const tool = TOOLS.includes(data.tool) ? data.tool : 'select';
+      if (on) show(hover, null);
+      withMarkup(on, (loaded) => loaded.set(on, tool));
+    } else if (data.kind === 'marks') {
+      const list = (value: unknown) => (Array.isArray(value) ? value : []);
+      const marks = { drafts: list(data.drafts) as Mark[], sent: list(data.sent) as Mark[], claude: list(data.claude) as ClaudeMark[], selected: typeof data.selected === 'string' ? data.selected : null };
+      withMarkup(marks.drafts.length + marks.sent.length + marks.claude.length > 0, (loaded) => loaded.marks(marks));
+    } else if (data.kind === 'key') {
+      markup?.key(data.key);
+    } else if (data.kind === 'measure') {
+      show(hover, null);
+      post({ kind: 'measured', ...(markup?.measure() ?? { boxes: {}, viewport: { width: win.innerWidth, height: win.innerHeight } }) });
+    } else if (data.kind === 'focus') {
+      markup?.focus(String(data.id));
     }
   });
 }

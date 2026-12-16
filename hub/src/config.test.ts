@@ -37,6 +37,7 @@ test('on the Mac the settings are what they were before the hub also ran on Wind
     speechIdleMinutes: 10,
     appPorts: [4410, 4411, 4412, 4413, 4414, 4415, 4416, 4417, 4418, 4419],
     overlayFile: join(repo, 'web/src/overlay/overlay.ts'),
+    markupFile: join(repo, 'web/src/overlay/markup.ts'),
     // Read on Windows only.
     linkPort: 4399,
     pythonBin: '',

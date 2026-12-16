@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path'
 import { Acceptance } from './accept.ts'
 import { AppProxy } from './app-proxy.ts'
 import { Apps, appSurface } from './apps.ts'
+import { Markups } from './markup.ts'
 import { Chats } from './chats.ts'
 import { loadConfig } from './config.ts'
 import { filesSurface, ProjectFiles } from './files.ts'
@@ -32,7 +33,7 @@ surfaces.register(filesSurface(new ProjectFiles()))
 const github = new GitHub(config)
 surfaces.register(githubSurface(github))
 // Each chat's app, run in its worktree and shown on a port of its own (never the hub's origin).
-const apps = new Apps((id) => chats.get(id), store)
+const apps = new Apps((id) => chats.get(id), store, new Markups(config.dataDir))
 apps.follow(chats)
 surfaces.register(appSurface(apps))
 const proxy = new AppProxy(config, apps)

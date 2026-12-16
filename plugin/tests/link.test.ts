@@ -546,6 +546,16 @@ test("Claude opens a page of the chat's app, offers options there, and asks what
   expect(w.fetched.filter((call) => call.includes('/app/'))).toEqual(['POST http://hub/link/chat1/app/show', 'GET http://hub/link/chat1/app/sight'])
 })
 
+test("Claude marks the page, and asks for one of the person's marks in full: the view's question goes as its query", async ($, on) => {
+  const w = world(on)
+  await $.session.start(start)
+  const marks = [{ mark: 3, note: 'Rounder now' }, { selector: 'button.pay', note: 'This one moved' }]
+  await $.tool.call({ tool: 'mcp__hub-link__app_show', tool_use_id: 'u11', marks } as never)
+  expect(w.asked).toEqual([{ marks }])
+  await $.tool.run({ tool: 'app_view', tool_use_id: 'u12', mark: 3, other: 1 } as never)
+  expect(w.fetched.filter((call) => call.includes('/app/'))).toEqual(['POST http://hub/link/chat1/app/show', 'GET http://hub/link/chat1/app/sight?mark=3'])
+})
+
 test('what map_show showed goes with its result, for the chat to show again', async ($, on) => {
   const w = world(on, { schematic: '/opt/schematic' })
   await $.session.start(start)

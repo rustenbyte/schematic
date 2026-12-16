@@ -1,4 +1,4 @@
-import type { OverlayComponent, OverlaySelection, FromOverlay } from '../../overlay/overlay';
+import type { Box, FromOverlay, Mark, MarkChanges, MarkupKey, OverlayComponent, OverlaySelection, Swatch } from '../../overlay/overlay';
 import type { AppRun, AppServer, AppShow, AppView, MapElement, MapShow } from '../api';
 
 /** The letters Claude's options go by. */
@@ -62,6 +62,69 @@ export function readSelection(value: unknown): OverlaySelection | null {
   };
 }
 
+function object(value: unknown): Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+}
+
+function readBox(value: unknown): Box | null {
+  if (value === null || value === undefined) return null;
+  const box = object(value);
+  return { x: number(box['x']), y: number(box['y']), width: number(box['width']), height: number(box['height']) };
+}
+
+function readChange(value: unknown): { before: string; after: string } | null {
+  const given = object(value);
+  return typeof given['after'] === 'string' ? { before: text(given['before'], 500), after: given['after'].slice(0, 500) } : null;
+}
+
+/** What changed on elements, as the page sent it: checked and cut to size. */
+export function readChanges(value: unknown): MarkChanges {
+  const given = object(value);
+  const style: Record<string, { before: string; after: string }> = {};
+  for (const [name, found] of Object.entries(object(given['style'])).slice(0, 24)) {
+    const made = readChange(found);
+    if (/^[a-z-]{1,40}$/.test(name) && made !== null) style[name] = made;
+  }
+  const move = given['move'] === null || given['move'] === undefined ? null : object(given['move']);
+  return {
+    text: readChange(given['text']),
+    style,
+    move: move === null ? null : { dx: number(move['dx']), dy: number(move['dy']), landing: typeof move['landing'] === 'string' ? move['landing'].slice(0, 300) : null },
+  };
+}
+
+/** Elements as the page sent them: checked, at most eight. */
+export function readTargets(value: unknown): OverlaySelection[] {
+  return (Array.isArray(value) ? value : [])
+    .slice(0, 8)
+    .map(readSelection)
+    .filter((found): found is OverlaySelection => found !== null);
+}
+
+/** A mark as the app's page sent it: the page is the project's, so it is checked and cut to size; null if it is none. */
+export function readMark(value: unknown): Mark | null {
+  const given = object(value);
+  const kind = given['kind'];
+  if (kind !== 'element' && kind !== 'area' && kind !== 'draw' && kind !== 'arrow') return null;
+  const id = text(given['id'], 40);
+  const n = given['n'];
+  if (id === '' || typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > 999) return null;
+  const shape = given['shape'];
+  return {
+    id,
+    n,
+    kind,
+    note: text(given['note'], 2000),
+    targets: readTargets(given['targets']),
+    changes: readChanges(given['changes']),
+    anchor: text(given['anchor'], 1000),
+    points: (Array.isArray(given['points']) ? given['points'] : []).slice(0, 200).map(number),
+    box: readBox(given['box']),
+    shape: shape === 'circle' || shape === 'underline' || shape === 'line' || shape === 'scribble' ? shape : null,
+    path: text(given['path'], 1000),
+  };
+}
+
 /** A message from the overlay in the app's page, checked; null for anything else. */
 export function readOverlayMessage(data: unknown): FromOverlay | null {
   if (typeof data !== 'object' || data === null) return null;
@@ -79,9 +142,67 @@ export function readOverlayMessage(data: unknown): FromOverlay | null {
       return { source: 'schematic', kind: 'outlined', found: given['found'] === true };
     case 'cleared':
       return { source: 'schematic', kind: 'cleared' };
+    case 'picked':
+      return { source: 'schematic', kind: 'picked', selection: readTargets(given['selection']), design: readDesign(given['design']) };
+    case 'mark': {
+      const mark = readMark(given['mark']);
+      return mark === null ? null : { source: 'schematic', kind: 'mark', mark };
+    }
+    case 'note': {
+      const id = text(given['id'], 40);
+      return id === '' ? null : { source: 'schematic', kind: 'note', id, note: text(given['note'], 2000) };
+    }
+    case 'change': {
+      const targets = readTargets(given['targets']);
+      const pin = Array.isArray(given['pin']) ? given['pin'] : [];
+      return targets.length === 0 ? null : { source: 'schematic', kind: 'change', targets, pin: [number(pin[0]), number(pin[1])], changes: readChanges(given['changes']) };
+    }
+    case 'chose': {
+      const id = text(given['id'], 40);
+      return id === '' ? null : { source: 'schematic', kind: 'chose', id };
+    }
+    case 'key': {
+      const key = readKey(given['key']);
+      return key === null ? null : { source: 'schematic', kind: 'key', key };
+    }
+    case 'measured': {
+      const boxes: Record<string, Box | null> = {};
+      for (const [id, box] of Object.entries((given['boxes'] ?? {}) as Record<string, unknown>).slice(0, 40)) {
+        const found = (box ?? null) as Record<string, unknown> | null;
+        boxes[id.slice(0, 40)] = found === null ? null : { x: number(found['x']), y: number(found['y']), width: number(found['width']), height: number(found['height']) };
+      }
+      const viewport = (given['viewport'] ?? {}) as Record<string, unknown>;
+      return { source: 'schematic', kind: 'measured', boxes, viewport: { width: number(viewport['width']), height: number(viewport['height']) } };
+    }
+    case 'palette': {
+      const swatches: Swatch[] = (Array.isArray(given['swatches']) ? given['swatches'] : [])
+        .slice(0, 48)
+        .map((item: unknown) => (item ?? {}) as Record<string, unknown>)
+        .map((item) => ({ name: text(item['name'], 100), value: text(item['value'], 100) }))
+        .filter((swatch) => /^--[\w-]+$/.test(swatch.name) && swatch.value !== '');
+      return { source: 'schematic', kind: 'palette', swatches };
+    }
     default:
       return null;
   }
+}
+
+/** A key the page passed on, checked. */
+function readKey(value: unknown): MarkupKey | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const given = value as Record<string, unknown>;
+  const key = text(given['key'], 20);
+  return key === '' ? null : { key, shift: given['shift'] === true, alt: given['alt'] === true, meta: given['meta'] === true };
+}
+
+/** How the element picked is drawn, as the page tells it: CSS values by name, cut to size. */
+function readDesign(value: unknown): Record<string, string> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return {};
+  const out: Record<string, string> = {};
+  for (const [name, found] of Object.entries(value).slice(0, 30)) {
+    if (/^[a-z-]{1,40}$/.test(name) && typeof found === 'string') out[name] = found.slice(0, 200);
+  }
+  return out;
 }
 
 /**
@@ -157,11 +278,13 @@ export function commandsToConfirm(view: Pick<AppView, 'unconfirmed' | 'run'> | n
   return view.run === null || held ? view.unconfirmed : null;
 }
 
-/** What a show of Claude's holds, in words: `/cart, button.pay, 2 options`. */
+/** What a show of Claude's holds, in words: `/cart, button.pay, 2 marks, 2 options`. */
 export function showWhat(show: AppShow): string {
+  const marks = show.marks?.length ?? 0;
   return [
     show.path ?? '',
     show.selector === null ? '' : show.selector,
+    marks === 0 ? '' : marks === 1 ? '1 mark' : `${marks} marks`,
     show.options.length === 0 ? '' : `${show.options.length} options to try`,
   ]
     .filter((part) => part !== '')

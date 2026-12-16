@@ -14,7 +14,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { Router } from '@angular/router';
-import type { OverlayComponent, OverlaySelection, ToOverlay } from '../../overlay/overlay';
+import type { Box, MarkupKey, OverlayComponent, OverlaySelection, ToOverlay, Tool } from '../../overlay/overlay';
 import { Api, type AppShow, type AppView } from '../api';
 import { ContextMenu, MenuTrigger, type MenuEntry } from '../context-menu';
 import { Icon } from '../icon';
@@ -25,8 +25,12 @@ import { DockedChat, type DockIntro } from '../workbench/docked-chat';
 import { DockTabBody, Workbench, type DockTab } from '../workbench/frame';
 import { Sight } from '../workbench/sight';
 import { Workspace } from '../workspace';
+import { base64, canCapture, capture } from './capture';
 import { AppElement } from './element';
 import { AppLog } from './log';
+import { briefMark, Markup, TOOLS } from './marks';
+import { MarksList } from './marks-list';
+import { Properties } from './properties';
 import {
   aboutElement,
   buildOption,
@@ -62,7 +66,7 @@ export const WRITE_LAUNCH =
  */
 @Component({
   selector: 'app-app-page',
-  imports: [Icon, Workbench, DockTabBody, DockedChat, AppElement, AppLog, MenuTrigger],
+  imports: [Icon, Workbench, DockTabBody, DockedChat, AppElement, AppLog, MarksList, Properties, MenuTrigger],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'onKey($event)', '(window:message)': 'onMessage($event)' },
   template: `
@@ -84,8 +88,47 @@ export const WRITE_LAUNCH =
             @if (layout.wide()) {
               <a class="icon-btn" [href]="origin() + path()" target="_blank" rel="noopener" title="Open the page in a tab of its own" aria-label="Open in a new tab"><app-icon name="open" [size]="15" /></a>
             }
-            @if (!layout.desktop()) {
+            @if (!layout.desktop() && !markup.on()) {
               <button type="button" class="btn small" [class.on]="picking()" [attr.aria-pressed]="picking()" (click)="setPicking(!picking())" title="The next tap selects an element">Select</button>
+            }
+            <button
+              type="button"
+              class="btn small markup-toggle"
+              [class.on]="markup.on()"
+              [attr.aria-pressed]="markup.on()"
+              (click)="setMarkup(!markup.on())"
+              title="Mark up the page: notes, moves, new text, drawings, sent to Claude in one message (M)"
+            >
+              <app-icon name="markup" [size]="14" /> Mark up
+              @if (layout.desktop()) {
+                <kbd>M</kbd>
+              }
+            </button>
+            @if (markup.on()) {
+              <div class="seg tools" role="radiogroup" aria-label="Mark up's tool">
+                @for (t of tools; track t.tool) {
+                  <button
+                    type="button"
+                    role="radio"
+                    [class.on]="markup.tool() === t.tool"
+                    [attr.aria-checked]="markup.tool() === t.tool"
+                    (click)="setTool(t.tool)"
+                    [title]="t.title + (layout.desktop() ? ' (' + t.key + ')' : '')"
+                    [attr.aria-label]="t.label"
+                  >
+                    <app-icon [name]="toolIcons[t.tool]" [size]="14" />
+                  </button>
+                }
+              </div>
+              @if (layout.wide()) {
+                <button type="button" class="icon-btn" [disabled]="!markup.canUndo()" (click)="undo()" title="Undo (⌘Z)" aria-label="Undo"><app-icon name="undo" [size]="15" /></button>
+                <button type="button" class="icon-btn" [disabled]="!markup.canRedo()" (click)="redo()" title="Redo (⇧⌘Z)" aria-label="Redo"><app-icon name="redo" [size]="15" /></button>
+              }
+            }
+            @if (markup.drafts().length) {
+              <button type="button" class="btn small primary" [disabled]="markup.sending()" (click)="sendMarks()" title="Send the marks to the workflow's chat as your message (⌘Enter)">
+                <app-icon name="send" [size]="13" /> Send {{ markup.drafts().length }}
+              </button>
             }
           }
           @if (layout.wide()) {
@@ -251,7 +294,13 @@ export const WRITE_LAUNCH =
       <ng-template dockTab="chat" fill>
         <app-docked-chat [projectId]="projectId()" [chatId]="chatId()" view="app" [selection]="selectionName()" [intro]="intro" (ask)="askAbout()" />
       </ng-template>
+      <ng-template dockTab="marks">
+        <app-marks-list [markup]="markup" [touch]="!layout.desktop()" [canPicture]="canPicture" (send)="sendMarks()" (choose)="chooseMark($event)" />
+      </ng-template>
       <ng-template dockTab="element">
+        @if (markup.on() && markup.picked().length) {
+          <app-properties class="properties" [markup]="markup" [path]="path()" />
+        }
         <app-app-element [selection]="selection()" [touch]="!layout.desktop()" (openFile)="openFile($event)" (onMap)="showOnMap($event)" (ask)="askAbout()" />
         @if (notice()) {
           <p class="notice">{{ notice() }}</p>
@@ -300,6 +349,9 @@ export const WRITE_LAUNCH =
     .option-name { max-width: 12rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
     .seg button.on .option-name { color: inherit; }
     .notice { margin: 0 var(--s3) var(--s3); color: var(--muted); font-size: var(--fs-sm); }
+    .markup-toggle kbd { margin-left: 2px; }
+    .tools button { display: grid; place-items: center; padding-inline: 6px; }
+    .properties { padding: var(--s3) var(--s3) 0; border-bottom: 1px solid var(--border); }
     .spin { width: 14px; height: 14px; border: 2px solid var(--border-strong); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; }
     @keyframes spin { to { transform: rotate(360deg); } }
   `,
@@ -323,6 +375,12 @@ export class AppPage implements OnDestroy {
   private readonly surface = viewChild<ElementRef<HTMLElement>>('surface');
   protected readonly letters = LETTERS;
   protected readonly serverState = serverState;
+  /** Mark up on the workflow's app: its tool, the person's marks, Claude's. */
+  protected readonly markup = new Markup();
+  protected readonly tools = TOOLS;
+  protected readonly toolIcons: Record<Tool, 'pointer' | 'pin' | 'type' | 'pen' | 'arrow'> = { select: 'pointer', note: 'pin', text: 'type', pen: 'pen', arrow: 'arrow' };
+  /** Whether this browser can take a picture of the page for a drawing (Chrome or Edge on a computer). */
+  protected readonly canPicture = canCapture();
   /** Without a keyboard there is no Alt or A: Select, a tap, and Ask about it at the top of this tab. */
   protected readonly intro: DockIntro = {
     icon: 'monitor',
@@ -405,7 +463,8 @@ export class AppPage implements OnDestroy {
     const problems = this.view()?.run?.problems.length ?? 0;
     return [
       { id: 'chat', label: 'Chat', icon: 'chat', title: "The workflow's chat: A asks it about the selected element" },
-      { id: 'element', label: 'Element', icon: 'pointer', title: 'The element selected in the app, and the components it is in' },
+      { id: 'marks', label: 'Marks', icon: 'markup', count: this.markup.drafts().length || undefined, title: 'Your marks on the app, to send to Claude in one message, and Claude’s' },
+      { id: 'element', label: 'Element', icon: 'pointer', title: 'The element selected in the app: its properties to change in Mark up, and the components it is in' },
       { id: 'log', label: 'Log', icon: 'terminal', count: problems || undefined, title: "What went wrong in the app, and its servers' output" },
     ];
   });
@@ -418,6 +477,10 @@ export class AppPage implements OnDestroy {
   private wanted = '/';
   private greeting: ReturnType<typeof setInterval> | undefined;
   private told: string | null = null;
+  /** The mark whose pin was clicked, until the elements it picks are told. */
+  private pinChosen: string | null = null;
+  /** Waiting for where the marks are on the page, for a Send. */
+  private measuring: ((measured: { boxes: Record<string, Box | null> }) => void) | null = null;
 
   constructor() {
     // The workflow's app: its launch file and its run, and the app started if it is not running.
@@ -426,8 +489,25 @@ export class AppPage implements OnDestroy {
       const chatId = this.chatId();
       untracked(() => {
         this.reset();
+        this.markup.load(chatId);
         void this.load(projectId, chatId);
       });
+    });
+    // Mark up's tool and marks, drawn on the page as they change.
+    effect(() => {
+      const message: ToOverlay = { source: 'schematic', kind: 'markup', on: this.markup.on(), tool: this.markup.tool() };
+      if (this.ready()) untracked(() => this.post(message));
+    });
+    effect(() => {
+      const message: ToOverlay = {
+        source: 'schematic',
+        kind: 'marks',
+        drafts: [...this.markup.drafts()],
+        sent: [...this.markup.sent()],
+        claude: [...this.markup.claude()],
+        selected: this.markup.selected(),
+      };
+      if (this.ready()) untracked(() => this.post(message));
     });
     effect(() => {
       const told = this.live.apps().get(this.chatId());
@@ -481,7 +561,15 @@ export class AppPage implements OnDestroy {
     effect(() => {
       const projectId = this.projectId();
       const chatId = this.chatId();
-      const sight = { chatId, server: this.view()?.run?.shown ?? '', path: this.path(), title: this.title(), selection: this.selection(), frame: this.frameSize() };
+      const sight = {
+        chatId,
+        server: this.view()?.run?.shown ?? '',
+        path: this.path(),
+        title: this.title(),
+        selection: this.selection(),
+        frame: this.frameSize(),
+        marks: this.markup.drafts().map(briefMark),
+      };
       untracked(() => {
         if (this.told !== null && this.told !== projectId) this.sight.publish(this.told, 'app', null);
         this.told = projectId;
@@ -511,6 +599,10 @@ export class AppPage implements OnDestroy {
     this.path.set('/');
     this.title.set('');
     this.wanted = '/';
+    this.markup.on.set(false);
+    this.markup.tool.set('select');
+    this.measuring?.({ boxes: {} });
+    this.measuring = null;
   }
 
   private async load(projectId: string, chatId: string): Promise<void> {
@@ -643,9 +735,7 @@ export class AppPage implements OnDestroy {
         this.title.set(message.title);
         break;
       case 'select': {
-        const server = this.server();
-        const workdir = this.view()?.workdir ?? '';
-        this.selection.set(server === null ? message.selection : inProject(message.selection, server.cwd, workdir));
+        this.selection.set(this.inProject(message.selection));
         this.notice.set('');
         if (this.picking()) this.setPicking(false);
         // The workbench's keys (A, Esc, ]) work again: the click went to the frame.
@@ -658,7 +748,54 @@ export class AppPage implements OnDestroy {
       case 'cleared':
         this.selection.set(null);
         break;
+      case 'picked': {
+        const picked = message.selection.map((one) => this.inProject(one));
+        this.markup.picked.set(picked);
+        this.markup.design.set(message.design);
+        // The mark of what is picked is the one chosen: a pin's click picks its elements just after.
+        this.markup.selected.set(this.pinChosen ?? this.markup.pickedMark()?.id ?? null);
+        this.pinChosen = null;
+        this.markup.settle();
+        this.selection.set(picked[0] ?? null);
+        // Properties, beside the page, as a design tool has them; a phone's sheet is not raised for it.
+        if (picked.length > 0 && this.layout.desktop()) this.bench().show('element');
+        break;
+      }
+      case 'mark':
+        this.markup.add({ ...message.mark, targets: message.mark.targets.map((one) => this.inProject(one)) });
+        break;
+      case 'note':
+        this.markup.note(message.id, message.note);
+        break;
+      case 'change':
+        this.markup.change(
+          message.targets.map((one) => this.inProject(one)),
+          message.changes,
+          message.pin,
+          this.path(),
+        );
+        break;
+      case 'chose':
+        this.markup.selected.set(message.id);
+        this.pinChosen = message.id;
+        break;
+      case 'key':
+        if (!this.markupKey(message.key) && message.key.key === 'Escape' && this.selection() !== null) this.clearSelection();
+        break;
+      case 'measured':
+        this.measuring?.({ boxes: message.boxes });
+        this.measuring = null;
+        break;
+      case 'palette':
+        this.markup.swatches.set(message.swatches);
+        break;
     }
+  }
+
+  /** An element of the page, its components' files made the project's own. */
+  private inProject(selection: OverlaySelection): OverlaySelection {
+    const server = this.server();
+    return server === null ? selection : inProject(selection, server.cwd, this.view()?.workdir ?? '');
   }
 
   /** The page loaded anew: what was shown on it is shown again. */
@@ -669,6 +806,11 @@ export class AppPage implements OnDestroy {
     const option = index === null ? undefined : show?.options[index];
     if (option !== undefined) this.post({ source: 'schematic', kind: 'css', css: option.css, component: option.component });
     if (this.picking()) this.post({ source: 'schematic', kind: 'pick', on: true });
+    // Mark up as it was, with its marks: a page loaded anew finds them again by their elements.
+    const markup = this.markup;
+    this.markup.picked.set([]);
+    this.post({ source: 'schematic', kind: 'marks', drafts: [...markup.drafts()], sent: [...markup.sent()], claude: [...markup.claude()], selected: markup.selected() });
+    if (markup.on()) this.post({ source: 'schematic', kind: 'markup', on: true, tool: markup.tool() });
   }
 
   /** Shows what Claude showed: its page, its element outlined, its options with the first one on. */
@@ -677,6 +819,7 @@ export class AppPage implements OnDestroy {
     this.shown.set(show);
     this.outlineMissing.set(false);
     this.chosen.set(show.options.length > 0 ? 0 : null);
+    this.markup.claude.set(show.marks ?? []);
     if (show.path !== null && show.path !== this.path()) {
       this.go(show.path);
       return;
@@ -686,6 +829,7 @@ export class AppPage implements OnDestroy {
 
   protected clearShown(): void {
     this.shown.set(null);
+    this.markup.claude.set([]);
     this.unsent.set('');
     this.chosen.set(null);
     this.outlineMissing.set(false);
@@ -820,16 +964,172 @@ export class AppPage implements OnDestroy {
 
   protected onKey(event: KeyboardEvent): void {
     if (this.docked()?.wantsKey(event)) return;
-    if (event.metaKey || event.ctrlKey || event.altKey || typing(event.target)) return;
+    if (typing(event.target)) return;
+    const key: MarkupKey = { key: event.key, shift: event.shiftKey, alt: event.altKey, meta: event.metaKey || event.ctrlKey };
+    if (this.markupKey(key) || this.pageKey(key)) {
+      event.preventDefault();
+      return;
+    }
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
     if ((event.key === 'a' || event.key === 'A') && this.selection() !== null) {
       event.preventDefault();
       this.askAbout();
     } else if (event.key === 'Escape' && this.selection() !== null) {
       event.preventDefault();
-      this.selection.set(null);
-      this.post({ source: 'schematic', kind: 'clear' });
-      const show = this.shown();
-      if (show?.selector) this.post({ source: 'schematic', kind: 'outline', selector: show.selector, note: show.note });
+      this.clearSelection();
+    }
+  }
+
+  private clearSelection(): void {
+    this.selection.set(null);
+    this.post({ source: 'schematic', kind: 'clear' });
+    const show = this.shown();
+    if (show?.selector) this.post({ source: 'schematic', kind: 'outline', selector: show.selector, note: show.note });
+  }
+
+  /**
+   * Mark up's keys, heard here or passed on by the page: M on and off, V C T P L its tools, ⌘Z and ⇧⌘Z, ⌘Enter sends,
+   * Backspace removes the mark chosen, and Esc steps back (the mark chosen, the tool, Mark up). True where it was one.
+   */
+  private markupKey(key: MarkupKey): boolean {
+    const markup = this.markup;
+    const letter = key.key.length === 1 ? key.key.toLowerCase() : key.key;
+    if (key.alt) return false;
+    if (key.meta) {
+      if (letter === 'z' && (markup.on() || markup.canUndo() || markup.canRedo())) {
+        if (key.shift) this.redo();
+        else this.undo();
+        return true;
+      }
+      if (letter === 'Enter' && markup.drafts().length > 0) {
+        void this.sendMarks();
+        return true;
+      }
+      return false;
+    }
+    if (letter === 'm' && !key.shift && this.origin() !== '') {
+      this.setMarkup(!markup.on());
+      return true;
+    }
+    if (!markup.on()) return false;
+    const tool = TOOLS.find((one) => one.key.toLowerCase() === letter);
+    if (tool !== undefined && !key.shift) {
+      this.setTool(tool.tool);
+      return true;
+    }
+    if (letter === 'Backspace' || letter === 'Delete') {
+      const id = markup.selected() ?? markup.pickedMark()?.id ?? null;
+      if (id === null || !markup.drafts().some((mark) => mark.id === id)) return false;
+      markup.remove(id);
+      return true;
+    }
+    if (letter === 'Escape') {
+      if (markup.picked().length > 0) this.post({ source: 'schematic', kind: 'key', key });
+      else if (markup.selected() !== null) markup.selected.set(null);
+      else if (markup.tool() !== 'select') this.setTool('select');
+      else this.setMarkup(false);
+      return true;
+    }
+    return false;
+  }
+
+  /** The page's keys heard here, in Mark up, with elements picked: the arrows nudge them, Enter opens their note. */
+  private pageKey(key: MarkupKey): boolean {
+    if (!this.markup.on() || this.markup.picked().length === 0 || key.meta) return false;
+    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Enter'].includes(key.key)) return false;
+    // The note box takes the keys that follow: the page has them.
+    if (key.key === 'Enter') this.frame()?.nativeElement.focus();
+    this.post({ source: 'schematic', kind: 'key', key });
+    return true;
+  }
+
+  /** Mark up on or off: the page's own Select (a phone's) goes off with it, and the page has the keys. */
+  protected setMarkup(on: boolean): void {
+    if (on && this.picking()) this.setPicking(false);
+    this.markup.on.set(on);
+    if (!on) {
+      this.markup.picked.set([]);
+      this.markup.selected.set(null);
+    }
+    if (on) this.frame()?.nativeElement.focus();
+  }
+
+  protected setTool(tool: Tool): void {
+    this.markup.tool.set(tool);
+    if (!this.markup.on()) this.setMarkup(true);
+    else this.frame()?.nativeElement.focus();
+  }
+
+  protected undo(): void {
+    this.markup.undo();
+  }
+
+  protected redo(): void {
+    this.markup.redo();
+  }
+
+  /** A mark chosen in the list: brought into sight on the page. */
+  protected chooseMark(id: string): void {
+    this.markup.selected.set(this.markup.selected() === id ? null : id);
+    if (this.markup.selected() !== null) this.post({ source: 'schematic', kind: 'focus', id });
+  }
+
+  /** Where the marks are on the page now, the page's own marks out of sight for a picture; none after a second. */
+  private measure(): Promise<{ boxes: Record<string, Box | null> }> {
+    this.measuring?.({ boxes: {} });
+    return new Promise((done) => {
+      const timer = setTimeout(() => {
+        if (this.measuring === answer) this.measuring = null;
+        done({ boxes: {} });
+      }, 1000);
+      const answer = (measured: { boxes: Record<string, Box | null> }) => {
+        clearTimeout(timer);
+        done(measured);
+      };
+      this.measuring = answer;
+      this.post({ source: 'schematic', kind: 'measure' });
+    });
+  }
+
+  /**
+   * Sends the marks to the workflow's chat, in one message the hub words: where each is on the page now, and with a
+   * drawing (or the camera on) a picture of the page, for which the browser asks to share this tab. Without one (a
+   * browser that cannot, or the share refused) the marks go in words alone, and the Marks tab says so.
+   */
+  protected async sendMarks(): Promise<void> {
+    const markup = this.markup;
+    const drafts = markup.drafts();
+    if (drafts.length === 0 || markup.sending()) return;
+    const chatId = this.chatId();
+    markup.sending.set(true);
+    markup.fault.set('');
+    try {
+      const measured = this.ready() ? await this.measure() : { boxes: {} };
+      const marks = drafts.map((mark) => ({ ...mark, box: measured.boxes[mark.id] ?? mark.box }));
+      const frame = this.frame()?.nativeElement;
+      const wanted = markup.camera() || marks.some((mark) => mark.kind === 'draw' || mark.kind === 'arrow');
+      let picture: string | undefined;
+      let without = '';
+      if (wanted && frame !== undefined && this.canPicture) {
+        try {
+          picture = await base64(await capture(frame));
+        } catch (error) {
+          without = error instanceof DOMException && error.name === 'NotAllowedError' ? 'the tab was not shared.' : error instanceof Error ? error.message : String(error);
+        }
+      }
+      this.workspace.sending(chatId);
+      await this.api.sendMarkup(chatId, { path: this.path(), title: this.title(), frame: this.frameSize(), marks, ...(picture === undefined ? {} : { picture }) });
+      if (this.chatId() !== chatId) return;
+      markup.markSent(marks);
+      if (without !== '') markup.fault.set(`Sent without a picture: ${without}`);
+      this.bench().show('chat');
+    } catch (error) {
+      if (this.chatId() === chatId) {
+        markup.fault.set(`Not sent: ${error instanceof Error ? error.message : String(error)}`);
+        this.bench().show('marks');
+      }
+    } finally {
+      markup.sending.set(false);
     }
   }
 }

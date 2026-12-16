@@ -54,6 +54,8 @@ export type Config = {
   appPorts: number[]
   /** The script the app proxy adds to an app's pages, for pointing at its elements (TypeScript, its types stripped). */
   overlayFile: string
+  /** Mark up, which the overlay loads the first time it is wanted (TypeScript, its types stripped). */
+  markupFile: string
   /**
    * Windows only, where the plugin's link is no Unix socket: the port it listens on, on 127.0.0.1 only (link.ts).
    * 0 takes a free one at each start, which the chats that run then lose.
@@ -127,6 +129,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, platform: NodeJ
     speechIdleMinutes: 10,
     appPorts: [4410, 4411, 4412, 4413, 4414, 4415, 4416, 4417, 4418, 4419],
     overlayFile: join(repo, 'web/src/overlay/overlay.ts'),
+    markupFile: join(repo, 'web/src/overlay/markup.ts'),
     linkPort: 4399,
     pythonBin: '',
     ...(platform === 'win32' ? windowsDefaults(env) : {}),
@@ -147,6 +150,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, platform: NodeJ
     whisperModel: expandHome(config.whisperModel),
     whisperVadModel: config.whisperVadModel === '' ? '' : expandHome(config.whisperVadModel),
     overlayFile: expandHome(config.overlayFile),
+    markupFile: expandHome(config.markupFile),
     pythonBin: config.pythonBin === '' ? '' : expandHome(config.pythonBin),
   }
+}
+
+/**
+ * The folder of a chat's pictures: those the person's markup of its app came with (markup.ts). Its claude may read
+ * them without asking (`--add-dir`); they go with the chat.
+ */
+export function shotsFolder(dataDir: string, chatId: string): string {
+  return join(dataDir, 'shots', chatId)
 }
