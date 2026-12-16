@@ -253,7 +253,8 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
             </li>
             <li>
               <strong>Claude's questions</strong> are a form: pick an option for each question, several where it asks for several, or type your own
-              answer. Decline answers none. On the Mac, <kbd>1</kbd>–<kbd>9</kbd> pick an option and <kbd>Enter</kbd> sends.
+              answer. Decline answers none. On the Mac, <kbd>1</kbd>–<kbd>9</kbd> pick an option and <kbd>Enter</kbd> sends. Each option says what
+              speaks for it (+) and against it (−); Claude recommends one only on its merits, never because it is the least work.
             </li>
             <li>
               <strong>Claude's plan</strong>, as it leaves plan mode, is a card of its own: the plan, and what Claude showed you on the schema while

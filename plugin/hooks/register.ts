@@ -101,6 +101,17 @@ const SHOWING_IMAGES =
   'or any other image, Read its file; a path alone shows them nothing.'
 
 /**
+ * What Claude learns at each session start: a choice it puts to the person (AskUserQuestion) comes with what speaks for
+ * and against each option, which the chat shows as a list, and a recommendation stands on its merits.
+ */
+const WEIGHING_OPTIONS =
+  'When you ask the person to choose (AskUserQuestion), write each option\'s description as its pros and cons, one ' +
+  'per line: "+ " and what speaks for it, "- " and what speaks against it, a few words each, weighed on the same ' +
+  'points across the options (effort is one point, not the deciding one). schematic shows them as a list. Mark an ' +
+  'option (Recommended) only where its pros and cons, weighed, make it the better choice, never because it is the ' +
+  'least work; where none clearly is, recommend none.'
+
+/**
  * What the plan-mode reminder gains where the schema is there: walk the plan on it before asking to leave plan mode. The
  * whole of it where the engine gives its whole workflow (`full`), a line where it reminds (`sparse`).
  */
@@ -954,13 +965,14 @@ export const register: Register = (on) => {
     return { text: `${result.text}\n\n${rule}` }
   }).catch(($, e, next) => next(e))
 
-  // So that Claude shows a screenshot by reading its file, which the chat then shows, rather than naming a path.
+  // So that Claude shows a screenshot by reading its file, which the chat then shows, rather than naming a path, and
+  // weighs the options it puts to the person.
   on('classic.SessionStart', async ($, e, next) => {
     const result = await next(e)
     // It may come before `session.start` has read the environment.
     if (!linked() && !(await $.env.get('CI_CHAT'))) return result
     const project = await $.env.get('CI_PROJECT')
-    const told = project ? [SHOWING_IMAGES, inWorktree(project, Boolean(await $.env.get('CI_GITHUB')))] : [SHOWING_IMAGES]
+    const told = [SHOWING_IMAGES, WEIGHING_OPTIONS, ...(project ? [inWorktree(project, Boolean(await $.env.get('CI_GITHUB')))] : [])]
     return { ...result, additionalContext: [...(result.additionalContext ?? []), ...told] }
   }).catch(($, e, next) => next(e))
 

@@ -19,6 +19,25 @@ export function answerOf(question: Question, choice: Choice): string {
   return [...labels, ...(own ? [own] : [])].join(', ');
 }
 
+/** One line of an option's description: what speaks for it (`pro`), against it (`con`), or plain words (`null`). */
+export type Consideration = { sign: 'pro' | 'con' | null; text: string };
+
+/**
+ * An option's description, line by line, as Claude is asked to write it: `+ ` and a pro, `- ` (or `−`, `–`) and a con,
+ * anything else plain words. A sign needs the space after it, so that "-1" or "+50%" stay words.
+ */
+export function considerationsOf(description: string): Consideration[] {
+  return description
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '')
+    .map((line) => {
+      const signed = /^([+\-−–])\s+(\S.*)$/u.exec(line);
+      if (signed === null) return { sign: null, text: line };
+      return { sign: signed[1] === '+' ? 'pro' : 'con', text: signed[2] };
+    });
+}
+
 /** Picks an option: the only one of a single choice, or one more (or one less) of several. */
 export function pickOption(question: Question, choice: Choice, index: number): Choice {
   if (!question.multiSelect) return { picked: [index], other: null };
@@ -101,8 +120,20 @@ export function typeOther(question: Question, choice: Choice, text: string): Cho
                     </span>
                     <span class="words">
                       <span class="label">{{ option.label }}</span>
-                      @if (option.description) {
-                        <span class="about">{{ option.description }}</span>
+                      @if (weighed()[i][j]; as lines) {
+                        @if (lines.length) {
+                          <span class="about">
+                            @for (line of lines; track $index) {
+                              <span class="line" [class.pro]="line.sign === 'pro'" [class.con]="line.sign === 'con'">
+                                @if (line.sign) {
+                                  <app-icon [name]="line.sign === 'pro' ? 'plus' : 'minus'" [size]="11" [stroke]="2.6" />
+                                  <span class="sr">{{ line.sign === 'pro' ? 'For: ' : 'Against: ' }}</span>
+                                }
+                                <span>{{ line.text }}</span>
+                              </span>
+                            }
+                          </span>
+                        }
                       }
                     </span>
                     @if (keys() && i === current()) {
@@ -209,7 +240,13 @@ export function typeOther(question: Question, choice: Choice, text: string): Cho
     .on .mark { border-color: var(--accent); background: var(--accent); }
     .words { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
     .label { color: var(--text-strong); font-weight: 500; overflow-wrap: anywhere; }
-    .about { color: var(--muted); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+    .about { display: flex; flex-direction: column; gap: 1px; color: var(--muted); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+    .line { display: flex; align-items: flex-start; gap: 5px; min-width: 0; }
+    .line > span:last-child { min-width: 0; }
+    .line app-icon { flex: none; margin-top: 3px; }
+    .pro app-icon { color: var(--added); }
+    .con app-icon { color: var(--removed); }
+    .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .option kbd { flex: none; margin-top: 1px; }
     .other { align-items: center; cursor: text; }
     .own { flex: 1; min-width: 0; height: 22px; padding: 0; border: 0; background: transparent; color: var(--text-strong); font: inherit; outline: none; }
@@ -259,6 +296,8 @@ export class QuestionCard {
   protected readonly current = signal(0);
   protected readonly sending = signal(false);
 
+  /** Each option's description as its pros, cons and words, per question. */
+  protected readonly weighed = computed(() => this.item().questions.map((question) => question.options.map((option) => considerationsOf(option.description))));
   protected readonly many = computed(() => this.item().questions.length > 1);
   protected readonly title = computed(() => (this.many() ? `Claude has ${this.item().questions.length} questions for you` : 'Claude asks you'));
   protected readonly answers = computed(() => this.item().questions.map((question, index) => answerOf(question, this.choices()[index] ?? NONE)));

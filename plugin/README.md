@@ -15,7 +15,8 @@ What it does:
   their results with diffs and images (screenshots, image files read: their bytes go to the hub first), turn ends with
   usage, `/clear`, and the subscription's limits.
 - Tells Claude at each session start that the chat shows the images tool results hold, so it reads a screenshot's file
-  to show it.
+  to show it, and that the options of its questions come with their pros (`+ `) and cons (`- `), a recommendation
+  standing on its merits.
 - Long-polls the hub for requests: a resync, usage, the command list.
 - Sends each permission request to the hub while the terminal also shows it. Whichever is answered first wins. Claude's
   questions (AskUserQuestion) come as permission requests too: the chat's answers go to the tool as the dialog's do.
