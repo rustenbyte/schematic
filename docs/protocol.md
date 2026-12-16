@@ -9,7 +9,8 @@ The three parts and how they talk:
 ## Plugin ↔ hub
 
 Everything goes over HTTP on the Unix socket `~/.schematic/run/link.sock`. The plugin uses `$.http.fetch` with
-`socketPath`. Every request carries the header `x-ci-secret: <the chat's secret>`, and the hub answers 403 to a wrong
+`socketPath`. On Windows, which has no such socket, the link is `http://127.0.0.1:<linkPort>` (`CI_SOCKET` is that
+address), and the hub refuses a request there that names an `Origin` or another host. Every request carries the header `x-ci-secret: <the chat's secret>`, and the hub answers 403 to a wrong
 secret.
 
 ### `POST /link/:chat/events`
@@ -203,7 +204,9 @@ that presented it notifies "Work to accept: <title>".
 The hub types into the chat's tmux session: `load-buffer`, then `paste-buffer -p`, then `Enter`. It types the next
 queued message only when the chat is connected and idle and no permission request is open. Escape interrupts a turn.
 Shift+Tab (`BTab`) steps to the next permission mode, but only while the chat is connected and no question or permission
-dialog is open, where the key would answer it. The Console sends only the keys on a fixed list.
+dialog is open, where the key would answer it. The Console sends only the keys on a fixed list. On Windows the session
+is a pseudoconsole (`conpty.ts`): the hub writes the same to it, the message between the marks of a pasted text
+(`ESC [200~`, `ESC [201~`) where claude asked for them, then a carriage return, and each key as the bytes it sends.
 
 Some commands are the hub's own and never typed in:
 
@@ -335,7 +338,9 @@ refuses answers its status with `{error, kind}`: `missing` (no scan yet), `unkno
 `off` (schematic is not set up) or `failed`.
 
 The hub asks the engine (`schematic engine --socket <run>/schematic.sock --until-eof`) with `GET /<path>?project=<path>`;
-the project is always one the hub knows. `GET /results?project=` tells when the scan was written.
+the project is always one the hub knows. `GET /results?project=` tells when the scan was written. On Windows the engine
+is `schematic engine --tcp --until-eof`: it takes a free port of 127.0.0.1, says which in its first line, and answers
+the requests that carry the token it was started with (`x-engine-token`, from `SCHEMATIC_ENGINE_TOKEN`).
 
 The stream sends:
 

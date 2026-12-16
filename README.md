@@ -5,6 +5,8 @@ of its architecture (a map of it, drawn) and several separate workflows: a chat 
 its own, with its own running app. Replies stream in, each edit shows as a diff, and permission requests are
 answered with a tap. Slash commands such as `/clear` work, and the app shows your usage and subscription limits.
 
+It is made for the Mac, which this page describes. It also runs on [Windows](#on-windows), for the desktop.
+
 This app supersedes schematic, the architecture mapper it grew from. That tool's engine lives on in `schematic/` and
 draws each project's schema here; its own server and UI are gone.
 
@@ -158,6 +160,36 @@ The script builds the web app, writes `~/.schematic/config.json` if it isn't the
 launchd agent (`com.schematic.hub`). The agent starts at login and restarts the hub if it stops. Open
 <http://127.0.0.1:4400> on the Mac.
 
+### On Windows
+
+The app also runs on Windows 10 (1809 or later) and 11, without administrator rights. It needs Node 24.15 or later
+(the zip from nodejs.org unpacks into any folder), git, uv and Claude Code, signed in.
+
+```powershell
+ops\install.ps1                      # -Node <node.exe> and -Claude <claude.exe> name them where they are not on the PATH
+```
+
+The script sets up the map engine, builds the web app, writes `%USERPROFILE%\.schematic\config.json` if it isn't
+there yet, and puts a shortcut in your Startup folder that starts the hub at each sign-in and again if it stops.
+`ops\hub.ps1 restart` (and `start`, `stop`, `status`) is what `launchctl kickstart` is on the Mac. Open
+<http://127.0.0.1:4400>.
+
+What is different there:
+
+- **No tmux.** Each workflow's claude runs in a pseudoconsole (ConPTY) of its own, kept by a small host
+  (`hub/src/conpty_host.py`, run by the engine's Python) that outlives the hub as a tmux session does. The Console
+  shows it; there is no terminal of your own to attach to it.
+- **No Unix sockets.** The plugin reaches the hub on a port of 127.0.0.1 (`linkPort`), and the hub reaches the engine
+  and each terminal on a free one. Each request carries a secret: see [Privacy and security](#privacy-and-security).
+- **Projects on a network share.** Git refuses a worktree there until its folder is a `safe.directory` in your git
+  settings, and each workflow has a worktree of its own: add a pattern for the project's `.claude/worktrees/*`, or set
+  `worktrees` to `false`.
+- **Under an organization's Claude plan** (Team, Enterprise), Claude Code passes by the hooks of a plugin of your own
+  that answer for you or tell Claude something. Permission requests, Claude's questions and its plans then wait in
+  the terminal: the chat says so, and you answer them in the Console. What Claude hears at the start of a workflow
+  (its worktree, how to show an image) the hub says itself there.
+- **Not there yet:** speech and voice mode, and the phone (`ops/tailscale-serve.sh`).
+
 ### On your phone
 
 1. Connect the Mac to your tailnet with `tailscale up`. In the Tailscale admin console, turn on MagicDNS and HTTPS
@@ -212,6 +244,12 @@ All settings live in `~/.schematic/config.json`. Everything is optional:
 | `speechIdleMinutes` | `10` | stops whisper.cpp when unused, to give its memory back; `0` keeps it |
 | `appPorts` | `[4410, …, 4419]` | the ports a chat's running app is shown on, one each, on 127.0.0.1; `ops/tailscale-serve.sh` serves them on the tailnet |
 | `overlayFile` | `web/src/overlay/overlay.ts` of this repository | the script added to the app's pages, to point at its elements |
+| `linkPort` | `4399` | Windows only: the port the plugin reaches the hub on, on 127.0.0.1 |
+| `pythonBin` | the Python of `schematic/.venv` of this repository | Windows only: the Python that runs each workflow's terminal; any Python 3.11 or later |
+
+On Windows, `claudeBin` is `~/.local/bin/claude.exe` or the `claude.exe` on your PATH, `ghBin` the `gh.exe` on your
+PATH (none: GitHub is off), `schematicBin` is `schematic/.venv/Scripts/schematic.exe`, and `tmuxBin` and
+`whisperServer` are not used.
 
 New workflow opens one at once, with nothing to fill in: its first message names it. Left with nothing sent and an
 empty box, it goes again, with its claude, worktree and branch. Its first line stands for a moment, until the chat's
@@ -229,6 +267,11 @@ or `/effort` into a chat, because they would save the value as your default for 
   elsewhere therefore can't send prompts to your chats.
 - The plugin connects through a Unix socket that only your user can open. Each chat has its own secret, which never
   appears on a command line.
+- On Windows, which has no such socket, the plugin, the engine and each workflow's terminal are reached on ports of
+  127.0.0.1. Another program on the machine can open such a port, so each request must carry a secret: the chat's own
+  for the plugin's link, and a token made at each start for the engine and for a terminal, which the hub hands over
+  in the environment or on the standard input, never on a command line. A request that names a web page as its origin,
+  or another host, is refused: a page you open cannot use them.
 - Claude's markdown is sanitized: raw HTML shows as text, and images show as links, so a page never loads a remote URL
   by itself.
 - Files open read only and only inside the project: the hub refuses a path that leaves it, by `..` or through a link.
