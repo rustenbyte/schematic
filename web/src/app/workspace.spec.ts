@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Api, type Chat } from './api';
 import { draftKey } from './drafts';
 import { Live } from './live';
-import { untouched, withSteps, workflowOf, Workspace } from './workspace';
+import { untouched, workflowOf, Workspace } from './workspace';
 
 @Component({ template: '' })
 class Blank {}
@@ -35,27 +35,6 @@ const chat = (changes: Partial<Chat> = {}): Chat => ({
   queue: [],
   asks: [],
   ...changes,
-});
-
-describe('withSteps', () => {
-  const chain = { id: 'k1', title: 'Milestone 1', of: 3, state: 'running' as const, plannedIn: 'plan' };
-  const planner = chat({ id: 'plan', title: 'Plan milestone 1', chain: { ...chain, step: null, stepState: null } });
-  const stepChat = (n: number, stepState: 'working' | 'accepted' | 'waiting', changes: Partial<Chat> = {}) =>
-    chat({ id: `s${n}`, title: `Step ${n}`, chain: { ...chain, step: n, stepState }, ...changes });
-  const rows = (list: Chat[], open: string | null = null) => withSteps(list, open).map((row) => (row.kind === 'folded' ? `folded ${row.count}` : `${row.step === null ? '' : '  '}${row.chat.id}`));
-
-  it("lists a chain's steps under the workflow that planned it, in their order, those accepted folded", () => {
-    const other = chat({ id: 'other' });
-    expect(rows([stepChat(2, 'working'), other, stepChat(1, 'accepted'), planner])).toEqual(['other', 'plan', 'folded 1', '  s2']);
-  });
-
-  it('never folds the workflow open, or a step that needs the person', () => {
-    expect(rows([planner, stepChat(1, 'accepted'), stepChat(2, 'accepted', { asks: ['a1'] })], 's1')).toEqual(['plan', '  s1', '  s2']);
-  });
-
-  it('leaves a step in its own place where the workflow that planned it is not listed', () => {
-    expect(rows([stepChat(1, 'working'), chat({ id: 'other' })])).toEqual(['s1', 'other']);
-  });
 });
 
 describe('workflowOf', () => {

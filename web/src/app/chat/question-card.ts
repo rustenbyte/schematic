@@ -306,9 +306,9 @@ export class QuestionCard {
 
   /** How a request no longer open here ended, or why the terminal is where to answer it. */
   protected readonly outcome = computed(() => {
-    const { ask, done, failed, auto } = this.item();
+    const { ask, done, failed } = this.item();
     if (ask === 'denied') return { label: 'You declined to answer', icon: 'x-circle' as const, declined: true, waiting: false };
-    if (ask === 'allowed') return { label: auto ? 'Chosen for the chain: the recommended option' : 'You answered', icon: 'check-circle' as const, declined: false, waiting: false };
+    if (ask === 'allowed') return { label: 'You answered', icon: 'check-circle' as const, declined: false, waiting: false };
     if (done) {
       return failed
         ? { label: 'Not answered', icon: 'x-circle' as const, declined: true, waiting: false }

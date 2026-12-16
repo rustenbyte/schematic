@@ -32,8 +32,6 @@ export const QUESTION_TOOL = 'AskUserQuestion';
 export const PLAN_TOOL = 'ExitPlanMode';
 /** Claude's finished work, put to the person to accept: a work card in the chat. */
 export const WORK_TOOL = /(?:^|__)work_ready$/;
-/** A chain Claude drafted for the person: a chain card in the chat. */
-export const CHAIN_TOOL = /(?:^|__)chain_plan$/;
 
 export type QuestionOption = { label: string; description: string; preview: string };
 
@@ -58,8 +56,7 @@ export type ToolItem = { kind: 'tool'; key: string; id: string; tool: string; in
 
 /** One thing the chat view shows. */
 export type Item =
-  /** A message of the person's; `chain`: one the chain typed for them (a step's brief, a nudge, a send-back). */
-  | { kind: 'prompt'; key: string; text: string; command: boolean; origin: string; at: number; spoken: boolean; chain: boolean }
+  | { kind: 'prompt'; key: string; text: string; command: boolean; origin: string; at: number; spoken: boolean }
   | { kind: 'text'; key: string; text: string; streaming: boolean; agent: boolean }
   | { kind: 'thinking'; key: string; text: string; agent: boolean }
   | ToolItem
@@ -82,8 +79,6 @@ export type Item =
       /** What the call told Claude. */
       text: string;
       agent: boolean;
-      /** The chain answered it: the recommended option, the workflow being a step nobody attends. */
-      auto: boolean;
     }
   | {
       /** Claude's plan to approve (ExitPlanMode): the call, the chat's request to approve it, and how it went. */
@@ -104,14 +99,8 @@ export type Item =
       done: boolean;
       failed: boolean;
       agent: boolean;
-      /** The chain approved it, as written. */
-      auto: boolean;
     }
   | WorkItem
-  /** A chain Claude drafted here (`chain_plan`): its card, which follows the chain as it runs. */
-  | { kind: 'chain'; key: string; chainId: string; toolId: string }
-  /** The workflow is a step of a chain: where it opens, which step, and the workflow that planned it. */
-  | { kind: 'chain-step'; key: string; chainId: string; step: number; of: number; title: string; plannedIn: string }
   | { kind: 'end'; key: string; reason: string; durationMs: number; outputTokens: number }
   | { kind: 'cleared'; key: string }
   | { kind: 'notice'; key: string; text: string; level: string };
@@ -284,16 +273,6 @@ export class ChatModel {
     else list[at] = item;
   }
 
-  /** A chain Claude drafted: its card takes the place of the chain_plan call, as a work's does. */
-  private drafted(list: Item[], data: Record<string, unknown>): void {
-    const toolId = str(data['toolUseId']);
-    const chainId = str(data['chainId']);
-    const at = toolId ? list.findIndex((item) => item.key === `tool:${toolId}`) : -1;
-    const item: Item = { kind: 'chain', key: `chain:${chainId}`, chainId, toolId };
-    if (at === -1) list.push(item);
-    else list[at] = item;
-  }
-
   /**
    * The chat's request to answer Claude's questions joins the call that asks them: the one it names, else the newest
    * still waiting. One with no call in sight (an earlier part of the chat not loaded) is shown on its own.
@@ -310,7 +289,7 @@ export class ChatModel {
     }
     if (at === -1) {
       const input = (data['input'] ?? {}) as Record<string, unknown>;
-      list.push({ kind: 'question', key: `ask:${askId}`, id: '', askId, ask: 'open', questions: questionsOf(input), answers: null, done: false, failed: false, text: '', agent: false, auto: false });
+      list.push({ kind: 'question', key: `ask:${askId}`, id: '', askId, ask: 'open', questions: questionsOf(input), answers: null, done: false, failed: false, text: '', agent: false });
       this.joinedAsks.set(askId, `ask:${askId}`);
       return true;
     }
@@ -336,7 +315,7 @@ export class ChatModel {
     }
     const item = list[at];
     if (item?.kind !== 'plan') {
-      list.push({ kind: 'plan', key: `ask:${askId}`, id: '', askId, ask: 'open', plan, steps: walked(list, list.length), note: null, done: false, failed: false, agent: false, auto: false });
+      list.push({ kind: 'plan', key: `ask:${askId}`, id: '', askId, ask: 'open', plan, steps: walked(list, list.length), note: null, done: false, failed: false, agent: false });
       this.joinedAsks.set(askId, `ask:${askId}`);
       return;
     }
@@ -354,7 +333,7 @@ export class ChatModel {
         // Claude Code telling Claude that a background task ended, in a message of the person's: not theirs, and
         // nothing said to them.
         if (origin === 'task-notification') return;
-        list.push({ kind: 'prompt', key: `p${event.seq}`, text, command: text.startsWith('/'), origin, at: event.at, spoken: data['spoken'] === true, chain: data['chain'] === true });
+        list.push({ kind: 'prompt', key: `p${event.seq}`, text, command: text.startsWith('/'), origin, at: event.at, spoken: data['spoken'] === true });
         return;
       }
       case 'text': {
@@ -373,11 +352,11 @@ export class ChatModel {
         const input = (data['input'] ?? {}) as Record<string, unknown>;
         const tool = str(data['tool']);
         if (tool === QUESTION_TOOL) {
-          list.push({ kind: 'question', key: `tool:${id}`, id, askId: null, ask: null, questions: questionsOf(input), answers: null, done: false, failed: false, text: '', agent, auto: false });
+          list.push({ kind: 'question', key: `tool:${id}`, id, askId: null, ask: null, questions: questionsOf(input), answers: null, done: false, failed: false, text: '', agent });
           return;
         }
         if (tool === PLAN_TOOL) {
-          list.push({ kind: 'plan', key: `tool:${id}`, id, askId: null, ask: null, plan: str(input['plan']), steps: walked(list, list.length), note: null, done: false, failed: false, agent, auto: false });
+          list.push({ kind: 'plan', key: `tool:${id}`, id, askId: null, ask: null, plan: str(input['plan']), steps: walked(list, list.length), note: null, done: false, failed: false, agent });
           return;
         }
         list.push({ kind: 'tool', key: `tool:${id}`, id, tool, input, agent });
@@ -413,9 +392,8 @@ export class ChatModel {
         const askId = str(data['askId']);
         this.update(list, this.joinedAsks.get(askId) ?? `ask:${askId}`, (item) => {
           const state = data['allow'] === true ? 'allowed' : 'denied';
-          const auto = data['auto'] === true;
-          if (item.kind === 'question') return { ...item, ask: state, answers: answerList(data['answers']) ?? item.answers, auto };
-          if (item.kind === 'plan') return { ...item, ask: state, note: str(data['message']) || null, auto };
+          if (item.kind === 'question') return { ...item, ask: state, answers: answerList(data['answers']) ?? item.answers };
+          if (item.kind === 'plan') return { ...item, ask: state, note: str(data['message']) || null };
           return item.kind === 'ask' ? { ...item, state, always: data['always'] === true } : item;
         });
         return;
@@ -469,19 +447,6 @@ export class ChatModel {
         return this.update(list, `work:${str(data['workId'])}`, (item) => (item.kind === 'work' ? { ...item, error: str(data['error']) } : item));
       case 'work.returned':
         return this.update(list, `work:${str(data['workId'])}`, (item) => (item.kind === 'work' ? { ...item, state: 'returned', note: str(data['note']) || null } : item));
-      case 'chain.draft':
-        return this.drafted(list, data);
-      case 'chain.step':
-        list.push({
-          kind: 'chain-step',
-          key: `cs${event.seq}`,
-          chainId: str(data['chainId']),
-          step: num(data['step']) ?? 0,
-          of: num(data['of']) ?? 0,
-          title: str(data['title']),
-          plannedIn: str(data['plannedIn']),
-        });
-        return;
       case 'work.superseded':
         return this.update(list, `work:${str(data['workId'])}`, (item) => (item.kind === 'work' && item.state === 'open' ? { ...item, state: 'superseded' } : item));
       case 'cleared':

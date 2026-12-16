@@ -5,10 +5,9 @@ import { test } from 'node:test'
 import { toldAtStart } from './told.ts'
 
 /** The list the plugin's `classic.SessionStart` hook tells Claude, as its source makes it: told.ts follows any change. */
-const LIST =
-  'SHOWING_IMAGES, WEIGHING_OPTIONS, ...(project ? [inWorktree(project, gate, base, choose)] : []), ...(chained ? [UNATTENDED] : [])'
+const LIST = 'SHOWING_IMAGES, WEIGHING_OPTIONS, ...(project ? [inWorktree(project, gate, base, choose)] : [])'
 
-type Words = (project: string | null, gate: boolean, base: string, choose: boolean, chained: boolean) => string[]
+type Words = (project: string | null, gate: boolean, base: string, choose: boolean) => string[]
 
 /**
  * What the plugin tells Claude at a session's start, read from its source: its texts and the functions that word them,
@@ -33,21 +32,19 @@ async function pluginsWords(): Promise<Words> {
   }
   const chooseBase = words('chooseBase')
   const inWorktree = words('inWorktree', ['chooseBase', chooseBase])
-  const [images, options, unattended] = [text('SHOWING_IMAGES'), text('WEIGHING_OPTIONS'), text('UNATTENDED')]
-  return (project, gate, base, choose, chained) => [images, options, ...(project ? [inWorktree(project, gate, base, choose)] : []), ...(chained ? [unattended] : [])]
+  const [images, options] = [text('SHOWING_IMAGES'), text('WEIGHING_OPTIONS')]
+  return (project, gate, base, choose) => [images, options, ...(project ? [inWorktree(project, gate, base, choose)] : [])]
 }
 
 test('what the hub tells Claude at the start on Windows is word for word what the plugin tells it elsewhere', async () => {
   const plugin = await pluginsWords()
-  assert.deepEqual(toldAtStart(null, false), plugin(null, false, '', false, false))
+  assert.deepEqual(toldAtStart(null, false), plugin(null, false, '', false))
   for (const gate of [false, true]) {
     for (const [base, choose] of [['', false], ['main', true], ['release/2.0.0', false]] as const) {
-      for (const chained of [false, true]) {
-        assert.deepEqual(toldAtStart('C:\\dev\\shop', gate, base, choose, chained), plugin('C:\\dev\\shop', gate, base, choose, chained))
-      }
+      assert.deepEqual(toldAtStart('C:\\dev\\shop', gate, base, choose), plugin('C:\\dev\\shop', gate, base, choose))
     }
   }
-  assert.ok(plugin(null, false, '', false, false).length >= 2, 'the plugin tells every chat how images show and how to put a choice')
+  assert.ok(plugin(null, false, '', false).length >= 2, 'the plugin tells every chat how images show and how to put a choice')
 })
 
 test('a chat in a worktree hears where the project folder is, and on GitHub that the person accepts its work', () => {
@@ -57,10 +54,4 @@ test('a chat in a worktree hears where the project folder is, and on GitHub that
   assert.match(toldAtStart('/dev/shop', true).at(-1) ?? '', /work_ready/)
   assert.match(toldAtStart('/dev/shop', true, 'release/2.0.0').at(-1) ?? '', /It builds on release\/2\.0\.0\. .*--base release\/2\.0\.0/)
   assert.match(toldAtStart('/dev/shop', true, 'main', true).at(-1) ?? '', /workflow_base/)
-})
-
-test('a step of a chain hears that nobody attends it, last', () => {
-  const told = toldAtStart('/dev/shop', true, 'release/2.0.0', false, true)
-  assert.match(told.at(-1) ?? '', /one step of a chain.*\(Recommended\).*chain_blocked/s)
-  assert.equal(toldAtStart('/dev/shop', true, 'release/2.0.0').length, told.length - 1)
 })

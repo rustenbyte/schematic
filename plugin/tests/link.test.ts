@@ -40,8 +40,6 @@ function world(
     /** The branch the workflow builds on (`CI_BASE`), and whether it has yet to choose it (`CI_CHOOSE_BASE`). */
     base?: string
     choose?: boolean
-    /** The chat is a step of a running chain (`CI_CHAIN`). */
-    chain?: boolean
   } = {},
 ) {
   const posted: Posted[] = []
@@ -60,7 +58,6 @@ function world(
   if (options.told === true) env['CI_TOLD'] = '1'
   if (options.base !== undefined) env['CI_BASE'] = options.base
   if (options.choose === true) env['CI_CHOOSE_BASE'] = '1'
-  if (options.chain === true) env['CI_CHAIN'] = '1'
   mock.env(on, env)
   const clock = mock.clock(on, { now: 1000 })
   on('session.id', () => ({ value: 'session-1' }))
@@ -116,17 +113,17 @@ function world(
       if (!summary) return { value: { status: 400, ok: false, headers: {}, text: JSON.stringify({ error: 'give a summary' }) } }
       text = JSON.stringify({ text: 'Put to the person as pull request #7. End your turn now.' })
     }
-    if (e.url.endsWith('/chain')) {
-      const sent = JSON.parse(body) as { plan?: { steps?: unknown[] }; blocked?: { why?: string } }
-      asked.push(sent)
-      if (sent.plan !== undefined && (sent.plan.steps ?? []).length === 0) return { value: { status: 400, ok: false, headers: {}, text: JSON.stringify({ error: 'give the chain a step at least' }) } }
-      text = JSON.stringify({ text: sent.plan !== undefined ? 'Put to the person as a chain of 2 steps onto release/1.' : 'The chain is paused for the person.' })
-    }
     if (e.url.endsWith('/base')) {
       asked.push(JSON.parse(body))
       const { branch } = JSON.parse(body) as { branch?: string }
       if (branch === 'nope') return { value: { status: 400, ok: false, headers: {}, text: JSON.stringify({ error: 'origin has no branch nope' }) } }
       text = JSON.stringify({ text: `This workflow builds on ${branch}.`, base: branch })
+    }
+    if (e.url.endsWith('/chain')) {
+      asked.push(JSON.parse(body))
+      const { steps } = JSON.parse(body) as { steps?: unknown[] }
+      if (!steps?.length) return { value: { status: 400, ok: false, headers: {}, text: JSON.stringify({ error: 'give the chain its steps, in order' }) } }
+      text = JSON.stringify({ text: `Drafted as a chain of ${steps.length} steps onto release/1.` })
     }
     if (e.url.endsWith('/files/sight')) text = JSON.stringify({ text: 'The person has `src/a.ts` open in the files.', sight: { path: 'src/a.ts' } })
     if (e.url.endsWith('/app/show')) {
@@ -352,51 +349,25 @@ test('workflow_base is there for a worktree chat, never asks, and what it settle
   expect(told).not.toContain('has not chosen')
 })
 
-test('a workflow on GitHub drafts a chain for the person with chain_plan, which never asks', async ($, on) => {
+test('chain_plan is there beside work_ready, never asks, and says what the hub said', async ($, on) => {
   let engine = 0
-  const w = world(on, { project: '/tmp/project', github: 'acme/shop', base: 'release/1', permission: { allow: false }, during: async () => void engine++ })
+  const w = world(on, { project: '/tmp/project', github: 'acme/shop', permission: { allow: false }, during: async () => void engine++ })
   await $.session.start(start)
   expect(w.registered).toContain('chain_plan')
-  expect(w.registered).not.toContain('chain_blocked')
-  const steps = [
-    { title: 'Passkeys', brief: 'Add them.', issue: 12 },
-    { title: 'Settings', brief: 'Name them.' },
-  ]
-  await $.tool.call({ tool: 'mcp__hub-link__chain_plan', tool_use_id: 'k1', title: 'Milestone 1', goal: 'Passkeys.', base: 'release/1', steps } as never)
-  await $.tool.call({ tool: 'mcp__hub-link__chain_plan', tool_use_id: 'k2', title: 'Milestone 1', goal: 'Passkeys.', steps: [] } as never)
+  const steps = [{ title: 'Passkeys', brief: 'Add passkeys.' }]
+  await $.tool.call({ tool: 'mcp__hub-link__chain_plan', tool_use_id: 'c1', title: 'M1', goal: 'Passkeys.', base: 'release/1', steps } as never)
+  await $.tool.call({ tool: 'mcp__hub-link__chain_plan', tool_use_id: 'c2', title: 'M1', goal: 'Passkeys.', steps: [] } as never)
   expect(engine).toBe(0)
   expect(w.fetched).toContain('POST http://hub/link/chat1/chain')
   expect(w.asked).toEqual([
-    { plan: { title: 'Milestone 1', goal: 'Passkeys.', base: 'release/1', steps }, toolUseId: 'k1' },
-    { plan: { title: 'Milestone 1', goal: 'Passkeys.', steps: [] }, toolUseId: 'k2' },
+    { title: 'M1', goal: 'Passkeys.', base: 'release/1', steps },
+    { title: 'M1', goal: 'Passkeys.', steps: [] },
   ])
   const results = w.posted.filter((event) => event.type === 'tool.result')
   expect(results.map((event) => [event.id, event.ok, event.text])).toEqual([
-    ['k1', true, 'Put to the person as a chain of 2 steps onto release/1.'],
-    ['k2', false, 'give the chain a step at least'],
+    ['c1', true, 'Drafted as a chain of 1 steps onto release/1.'],
+    ['c2', false, 'give the chain its steps, in order'],
   ])
-})
-
-test('a step of a chain hears that nobody attends it, and stops the chain for the person with chain_blocked, which never asks', async ($, on) => {
-  let engine = 0
-  const w = world(on, { project: '/tmp/project', github: 'acme/shop', base: 'release/1', chain: true, permission: { allow: false }, during: async () => void engine++ })
-  await $.session.start(start)
-  expect(w.registered).toContain('chain_blocked')
-  const told = (await $.classic.SessionStart({ source: 'startup' } as never)).additionalContext ?? []
-  expect(told.at(-1)).toContain('one step of a chain in schematic')
-  expect(told.at(-1)).toContain('the option you mark (Recommended) is taken')
-  expect(told.at(-1)).toContain('call chain_blocked with why')
-  await $.tool.call({ tool: 'mcp__hub-link__chain_blocked', tool_use_id: 'b1', why: 'The brief wants SQLite.' } as never)
-  expect(engine).toBe(0)
-  expect(w.asked).toEqual([{ blocked: { why: 'The brief wants SQLite.' } }])
-  expect(w.posted.filter((event) => event.type === 'tool.result').map((event) => [event.id, event.ok, event.text])).toEqual([['b1', true, 'The chain is paused for the person.']])
-})
-
-test('a workflow that is no step of a chain hears nothing of one', async ($, on) => {
-  world(on, { project: '/tmp/project', github: 'acme/shop', base: 'release/1' })
-  await $.session.start(start)
-  const told = (await $.classic.SessionStart({ source: 'startup' } as never)).additionalContext ?? []
-  expect(told.join('\n')).not.toContain('step of a chain')
 })
 
 test('a chat in the project folder itself has no workflow_base', async ($, on) => {
@@ -409,6 +380,7 @@ test('without GitHub or a worktree there is no work_ready', async ($, on) => {
   const w = world(on, { project: '/tmp/project' })
   await $.session.start(start)
   expect(w.registered).not.toContain('work_ready')
+  expect(w.registered).not.toContain('chain_plan')
 })
 
 test('where the hub told Claude at the start itself, the plugin does not say it a second time', async ($, on) => {

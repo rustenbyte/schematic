@@ -6,14 +6,13 @@ import { join, resolve } from 'node:path'
 import { Apps, appSurface, freePort } from './apps.ts'
 import { Markups } from './markup.ts'
 import { Acceptance } from './accept.ts'
-import { Chains } from './chains.ts'
 import { Chats } from './chats.ts'
 import type { Config } from './config.ts'
 import { filesSurface, ProjectFiles } from './files.ts'
 import { GitHub, githubSurface } from './github.ts'
 import { Maps, mapSurface } from './maps.ts'
 import { Surfaces } from './surfaces.ts'
-import { type Notice, Push } from './push.ts'
+import { Push } from './push.ts'
 import { Speech } from './speech.ts'
 import { Store } from './store.ts'
 import type { Terminal } from './tmux.ts'
@@ -93,9 +92,6 @@ export type Rig = {
   speech: Speech
   apps: Apps
   acceptance: Acceptance
-  /** The chains, with short waits; what they told the person's devices. */
-  chains: Chains
-  notices: Notice[]
   done: () => Promise<void>
 }
 
@@ -151,12 +147,6 @@ export async function rig(overrides: Partial<Config> = {}): Promise<Rig> {
   apps.follow(chats)
   surfaces.register(appSurface(apps))
   const acceptance = new Acceptance(store, chats, github, maps)
-  const notices: Notice[] = []
-  const chains = new Chains(store, chats, acceptance, {
-    notify: (notice) => notices.push(notice),
-    timing: { checkEveryMs: 20, checksWaitMs: 5_000, quietMs: 0, settleMs: 10, resetMs: 0 },
-  })
-  chains.open()
   return {
     dir,
     config,
@@ -171,10 +161,7 @@ export async function rig(overrides: Partial<Config> = {}): Promise<Rig> {
     speech,
     apps,
     acceptance,
-    chains,
-    notices,
     done: async () => {
-      await chains.close()
       speech.close()
       apps.close()
       chats.close()

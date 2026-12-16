@@ -16,7 +16,7 @@ import { VoicePicker } from './voice';
 import { ThemeSwitch } from './theme';
 import { ReloadNewest } from './updates';
 import { views, workflowLink } from './workbench/views';
-import { withSteps, Workspace, type ProjectSummary } from './workspace';
+import { Workspace, type ProjectSummary } from './workspace';
 
 const OPEN_KEY = 'ci.sidebar.open';
 
@@ -76,13 +76,7 @@ const OPEN_KEY = 'ci.sidebar.open';
           </div>
           @if (isOpen(project.id)) {
             <div class="chats">
-              @for (row of project.rows; track row.key) {
-                @if (row.kind === 'folded') {
-                  <a class="chat-row quiet step" [routerLink]="['/c', row.plannedIn]" [title]="'Accepted steps of the chain “' + row.title + '”: its card lists them'">
-                    <app-icon name="check-circle" [size]="12" /> {{ row.count === 1 ? '1 step' : row.count + ' steps' }} accepted
-                  </a>
-                } @else {
-                @let chat = row.chat;
+              @for (chat of project.recent.slice(0, 12); track chat.id) {
                 @if (renaming() === chat.id) {
                   <div class="chat-row renaming">
                     <span class="dot" [class]="chat.status" [class.waiting]="asksYou(chat)"></span>
@@ -99,7 +93,6 @@ const OPEN_KEY = 'ci.sidebar.open';
                 } @else {
                   <a
                     class="chat-row"
-                    [class.step]="row.step !== null"
                     [routerLink]="link(chat.id, url())"
                     [class.active]="currentChat() === chat.id"
                     [attr.aria-current]="currentChat() === chat.id ? 'page' : null"
@@ -107,16 +100,12 @@ const OPEN_KEY = 'ci.sidebar.open';
                     [appMenu]="chatMenu(chat)"
                   >
                     <span class="dot" [class]="chat.status" [class.waiting]="asksYou(chat)"></span>
-                    @if (row.step !== null) {
-                      <span class="step-n" [title]="'Step ' + row.step + ' of a chain'">{{ row.step }}</span>
-                    }
                     <span class="chat-title ellipsis">{{ chat.title }}</span>
                     @if (live.apps().get(chat.id)?.run) {
                       <app-icon class="app-mark" name="monitor" [size]="12" title="Its app is running" />
                     }
                     <span class="when">{{ ago(chat.updatedAt) }}</span>
                   </a>
-                }
                 }
               } @empty {
                 <button type="button" class="chat-row quiet" (click)="workspace.newChat(project.id)"><app-icon name="plus" [size]="12" /> New workflow</button>
@@ -194,9 +183,6 @@ const OPEN_KEY = 'ci.sidebar.open';
     .chat-title { flex: 1; min-width: 0; }
     .when { flex: none; color: var(--faint); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
     .chat-row.quiet { color: var(--faint); gap: 6px; }
-    /* A chain's step, under the workflow that planned it. */
-    .chat-row.step { padding-left: 28px; }
-    .step-n { flex: none; font-size: var(--fs-xs); color: var(--faint); font-variant-numeric: tabular-nums; }
     .app-mark { flex: none; color: var(--faint); }
     button.chat-row { width: 100%; border: 0; background: none; text-align: left; }
     .chat-row.quiet:hover { color: var(--text); }
@@ -265,8 +251,7 @@ export class Sidebar {
     return this.workspace
       .summaries()
       .map((project) => (words.length === 0 || matches(project.name) ? project : { ...project, recent: project.recent.filter((chat) => matches(chat.title)) }))
-      .filter((project) => words.length === 0 || matches(project.name) || project.recent.length > 0)
-      .map((project) => ({ ...project, rows: withSteps(project.recent, this.currentChat()).slice(0, 12) }));
+      .filter((project) => words.length === 0 || matches(project.name) || project.recent.length > 0);
   });
 
   constructor() {

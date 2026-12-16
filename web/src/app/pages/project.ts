@@ -1,7 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
-import { Api, type Chain, type Chat } from '../api';
-import { CHAIN_STATE, progressOf } from '../chat/chain-card';
+import { Api, type Chat } from '../api';
 import { ago, asksYou, needsYou, plain, STATUS_LABEL } from '../format';
 import { Icon } from '../icon';
 import { Layout } from '../layout';
@@ -12,15 +11,17 @@ import { Live } from '../live';
 import { MapPage } from '../map/map-page';
 import { Workbench } from '../workbench/frame';
 import { workflowLink } from '../workbench/views';
+import { Chains } from './chains';
 import { FilesPage } from './files';
 
 /**
- * A project (`/p/:projectId`, `…/schema`, `…/files`, `…/github`): its workflows, and its own schema, files (the main
- * checkout) and GitHub, to look around without a workflow. Asking about something there starts a workflow.
+ * A project (`/p/:projectId`, `…/schema`, `…/files`, `…/github`): its workflows and their chains, and its own schema,
+ * files (the main checkout) and GitHub, to look around without a workflow. Asking about something there starts a
+ * workflow.
  */
 @Component({
   selector: 'app-project',
-  imports: [RouterLink, Limits, Icon, Workbench, MapPage, FilesPage, GitHubPage],
+  imports: [RouterLink, Limits, Icon, Workbench, MapPage, FilesPage, GitHubPage, Chains],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @switch (view()) {
@@ -59,6 +60,7 @@ import { FilesPage } from './files';
                   }
                 </button>
               </div>
+              <app-chains [projectId]="projectId()" />
               <div class="toolbar">
                 <div class="seg" role="group" aria-label="Which workflows">
                   <button [class.on]="!archived()" [attr.aria-pressed]="!archived()" (click)="archived() && toggleArchived()">Current</button>
@@ -68,25 +70,6 @@ import { FilesPage } from './files';
               </div>
               @if (error() || workspace.startError()) {
                 <p class="error"><app-icon name="x-circle" [size]="15" /> {{ error() || 'The workflow did not start: ' + workspace.startError() }}</p>
-              }
-              @if (!archived() && chains().length) {
-                <h2 class="section">Chains</h2>
-                <div class="rows chains">
-                  @for (chain of chains(); track chain.id) {
-                    <a class="row" [routerLink]="link(chain.chatId)" [title]="'Open the workflow that planned “' + chain.title + '”'">
-                      <span class="chain-mark" [class]="chain.state" aria-hidden="true"><app-icon [name]="chain.state === 'done' ? 'check-circle' : chain.state === 'paused' ? 'pause' : 'chain'" [size]="14" /></span>
-                      <span class="grow">
-                        <span class="name ellipsis">{{ chain.title }}</span>
-                        <span class="meta ellipsis">{{ chain.state === 'draft' ? chain.steps.length + ' steps to start' : progress(chain) }} · into {{ chain.base }}</span>
-                      </span>
-                      <span class="side">
-                        <span class="state">{{ chainState[chain.state] }}</span>
-                        <span class="when">{{ ago(chain.at) }}</span>
-                      </span>
-                    </a>
-                  }
-                </div>
-                <h2 class="section">Workflows</h2>
               }
               @if (shown().length) {
                 <div class="rows">
@@ -153,12 +136,6 @@ import { FilesPage } from './files';
     .state.idle { color: var(--idle); }
     .when { color: var(--faint); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
     .empty-state .btn { margin-top: var(--s3); }
-    .section { margin: var(--s4) 0 var(--s2); font-size: var(--fs-sm); font-weight: 600; color: var(--muted); }
-    .chains { margin-bottom: var(--s4); }
-    .chain-mark { display: inline-flex; flex: none; color: var(--muted); }
-    .chain-mark.running { color: var(--busy); }
-    .chain-mark.paused, .chain-mark.draft { color: var(--waiting); }
-    .chain-mark.done { color: var(--idle); }
     .spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid color-mix(in srgb, currentColor 30%, transparent); border-top-color: currentColor; animation: spin 0.7s linear infinite; }
   `,
 })
@@ -187,26 +164,11 @@ export class ProjectPage {
   protected readonly shown = computed(() =>
     this.archived() ? this.archivedChats() : this.workspace.chats().filter((chat) => chat.projectId === this.projectId()),
   );
-  /** The project's chains, the newest first: as read when the page opened, then as the stream tells. */
-  protected readonly chains = computed(() =>
-    [...this.live.chains().values()].filter((chain) => chain.projectId === this.projectId() && chain.state !== 'superseded').sort((a, b) => b.createdAt - a.createdAt),
-  );
-  protected readonly chainState = CHAIN_STATE;
-  protected readonly progress = (chain: Chain) => progressOf(chain);
 
   constructor() {
     effect(() => {
       const name = this.project()?.name;
       if (name && this.view() === null) document.title = name;
-    });
-    effect(() => {
-      const id = this.projectId();
-      untracked(() =>
-        this.api.chains(id).then(
-          (chains) => chains.forEach((chain) => this.live.rememberChain(chain)),
-          () => undefined,
-        ),
-      );
     });
     // An address with a view the project does not have opens its workflows.
     effect(() => {

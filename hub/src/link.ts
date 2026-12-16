@@ -58,7 +58,7 @@ export async function serveLink(chats: Chats, surfaces: Surfaces, acceptance: Ac
  * send one: a browser names its page in `Origin`, which the plugin never sends, and such a request is refused, as is
  * one for another host (a name rebound to 127.0.0.1).
  */
-async function serveLoopbackLink(chats: Chats, surfaces: Surfaces, acceptance: Acceptance, chains: Chains | undefined): Promise<Server> {
+async function serveLoopbackLink(chats: Chats, surfaces: Surfaces, acceptance: Acceptance, chains?: Chains): Promise<Server> {
   const wanted = Number(new URL(chats.socketPath).port)
   const server = createServer((request, response) => {
     const { port } = server.address() as AddressInfo
@@ -78,14 +78,7 @@ async function serveLoopbackLink(chats: Chats, surfaces: Surfaces, acceptance: A
   return server
 }
 
-async function handle(
-  chats: Chats,
-  surfaces: Surfaces,
-  acceptance: Acceptance,
-  chains: Chains | undefined,
-  request: IncomingMessage,
-  response: ServerResponse,
-): Promise<void> {
+async function handle(chats: Chats, surfaces: Surfaces, acceptance: Acceptance, chains: Chains | undefined, request: IncomingMessage, response: ServerResponse): Promise<void> {
   const url = new URL(request.url ?? '/', 'http://hub')
   const pathname = url.pathname
   const match = /^\/link\/([\w-]+)\/(?:(\w+)\/(?=show$|sight$))?(events|inbox|permission|images|show|sight|spoken|work|base|chain)$/.exec(pathname)
@@ -156,18 +149,15 @@ async function handle(
       return send(response, 400, { error: `the worktree could not be moved: ${(error as Error).message.trim().split('\n').at(-1)}` })
     }
   }
-  // A chain: Claude drafts one for the person (chain_plan), or a step stops it for them (chain_blocked).
+  // Claude drafts a chain of workflows (chain_plan), for the person to start in the project's Workflows.
   if (what === 'chain') {
     try {
       if (chains === undefined) throw new UserError('this hub runs no chains')
-      const asked = (typeof body === 'object' && body !== null && !Array.isArray(body) ? body : {}) as { plan?: unknown; blocked?: unknown; toolUseId?: unknown }
-      const toolUseId = typeof asked.toolUseId === 'string' ? { toolUseId: asked.toolUseId } : {}
-      if (typeof asked.plan === 'object' && asked.plan !== null) return send(response, 200, { text: await chains.draft(id, { ...(asked.plan as Record<string, unknown>), ...toolUseId }) })
-      if (typeof asked.blocked === 'object' && asked.blocked !== null) return send(response, 200, { text: await chains.blocked(id, asked.blocked as Record<string, unknown>) })
-      throw new UserError('ask with {plan} or {blocked}')
+      if (typeof body !== 'object' || body === null || Array.isArray(body)) throw new UserError('ask with an object')
+      return send(response, 200, { text: await chains.draft(id, body as Record<string, unknown>) })
     } catch (error) {
       if (error instanceof UserError) return send(response, 400, { error: error.message })
-      return send(response, 400, { error: `the chain could not be put to the person: ${(error as Error).message.trim().split('\n').at(-1)}` })
+      return send(response, 400, { error: `the chain could not be drafted: ${(error as Error).message.trim().split('\n').at(-1)}` })
     }
   }
   if (what === 'events') {

@@ -35,14 +35,4 @@ describe('waitsFor', () => {
     expect(needsYou({ status: 'waiting', asks: [] })).toBe(true);
     expect(needsYou({ status: 'idle', asks: [], review: null })).toBe(false);
   });
-
-  it("leaves a running chain's step's work to the chain, and asks the person once it is paused", () => {
-    const work = { workId: 'w1', title: 'Passkeys', at: 1 };
-    const chain = { id: 'k1', title: 'Milestone 1', step: 2, of: 3, state: 'running' as const, plannedIn: 'p1', stepState: 'checking' as const };
-    expect(needsYou({ status: 'idle', asks: [], review: work, chain })).toBe(false);
-    expect(needsYou({ status: 'idle', asks: ['a1'], review: work, chain })).toBe(true);
-    expect(needsYou({ status: 'idle', asks: [], review: work, chain: { ...chain, state: 'paused' } })).toBe(true);
-    // The workflow that planned it presents its own work to the person.
-    expect(needsYou({ status: 'idle', asks: [], review: work, chain: { ...chain, step: null, stepState: null } })).toBe(true);
-  });
 });

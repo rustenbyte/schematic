@@ -14,9 +14,8 @@ import type { EngineInterface, Register } from 'claude-code'
  * - with `CI_PROJECT` set, tells Claude it works in a worktree of its own, apart from that project folder, on the
  *   branch its work builds on (`CI_BASE`), or that it has yet to choose that branch (`CI_CHOOSE_BASE`) and settle it
  *   with `workflow_base`, which moves the worktree there; with `CI_GITHUB` too, that finished work is put to the
- *   person with `work_ready`, who accepts it in the app (the hub merges it) or sends it back, and a chain of workflows
- *   is drafted for the person with `chain_plan`; with `CI_CHAIN`, that the chat is a step of a running chain, which
- *   nobody attends (the hub answers its questions), and may stop it for the person with `chain_blocked`;
+ *   person with `work_ready`, who accepts it in the app (the hub merges it) or sends it back, and that a chain of
+ *   workflows is drafted with `chain_plan`, for the person to start;
  * - gives Claude the workbench beside the chat in the app: `files_show` opens a file at the lines it means,
  *   `files_view` tells what the person has open there; with `CI_SCHEMATIC` set, schematic's read-only queries, and
  *   the project's schema (its map): `map_show` shows the person parts of it, `map_view` tells what they have in sight; with
@@ -60,12 +59,12 @@ const PLAN_TOOL = 'ExitPlanMode'
 /** The most of a plan the chat is sent: enough for any plan, short of what would weigh on the hub. */
 const PLAN_LIMIT = 100_000
 /**
- * This plugin's own tools: schematic's queries, the workbench's `_show` and `_view`, the gate's `work_ready` and
- * `workflow_base`. They only read, point the person at something, ask them, or move the chat's own worktree, so they
- * never ask, in any permission mode. The plugin answers them at `tool.call`, before the
+ * This plugin's own tools: schematic's queries, the workbench's `_show` and `_view`, the gate's `work_ready`,
+ * `workflow_base` and `chain_plan`. They only read, point the person at something, ask them, or move the chat's own
+ * worktree, so they never ask, in any permission mode. The plugin answers them at `tool.call`, before the
  * permission check: plan mode holds a registered tool as a write, whatever `--allowedTools` or a hook's allow says.
  */
-const OWN_TOOL = /^(mcp__hub-link__)?(schematic_(routes|trace|chip|flows|flow)|(map|files|github|app)_(show|view)|work_ready|workflow_base|chain_plan|chain_blocked)$/
+const OWN_TOOL = /^(mcp__hub-link__)?(schematic_(routes|trace|chip|flows|flow)|(map|files|github|app)_(show|view)|work_ready|workflow_base|chain_plan)$/
 
 /** The tool calls running now, by id, each with its tool and its input as `canonical` writes it. */
 const running = new Map<string, { tool: string; input: string }>()
@@ -129,20 +128,6 @@ const WEIGHING_OPTIONS =
   'option (Recommended) only where its pros and cons, weighed, make it the better choice, never because it is the ' +
   'least work; where none clearly is, recommend none. When you set out a choice for them in your reply instead, give ' +
   'each option the same "+ " and "- " lines there, rather than naming only the one you would pick.'
-
-/**
- * What Claude learns at each session start in a step of a chain (`CI_CHAIN`): nobody attends it, so it decides for
- * itself, keeps to its step, and presents its work, which the chain accepts once its checks pass; or it stops the chain.
- */
-const UNATTENDED =
-  'This workflow is one step of a chain in schematic, which runs its workflows one after another without the person: ' +
-  'nobody reads along or answers while it runs. The first message gives your step and what the steps before it did. ' +
-  'Keep to your step: what it leaves to later steps is theirs. Decide on the merits yourself rather than asking; if you ' +
-  'do ask (AskUserQuestion), the option you mark (Recommended) is taken, or else the first, and a plan you put ' +
-  '(ExitPlanMode) is approved as written. When the step is done and checked, present it with work_ready as usual: once ' +
-  "its pull request's checks pass, the chain merges it and starts the next step; failing checks come back to you to " +
-  'fix. If the step cannot be done without the person (its brief contradicts the code, or only they can decide), call ' +
-  'chain_blocked with why: the chain stops for them.'
 
 /**
  * What the plan-mode reminder gains where the schema is there: walk the plan on it before asking to leave plan mode. The
@@ -237,59 +222,39 @@ const BASE_TOOL = {
   },
 } as const
 
-/**
- * A chain of workflows, drafted for the person: steps schematic runs one after another, each in a workflow of its own,
- * unattended, each step's work accepted into the chain's branch once its checks pass.
- */
-const CHAIN_PLAN_TOOL = {
+/** A chain of workflows: Claude drafts it, the person starts it in the project's Workflows, the hub runs its steps. */
+const CHAIN_TOOL = {
   name: 'chain_plan',
   description:
-    "Puts a chain of workflows to the person, in the schematic app beside this chat: steps that schematic runs one after another, each in a workflow of its own with a fresh context, unattended. Each step's workflow starts from the chain's branch (a release branch) with the steps before it merged in, and is told its brief and what the steps before it did; it decides for itself (a question takes the option it marked recommended) and presents its work, which schematic merges into the branch once its pull request's checks pass, and then starts the next step. Use it when the person asks for a chain, or to run a milestone's packages one after another. First learn what the work is (the milestone and its issues with gh, the schema, the code), then cut it into steps that each build on the ones before: each small enough for one workflow, and whole enough to be merged and checked by itself. Write each brief for a Claude that knows nothing of this conversation: what to build and where, what done means and how to check it, and what it leaves to later steps. The person reads the chain on a card, changes what they want and starts it; calling it again puts a new draft in its place. After it, end your turn with one short line at most.",
-  searchHint: 'chain workflows milestone packages steps sequence unattended plan run one after another',
+    "Drafts a chain of workflows for the person to start in the schematic app: a milestone's design packages run one after another onto one branch (a release branch), each in a workflow of its own with a fresh context, unattended. Each step's workflow is told its brief and what the steps before it did; its questions take their (Recommended) option, and its work is accepted once its pull request's checks pass, which starts the next step. Call it when the person asks to plan work as a chain. First learn what the work is (the milestone and its issues with gh, the schema, the code), then cut it into steps that each build on the one before and can be checked on their own. The person reads the draft in the project's Workflows, changes it and starts it. Calling it again puts a new draft in the place of the one this workflow made.",
+  searchHint: 'chain workflows milestone packages steps plan unattended release automate',
   inputSchema: {
     type: 'object',
     properties: {
-      title: { type: 'string', description: "The chain's name: the milestone, or what it delivers." },
-      goal: {
-        type: 'string',
-        description: 'What the chain delivers as a whole, and what every step should know: the milestone, conventions, constraints, how to check. Every step reads it.',
-      },
+      title: { type: 'string', description: 'The chain, in a few words: the milestone.' },
+      goal: { type: 'string', description: 'What the chain delivers as a whole, in Markdown: every step reads it.' },
       base: {
         type: 'string',
-        description: 'The branch every step builds on and goes into, as the remote has it: the release branch. By default the branch this workflow builds on.',
+        description: 'The branch every step builds on and goes into, as the remote has it: `release/2.0.0`. Without it, the branch this workflow builds on.',
       },
       steps: {
         type: 'array',
-        minItems: 1,
-        maxItems: 20,
+        description: 'The steps, in order: at most 20.',
         items: {
           type: 'object',
           properties: {
-            title: { type: 'string', description: 'What the step does, in a few words: its workflow and its pull request are named after it.' },
-            brief: { type: 'string', description: "The step's brief, in Markdown, for a Claude that knows only the goal and what the steps before it did." },
-            issue: { type: 'integer', minimum: 1, description: 'The GitHub issue the step is, where it is one.' },
+            title: { type: 'string', description: 'The step, in a few words.' },
+            brief: {
+              type: 'string',
+              description: 'All a fresh workflow needs, in Markdown: what the step does, the issue it closes, and how it is checked.',
+            },
           },
           required: ['title', 'brief'],
           additionalProperties: false,
         },
-        description: 'The steps, in the order they run: each builds on the ones before it.',
       },
     },
     required: ['title', 'goal', 'steps'],
-    additionalProperties: false,
-  },
-} as const
-
-/** A step of a chain that cannot go on without the person stops the chain for them. */
-const CHAIN_BLOCKED_TOOL = {
-  name: 'chain_blocked',
-  description:
-    'Stops the chain this workflow is a step of, for the person: only when the step cannot be done without them, such as when its brief contradicts the code, or a choice only they can make would decide the work. Say why, and what they should decide. The chain waits for them; they answer in this chat and resume it. After it, end your turn with one short line at most.',
-  searchHint: 'chain blocked stop person decide cannot continue unattended',
-  inputSchema: {
-    type: 'object',
-    properties: { why: { type: 'string', description: 'Why the step cannot go on without the person, and what they should decide.' } },
-    required: ['why'],
     additionalProperties: false,
   },
 } as const
@@ -537,8 +502,6 @@ const surfaced = new Set<string>()
 let gated = false
 /** Whether `workflow_base` is registered. */
 let based = false
-/** Whether `chain_blocked` is registered: this chat is a step of a chain. */
-let chained = false
 /** The branch `workflow_base` settled in this process: newer than what the hub said at launch (`CI_BASE`). */
 let settled: string | undefined
 /** What each `_show` call showed, by its tool call: it goes to the hub with the call's result, for the chat. */
@@ -734,8 +697,8 @@ async function ownTool($: EngineInterface, name: string, input: Record<string, u
       ? await presentWork($, input)
       : /(^|__)workflow_base$/.test(name)
         ? await settleBase($, input)
-        : /(^|__)chain_(plan|blocked)$/.test(name)
-          ? await chainTool($, name, input)
+        : /(^|__)chain_plan$/.test(name)
+          ? await planChain($, input)
           : await surfaceTool($, name, input)
   return answered.deny === undefined ? { result: answered.result } : { deny: answered.deny }
 }
@@ -802,21 +765,17 @@ async function settleBase($: EngineInterface, input: Record<string, unknown>) {
   return { result: text, content: [{ type: 'text' as const, text }] }
 }
 
-/** Drafts a chain for the person (`chain_plan`), or stops the one this step is of (`chain_blocked`): the hub answers. */
-async function chainTool($: EngineInterface, name: string, input: Record<string, unknown>) {
+/** Drafts a chain of workflows: the hub checks it and keeps it for the person, and says what Claude is to do next. */
+async function planChain($: EngineInterface, input: Record<string, unknown>) {
   if (!linked()) return { deny: 'chains are in the schematic app, which this session is not linked to' }
-  const plan = /(^|__)chain_plan$/.test(name)
-  const asked = plan
-    ? { plan: { title: input.title, goal: input.goal, base: input.base, steps: input.steps }, ...(typeof input.tool_use_id === 'string' ? { toolUseId: input.tool_use_id } : {}) }
-    : { blocked: { why: input.why } }
   let response: { ok: boolean; status: number; text: string }
   try {
     response = await $.http.fetch(`${hub()}/link/${chat}/chain`, {
       method: 'POST',
       ...overSocket(),
       headers: { 'content-type': 'application/json', 'x-ci-secret': secret as string },
-      body: JSON.stringify(asked),
-      timeoutMs: 120_000,
+      body: JSON.stringify({ title: input.title, goal: input.goal, base: input.base, steps: input.steps }),
+      timeoutMs: 60_000,
     })
   } catch (error) {
     return { deny: `the schematic app did not answer: ${(error as Error).message}` }
@@ -1049,12 +1008,7 @@ export const register: Register = (on) => {
     if (github && project && !gated) {
       gated = true
       await $.tool.register({ ...WORK_TOOL, isReadOnly: true })
-      await $.tool.register({ ...CHAIN_PLAN_TOOL, isReadOnly: true })
-    }
-    // A step of a chain: it may stop the chain for the person.
-    if ((await $.env.get('CI_CHAIN')) && !chained) {
-      chained = true
-      await $.tool.register({ ...CHAIN_BLOCKED_TOOL, isReadOnly: true })
+      await $.tool.register({ ...CHAIN_TOOL, isReadOnly: true })
     }
     await hello($)
     if (!polling) {
@@ -1070,7 +1024,7 @@ export const register: Register = (on) => {
   ).catch(($, e, next) => next(e))
   on('tool.run', { tool: /^(mcp__hub-link__)?work_ready$/ }, async ($, e) => presentWork($, e as Record<string, unknown>)).catch(($, e, next) => next(e))
   on('tool.run', { tool: /^(mcp__hub-link__)?workflow_base$/ }, async ($, e) => settleBase($, e as Record<string, unknown>)).catch(($, e, next) => next(e))
-  on('tool.run', { tool: /^(mcp__hub-link__)?chain_(plan|blocked)$/ }, async ($, e) => chainTool($, e.tool, e as Record<string, unknown>)).catch(($, e, next) => next(e))
+  on('tool.run', { tool: /^(mcp__hub-link__)?chain_plan$/ }, async ($, e) => planChain($, e as Record<string, unknown>)).catch(($, e, next) => next(e))
   on('tool.run', { tool: /^(mcp__hub-link__)?(map|files|github|app)_(show|view)$/ }, async ($, e) => surfaceTool($, e.tool, e as Record<string, unknown>)).catch(
     ($, e, next) => next(e),
   )
@@ -1199,8 +1153,7 @@ export const register: Register = (on) => {
     const base = settled ?? (await $.env.get('CI_BASE')) ?? ''
     const choose = settled === undefined && Boolean(await $.env.get('CI_CHOOSE_BASE'))
     const gate = Boolean(await $.env.get('CI_GITHUB'))
-    const chained = Boolean(await $.env.get('CI_CHAIN'))
-    const told = [SHOWING_IMAGES, WEIGHING_OPTIONS, ...(project ? [inWorktree(project, gate, base, choose)] : []), ...(chained ? [UNATTENDED] : [])]
+    const told = [SHOWING_IMAGES, WEIGHING_OPTIONS, ...(project ? [inWorktree(project, gate, base, choose)] : [])]
     return { ...result, additionalContext: [...(result.additionalContext ?? []), ...told] }
   }).catch(($, e, next) => next(e))
 

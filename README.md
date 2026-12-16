@@ -122,15 +122,13 @@ hub ─ 127.0.0.1:4410…4419  a port of its own for each chat's running app (it
   goes live as it is accepted: the hub rebuilds its web app where that changed and restarts where its own code did,
   and the card says when schematic runs it.
 - **Chains of workflows.** A milestone's packages, each building on the one before, run one after another without you,
-  each in a workflow of its own so each starts with a clean context. Ask for a chain in a workflow: Claude reads the
-  milestone, its issues and the code, and puts the chain to you on a card (`chain_plan`), its steps going into one
-  branch, the release branch. Change the steps' titles and briefs, their order (Alt+↑/↓) or take one out, then Start
-  chain. Each step's workflow starts on the branch with the steps before it merged in, is told its brief and what they
-  did, and runs in auto mode: a question takes the option Claude recommends, a plan is approved. Its work is accepted
-  once its pull request's checks pass, and the next step starts; failing checks and conflicts go back to it, as the
-  chain's message. Whatever needs you (a request auto mode leaves, a step that cannot go on, `chain_blocked`) pauses
-  the chain and notifies you. The card follows each step, with Pause, Resume and Stop; the steps sit under the workflow
-  that planned them in the sidebar, and a project's page lists its chains.
+  each in a workflow of its own so each starts with a clean context. Ask a workflow to plan the work as a chain: Claude
+  reads the milestone, its issues and the code and drafts it (`chain_plan`), its steps going into one branch, the
+  release branch. The draft shows under Chains in the project's Workflows: change its steps, their order, and start it.
+  Each step's workflow starts on that branch with the steps before it merged in, told its brief and what they did, in
+  auto mode: a question takes the option Claude recommends, a plan is approved. Its work is accepted once its pull
+  request's checks pass, and the next step starts; failing checks and conflicts go back to it. A request auto mode
+  leaves, or a step that stops without its work, pauses the chain and notifies you.
 - **Stopped workflows** resume with `claude --resume`. Workflows left idle for an hour are stopped to save memory (their
   apps with them), and your next message starts them again.
 - **Menus**: right-click a workflow or a project in the sidebar, or a part of the schema (Shift+F10 or the menu key from

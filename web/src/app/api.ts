@@ -53,66 +53,7 @@ export type Chat = {
   workdirId: string;
   /** Work its Claude put to the person to accept, while it waits for them. */
   review?: { workId: string; title: string; at: number } | null;
-  /** The chain it is a step of (`step` its place, from 1), or the newest it planned (`step` null); null for neither. */
-  chain?: ChatChain | null;
 };
-
-/**
- * A chain as a workflow sees it: one it is a step of (`step` from 1, where it stands `stepState`), or the newest it
- * planned (`step` null). `state` is the chain's; `plannedIn` the workflow that planned it.
- */
-export type ChatChain = { id: string; title: string; step: number | null; of: number; state: ChainState; plannedIn: string; stepState: ChainStepState | null };
-
-/**
- * Where a chain stands: drafted by Claude for the person to start, running its steps, paused for the person, done,
- * stopped by them, or drafted again (a newer card took its place).
- */
-export type ChainState = 'draft' | 'running' | 'paused' | 'done' | 'stopped' | 'superseded';
-
-/** Where a step stands: not started, its workflow at work, its work waiting on its checks, merged, or dropped. */
-export type ChainStepState = 'waiting' | 'working' | 'checking' | 'accepted' | 'dropped';
-
-export type ChainStep = {
-  title: string;
-  /** Its brief, in Markdown: what its workflow is told to do. */
-  brief: string;
-  issue: number | null;
-  state: ChainStepState;
-  /** Its workflow, once started. */
-  chatId: string | null;
-  workId: string | null;
-  /** The pull request of the work it presented last, and Claude's summary of it. */
-  pull: { number: number; url: string; title: string } | null;
-  summary: string | null;
-  checkingSince: number | null;
-  nudges: number;
-  sentBack: number;
-};
-
-/** A chain of workflows: steps run one after another, unattended, each one's work merged into `base`. */
-export type Chain = {
-  id: string;
-  projectId: string;
-  projectPath: string;
-  /** The workflow that planned it. */
-  chatId: string;
-  state: ChainState;
-  title: string;
-  goal: string;
-  base: string;
-  /** Why it is paused, or stopped, where the person did not do it. */
-  reason: string | null;
-  /** When it goes on by itself: the account's usage limit resets then. */
-  wakeAt: number | null;
-  steps: ChainStep[];
-  createdAt: number;
-  at: number;
-};
-
-/** A change to a chain: its title, its goal, its steps not started (in a draft, all of them) in their order. */
-export type ChainEdit = { title?: string; goal?: string; steps?: { title: string; brief: string; issue: number | null }[] };
-
-export type ChainAction = 'start' | 'pause' | 'resume' | 'stop';
 
 export type Project = {
   id: string;
@@ -426,6 +367,34 @@ export type GoingLive =
 
 export type Answer = { allow: boolean; always?: boolean; answers?: string[]; message?: string };
 
+/**
+ * A chain of workflows (the hub's `chains.ts`): Claude's draft the person starts, then running its steps one after
+ * another onto one branch (`base`), paused (by them, or by itself with a `reason`), done or stopped.
+ */
+export type ChainState = 'draft' | 'running' | 'paused' | 'done' | 'stopped';
+/** Where a step stands: not started, at work, waiting for the person, its work presented, accepted, or left out. */
+export type ChainStepState = 'waiting' | 'working' | 'asking' | 'presented' | 'accepted' | 'dropped';
+export type ChainStep = {
+  title: string;
+  brief: string;
+  chatId: string | null;
+  accepted: { pull: number; summary: string } | null;
+  state: ChainStepState;
+};
+export type Chain = {
+  id: string;
+  projectId: string;
+  /** The workflow Claude drafted it in. */
+  chatId: string;
+  title: string;
+  goal: string;
+  base: string;
+  state: ChainState;
+  reason: string | null;
+  steps: ChainStep[];
+  at: number;
+};
+
 /** A commit to read the files at, as the address gives it: none for the folder as it is. */
 function atParam(at: string | null): string {
   return at ? `&at=${encodeURIComponent(at)}` : '';
@@ -612,23 +581,20 @@ export class Api {
   acceptWork(id: string, workId: string) {
     return this.call<Chat>('POST', `/api/chats/${id}/works/${workId}/accept`, {});
   }
-  /** A project's chains, the newest first; those drafted again are left out. */
-  chains(projectId: string) {
-    return this.call<Chain[]>('GET', `/api/projects/${projectId}/chains`);
-  }
-  chain(id: string) {
-    return this.call<Chain>('GET', `/api/chains/${id}`);
-  }
-  editChain(id: string, edit: ChainEdit) {
-    return this.call<Chain>('PATCH', `/api/chains/${id}`, edit);
-  }
-  /** Starts a drafted chain, pauses or resumes a running one, or stops it: what is not started then is dropped. */
-  chainAction(id: string, action: ChainAction) {
-    return this.call<Chain>('POST', `/api/chains/${id}/${action}`, {});
-  }
   /** Sends a work back, the note going to Claude as the person's message. */
   returnWork(id: string, workId: string, note: string) {
     return this.call<Chat>('POST', `/api/chats/${id}/works/${workId}/return`, { note });
+  }
+  /** A project's chains, newest first. */
+  chains(projectId: string) {
+    return this.call<Chain[]>('GET', `/api/projects/${projectId}/chains`);
+  }
+  /** Changes a draft: its title, goal and steps, in their order. */
+  editChain(id: string, patch: { title?: string; goal?: string; steps?: { title: string; brief: string }[] }) {
+    return this.call<Chain>('PATCH', `/api/chains/${id}`, patch);
+  }
+  chainAction(id: string, action: 'start' | 'pause' | 'resume' | 'stop') {
+    return this.call<Chain>('POST', `/api/chains/${id}/${action}`, {});
   }
   answer(id: string, askId: string, answer: Answer) {
     return this.call<null>('POST', `/api/chats/${id}/asks/${askId}`, {

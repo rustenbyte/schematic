@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { type Config, shotsFolder } from './config.ts'
 import { imageOf } from './images.ts'
 import { githubRepo, projectId } from './projects.ts'
-import type { ChainRecord, ChainStepState, ChainState, ChatEvent, ChatRecord, Store } from './store.ts'
+import type { ChatEvent, ChatRecord, Store } from './store.ts'
 import type { Terminal } from './tmux.ts'
 import { canBranch, currentBranch, makeWorktree, moveWorktree, nameBranch, removeWorktree, restoreWorktree } from './worktrees.ts'
 
@@ -21,7 +21,7 @@ export type Usage = {
 export type Command = { name: string; description: string; source?: string }
 
 /** A chat as the web app sees it: what is kept, and how its claude is doing now. */
-export type ChatView = Omit<ChatRecord, 'secret' | 'chain'> & {
+export type ChatView = Omit<ChatRecord, 'secret'> & {
   /** The project's id, as the projects list has it. */
   projectId: string
   status: ChatStatus
@@ -41,23 +41,6 @@ export type ChatView = Omit<ChatRecord, 'secret' | 'chain'> & {
   workdirId: string
   /** Work its Claude put to the person to accept, while it waits for them (accept.ts). */
   review: { workId: string; title: string; at: number } | null
-  /** The chain it is a step of, or the newest it planned (chains.ts). */
-  chain: ChatChain | null
-}
-
-/**
- * What a chat is of a chain: one of its steps (`step`, from 1, of `of`, where the step stands `stepState`), or the
- * workflow that planned it (`step` null). `state` is the chain's; `plannedIn` the workflow that planned it.
- */
-export type ChatChain = { id: string; title: string; step: number | null; of: number; state: ChainState; plannedIn: string; stepState: ChainStepState | null }
-
-/**
- * How the chains reach into the chats (chains.ts): what a chat is of one, and the answer a request gets when nobody is
- * there to give it, in a step of a running chain.
- */
-export type ChainLink = {
-  of(chatId: string): ChatChain | null
-  answerFor(chatId: string, tool: string, input: unknown): PermissionAnswer | undefined
 }
 
 /** What the web app hears. */
@@ -68,8 +51,6 @@ export type HubEvent =
   /** A chat taken away: a new one left with nothing sent in it (`discard`). */
   | { kind: 'gone'; chatId: string }
   | { kind: 'limits'; rateLimits: NonNullable<Usage['rateLimits']>; at: number }
-  /** A chain as it stands now (chains.ts). */
-  | { kind: 'chain'; chain: ChainRecord & { projectId: string } }
 
 /** A mistake in what was asked: the web app shows it as said. */
 export class UserError extends Error {}
@@ -148,10 +129,6 @@ type Runtime = {
   spokenQueue: boolean[]
   /** The spoken message typed last, until its turn ends: the plugin asks, so that Claude knows it was spoken. */
   spoken?: string
-  /** Which queued messages are a chain's (chains.ts), not the person's, beside `queue`. */
-  chainQueue: boolean[]
-  /** The chain's message typed last, until it reaches the session: the chat shows it as the chain's. */
-  chained?: string
   inbox: Record<string, unknown>[]
   poll?: (messages: Record<string, unknown>[]) => void
   asks: Map<string, Ask>
@@ -268,11 +245,7 @@ const WORKBENCH_TOOLS = ['files_show', 'files_view', 'app_show', 'app_view']
 /** The GitHub surface's, for a project on GitHub with gh set up: they read it, and point at its issues. */
 const GITHUB_TOOLS = ['github_show', 'github_view']
 /** A chat in a worktree of a project on GitHub puts its finished work to the person: it only asks them. */
-const GATE_TOOLS = ['work_ready']
-/** A chat in a worktree of a project on GitHub drafts a chain of workflows for the person to start: it only asks them. */
-const PLAN_TOOLS = ['chain_plan']
-/** A step of a chain stops it for the person when it cannot go on without them: it only asks them. */
-const CHAIN_TOOLS = ['chain_blocked']
+const GATE_TOOLS = ['work_ready', 'chain_plan']
 /** A chat in a worktree settles the branch its work builds on: it moves only its own worktree. */
 const WORKTREE_TOOLS = ['workflow_base']
 
@@ -322,13 +295,11 @@ function num(value: unknown): number {
 export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
   private readonly runtimes = new Map<string, Runtime>()
   private readonly timers: NodeJS.Timeout[] = []
+  /** Closed with the hub: a timer left waiting does nothing more. */
+  private closed = false
   private readonly store: Store
   private readonly terminal: Terminal
   private readonly config: Config
-  /** The chains, once they are there (chains.ts). */
-  private chains: ChainLink | undefined
-  /** The hub is stopping: nothing more is typed. */
-  private closed = false
   /** The link socket the plugin reaches the hub on. On Windows, which has none, the link's loopback address. */
   socketPath: string
 
@@ -339,16 +310,6 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     this.config = config
     this.socketPath = join(config.dataDir, 'run', 'link.sock')
     if (process.platform === 'win32') this.socketPath = `http://127.0.0.1:${config.linkPort}`
-  }
-
-  /** Lets the chains say what a chat is of one, and answer for a step nobody attends. */
-  useChains(chains: ChainLink): void {
-    this.chains = chains
-  }
-
-  /** Tells the app something that is not a chat's: a chain as it stands now. */
-  broadcast(event: HubEvent): void {
-    this.emit('hub', event)
   }
 
   /** Where the link listens, once it does: a link told to take any free port (`linkPort` 0) says which it took. */
@@ -378,7 +339,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
   private runtime(id: string): Runtime {
     let runtime = this.runtimes.get(id)
     if (runtime === undefined) {
-      runtime = { status: 'stopped', connected: false, queue: [], spokenQueue: [], chainQueue: [], inbox: [], asks: new Map(), given: new Map(), commands: [], lastActivity: Date.now(), startedAt: 0 }
+      runtime = { status: 'stopped', connected: false, queue: [], spokenQueue: [], inbox: [], asks: new Map(), given: new Map(), commands: [], lastActivity: Date.now(), startedAt: 0 }
       this.runtimes.set(id, runtime)
     }
     return runtime
@@ -395,7 +356,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
   }
 
   view(chat: ChatRecord): ChatView {
-    const { secret: _secret, chain: _chain, ...kept } = chat
+    const { secret: _secret, ...kept } = chat
     const runtime = this.runtime(chat.id)
     const workdir = chat.worktree ?? chat.projectPath
     const work = this.store.openWork(chat.id)
@@ -413,7 +374,6 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
       asking: firstAsk(runtime.asks),
       reported: { model: runtime.model, effort: runtime.effort },
       review: work === undefined ? null : { workId: work.id, title: work.title, at: work.at },
-      chain: this.chains?.of(chat.id) ?? null,
     }
   }
 
@@ -461,20 +421,10 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
   }
 
   /**
-   * A new chat, its claude starting at once. Without a title its first message names it. A chain's step (`chain`) is
-   * made on the chain's branch (`base`) at once, and its branch is named after its title.
+   * A new chat, its claude starting at once. Without a title its first message names it. With a base (a chain's step)
+   * its worktree starts from that branch, settled.
    */
-  async create(input: {
-    projectPath: string
-    title?: string
-    model?: string
-    effort?: string
-    permissionMode?: string
-    base?: string
-    chain?: string
-    /** Hears the chat's id once it is kept, before its claude starts. */
-    made?: (chatId: string) => void
-  }): Promise<ChatView> {
+  async create(input: { projectPath: string; title?: string; model?: string; effort?: string; permissionMode?: string; base?: string }): Promise<ChatView> {
     const model = input.model ? setting(`/model ${input.model}`) : undefined
     const effort = input.effort ? setting(`/effort ${input.effort}`) : undefined
     const now = Date.now()
@@ -497,23 +447,18 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
       branch: null,
       base: null,
       baseChosen: true,
-      chain: input.chain ?? null,
     }
-    const base = input.base?.trim() || null
     let unmade: string | undefined
     if (this.config.worktrees && (await canBranch(chat.projectPath))) {
       try {
-        // On the remote's default branch for a start: its Claude says what the work builds on (`workflow_base`). Given
-        // the branch, on it from the start.
-        const made = await makeWorktree(chat.projectPath, chat.id, base)
-        Object.assign(chat, { worktree: made.path, branch: made.branch, base: made.baseName, baseChosen: base !== null || made.baseName === null })
-        if (chat.chain !== null) chat.branch = (await nameBranch(made.path, chat.id, chat.title).catch(() => null)) ?? made.branch
+        // On the remote's default branch for a start: its Claude says what the work builds on (`workflow_base`).
+        const made = await makeWorktree(chat.projectPath, chat.id, input.base ?? null)
+        Object.assign(chat, { worktree: made.path, branch: made.branch, base: made.baseName, baseChosen: made.baseName === null || input.base !== undefined })
       } catch (error) {
         unmade = (error as Error).message.trim().split('\n').pop()
       }
     }
     this.store.createChat(chat)
-    input.made?.(chat.id)
     if (chat.worktree !== null) this.notice(chat.id, `Works in its own worktree, on branch ${chat.branch}.`)
     if (unmade !== undefined) this.notice(chat.id, `No worktree of its own (${unmade}): it works in the project folder.`, 'error')
     await this.start(chat.id)
@@ -545,17 +490,13 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     if (chat.permissionMode) args.push('--permission-mode', chat.permissionMode)
     // The project's GitHub repository, when gh is set up: the plugin gives Claude the GitHub surface's tools.
     const github = this.config.ghBin ? ((await githubRepo(chat.projectPath)) ?? '') : ''
-    // A step of a chain that goes on: it works unattended, and may stop the chain for the person.
-    const step = this.chains?.of(id)
-    const chained = step !== null && step !== undefined && step.step !== null && (step.state === 'running' || step.state === 'paused')
     // schematic's queries and the workbench's tools only read, or point the person at something: asking before each
     // would only be in the way.
     const allowed = [
       ...(this.config.schematicBin ? SCHEMATIC_TOOLS : []),
       ...WORKBENCH_TOOLS,
       ...(github ? GITHUB_TOOLS : []),
-      ...(github && chat.worktree !== null ? [...GATE_TOOLS, ...PLAN_TOOLS] : []),
-      ...(chained ? CHAIN_TOOLS : []),
+      ...(github && chat.worktree !== null ? GATE_TOOLS : []),
       ...(chat.worktree !== null ? WORKTREE_TOOLS : []),
     ]
     // And the pictures the person's markup of its app comes with, read without asking: a rule, not --add-dir, which
@@ -573,12 +514,11 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
       env.CI_BASE = chat.base ?? ''
       if (!chat.baseChosen) env.CI_CHOOSE_BASE = '1'
     }
-    if (chained) env.CI_CHAIN = '1'
     // On Windows the hub tells Claude at the start what the plugin tells it elsewhere, which a plugin of the person
     // may not do under an organization's Claude plan (told.ts); the plugin hears that it was said.
     if (process.platform === 'win32') {
       const { toldAtStart } = await import('./told.ts')
-      args.push('--append-system-prompt', toldAtStart(chat.worktree === null ? null : chat.projectPath, github !== '', chat.base ?? '', !chat.baseChosen, chained).join('\n\n'))
+      args.push('--append-system-prompt', toldAtStart(chat.worktree === null ? null : chat.projectPath, github !== '', chat.base ?? '', !chat.baseChosen).join('\n\n'))
       env.CI_TOLD = '1'
     }
     // Where no shell runs a launcher (Windows), the terminal starts claude itself, the secret in its environment.
@@ -707,10 +647,9 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
 
   /**
    * Queues a message (or a slash command) for the chat, starting its claude if it is stopped. `/model` and `/effort`
-   * are the hub's: they apply at once unless claude is busy or messages wait, and then in their turn. `chain` marks a
-   * message a chain sends its step (chains.ts), not the person.
+   * are the hub's: they apply at once unless claude is busy or messages wait, and then in their turn.
    */
-  async send(id: string, text: string, spoken = false, chain = false): Promise<void> {
+  async send(id: string, text: string, spoken = false): Promise<void> {
     const chat = this.record(id)
     const message = text.trim()
     if (!message) throw new UserError('the message is empty')
@@ -731,7 +670,6 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     }
     runtime.queue.push(message)
     runtime.spokenQueue.push(spoken)
-    runtime.chainQueue.push(chain)
     this.changed(id)
     if (runtime.status === 'stopped') await this.start(id)
     await this.pump(id)
@@ -838,7 +776,6 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     const runtime = this.runtime(id)
     runtime.queue.splice(index, 1)
     runtime.spokenQueue.splice(index, 1)
-    runtime.chainQueue.splice(index, 1)
     this.changed(id)
   }
 
@@ -859,10 +796,8 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     if (runtime.status !== 'busy') return this.pump(id)
     const taken = runtime.queue.splice(0, count)
     const spoken = runtime.spokenQueue.splice(0, count).some(Boolean)
-    const chained = runtime.chainQueue.splice(0, count).every(Boolean)
     const text = taken.join('\n\n')
     runtime.spoken = spoken ? text : undefined
-    runtime.chained = chained ? text : undefined
     runtime.lastActivity = Date.now()
     this.changed(id)
     const name = this.terminalName(id)
@@ -875,7 +810,6 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
       runtime.spoken = undefined
       runtime.queue.unshift(...taken)
       runtime.spokenQueue.unshift(...taken.map(() => spoken))
-      runtime.chainQueue.unshift(...taken.map(() => chained))
       this.notice(id, `Could not send the queued messages now: ${(error as Error).message}`, 'error')
       this.changed(id)
     }
@@ -888,7 +822,6 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     if (runtime.typedAt !== undefined && Date.now() - runtime.typedAt < TYPED_TIMEOUT_MS) return
     const text = runtime.queue.shift() as string
     const spoken = runtime.spokenQueue.shift() ?? false
-    const chained = runtime.chainQueue.shift() ?? false
     const asked = setting(text)
     if (asked?.value !== undefined) {
       // A model or effort queued behind other messages: its turn has come. The restarted claude's hello goes on.
@@ -905,7 +838,6 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
       }
     }, TYPED_TIMEOUT_MS + 50)
     runtime.spoken = spoken ? text : undefined
-    runtime.chained = chained ? text : undefined
     this.changed(id)
     try {
       await this.terminal.type(this.terminalName(id), text)
@@ -914,7 +846,6 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
       runtime.spoken = undefined
       runtime.queue.unshift(text)
       runtime.spokenQueue.unshift(spoken)
-      runtime.chainQueue.unshift(chained)
       this.notice(id, `Could not type the message into the session: ${(error as Error).message}`, 'error')
       this.changed(id)
     }
@@ -958,11 +889,8 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     return this.terminal.capture(this.terminalName(id)).catch(() => '')
   }
 
-  /**
-   * Answers a permission request: allow or deny. Claude's questions are answered with `answers`, or declined. `auto`
-   * marks an answer the hub gave for a chain's step, with nobody there to give it.
-   */
-  answer(id: string, askId: string, answer: PermissionAnswer, auto = false): void {
+  /** Answers a permission request: allow or deny. Claude's questions are answered with `answers`, or declined. */
+  answer(id: string, askId: string, answer: PermissionAnswer): void {
     const runtime = this.runtime(id)
     const ask = runtime.asks.get(askId)
     if (ask === undefined) throw new UserError('that request was already answered')
@@ -974,7 +902,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     const given = { allow, always, ...(answers === undefined ? {} : { answers }), ...(message === undefined ? {} : { message }) }
     runtime.asks.delete(askId)
     clearTimeout(ask.timer)
-    this.add(id, 'permission.answer', { askId, ...given, ...(auto ? { auto: true } : {}) })
+    this.add(id, 'permission.answer', { askId, ...given })
     if (ask.waiter !== undefined) ask.waiter(given)
     else runtime.given.set(askId, { answer: given, timer: setTimeout(() => runtime.given.delete(askId), REJOIN_MS) })
     this.changed(id)
@@ -1056,11 +984,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     }
     runtime.asks.set(askId, ask)
     this.changed(id)
-    const held = this.hold(ask, signal)
-    // A step of a running chain: nobody is there to answer its questions or approve its plan, so the chain does.
-    const given = this.chains?.answerFor(id, tool, request.input)
-    if (given !== undefined) this.answer(id, askId, given, true)
-    return held
+    return this.hold(ask, signal)
   }
 
   /**
@@ -1153,11 +1077,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
           return
         }
         runtime.typedAt = undefined
-        // The plugin sends a long prompt cut short: its start tells it.
-        const start = (said: string) => said.replace(/\s+/g, ' ').trim().slice(0, 1000)
-        const chained = runtime.chained !== undefined && start(runtime.chained) === start(text)
-        runtime.chained = undefined
-        this.add(id, 'prompt', { text, origin: event.origin ?? null, ...(this.wasSpoken(id, text) ? { spoken: true } : {}), ...(chained ? { chain: true } : {}) })
+        this.add(id, 'prompt', { text, origin: event.origin ?? null, ...(this.wasSpoken(id, text) ? { spoken: true } : {}) })
         if (!text.startsWith('/')) this.store.updateChat(id, { lastText: clip(text), updatedAt: Date.now() })
         // Typed at the terminal: what the web app sends was named by then.
         this.name(id, this.record(id), text)

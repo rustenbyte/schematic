@@ -106,13 +106,11 @@ export function summary(markdown: string, length = 180): string {
 }
 
 /**
- * What a turn's end tells the devices: nothing for a subagent's turn, a turn you interrupted, a chat with more
- * messages queued (the next turn starts at once), or a step of a running chain (the chain tells what needs you);
- * otherwise the chat and the start of the answer.
+ * What a turn's end tells the devices: nothing for a subagent's turn, a turn you interrupted, or a chat with more
+ * messages queued (the next turn starts at once); otherwise the chat and the start of the answer.
  */
 export function turnNotice(chat: ChatView, data: Record<string, unknown>, at = Date.now()): Notice | undefined {
   if (data.agentId !== undefined || data.reason === 'aborted' || chat.queue.length > 0) return undefined
-  if ((chat.chain?.step ?? null) !== null && chat.chain?.state === 'running') return undefined
   const notice = { title: chat.title, tag: `chat-${chat.id}`, url: `/c/${chat.id}` }
   // The turn put work to the person: that is what they are told, not its last words.
   const began = at - (typeof data.durationMs === 'number' ? data.durationMs : 0) - 1000
@@ -191,10 +189,10 @@ export class Push {
     return [...this.watching.values()].some((seen) => seen.chatId === chatId && seen.until > now)
   }
 
-  /** Hears every chat: a turn that ends while nobody is looking goes to each device. */
-  listen(chats: Chats): void {
+  /** Hears every chat: a turn that ends while nobody is looking goes to each device, but a `quiet` chat's (a chain's step). */
+  listen(chats: Chats, quiet: (chatId: string) => boolean = () => false): void {
     chats.on('hub', (hub) => {
-      if (hub.kind !== 'event' || hub.event.type !== 'turn.end') return
+      if (hub.kind !== 'event' || hub.event.type !== 'turn.end' || quiet(hub.event.chatId)) return
       const notice = turnNotice(chats.get(hub.event.chatId), hub.event.data, hub.event.at)
       if (notice !== undefined && !this.watched(hub.event.chatId)) void this.notify(notice)
     })

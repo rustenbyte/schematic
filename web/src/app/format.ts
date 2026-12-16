@@ -45,20 +45,14 @@ export function modelName(model: string): string {
   return `${family.charAt(0).toUpperCase()}${family.slice(1)}${version}${wide ? ' (1M)' : ''}`;
 }
 
-/** Work a chat presented that waits for the person: not a running chain's step's, which the chain accepts. */
-function reviewed(chat: Pick<Chat, 'review' | 'chain'>): boolean {
-  if ((chat.review ?? null) === null) return false;
-  return (chat.chain?.step ?? null) === null || chat.chain?.state !== 'running';
-}
-
 /** Whether a chat waits for the person: an answer to a request, the terminal, or work to accept. */
-export function needsYou(chat: Pick<Chat, 'status' | 'asks' | 'review' | 'chain'>): boolean {
-  return chat.status === 'waiting' || chat.asks.length > 0 || reviewed(chat);
+export function needsYou(chat: Pick<Chat, 'status' | 'asks' | 'review'>): boolean {
+  return chat.status === 'waiting' || chat.asks.length > 0 || (chat.review ?? null) !== null;
 }
 
 /** Whether a chat waits for the person here, in the app: a request to answer, or work to accept (not the terminal). */
-export function asksYou(chat: Pick<Chat, 'asks' | 'review' | 'chain'>): boolean {
-  return chat.asks.length > 0 || reviewed(chat);
+export function asksYou(chat: Pick<Chat, 'asks' | 'review'>): boolean {
+  return chat.asks.length > 0 || (chat.review ?? null) !== null;
 }
 
 /** What a chat waits for from the person, in words: Claude's question, a tool it wants to use, work to accept, or the terminal. */

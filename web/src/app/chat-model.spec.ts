@@ -217,41 +217,6 @@ describe('ChatModel', () => {
     expect(quiet(items).map((entry) => entry.kind)).toEqual(['steps', 'work', 'work']);
   });
 
-  it("puts a chain Claude drafted on a card in its call's place; a refused draft stays a step", () => {
-    const items = new ChatModel().apply([
-      event('tool', { id: 'k0', tool: 'mcp__hub-link__chain_plan', input: {} }),
-      event('tool.result', { id: 'k0', ok: false, text: 'origin has no branch release/9' }),
-      event('tool', { id: 'k1', tool: 'mcp__hub-link__chain_plan', input: { title: 'Milestone 1' } }),
-      event('chain.draft', { chainId: 'c1', toolUseId: 'k1' }),
-      event('tool.result', { id: 'k1', ok: true, text: 'Put to the person.' }),
-      // Drafted again: a card of its own, which the chain itself says took the old one's place.
-      event('tool', { id: 'k2', tool: 'mcp__hub-link__chain_plan', input: {} }),
-      event('chain.superseded', { chainId: 'c1' }),
-      event('chain.draft', { chainId: 'c2', toolUseId: 'k2' }),
-    ]);
-    expect(items.map((item) => (item.kind === 'chain' ? `chain ${item.chainId}` : item.kind))).toEqual(['tool', 'chain c1', 'chain c2']);
-    expect(items[1]).toEqual({ kind: 'chain', key: 'chain:c1', chainId: 'c1', toolId: 'k1' });
-    expect(quiet(items).map((entry) => entry.kind)).toEqual(['steps', 'chain', 'chain']);
-  });
-
-  it("opens a chain's step with which step it is, shows what the chain typed as the chain's, and what it answered as such", () => {
-    const items = new ChatModel().apply([
-      event('chain.step', { chainId: 'c1', step: 2, of: 3, title: 'Milestone 1', plannedIn: 'p1' }),
-      event('prompt', { text: 'Step 2 of 3…', origin: { kind: 'composer' }, chain: true }),
-      event('tool', { id: 'q1', tool: 'AskUserQuestion', input: { questions: [{ question: 'Which?', header: 'Which', options: [{ label: 'A (Recommended)' }, { label: 'B' }] }] } }),
-      event('permission.ask', { askId: 'k', tool: 'AskUserQuestion', toolUseId: 'q1', input: {} }),
-      event('permission.answer', { askId: 'k', allow: true, answers: ['A (Recommended)'], auto: true }),
-      event('tool', { id: 'p1', tool: 'ExitPlanMode', input: { plan: '# Plan' } }),
-      event('permission.ask', { askId: 'k2', tool: 'ExitPlanMode', toolUseId: 'p1', input: { plan: '# Plan' } }),
-      event('permission.answer', { askId: 'k2', allow: true, auto: true }),
-      event('prompt', { text: 'mine', origin: { kind: 'composer' } }),
-    ]);
-    expect(items[0]).toEqual({ kind: 'chain-step', key: expect.any(String), chainId: 'c1', step: 2, of: 3, title: 'Milestone 1', plannedIn: 'p1' });
-    expect(items.map((item) => (item.kind === 'prompt' ? item.chain : null)).filter((chain) => chain !== null)).toEqual([true, false]);
-    expect(items[2]).toMatchObject({ kind: 'question', ask: 'allowed', answers: ['A (Recommended)'], auto: true });
-    expect(items[3]).toMatchObject({ kind: 'plan', ask: 'allowed', auto: true });
-  });
-
   it('ends a turn, ending text that was still streaming', () => {
     const model = new ChatModel();
     model.stream({ chatId: 'c', turnId: 't', step: 0, index: 0, text: 'cut' });

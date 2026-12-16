@@ -2,11 +2,11 @@ import { readFile, stat } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { extname, join, normalize, sep } from 'node:path'
 import type { Acceptance } from './accept.ts'
-import type { Chains } from './chains.ts'
 import type { AppEvent, Apps } from './apps.ts'
 import { slotOrigins } from './app-proxy.ts'
 import { access, fromApp, ownRead } from './auth.ts'
 import { listBranches, switchBranch } from './branches.ts'
+import type { Chains, ChainView } from './chains.ts'
 import { type Chats, type ChatView, type HubEvent, UserError } from './chats.ts'
 import type { Config } from './config.ts'
 import { ProjectFiles } from './files.ts'
@@ -106,24 +106,11 @@ export class Web {
   private readonly speech: Speech
   private readonly apps: Apps
   private readonly acceptance: Acceptance
-  /** The chains of workflows; none where the hub runs none. */
   private readonly chains: Chains | undefined
   /** The app's streams open now: none, and nobody is looking at anything. */
   private streams = 0
 
-  constructor(
-    chats: Chats,
-    store: Store,
-    config: Config,
-    push: Push,
-    maps: Maps,
-    surfaces: Surfaces,
-    github: GitHub,
-    speech: Speech,
-    apps: Apps,
-    acceptance: Acceptance,
-    chains?: Chains,
-  ) {
+  constructor(chats: Chats, store: Store, config: Config, push: Push, maps: Maps, surfaces: Surfaces, github: GitHub, speech: Speech, apps: Apps, acceptance: Acceptance, chains?: Chains) {
     this.chats = chats
     this.store = store
     this.config = config
@@ -152,11 +139,6 @@ export class Web {
   private async scan(): Promise<Project[]> {
     this.projects = await scanProjects(this.config.roots, this.config.pinned)
     return this.projects
-  }
-
-  private chainsOf(): Chains {
-    if (this.chains === undefined) throw new UserError('this hub runs no chains')
-    return this.chains
   }
 
   private async project(id: string): Promise<Project> {
@@ -305,17 +287,6 @@ export class Web {
         permissionMode: typeof body.permissionMode === 'string' ? body.permissionMode : undefined,
       })
     })
-    // Chains of workflows: a project's, one as it stands, and the person's changes to one (chains.ts).
-    this.route('GET', '/api/projects/:id/chains', async (context) => this.chainsOf().list((await this.project(param(context, 0))).path))
-    this.route('GET', '/api/chains/:id', async (context) => this.chainsOf().get(param(context, 0)))
-    this.route('PATCH', '/api/chains/:id', async (context) => {
-      const body = await this.body(context)
-      return this.chainsOf().edit(param(context, 0), { title: body.title, goal: body.goal, steps: body.steps })
-    })
-    this.route('POST', '/api/chains/:id/start', async (context) => this.chainsOf().start(param(context, 0)))
-    this.route('POST', '/api/chains/:id/pause', async (context) => this.chainsOf().pauseByPerson(param(context, 0)))
-    this.route('POST', '/api/chains/:id/resume', async (context) => this.chainsOf().resume(param(context, 0)))
-    this.route('POST', '/api/chains/:id/stop', async (context) => this.chainsOf().stop(param(context, 0)))
     this.route('GET', '/api/projects/:id/map', async (context) => this.maps.view((await this.project(param(context, 0))).path))
     this.route('PATCH', '/api/projects/:id/map', async (context) => {
       const project = await this.project(param(context, 0))
@@ -490,6 +461,13 @@ export class Web {
       await this.acceptance.sendBack(param(context, 0), param(context, 1), body.note)
       return chats.get(param(context, 0))
     })
+    // Chains of workflows (chains.ts): a project's, and the person's changes to one.
+    const chains = this.chains
+    if (chains !== undefined) {
+      this.route('GET', '/api/projects/:id/chains', async (context) => chains.list((await this.project(param(context, 0))).path))
+      this.route('PATCH', '/api/chains/:id', async (context) => chains.edit(param(context, 0), await this.body(context)))
+      this.route('POST', '/api/chains/:id/:action', async (context) => chains.act(param(context, 0), param(context, 1)))
+    }
     this.route('GET', '/api/push', async () => ({ publicKey: this.push.publicKey }))
     this.route('POST', '/api/push/subscribe', async (context) => {
       await this.push.subscribe(await this.body(context))
@@ -633,6 +611,8 @@ export class Web {
     this.github.on('github', github)
     const app = (event: AppEvent) => write('app', event)
     this.apps.on('app', app)
+    const chained = (chain: ChainView) => write('chain', { chain })
+    this.chains?.on('chain', chained)
     // The apps running already: the sidebar marks their workflows.
     for (const running of this.apps.runningEvents()) app(running)
     if (chatId !== null) {
@@ -655,6 +635,7 @@ export class Web {
       this.surfaces.off('show', shown)
       this.github.off('github', github)
       this.apps.off('app', app)
+      this.chains?.off('chain', chained)
     })
   }
 

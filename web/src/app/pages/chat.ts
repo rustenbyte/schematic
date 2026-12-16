@@ -19,7 +19,6 @@ import { AskCard } from '../chat/ask-card';
 import { QuestionCard } from '../chat/question-card';
 import { PlanCard } from '../chat/plan-card';
 import { WorkCard } from '../chat/work-card';
-import { ChainCard } from '../chat/chain-card';
 import { Changes, fileChanges } from '../chat/changes';
 import { Composer, type Engine } from '../chat/composer';
 import { Console } from '../chat/console';
@@ -55,7 +54,7 @@ const FIRST_EVENTS = 800;
 
 @Component({
   selector: 'app-chat',
-  imports: [NgTemplateOutlet, Workbench, DockTabBody, Markdown, ToolRow, ShowCard, AskCard, QuestionCard, PlanCard, WorkCard, ChainCard, Composer, Changes, Console, StepsLine, TerminalWait, Icon],
+  imports: [NgTemplateOutlet, Workbench, DockTabBody, Markdown, ToolRow, ShowCard, AskCard, QuestionCard, PlanCard, WorkCard, Composer, Changes, Console, StepsLine, TerminalWait, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'onKey($event)', '(document:keyup)': 'onKeyUp($event)', '[class.embedded]': 'embedded()' },
   providers: [FileOpener],
@@ -128,9 +127,7 @@ const FIRST_EVENTS = 800;
                   @if (item.spoken) {
                     <span class="origin spoken"><app-icon name="mic" [size]="11" [stroke]="2" /> spoken</span>
                   }
-                  @if (item.chain) {
-                    <span class="origin spoken"><app-icon name="chain" [size]="11" [stroke]="2" /> from the chain</span>
-                  } @else if (item.origin !== 'composer') {
+                  @if (item.origin !== 'composer') {
                     <span class="origin">from {{ item.origin }}</span>
                   }
                 </div>
@@ -172,16 +169,6 @@ const FIRST_EVENTS = 800;
                   [projectId]="chat()?.projectId ?? ''"
                   [keys]="layout.desktop() && item.workId === openAsk()?.askId"
                 />
-              } @else if (item.kind === 'chain') {
-                <app-chain-card [chainId]="item.chainId" />
-              } @else if (item.kind === 'chain-step') {
-                <div class="notice">
-                  <app-icon name="chain" [size]="13" />
-                  Step {{ item.step }} of {{ item.of }} of the chain “{{ item.title }}”.
-                  @if (item.plannedIn !== chatId()) {
-                    <button type="button" class="inline-link" (click)="openWorkflow(item.plannedIn)">Open the chain</button>
-                  }
-                </div>
               } @else if (item.kind === 'end') {
                 <div class="end" [class.stopped]="item.reason === 'aborted'" [attr.data-anchor]="item.key">
                   <app-icon [name]="item.reason === 'aborted' ? 'stop' : 'check'" [size]="12" [stroke]="2.2" />
@@ -240,9 +227,6 @@ const FIRST_EVENTS = 800;
               }
               @if (b.start) {
                 <button class="btn small" (click)="start()"><app-icon name="play" [size]="12" /> Start now</button>
-              }
-              @if (b.chain) {
-                <button class="btn small" (click)="openWorkflow(b.chain)"><app-icon name="chain" [size]="13" /> Open the chain</button>
               }
             </div>
           }
@@ -316,8 +300,6 @@ const FIRST_EVENTS = 800;
     /* What happened to the chat, said quietly between the turns; a warning gets a box of its own. */
     .notice { align-self: center; max-width: min(100%, 60ch); padding: 2px var(--s2); color: var(--muted); font-size: var(--fs-sm); line-height: 1.5; text-align: center; text-wrap: balance; }
     .notice app-icon { display: inline-flex; vertical-align: -2px; margin-right: 6px; }
-    .inline-link { margin-left: 4px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
-    .inline-link:hover { text-decoration: underline; text-underline-offset: 2px; }
     .notice.warn { padding: 6px var(--s3); border: 1px solid var(--waiting-line); border-radius: var(--r); background: var(--waiting-soft); color: var(--waiting); text-align: left; }
     .working { display: flex; align-items: center; gap: 10px; font-size: var(--fs-ui); color: var(--muted); }
     .dots { display: inline-flex; gap: 3px; }
@@ -475,7 +457,7 @@ export class ChatPage implements OnDestroy {
     return chat?.status === 'starting' && chat.hint ? { id: chat.id, folder: chat.workdir, hint: chat.hint } : null;
   });
 
-  protected readonly banner = computed<{ text: string; warn?: boolean; console?: boolean; start?: boolean; chain?: string } | null>(() => {
+  protected readonly banner = computed<{ text: string; warn?: boolean; console?: boolean; start?: boolean } | null>(() => {
     const chat = this.chat();
     if (chat === null) return null;
     if (chat.status === 'stopped') {
@@ -485,13 +467,6 @@ export class ChatPage implements OnDestroy {
     if (chat.status === 'starting') return chat.hint ? null : { text: 'Claude is starting…' };
     if (chat.status === 'waiting' && chat.asks.length === 0) {
       return { text: `Claude is waiting in the terminal${chat.waitingFor ? `: ${chat.waitingFor}` : ''}.`, warn: true, console: true };
-    }
-    // A step of a chain at work: nobody needs to attend it, until the chain pauses here.
-    const chain = chat.chain ?? null;
-    if (chain !== null && chain.step !== null && (chain.stepState === 'working' || chain.stepState === 'checking')) {
-      const step = `Step ${chain.step} of ${chain.of} of the chain “${chain.title}”`;
-      if (chain.state === 'running') return { text: `${step}, unattended: its questions take the recommended option, and its work is merged once its checks pass.`, chain: chain.plannedIn };
-      if (chain.state === 'paused') return { text: `${step}, paused here: this workflow is yours until you resume the chain.`, warn: true, chain: chain.plannedIn };
     }
     return null;
   });
@@ -724,11 +699,6 @@ export class ChatPage implements OnDestroy {
 
   protected start(): void {
     void this.act(() => this.api.start(this.chatId()));
-  }
-
-  /** Another workflow, at its chat: where a chain was planned. */
-  protected openWorkflow(chatId: string): void {
-    void this.router.navigate(['/c', chatId]);
   }
 
   /**

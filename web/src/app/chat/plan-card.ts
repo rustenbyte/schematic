@@ -21,8 +21,8 @@ export function titled(plan: string): { title: string; body: string } {
 }
 
 /** How a plan's request ended, in words, with its mark: approved, sent back (with the note), or where it was answered. */
-export function outcomeOf(item: Pick<PlanItem, 'ask' | 'done' | 'failed' | 'note'> & { auto?: boolean }): { label: string; icon: IconName; back: boolean } {
-  if (item.ask === 'allowed') return { label: item.auto ? 'Approved for the chain, as written' : 'Approved', icon: 'check-circle', back: false };
+export function outcomeOf(item: Pick<PlanItem, 'ask' | 'done' | 'failed' | 'note'>): { label: string; icon: IconName; back: boolean } {
+  if (item.ask === 'allowed') return { label: 'Approved', icon: 'check-circle', back: false };
   if (item.ask === 'denied') return { label: item.note ? 'Sent back to planning:' : 'Sent back to planning', icon: 'x-circle', back: true };
   if (!item.done) {
     if (item.ask === 'ended') return { label: 'Ended without an answer', icon: 'x-circle', back: false };
