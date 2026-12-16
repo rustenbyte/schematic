@@ -461,6 +461,13 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     const env: Record<string, string> = { CI_SOCKET: this.socketPath, CI_CHAT: id, CI_SECRET: secret, CI_SCHEMATIC: this.config.schematicBin, CI_GITHUB: github }
     // A chat in a worktree: the plugin tells Claude where the project's own folder is, which it leaves alone.
     if (chat.worktree !== null) env.CI_PROJECT = chat.projectPath
+    // On Windows the hub tells Claude at the start what the plugin tells it elsewhere, which a plugin of the person
+    // may not do under an organization's Claude plan (told.ts); the plugin hears that it was said.
+    if (process.platform === 'win32') {
+      const { toldAtStart } = await import('./told.ts')
+      args.push('--append-system-prompt', toldAtStart(chat.worktree === null ? null : chat.projectPath, github !== '').join('\n\n'))
+      env.CI_TOLD = '1'
+    }
     // Where no shell runs a launcher (Windows), the terminal starts claude itself, the secret in its environment.
     if (this.terminal.launch !== undefined) {
       Object.assign(runtime, { status: 'starting', connected: false, hint: undefined, waitingFor: undefined, startedAt: Date.now(), lastActivity: Date.now(), typedAt: undefined, ended: false })

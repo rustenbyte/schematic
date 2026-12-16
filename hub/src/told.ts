@@ -1,0 +1,50 @@
+/**
+ * What Claude is told at the start of a chat's session, for the hub to say on Windows.
+ *
+ * On the Mac the plugin says it, as the session starts (`classic.SessionStart` in plugin/hooks/register.ts). Where an
+ * organization's Claude plan seats its own plugin first, a person's plugin may tell Claude nothing: its hooks on the
+ * prompt are passed by. The hub then says the same words itself, as it starts claude (`--append-system-prompt`), and
+ * tells the plugin so (`CI_TOLD`), which then says nothing a second time.
+ *
+ * The words are the plugin's, kept the same by a test (told.test.ts).
+ */
+
+const SHOWING_IMAGES =
+  'The person follows this session in schematic, a web app, often on their phone. Besides your text, it shows them ' +
+  'the images your tool results hold: a Read of an image file, a screenshot tool\'s picture. To show them a screenshot ' +
+  'or any other image, Read its file; a path alone shows them nothing.'
+
+const WEIGHING_OPTIONS =
+  'When you ask the person to choose (AskUserQuestion), write each option\'s description as its pros and cons, one ' +
+  'per line: "+ " and what speaks for it, "- " and what speaks against it, a few words each, weighed on the same ' +
+  'points across the options (effort is one point, not the deciding one). schematic shows them as a list. Mark an ' +
+  'option (Recommended) only where its pros and cons, weighed, make it the better choice, never because it is the ' +
+  'least work; where none clearly is, recommend none. When you set out a choice for them in your reply instead, give ' +
+  'each option the same "+ " and "- " lines there, rather than naming only the one you would pick.'
+
+function inWorktree(project: string, gate: boolean): string {
+  const finish = gate
+    ? 'Commit to this branch. When the work is done and checked: push it, open its pull request into the default ' +
+      'branch (`gh pr create`), show the person what to look at (app_show on the page where a UI change shows, ' +
+      'files_show for the code that matters), then put it to them with work_ready and end your turn. The person ' +
+      'accepts the work in schematic, which merges it, or sends it back with what to change. Never merge it yourself, ' +
+      'and do not tell them that merging is theirs. '
+    : 'Commit to this branch; when the work is ready, push it and open a pull request into the default branch, and ' +
+      'leave merging to the person. '
+  return (
+    `This chat works in its own git worktree of the project, on a branch of its own, so that other chats and the ` +
+    `project's own folder (${project}) are not touched by your work. Make every change here, never in ${project}. ` +
+    finish +
+    'A new worktree has no installed dependencies (node_modules, virtual environments): install them before you run ' +
+    'what needs them.'
+  )
+}
+
+/**
+ * What a chat's claude is told as it starts: how the person sees images, how to put a choice to them, and, for a chat
+ * in a worktree of its own (`project` is the project's own folder), to work there and how its work goes in (`gate`:
+ * on GitHub, through the app). In the plugin's order.
+ */
+export function toldAtStart(project: string | null, gate: boolean): string[] {
+  return [SHOWING_IMAGES, WEIGHING_OPTIONS, ...(project === null ? [] : [inWorktree(project, gate)])]
+}

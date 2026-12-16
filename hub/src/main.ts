@@ -20,7 +20,9 @@ import { Web } from './web.ts'
 const config = loadConfig()
 await mkdir(join(config.dataDir, 'run'), { recursive: true, mode: 0o700 })
 const store = new Store(join(config.dataDir, 'hub.db'))
-const chats = new Chats(store, new Tmux(config.tmuxBin), config)
+// Windows has no tmux: there each chat's terminal is a pseudoconsole. Its code is loaded there only.
+const terminal = process.platform === 'win32' ? new (await import('./conpty.ts')).ConPty(config.pythonBin, join(config.dataDir, 'run')) : new Tmux(config.tmuxBin)
+const chats = new Chats(store, terminal, config)
 await chats.open()
 const maps = new Maps(store, config)
 // The workbench's surfaces Claude points at and asks about: the map, the project's files, its GitHub, its app.

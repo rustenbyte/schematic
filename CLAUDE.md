@@ -23,9 +23,15 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
 - The live hub runs from the main checkout, which stays on `main`. Accepting fast-forwards it and takes schematic live
   with it (`live.ts`): the web app rebuilt where `web/` changed, the hub restarted by launchd where its code or the
   engine changed. The card says how far it came; where it failed, fix it there and restart the hub:
-  `launchctl kickstart -k gui/$(id -u)/com.schematic.hub`.
+  `launchctl kickstart -k gui/$(id -u)/com.schematic.hub` (on Windows `ops\hub.ps1 restart`).
 
 ## Ground rules
+
+- **Made for the Mac, and it runs on Windows.** Code the Mac runs changes for Windows only by a switch on the platform
+  (`process.platform === 'win32'`, `sys.platform`), and the Mac's side of the switch stays the code as it is. What only
+  Windows uses is a file of its own, loaded there only (`await import`). A test that cannot run on Windows as written
+  changes on its Windows side only. The checks run on both in CI (`.github/workflows/checks.yml`): a change made on one
+  platform is not done until they pass on the other.
 
 - **Personal subscription only.** Chats are the unmodified interactive `claude` in tmux, connected through our own
   plugin. Don't use the Agent SDK, an API key, or code from other UIs (no ui-feedback, no CloudCLI).
@@ -49,7 +55,15 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
   - `chats.ts`: chat lifecycle and the events coming from the plugin.
   - `web.ts`: the REST API and SSE, and the web app's files with their content policy (`contentPolicy`): a page runs
     the hub's own files only, so no inline script or handler in `index.html`, and no `eval`.
-  - `link.ts`: the plugin's Unix socket.
+  - `link.ts`: the plugin's Unix socket. On Windows, which has none a plugin reaches, a port of 127.0.0.1 (`linkPort`).
+  - `tmux.ts`: the chats' terminals (`Terminal`), as tmux sessions. `conpty.ts` and `conpty_host.py`: the same on
+    Windows, which has no tmux: each session is a pseudoconsole kept by a host of its own (Python, `ctypes` and the
+    standard library only), which outlives the hub and answers it on a port of 127.0.0.1, to a token.
+  - `command.ts`: how a program named in the settings is started, and ended with all it started, on each platform.
+    `watchdog-windows.cjs`: what runs an app's commands on Windows, where `apps.ts` has its own for the rest.
+  - `told.ts`: what the hub tells Claude at a session's start on Windows (`--append-system-prompt`), where a plugin of
+    the person may not: an organization's Claude plan passes its hooks by. The words are the plugin's, kept the same by
+    a test.
   - `surfaces.ts`: the workbench's surfaces as Claude meets them: what it shows the person on each (`<name>_show`) and
     what they have in sight there (`<name>_view`), by project. A surface registers its own; the hub keeps the sights.
   - `maps.ts`: each project's map: the schematic engine it asks for sheets, the scans it runs, and the map as a

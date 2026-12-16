@@ -1,4 +1,5 @@
-# The checks of CLAUDE.md, on the Mac the app is made for: a change made elsewhere is not done until they pass here.
+# The checks of CLAUDE.md, on the two platforms the app runs on: the Mac it was made for, and Windows. A change is
+# made on one of them, and these runs tell that it still works on the other.
 name: checks
 
 on:
@@ -25,6 +26,7 @@ jobs:
       matrix:
         include:
           - { name: macOS, os: macos-latest }
+          - { name: Windows, os: windows-latest }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -33,6 +35,7 @@ jobs:
       - uses: astral-sh/setup-uv@v6
 
       - name: The map engine
+        timeout-minutes: 20
         working-directory: schematic
         run: |
           uv sync
@@ -43,7 +46,9 @@ jobs:
           uv run mypy
           uv run pytest
 
+      # After the engine: on Windows the hub's terminals run on the engine's Python.
       - name: The hub
+        timeout-minutes: 10
         working-directory: hub
         run: |
           npm ci
@@ -51,6 +56,7 @@ jobs:
           npx tsc -p .
 
       - name: The plugin
+        timeout-minutes: 10
         working-directory: plugin
         run: |
           npm install --global @anthropic-ai/claude-code
@@ -58,6 +64,7 @@ jobs:
           claude plugin test .
 
       - name: The web app
+        timeout-minutes: 15
         working-directory: web
         run: |
           npm ci

@@ -1,0 +1,3 @@
+# One kind of line end in every checkout. Git for Windows is often set to check text out with \r\n (core.autocrlf),
+# which the tests that read sources back, and the scripts a shell runs, do not expect. On the Mac nothing changes.
+* text=auto eol=lf
