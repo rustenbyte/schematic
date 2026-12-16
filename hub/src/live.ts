@@ -10,8 +10,9 @@ import type { Store } from './store.ts'
  * schematic going live with its own accepted work. Accepting brings a project's folder up to the merge (accept.ts); where
  * that folder is the one this hub runs from, the hub then brings itself up to it as well: it builds the web app it
  * serves where the merge changed it (installing first where its lockfile changed), and restarts itself where the merge
- * changed its own code or the engine, for launchd to start it again (`ops/com.schematic.hub.plist`). A hub launchd does
- * not keep running is not restarted: the work's card says so. The plugin needs neither: each chat loads it as it starts.
+ * changed its own code or the engine, for launchd to start it again (`ops/com.schematic.hub.plist`; on Windows
+ * `ops\hub.ps1 run`, kept-windows.ts). A hub nothing keeps running is not restarted: the work's card says so. The plugin
+ * needs neither: each chat loads it as it starts.
  *
  * What runs is compared with the folder, not with the one merge: the commit the web app was built from (kept), and the
  * one this hub started at. So work merged meanwhile, or on GitHub, goes live with the next accepted work.
@@ -75,7 +76,7 @@ function real(path: string): string {
 export type LiveOptions = {
   /** The folder the hub runs from: schematic's own checkout. */
   repo: string
-  /** Whether launchd starts the hub again when it exits (`keptAlive`). */
+  /** Whether launchd starts the hub again when it exits (`keptAlive`), or on Windows `ops\hub.ps1` (`keptByScript`). */
   supervised: boolean
   /** Stops the hub, as a SIGTERM does. */
   restart: () => void
@@ -160,12 +161,16 @@ export class Live {
         return this.report(chatId, workId, { state: 'live', built: build, head })
       }
       if (!this.supervised) {
-        return this.report(chatId, workId, { state: 'manual', built: build, reason: 'the hub runs without launchd here, so restart it yourself' })
+        const reason =
+          process.platform === 'win32'
+            ? 'ops\\hub.ps1 does not keep this hub running, so restart it with ops\\hub.ps1 restart'
+            : 'the hub runs without launchd here, so restart it yourself'
+        return this.report(chatId, workId, { state: 'manual', built: build, reason })
       }
       this.stopping = true
       this.store.set(RESTARTED, JSON.stringify({ chatId, workId }))
       this.report(chatId, workId, { state: 'restarting', built: build })
-      // The card hears it first; launchd starts the hub again.
+      // The card hears it first; launchd (ops\hub.ps1) starts the hub again.
       setTimeout(() => this.restart(), 300).unref()
     } catch (error) {
       this.report(chatId, workId, { state: 'failed', error: (error as Error).message })

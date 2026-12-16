@@ -21,8 +21,8 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
 - When the work is done and checked, push it, open its PR, show what to look at (`app_show`, `files_show`) and put it
   to the person with `work_ready`. They accept it in the app, which merges it, or send it back with what to change.
 - The live hub runs from the main checkout, which stays on `main`. Accepting fast-forwards it and takes schematic live
-  with it (`live.ts`): the web app rebuilt where `web/` changed, the hub restarted by launchd where its code or the
-  engine changed. The card says how far it came; where it failed, fix it there and restart the hub:
+  with it (`live.ts`): the web app rebuilt where `web/` changed, the hub restarted by launchd (on Windows by
+  `ops\hub.ps1 run`) where its code or the engine changed. The card says how far it came; where it failed, fix it there and restart the hub:
   `launchctl kickstart -k gui/$(id -u)/com.schematic.hub` (on Windows `ops\hub.ps1 restart`).
 
 ## Ground rules
@@ -83,7 +83,8 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
     PR at the same commit), kept with its base and head, compared on the map (`compareCommits` scans both commits), and
     accepted (the PR merged at the commit presented, the project folder fast-forwarded) or sent back as a message.
   - `live.ts`: schematic going live with its own accepted work: what runs compared with the folder the hub runs from,
-    the web app built beside the one served and put in its place, the hub restarted for launchd to start again.
+    the web app built beside the one served and put in its place, the hub restarted for launchd to start again. On
+    Windows `ops\hub.ps1 run` starts it again, and says so in the hub's environment (`kept-windows.ts`).
   - `branches.ts`: a project's branches, its folder's own and its remotes' (fetched on asking), to look at one on the
     project's page, and its folder switched to one (`switchBranch`): never schematic's own (`runsHub`), never under
     changes not committed. A branch looked at is read from git at its commit (`files.ts`, `at=`) and its schema is that
