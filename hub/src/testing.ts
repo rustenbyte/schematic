@@ -3,7 +3,7 @@ import { realpathSync } from 'node:fs'
 import { chmod, mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { Apps, appSurface } from './apps.ts'
+import { Apps, appSurface, freePort } from './apps.ts'
 import { Acceptance } from './accept.ts'
 import { Chats } from './chats.ts'
 import type { Config } from './config.ts'
@@ -99,7 +99,9 @@ export async function rig(overrides: Partial<Config> = {}): Promise<Rig> {
   await mkdir(join(dir, 'run'), { mode: 0o700 })
   await mkdir(join(dir, 'projects', 'alpha', '.git'), { recursive: true })
   const config: Config = {
-    port: 40000 + Math.floor(Math.random() * 20000),
+    // Windows keeps ranges of ports from every program (for Hyper-V), many of them on a machine that runs the checks:
+    // a hub told to listen on one never does, and its test would wait for ever. There the system names a free port.
+    port: process.platform === 'win32' ? await freePort() : 40000 + Math.floor(Math.random() * 20000),
     dataDir: dir,
     roots: [join(dir, 'projects')],
     pinned: [],
@@ -164,9 +166,24 @@ export async function rig(overrides: Partial<Config> = {}): Promise<Rig> {
       github.close()
       maps.close()
       store.close()
-      // Windows keeps a folder while a program still has it as its own: an app's servers take a moment to end.
-      await rm(dir, { recursive: true, force: true, ...(process.platform === 'win32' ? { maxRetries: 40, retryDelay: 100 } : {}) })
+      await removeFolder(dir)
     },
+  }
+}
+
+/**
+ * Removes a test's folder. Windows keeps a folder while a program still has it as its own, and an app's servers take a
+ * moment to end: there it is tried again for five seconds, and then the test fails with why. (Not `rm`'s own
+ * `maxRetries`: it tries each folder that many times inside each try of the folder above it.)
+ */
+export async function removeFolder(dir: string): Promise<void> {
+  for (let tries = 0; ; tries++) {
+    try {
+      return await rm(dir, { recursive: true, force: true })
+    } catch (error) {
+      if (process.platform !== 'win32' || tries >= 50) throw error
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
   }
 }
 

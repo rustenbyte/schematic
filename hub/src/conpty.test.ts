@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
+import { removeFolder } from './testing.ts'
 
 // The chats' terminals on Windows (conpty.ts, conpty_host.py): real pseudoconsoles, with cmd.exe where a chat has
 // claude. Windows only, as the code is: it is loaded here only where it runs.
@@ -35,7 +36,7 @@ beforeEach(async () => {
 afterEach(async () => {
   if (conpty === undefined || found === undefined) return
   for (const name of await terminal.list()) await terminal.kill(name)
-  await rm(run, { recursive: true, force: true, maxRetries: 40, retryDelay: 100 })
+  await removeFolder(run)
 })
 
 /** The screen's lines that hold something, once `wanted` shows on it. */
