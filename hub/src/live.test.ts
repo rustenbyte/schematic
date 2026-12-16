@@ -84,6 +84,23 @@ test('only the hub that launchd started is started again by it', () => {
   assert.equal(keptAlive('win32', 1, { XPC_SERVICE_NAME: 'com.schematic.hub' }), false)
 })
 
+// On Windows ops\hub.ps1 keeps the hub running (kept-windows.ts): loaded where it runs only, as the hub loads it.
+const kept = process.platform === 'win32' ? await import('./kept-windows.ts') : undefined
+
+test(
+  'on Windows only the hub that ops\\hub.ps1 runs is started again by it, and nothing the hub starts hears so',
+  { skip: kept === undefined ? 'only Windows runs the hub with ops\\hub.ps1' : false },
+  () => {
+    assert.ok(kept !== undefined)
+    const env: NodeJS.ProcessEnv = { Path: 'C:\\bin', CI_KEPT_BY: 'hub.ps1' }
+    assert.equal(kept.keptByScript(env), true)
+    // Taken out as it is read: a hub started in a workflow's terminal does not inherit it.
+    assert.deepEqual(env, { Path: 'C:\\bin' })
+    assert.equal(kept.keptByScript(env), false)
+    assert.equal(kept.keptByScript({ CI_KEPT_BY: 'someone' }), false)
+  },
+)
+
 test('only the folder the hub runs from goes live', async () => {
   const hub = live()
   await hub.open()

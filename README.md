@@ -178,7 +178,8 @@ ops\install.ps1                      # -Node <node.exe> and -Claude <claude.exe>
 
 The script sets up the map engine, builds the web app, writes `%USERPROFILE%\.schematic\config.json` if it isn't
 there yet, and puts a shortcut in your Startup folder that starts the hub at each sign-in and again if it stops.
-`ops\hub.ps1 restart` (and `start`, `stop`, `status`) is what `launchctl kickstart` is on the Mac. Open
+So accepted work on schematic goes live here as on the Mac: the hub restarts itself. `ops\hub.ps1 restart` (and
+`start`, `stop`, `status`) is what `launchctl kickstart` is on the Mac. Open
 <http://127.0.0.1:4400>.
 
 What is different there:
