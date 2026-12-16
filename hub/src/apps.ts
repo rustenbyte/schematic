@@ -24,6 +24,15 @@ export const NO_LAUNCH =
   'read those rather than a fixed port. The person starts a new launch file themselves the first time, on the App surface, ' +
   'where they read its commands.'
 
+/**
+ * What Claude is told when the workflow's worktree has no launch file but the project's own folder has one: the
+ * workflow builds on a branch the file is not on (yet).
+ */
+export const LAUNCH_ELSEWHERE =
+  `This workflow's worktree has no ${LAUNCH_FILE}, though the project's own folder has one: the branch the workflow ` +
+  'builds on does not have it. If the work belongs on the branch the project folder is on, move the workflow there ' +
+  `(workflow_base). Otherwise write one in the worktree and commit it, like the project folder's ${LAUNCH_FILE}.`
+
 /** The lines of a server's output that are kept. */
 const OUTPUT_LINES = 300
 /** How many of them the app is sent. */
@@ -387,7 +396,7 @@ export class Apps extends EventEmitter<{ app: [AppEvent] }> {
   /** A chat's launch file as it is now: read, and remembered for what is told until it is read again. */
   private async launchOf(chat: AppChat): Promise<{ specs: LaunchServer[]; print: string; known: boolean }> {
     try {
-      const specs = await readLaunch(chat.workdir)
+      const specs = await readLaunch(chat)
       const print = launchPrint(specs)
       const known = this.known(chat.projectPath).includes(print)
       this.launches.set(chat.id, { print, unconfirmed: known ? null : specs.map(commandLine) })
@@ -684,13 +693,15 @@ export class Apps extends EventEmitter<{ app: [AppEvent] }> {
   }
 }
 
-async function readLaunch(workdir: string): Promise<LaunchServer[]> {
+/** The servers a chat's launch file names, read in the folder it works in. */
+async function readLaunch(chat: Pick<AppChat, 'projectPath' | 'workdir'>): Promise<LaunchServer[]> {
   let text: string
   try {
-    text = await readFile(join(workdir, LAUNCH_FILE), 'utf8')
+    text = await readFile(join(chat.workdir, LAUNCH_FILE), 'utf8')
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new UserError(NO_LAUNCH)
-    throw error
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    const elsewhere = chat.workdir !== chat.projectPath && (await exists(join(chat.projectPath, LAUNCH_FILE)))
+    throw new UserError(elsewhere ? LAUNCH_ELSEWHERE : NO_LAUNCH)
   }
   return parseLaunch(text)
 }

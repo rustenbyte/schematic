@@ -194,8 +194,10 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
           <h2 id="workflows-title">Workflows</h2>
           <p>
             A workflow is one piece of work on a project: a chat with Claude, in a git <strong>worktree</strong> of its own on a branch of its own
-            (<code>chat/…</code>, made from the remote's default branch), with its own running <strong>app</strong>. Claude commits there and opens a
-            pull request from there; the project's own folder is not touched. On GitHub, Claude puts the finished work to you to accept.
+            (<code>chat/…</code>), with its own running <strong>app</strong>. Before it changes anything, Claude chooses the branch the work builds on
+            from what you ask (a release branch for that release's work, say), asking you only when that is not clear; the chat says which and why, and the
+            title bar shows it after the workflow's branch (<code>→ release/2.0</code>). Claude commits there and opens a pull request into that branch;
+            the project's own folder is not touched. On GitHub, Claude puts the finished work to you to accept.
           </p>
           <ul>
             <li>

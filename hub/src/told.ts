@@ -22,18 +22,20 @@ const WEIGHING_OPTIONS =
   'least work; where none clearly is, recommend none. When you set out a choice for them in your reply instead, give ' +
   'each option the same "+ " and "- " lines there, rather than naming only the one you would pick.'
 
-function inWorktree(project: string, gate: boolean): string {
+function inWorktree(project: string, gate: boolean, base: string, choose: boolean): string {
+  const into = base === '' || choose ? 'into the branch it builds on' : `into ${base} (\`gh pr create --base ${base}\`)`
+  const first = choose ? chooseBase(project, base) : base === '' ? '' : `It builds on ${base}. `
   const finish = gate
-    ? 'Commit to this branch. When the work is done and checked: push it, open its pull request into the default ' +
-      'branch (`gh pr create`), show the person what to look at (app_show on the page where a UI change shows, ' +
-      'files_show for the code that matters), then put it to them with work_ready and end your turn. The person ' +
-      'accepts the work in schematic, which merges it, or sends it back with what to change. Never merge it yourself, ' +
-      'and do not tell them that merging is theirs. '
-    : 'Commit to this branch; when the work is ready, push it and open a pull request into the default branch, and ' +
-      'leave merging to the person. '
+    ? `Commit to this branch. When the work is done and checked: push it, open its pull request ${into}, show the ` +
+      'person what to look at (app_show on the page where a UI change shows, files_show for the code that matters), ' +
+      'then put it to them with work_ready and end your turn. The person accepts the work in schematic, which merges ' +
+      'it, or sends it back with what to change. Never merge it yourself, and do not tell them that merging is theirs. '
+    : `Commit to this branch; when the work is ready, push it and open a pull request ${into}, and leave merging to ` +
+      'the person. '
   return (
     `This chat works in its own git worktree of the project, on a branch of its own, so that other chats and the ` +
     `project's own folder (${project}) are not touched by your work. Make every change here, never in ${project}. ` +
+    first +
     finish +
     'A new worktree has no installed dependencies (node_modules, virtual environments): install them before you run ' +
     'what needs them.'
@@ -41,10 +43,28 @@ function inWorktree(project: string, gate: boolean): string {
 }
 
 /**
- * What a chat's claude is told as it starts: how the person sees images, how to put a choice to them, and, for a chat
- * in a worktree of its own (`project` is the project's own folder), to work there and how its work goes in (`gate`:
- * on GitHub, through the app). In the plugin's order.
+ * What a new workflow's Claude does first: choose the branch the work builds on, from what the person asks and how
+ * the project is worked on, and settle it with `workflow_base`. Until then the worktree is on the remote's default
+ * branch (`base`), a place to start from and nothing more.
  */
-export function toldAtStart(project: string | null, gate: boolean): string[] {
-  return [SHOWING_IMAGES, WEIGHING_OPTIONS, ...(project === null ? [] : [inWorktree(project, gate)])]
+function chooseBase(project: string, base: string): string {
+  return (
+    `This workflow has not chosen the branch its work builds on yet: its worktree starts on ${base || "the remote's default branch"} ` +
+    'for now. Before you change anything, choose the branch the work belongs on, from what the person asks and how the ' +
+    `project is worked on: its branches on the remote (\`git branch -r\`), the branch the project folder is on ` +
+    `(\`git -C ${project} branch --show-current\`), the branches recent pull requests went into (\`gh pr list --state all ` +
+    '--json number,title,baseRefName` on GitHub) and the open milestones. Work for a release goes on its release ' +
+    'branch; a hotfix on the branch it fixes. Then call workflow_base with that branch and why, which moves the ' +
+    'worktree onto it. Ask the person first (AskUserQuestion) only when it is not clear. '
+  )
+}
+
+/**
+ * What a chat's claude is told as it starts: how the person sees images, how to put a choice to them, and, for a chat
+ * in a worktree of its own (`project` is the project's own folder), to work there, on the branch its work builds on
+ * (`base`) or first to choose it (`choose`), and how its work goes in (`gate`: on GitHub, through the app). In the
+ * plugin's order.
+ */
+export function toldAtStart(project: string | null, gate: boolean, base = '', choose = false): string[] {
+  return [SHOWING_IMAGES, WEIGHING_OPTIONS, ...(project === null ? [] : [inWorktree(project, gate, base, choose)])]
 }

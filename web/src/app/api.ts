@@ -42,6 +42,12 @@ export type Chat = {
   /** Its own git worktree of the project and the branch checked out there; null works in the project folder. */
   worktree: string | null;
   branch: string | null;
+  /**
+   * The branch on the remote its work builds on, and its pull request goes into (`release/2.0.0`); null where none is
+   * known. Until it is chosen (`baseChosen`), a new workflow is on the remote's default branch for a start.
+   */
+  base: string | null;
+  baseChosen: boolean;
   /** The folder its claude works in (the worktree, or the project's), and the id its files are read by. */
   workdir: string;
   workdirId: string;

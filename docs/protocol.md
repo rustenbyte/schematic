@@ -184,6 +184,23 @@ surface is not open. A bad request answers 400 `{error}`; so does a surface ther
 `POST /link/:chat/show` and `GET /link/:chat/sight` are the map's: the plugin a chat started with before the other
 surfaces asks there.
 
+### `POST /link/:chat/base`
+
+What a workflow builds on: Claude settles the branch its work belongs on with the plugin's `workflow_base {branch,
+why}`, which posts `{branch, why}` here. The plugin offers it to a chat in a worktree of its own (`CI_PROJECT`), and the
+hub allows it with `--allowedTools`; it never asks. A new workflow's worktree starts on the remote's default branch
+(the chat's `base`, with `baseChosen` false), and the plugin tells Claude at the session's start (`CI_CHOOSE_BASE`) to
+choose before it changes anything; once chosen, it tells the branch (`CI_BASE`) and to open the pull request into it.
+
+The hub moves the worktree onto `<remote>/<branch>` as fetched just then, in place: already there with only its own
+commits on top, it stays; with no commit of its own on the branch it built on so far, it starts again from the new one
+(`reset --keep`: changes not committed come along); with commits of its own, nothing pushed and nothing uncommitted,
+they are rebased onto it. It refuses (400 `{error}`) a name that is no branch of the remote, changes git cannot carry
+over, commits already pushed (Claude moves those by hand with the person's OK, then calls again) and a rebase that
+conflicts (aborted, the worktree as it was). Otherwise it records the chat's `base` and `baseChosen`, adds a notice
+("Builds on release/2.0: why"), and answers 200 `{text, base}`: where the worktree is now and how to open the pull
+request. Archiving and opening the chat again compare with, and make the worktree anew from, that branch.
+
 ### `POST /link/:chat/work`
 
 The gate: Claude puts its finished work to the person with the plugin's `work_ready {title, summary}`, which posts
@@ -192,7 +209,8 @@ project is on GitHub (`CI_GITHUB`), and the hub allows it with `--allowedTools`;
 
 The hub refuses (400 `{error}`, said so Claude can act on it) work that is not whole: no worktree, changes not
 committed (`.claude/settings.local.json` aside), a detached head, no remote, the branch not pushed or not at the commit
-checked out, no open pull request for it at that commit, or nothing beyond the branch it goes into. Otherwise it keeps
+checked out, no open pull request for it at that commit, a pull request into another branch than the one the workflow
+builds on (`base`), or nothing beyond the branch it goes into. Otherwise it keeps
 the work in `works` (its `base`, the merge base with the pull request's base branch, and `head`, the commit
 presented), stands the chat's open work before it aside (`work.superseded`), records `work.ready` with up to 50 commits
 and 300 files, and answers 200 `{text}`: what was put to the person, and that Claude ends its turn and never merges.
