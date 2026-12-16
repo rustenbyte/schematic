@@ -1,7 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, Injectable, input, output, signal, untracked } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { Api } from '../api';
-import { asksYou, STATUS_LABEL } from '../format';
 import { Icon, type IconName } from '../icon';
 import { Layout } from '../layout';
 import { Live } from '../live';
@@ -144,7 +143,7 @@ export class TitleEdit {
   }
 }
 
-/** What the workbench is of, first in its top bar: a workflow (its title, state, project and branch), or a project. */
+/** What the workbench is of, first in its top bar: a workflow (its title alone), or a project. */
 @Component({
   selector: 'app-scope-title',
   imports: [Icon],
@@ -164,22 +163,6 @@ export class TitleEdit {
       } @else {
         <button type="button" class="name ellipsis" (click)="edit.start(c.id)" title="Rename">{{ c.title || 'New workflow' }}</button>
       }
-      <span class="sub">
-        <span class="status" [class.attention]="asksYou(c)">
-          <span class="dot" [class]="c.status" [class.waiting]="asksYou(c)"></span>
-          {{ c.asks.length > 0 ? 'Needs your answer' : c.review ? 'Work to accept' : status[c.status] }}
-        </span>
-        @if (layout.wide()) {
-          @if (project(); as p) {
-            <span class="sep" aria-hidden="true">/</span>
-            <span class="ellipsis">{{ p.name }}</span>
-          }
-          @if (c.branch) {
-            <span class="sep" aria-hidden="true">/</span>
-            <span class="branch ellipsis"><app-icon name="branch" [size]="12" /> {{ c.branch }}</span>
-          }
-        }
-      </span>
     } @else if (project(); as p) {
       <span class="name ellipsis">{{ p.name }}</span>
       @if (p.branch) {
@@ -195,20 +178,13 @@ export class TitleEdit {
     button.name:hover { color: var(--accent); }
     .scope-rename { font-size: var(--fs-md); font-weight: 600; height: 24px; padding: 0 6px; margin-left: -7px; border: 1px solid var(--accent); border-radius: var(--r-sm); background: var(--surface); box-shadow: 0 0 0 1px var(--accent); outline: none; }
     .sub { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; }
-    .status { display: inline-flex; align-items: center; gap: 6px; flex: none; }
-    .status.attention { color: var(--waiting); font-weight: 500; }
-    .dot { width: 6px; height: 6px; }
-    .sep { color: var(--faint); }
     .branch { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
   `,
 })
 export class ScopeTitle {
-  protected readonly layout = inject(Layout);
   private readonly workspace = inject(Workspace);
   private readonly api = inject(Api);
   protected readonly edit = inject(TitleEdit);
-  protected readonly status = STATUS_LABEL;
-  protected readonly asksYou = asksYou;
   readonly projectId = input.required<string>();
   readonly chatId = input<string | null>(null);
 

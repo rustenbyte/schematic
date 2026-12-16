@@ -102,22 +102,25 @@ export class DockTabBody {
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'onKey($event)' },
   template: `
-    <header class="topbar">
-      <app-sidebar-toggle />
-      @if (!layout.wide() && back(); as link) {
-        <a class="icon-btn" [routerLink]="link" aria-label="Back"><app-icon name="chevron-left" [size]="20" /></a>
-      }
-      <app-scope-title [projectId]="projectId()" [chatId]="chatId()" />
+    <header class="topbar" [class.wide]="layout.wide()" [class.split]="layout.wide() && shown() !== null" [style.--dock-width.px]="width()">
+      <div class="start">
+        <app-sidebar-toggle />
+        @if (!layout.wide() && back(); as link) {
+          <a class="icon-btn" [routerLink]="link" aria-label="Back"><app-icon name="chevron-left" [size]="20" /></a>
+        }
+        <app-scope-title [projectId]="projectId()" [chatId]="chatId()" />
+      </div>
       @if (layout.wide()) {
         <app-views [projectId]="projectId()" [chatId]="chatId()" [current]="surface()" />
       }
-      <span class="spacer"></span>
-      <ng-content select="[workbenchEnd]" />
-      @if (layout.wide() && wideTabs().length && open() === null) {
-        <button type="button" class="icon-btn" (click)="toggleDock()" title="Show the dock (])" aria-label="Show the dock">
-          <app-icon name="panel" [size]="16" />
-        </button>
-      }
+      <div class="end">
+        <ng-content select="[workbenchEnd]" />
+        @if (layout.wide() && wideTabs().length && open() === null) {
+          <button type="button" class="icon-btn" (click)="toggleDock()" title="Show the dock (])" aria-label="Show the dock">
+            <app-icon name="panel" [size]="16" />
+          </button>
+        }
+      </div>
     </header>
 
     @if (!layout.wide()) {
@@ -208,6 +211,18 @@ export class DockTabBody {
   styles: `
     :host { flex: 1; min-height: 0; display: flex; flex-direction: column; }
     .topbar { gap: var(--s3); }
+    .start { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--s3); }
+    .end { flex: none; display: flex; align-items: center; gap: var(--s3); }
+    /*
+     * On a wide screen the views are centred over the view in the middle, as what it shows is: the title before them,
+     * the rest of the bar after them, over the dock while it is open (its column is the dock's width less a gap, so the
+     * middle of the others is the view's). Where the whole title does not fit before them, they move along for it, as
+     * far as leaves the views and the rest their 600px; past that the title is cut short.
+     */
+    .topbar.wide { container-type: inline-size; display: grid; grid-template-columns: minmax(auto, 1fr) auto minmax(auto, 1fr); }
+    .topbar.wide.split { grid-template-columns: minmax(auto, 1fr) auto minmax(auto, 1fr) minmax(auto, calc(var(--dock-width, 440px) - var(--s3))); }
+    .topbar.wide .start { min-width: auto; max-width: max(20cqi, 100cqi - 600px); }
+    .topbar.wide .end { grid-column: -2; justify-self: end; }
     .spacer { flex: 1; }
     .tabs { display: flex; align-items: center; gap: var(--s2); padding: var(--s2) var(--s3); overflow-x: auto; border-bottom: 1px solid var(--border); background: var(--bg); scrollbar-width: none; }
     .tabs .seg { flex: none; }
