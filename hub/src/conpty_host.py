@@ -48,6 +48,7 @@ CREATE_SUSPENDED = 0x00000004
 STARTF_USESTDHANDLES = 0x00000100
 EXTENDED_LIMITS = 9
 KILL_ON_JOB_CLOSE = 0x00002000
+BREAKAWAY_OK = 0x00000800
 WAIT_OBJECT_0 = 0
 GENERIC_READ_WRITE = 0xC0000000
 SHARE_READ_WRITE = 0x00000003
@@ -270,12 +271,16 @@ class Session:
 
     @staticmethod
     def _job_of(process: wt.HANDLE) -> wt.HANDLE | None:
-        """A job that holds the program and all it starts, ended when this host is: nothing is left running."""
+        """A job that holds the program and all it starts, ended when this host is: nothing is left running.
+
+        Only a program that asks to leave it (CREATE_BREAKAWAY_FROM_JOB) outlives the session: the hub, when a chat
+        restarts it with ops\\hub.ps1. Node and Python never ask by themselves.
+        """
         job = k32.CreateJobObjectW(None, None)
         if not job:
             return None
         limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
-        limits.BasicLimitInformation.LimitFlags = KILL_ON_JOB_CLOSE
+        limits.BasicLimitInformation.LimitFlags = KILL_ON_JOB_CLOSE | BREAKAWAY_OK
         held = k32.SetInformationJobObject(job, EXTENDED_LIMITS, ctypes.byref(limits), ctypes.sizeof(limits))
         if held and k32.AssignProcessToJobObject(job, process):
             return wt.HANDLE(job)

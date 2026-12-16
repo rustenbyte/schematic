@@ -101,6 +101,37 @@ test('a session ends when it is killed, with all it started, and its name is fre
   await terminal.kill('ci-none')
 })
 
+test('what a session starts ends with it, but for a program that asks to leave its job, as ops\\hub.ps1 starts the hub', windows, async () => {
+  // Both out of the session's console, whose close would end them: the job alone decides here.
+  const script = [
+    'import subprocess, sys',
+    "sleep = [getattr(sys, '_base_executable', sys.executable), '-c', 'import time; time.sleep(30)']",
+    'kept = subprocess.Popen(sleep, creationflags=subprocess.DETACHED_PROCESS)',
+    'left = subprocess.Popen(sleep, creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_BREAKAWAY_FROM_JOB)',
+    "print('pids', kept.pid, left.pid, flush=True)",
+    'kept.wait()',
+  ].join('; ')
+  await terminal.launch('ci-six', { cwd: run, argv: [found ?? 'python', '-c', script], env: {} })
+  const line = (await shown('ci-six', /^pids \d+ \d+$/)).find((row) => row.startsWith('pids ')) ?? ''
+  const [kept = Number.NaN, left = Number.NaN] = line.split(' ').slice(1).map(Number)
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0)
+      return true
+    } catch {
+      return false
+    }
+  }
+  try {
+    await terminal.kill('ci-six')
+    for (let tries = 0; tries < 80 && alive(kept); tries++) await sleep(100)
+    assert.equal(alive(kept), false, 'a program the session started ends with it')
+    assert.equal(alive(left), true, 'a program that left the job runs on')
+  } finally {
+    if (alive(left)) process.kill(left)
+  }
+})
+
 test('a program that ends with an error says so, and its screen stays to be read', windows, async () => {
   await terminal.launch('ci-four', { cwd: run, argv: ['cmd.exe', '/d', '/c', 'echo it went wrong & exit 3'], env: {} })
   const lines = await shown('ci-four', /exited with code 3/)
