@@ -67,7 +67,7 @@ type Draft = { id: string; title: string; goal: string; steps: { title: string; 
         @for (chain of chains(); track chain.id) {
           <section class="card chain" [attr.aria-label]="chain.title">
             <button class="head" [attr.aria-expanded]="isOpen(chain)" (click)="toggle(chain)">
-              <span class="dot" [class]="state[chain.state].dot"></span>
+              <span class="dot" [class]="chain.state === 'planning' ? plannerOf(chain).dot : state[chain.state].dot"></span>
               <span class="grow">
                 <span class="name ellipsis">{{ chain.title }}</span>
                 <span class="meta"><app-icon name="branch" [size]="12" /> onto {{ chain.base || 'the branch Claude chooses' }}</span>
@@ -81,8 +81,7 @@ type Draft = { id: string; title: string; goal: string; steps: { title: string; 
                   <p class="reason"><app-icon name="alert" [size]="14" /> {{ chain.reason }}</p>
                 }
                 @if (chain.state === 'planning') {
-                  @let planner = plannerOf(chain);
-                  <p class="planning"><span class="dot" [class]="planner.dot"></span> {{ planner.label }}</p>
+                  <p class="planning">{{ plannerOf(chain).label }}</p>
                   @if (discarding() === chain.id) {
                     <div class="actions">
                       <span class="confirm">Discard this chain? The workflow planning it stays, as any.</span>
@@ -190,8 +189,7 @@ type Draft = { id: string; title: string; goal: string; steps: { title: string; 
     .meta { display: inline-flex; align-items: center; gap: 4px; font: var(--fs-xs) var(--mono); color: var(--muted); }
     .side { flex: none; font-size: var(--fs-sm); color: var(--muted); font-variant-numeric: tabular-nums; }
     .body { display: flex; flex-direction: column; gap: var(--s3); padding: 0 var(--s4) var(--s4); }
-    .planning { display: flex; align-items: center; gap: var(--s2); margin: 0; font-size: var(--fs-sm); color: var(--muted); }
-    .planning .dot { flex: none; }
+    .planning { margin: 0; font-size: var(--fs-sm); color: var(--muted); }
     .reason { display: flex; align-items: flex-start; gap: var(--s2); margin: 0; color: var(--waiting); font-size: var(--fs-sm); }
     .reason app-icon { margin-top: 2px; flex: none; }
     .field { display: flex; flex-direction: column; gap: 4px; margin: 0; font-size: var(--fs-sm); color: var(--muted); }
