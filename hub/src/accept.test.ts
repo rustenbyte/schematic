@@ -9,7 +9,7 @@ import { Acceptance, focusOf, parseNameStatus, parseNumstat } from './accept.ts'
 import type { ChatView } from './chats.ts'
 import { serveLink } from './link.ts'
 import { Live } from './live.ts'
-import { fakePullGh, fakeSchematic, linkOf, newChat, type Rig, rig } from './testing.ts'
+import { fakePullGh, fakeSchematic, linkOf, type Rig, rig } from './testing.ts'
 
 const git = (cwd: string, ...args: string[]): string =>
   execFileSync('git', ['-C', cwd, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args], {
@@ -43,7 +43,7 @@ beforeEach(async () => {
   git(project, 'remote', 'set-url', 'origin', 'https://github.com/acme/shop.git')
   git(project, 'config', `url.${remote}.insteadOf`, 'https://github.com/acme/shop.git')
   r = await rig({ worktrees: true, roots: [roots], ghBin: await fakePullGh(dir, remote) })
-  chat = await newChat(r.chats, { projectPath: project, title: 'Passkeys' })
+  chat = await r.chats.create({ projectPath: project, title: 'Passkeys' })
   worktree = chat.worktree as string
   // Claude's work: a commit, pushed, and its pull request.
   await writeFile(join(worktree, 'passkeys.py'), 'def sign_in():\n    return True\n')
@@ -107,7 +107,9 @@ test('work that is not whole is refused, saying what to do first', async () => {
   git(worktree, 'push', '-q', 'origin', chat.branch as string)
 
   await pulls([])
-  await assert.rejects(present(), /has no open pull request: open one/)
+  await assert.rejects(present(), /has no open pull request: open one into main \(`gh pr create --base main`\)/)
+  await pulls([{ number: 7, branch: chat.branch, into: 'release/1', title: 'Passkeys' }])
+  await assert.rejects(present(), /#7 goes into release\/1, but this workflow builds on main: point it there \(`gh pr edit 7 --base main`\)/)
   await pulls([{ number: 7, branch: chat.branch, into: 'main', title: 'Passkeys' }])
   assert.match(await present(), /pull request #7/)
 
@@ -118,7 +120,7 @@ test('work that is not whole is refused, saying what to do first', async () => {
   git(worktree, 'checkout', '-q', '-b', 'chat/unpushed')
   await assert.rejects(present(), /chat\/unpushed is not pushed/)
 
-  const plain = await newChat(r.chats, { projectPath: join(r.dir, 'projects', 'alpha') })
+  const plain = await r.chats.create({ projectPath: join(r.dir, 'projects', 'alpha') })
   await assert.rejects(r.acceptance.present(plain.id, { title: 'x', summary: 'y' }), /no branch of its own to accept/)
 })
 

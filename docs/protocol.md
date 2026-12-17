@@ -166,18 +166,40 @@ surface is not open. A bad request answers 400 `{error}`; so does a surface ther
   these tools only to a chat whose project has a GitHub remote, with `ghBin` set: the hub starts it with the
   repository in `CI_GITHUB`, and allows `github_show` and `github_view` with `--allowedTools`.
 
-- `app`: `show` takes `{path?, selector?, note?, options?: [{label, css, component?}], restart?}`, about the asking
-  chat's own app. `path` is a page of the app (from `/`), `selector` an element to outline; `options` are 2 to 4 ways
-  to style it, CSS (up to 8000 characters each) the person flips between on the page, scoped to an Angular component's
-  elements when `component` names one. It starts the chat's app when it is not running (`restart` starts it again),
-  and `text` says so, as it says a launch file missing or broken. The sight is `{chatId, server, path, title,
-  selection, frame}` (`frame` the frame's `{width, height}` in CSS pixels, the size the app lays itself out for);
-  `text` tells whose app it is, the page, the frame's size, the element selected (with its components and their files, its
-  box and layout, its HTML), how the servers are doing, and what went wrong lately. It says so when the person has
-  another chat's app open. The hub always allows `app_show` and `app_view`.
+- `app`: `show` takes `{path?, selector?, note?, marks?: [{selector?, mark?, note}], options?: [{label, css,
+  component?}], restart?}`, about the asking chat's own app. `path` is a page of the app (from `/`), `selector` an
+  element to outline; `marks` are up to 8 of Claude's own, each on an element (`selector`) or on one of the person's
+  marks by its number (`mark`), with a note (up to 300 characters); `options` are 2 to 4 ways to style it, CSS (up to
+  8000 characters each) the person flips between on the page, scoped to an Angular component's elements when
+  `component` names one. It starts the chat's app when it is not running (`restart` starts it again), and `text` says
+  so, as it says a launch file missing or broken. The sight is `{chatId, server, path, title, selection, frame,
+  marks}` (`frame` the frame's `{width, height}` in CSS pixels, the size the app lays itself out for; `marks` the
+  person's marks not sent yet, their elements without layout or HTML); `text` tells whose app it is, the page, the
+  frame's size, the element selected (with its components and their files, its box and layout, its HTML), the marks not
+  sent, when the person last sent marks, how the servers are doing, and what went wrong lately. It says so when the
+  person has another chat's app open. `sight?mark=<n>` (`app_view` with `mark`) answers one of the marks the person
+  sent lately in full, open or not: its line, then each of its elements as a selection is told. The hub always allows
+  `app_show` and `app_view`.
 
 `POST /link/:chat/show` and `GET /link/:chat/sight` are the map's: the plugin a chat started with before the other
 surfaces asks there.
+
+### `POST /link/:chat/base`
+
+What a workflow builds on: Claude settles the branch its work belongs on with the plugin's `workflow_base {branch,
+why}`, which posts `{branch, why}` here. The plugin offers it to a chat in a worktree of its own (`CI_PROJECT`), and the
+hub allows it with `--allowedTools`; it never asks. A new workflow's worktree starts on the remote's default branch
+(the chat's `base`, with `baseChosen` false), and the plugin tells Claude at the session's start (`CI_CHOOSE_BASE`) to
+choose before it changes anything; once chosen, it tells the branch (`CI_BASE`) and to open the pull request into it.
+
+The hub moves the worktree onto `<remote>/<branch>` as fetched just then, in place: already there with only its own
+commits on top, it stays; with no commit of its own on the branch it built on so far, it starts again from the new one
+(`reset --keep`: changes not committed come along); with commits of its own, nothing pushed and nothing uncommitted,
+they are rebased onto it. It refuses (400 `{error}`) a name that is no branch of the remote, changes git cannot carry
+over, commits already pushed (Claude moves those by hand with the person's OK, then calls again) and a rebase that
+conflicts (aborted, the worktree as it was). Otherwise it records the chat's `base` and `baseChosen`, adds a notice
+("Builds on release/2.0: why"), and answers 200 `{text, base}`: where the worktree is now and how to open the pull
+request. Archiving and opening the chat again compare with, and make the worktree anew from, that branch.
 
 ### `POST /link/:chat/work`
 
@@ -187,7 +209,8 @@ project is on GitHub (`CI_GITHUB`), and the hub allows it with `--allowedTools`;
 
 The hub refuses (400 `{error}`, said so Claude can act on it) work that is not whole: no worktree, changes not
 committed (`.claude/settings.local.json` aside), a detached head, no remote, the branch not pushed or not at the commit
-checked out, no open pull request for it at that commit, or nothing beyond the branch it goes into. Otherwise it keeps
+checked out, no open pull request for it at that commit, a pull request into another branch than the one the workflow
+builds on (`base`), or nothing beyond the branch it goes into. Otherwise it keeps
 the work in `works` (its `base`, the merge base with the pull request's base branch, and `head`, the commit
 presented), stands the chat's open work before it aside (`work.superseded`), records `work.ready` with up to 50 commits
 and 300 files, and answers 200 `{text}`: what was put to the person, and that Claude ends its turn and never merges.
@@ -201,6 +224,26 @@ each container above them; a sheet counts the changes inside it, and draws a nei
 
 The chat's `review` is `{workId, title, at}` while it has open work: it counts as waiting for the person, and the turn
 that presented it notifies "Work to accept: <title>".
+
+### `POST /link/:chat/chain`
+
+A chain of workflows (`hub/src/chains.ts`): Claude drafts one with the plugin's `chain_plan {title, goal, base?, steps:
+[{title, brief}]}`, which posts that here. The plugin offers it beside `work_ready`, and the hub allows it with
+`--allowedTools`; it never asks. The hub refuses (400 `{error}`) a draft without a title, a goal or a step, with more
+than 20 steps, or onto a branch the remote does not have (`git ls-remote`; without `base`, the branch the workflow
+builds on). Otherwise it keeps the draft in place of the one the workflow made before and answers 200 `{text}`.
+
+The person starts it in the project's Workflows (below). The hub then runs it, one step at a time, looking again on a
+step's events and every 30 seconds: a step gets a workflow made from `<remote>/<base>` as fetched then (`POST`'s
+`base`, settled), in `--permission-mode auto`, titled as the step, with its prompt typed in: where it stands, that it
+runs unattended, the goal, each step before it with its pull request and Claude's summary, its brief and the steps
+after it. While the chain runs, the step's `AskUserQuestion` is answered with the options marked `(Recommended)`, or
+the first, and its `ExitPlanMode` approved; any other request waits for the person, who is notified, and its turns
+notify nobody. Work it presents is accepted (as `…/works/:work/accept`) once its pull request is open, mergeable and
+its checks pass, or there are none after 90 seconds; failing checks, conflicts, and a branch moved with Claude at rest
+are sent back (as `…/return`), three times at most. A step whose turn ends without its work, a pull request closed, a
+failed accept or a step that cannot start pause the chain with a `reason`, a notice in the step's chat and a
+notification. Once its work is accepted the step's claude stops and the next starts; after the last the chain is done.
 
 ## Hub → claude
 
@@ -246,6 +289,9 @@ All routes live under `/api`. Every request that changes something needs `X-CI: 
 | `GET /api/chats/:id/works/:work` | where the work's pull request stands now: `{state: open\|closed\|merged, checks: passing\|failing\|running\|none, mergeable: yes\|conflicts\|unknown, draft, moved}` |
 | `POST /api/chats/:id/works/:work/accept` | `{}`: accepts the open work, answering the chat (below) |
 | `POST /api/chats/:id/works/:work/return` | `{note}` (required): sends it back, typing `Not accepted yet: <note>` into the chat as the person's message |
+| `GET /api/projects/:id/chains` | the project's chains, newest first: `{id, projectId, chatId, title, goal, base, state: draft\|running\|paused\|done\|stopped, reason, steps: [{title, brief, chatId, accepted: {pull, summary}\|null, returned, state: waiting\|working\|asking\|presented\|accepted\|dropped}], at}` (`chatId`: the workflow that drafted it) |
+| `PATCH /api/chains/:id` | `{title?, goal?, steps?: [{title, brief}]}`: a draft's changes, answering the chain |
+| `POST /api/chains/:id/{start,pause,resume,stop}` | `{}`: starts a draft (its first step at once), pauses or resumes a running chain (resumed, a step at rest without its work is told to go on), or stops it: the steps not started are dropped, the one at work stays a workflow as any |
 | `GET /api/usage?days=` | `{limits, days: [{day, projectPath, turns, …tokens}]}` |
 | `GET /api/projects/:id/tree?path=` | a folder: `{path, entries: [{name, kind: dir\|file, link?, ignored?}], truncated?}` |
 | `GET /api/projects/:id/file?path=` | `{path, size, modifiedAt, kind: text\|binary\|image, text?, truncated?}` (the first MiB) |
@@ -293,7 +339,7 @@ schematic runs the work, and offers to reload into it.
 | `POST /api/projects/:id/map/scan`, `POST /api/projects/:id/map/scan/stop` | start or stop the project's scan |
 | `POST /api/projects/:id/map/commit` | `{sha}`: scans that commit for the schema unless the engine has it (`schematic scan --revision`), answering once it is: a branch looked at on the project's page is drawn as its state |
 | `GET /api/projects/:id/map/states…`, `GET /api/projects/:id/map/compare…` | the sheets, as `schematic.api` answers them, from the engine |
-| `PUT /api/projects/:id/:surface/sight`, `DELETE /api/projects/:id/:surface/sight` | what the person has in sight on a surface; none once they leave it. The map: `{state, base, sheet, sheetTitle, level, selected, parts, flow}`. The files: `{path, line, end, visible: [first, last]}` (`path` null with no file open). The app: `{chatId, server, path, title, selection, frame}`. GitHub: `{view, milestone, project, query, selected: {number, title, kind, state}, visible: [{number, title, state}]}` (`milestone` and `project` as `{number, title}`, or null) |
+| `PUT /api/projects/:id/:surface/sight`, `DELETE /api/projects/:id/:surface/sight` | what the person has in sight on a surface; none once they leave it. The map: `{state, base, sheet, sheetTitle, level, selected, parts, flow}`. The files: `{path, line, end, visible: [first, last]}` (`path` null with no file open). The app: `{chatId, server, path, title, selection, frame, marks}`. GitHub: `{view, milestone, project, query, selected: {number, title, kind, state}, visible: [{number, title, state}]}` (`milestone` and `project` as `{number, title}`, or null) |
 
 ### The app
 
@@ -302,6 +348,7 @@ schematic runs the work, and offers to reload into it.
 | `GET /api/projects/:id/app?chat=` | `{chatId, workdir, servers, error, print, unconfirmed, run}`: the chat's app. `servers` are the names its launch file gives, `error` why it gives none; `print` names the launch file's commands as they are now, and `unconfirmed` lists them, a line each, while the person has not started them in this project before (else null); `run` is null when it is not running, else `{servers: [{name, cwd, port, state, code, output}], shown, slot, problems: [{at, kind, text}], startedAt}` |
 | `POST /api/projects/:id/app/start`, `…/restart`, `…/stop` | with `{chat}`: runs the chat's app (unless it runs), runs it anew, or stops it; answers the app. Commands that are `unconfirmed` start only with `{chat, print}`, the print of the commands the person was shown: without it, or with one the launch file no longer has, nothing starts or stops, and the app answered says which commands wait |
 | `POST /api/projects/:id/app/server` | with `{chat, server}`: shows that server of the app on its slot |
+| `POST /api/chats/:id/markup` | `{path, title, frame, marks, picture?}`: the person's marks on the chat's app, sent. Up to 20 marks (`{id, n, kind, note, targets, changes, anchor, points, box, shape, path}`, as the overlay has them); `picture` a PNG, JPEG or WebP in base 64 (up to 8 MiB), known by its bytes. The hub keeps the picture in `shots/<chat>` of its data (the chat's newest 12, gone when it is archived; claude starts allowed to read that folder, `Read(//<folder>/**)` in `--allowedTools`, so it reads them without asking; a folder added with `--add-dir` would ask the person to trust it at every start) and the last five sends in memory, for `sight?mark=`, then queues one message, as the person's: `Marked up on the app, <path> (<w>×<h>):`, a line for each mark, and the picture's file. Answers the chat |
 
 A chat's app is what `.claude/launch.json` in its worktree names (the file Claude Code's desktop app reads, comments
 allowed): each configuration with `runtimeExecutable` and `runtimeArgs`, or `program` and `args` (run with node), in
@@ -324,6 +371,26 @@ console errors to `POST /__schematic/log` (same origin only); the slot keeps the
 each to the other's origin only, and the overlay only after the workbench's `hello`: `{source: 'schematic', kind}` with
 `hello`, `outline {selector, note}`, `clear`, `css {css, component}` and `pick {on}` one way, and `ready {path, title}`,
 `route {path, title}`, `select {selection}`, `outlined {found}` and `cleared` the other.
+
+Mark up is a second script, `/__schematic/markup.js` (`web/src/overlay/markup.ts`, served the same way), which the
+overlay loads with `import()` the first time it is wanted and lends its own helpers to, so it imports nothing. The
+overlay hears the pointer, the mouse and the keys at the window first (its script runs before the app's): with Mark up
+on, the app hears none of them, and the wheel still scrolls. The workbench sends `markup {on, tool}` (`select`,
+`note`, `text`, `pen`, `arrow`), `marks {drafts, sent, claude, selected}` (the page draws them and previews what the
+drafts change: a move as the `translate` property, a style as an inline `!important` one, a text in its own text node,
+each put back as it was when the mark goes), `key {key}` (a key of the page's heard by the workbench), `measure` and
+`focus {id}`. The overlay sends `picked {selection, design}` (what Select has, and how the first is drawn), `mark
+{mark}` (a new one, kept), `note {id, note}`, `change {targets, pin, changes}` (moved, resized, its text rewritten),
+`chose {id}` (a pin clicked), `key {key}` (a key of the workbench's pressed in the page), `measured {boxes, viewport}`
+and `palette {swatches}` (the custom properties on its root that are colours). A mark is anchored to an element (its
+selector, and points from its corner), so it follows the page as it scrolls and is found again after a reload. The
+overlay's timers run only while something is outlined; it hears a new route from the Navigation API where the browser
+has it.
+
+A drawing (or Send with its camera on) comes with a picture of the page: the browser shares the tab (`getDisplayMedia`
+with `preferCurrentTab`), Region Capture crops it to the app's frame (`CropTarget`, which refuses any tab but this
+one), one frame is drawn at a CSS pixel a pixel (the long side 1568 at most) to WebP, and the sharing stops. Where the
+browser has no Region Capture, the drawing goes in words alone.
 
 The stream sends `app` (`{projectPath, chatId, app}`) when a chat's app changes, at most every 400 ms.
 
@@ -376,6 +443,8 @@ The stream sends:
   note, at}`, on `github` `{chatId, view, milestone, project, lit: [{number, title}], where, note, at}`, on the `app`
   `{chatId, path, selector, note, options, at}`;
 - `app` (`{projectPath, chatId, app}`) when a chat's app changes;
+- `chain` (`{chain}`, as `GET …/chains` lists it) when a chain changes, a step's request comes or goes, a running
+  chain is looked at, or a draft is put in another's place (the one replaced);
 - with `chat=`, that chat's `event` messages (each with `id: seq`, so `Last-Event-ID` resumes) and its `delta`
   messages;
 - `ready` once it has caught up, and a ping every 20 s.
@@ -396,7 +465,9 @@ When a main-loop `turn.end` arrives, the hub sends a notification to every devic
 - someone is using the chat. Each open app names the chat it shows with `POST /api/presence` while its window is
   visible, focused and had a key, click, touch or scroll in the last two minutes. It renews that every 20 s and says
   `null` once that stops being true (with `keepalive`, so it still goes as the page hides). The hub forgets a word
-  that is not renewed within 45 s.
+  that is not renewed within 45 s;
+- the chat is the step a running chain is at, which nobody attends. The chain notifies instead: a request its step
+  makes that the chain does not answer, the chain paused by itself, and the chain done.
 
 A message is a Web Push message: the JSON is encrypted for the device (RFC 8291, `aes128gcm`) and the request is
 signed with the hub's key (VAPID, RFC 8292; `pushSubject` is its `sub`). The hub makes that key at its first start and

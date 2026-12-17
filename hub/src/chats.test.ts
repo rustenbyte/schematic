@@ -37,12 +37,12 @@ test('a new chat starts its own claude with a new session id, and its launcher h
 
 test("the workbench's tools are allowed at launch, and schematic's with schematic set up", async () => {
   const plain = await r.chats.create({ projectPath: project() })
-  assert.match(await readFile(r.terminal.started[0]!.script, 'utf8'), /'--allowedTools' 'mcp__hub-link__files_show,mcp__hub-link__files_view,mcp__hub-link__app_show,mcp__hub-link__app_view'/)
+  assert.match(await readFile(r.terminal.started[0]!.script, 'utf8'), /'--allowedTools' 'mcp__hub-link__files_show,mcp__hub-link__files_view,mcp__hub-link__app_show,mcp__hub-link__app_view,Read\(\/\/[^']+\/shots\/[\w-]+\/\*\*\)'/)
   await r.done()
   r = await rig({ schematicBin: '/opt/schematic' })
   await r.chats.create({ projectPath: project() })
   const script = await readFile(r.terminal.started[0]!.script, 'utf8')
-  assert.match(script, /'--allowedTools' 'mcp__hub-link__schematic_routes,mcp__hub-link__schematic_trace,[a-z_,-]+,mcp__hub-link__map_show,mcp__hub-link__map_view,mcp__hub-link__files_show,mcp__hub-link__files_view,mcp__hub-link__app_show,mcp__hub-link__app_view'/)
+  assert.match(script, /'--allowedTools' 'mcp__hub-link__schematic_routes,mcp__hub-link__schematic_trace,[a-z_,-]+,mcp__hub-link__map_show,mcp__hub-link__map_view,mcp__hub-link__files_show,mcp__hub-link__files_view,mcp__hub-link__app_show,mcp__hub-link__app_view,Read\(\/\/[^']+\/shots\/[\w-]+\/\*\*\)'/)
   assert.match(script, /export CI_SCHEMATIC='\/opt\/schematic'/)
   assert.ok(plain.id)
 })

@@ -4,8 +4,9 @@ import { chmod, mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { Apps, appSurface, freePort } from './apps.ts'
+import { Markups } from './markup.ts'
 import { Acceptance } from './accept.ts'
-import { Chats, type ChatView } from './chats.ts'
+import { Chats } from './chats.ts'
 import type { Config } from './config.ts'
 import { filesSurface, ProjectFiles } from './files.ts'
 import { GitHub, githubSurface } from './github.ts'
@@ -124,6 +125,7 @@ export async function rig(overrides: Partial<Config> = {}): Promise<Rig> {
     speechIdleMinutes: 10,
     appPorts: [],
     overlayFile: resolve(import.meta.dirname, '../../web/src/overlay/overlay.ts'),
+    markupFile: resolve(import.meta.dirname, '../../web/src/overlay/markup.ts'),
     linkPort: 0,
     pythonBin: '',
     ...overrides,
@@ -141,7 +143,7 @@ export async function rig(overrides: Partial<Config> = {}): Promise<Rig> {
   surfaces.register(githubSurface(github))
   github.follow(chats, (path) => surfaces.open(path, 'github'), 60_000)
   const speech = new Speech(config)
-  const apps = new Apps((id) => chats.get(id), store)
+  const apps = new Apps((id) => chats.get(id), store, new Markups(dir))
   apps.follow(chats)
   surfaces.register(appSurface(apps))
   const acceptance = new Acceptance(store, chats, github, maps)
@@ -169,17 +171,6 @@ export async function rig(overrides: Partial<Config> = {}): Promise<Rig> {
       await removeFolder(dir)
     },
   }
-}
-
-/**
- * A new chat as the tests of worktrees want it: with its worktree and its claude. On Windows the hub answers for a chat
- * before its worktree is made (later.ts): there this waits for that, and gives the chat as it is then.
- */
-export async function newChat(chats: Chats, input: Parameters<Chats['create']>[0]): Promise<ChatView> {
-  const chat = await chats.create(input)
-  if (process.platform !== 'win32') return chat
-  await chats.prepared(chat.id)
-  return chats.get(chat.id)
 }
 
 /**
@@ -217,6 +208,10 @@ export function linkOf(address: string): { socketPath: string | undefined; host?
 // The tests write files with `\n` and read them back as git checks them out. Git for Windows is often set to check
 // out `\r\n` (core.autocrlf): for the tests and the git that the hub under test runs, it is not.
 if (process.platform === 'win32') Object.assign(process.env, { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.autocrlf', GIT_CONFIG_VALUE_0: 'false' })
+// The hub's git puts a workflow's commits on another branch (`moveWorktree`), which needs a committer: a machine that
+// has none set (CI) gets one for the tests.
+process.env.GIT_COMMITTER_NAME ??= 'Test'
+process.env.GIT_COMMITTER_EMAIL ??= 'test@example.com'
 
 /**
  * The folder for a test's files. On Windows the temporary folder's name may be a short one (`RUSTEN~1`), which a

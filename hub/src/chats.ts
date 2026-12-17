@@ -2,12 +2,12 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { Config } from './config.ts'
+import { type Config, shotsFolder } from './config.ts'
 import { imageOf } from './images.ts'
 import { githubRepo, projectId } from './projects.ts'
 import type { ChatEvent, ChatRecord, Store } from './store.ts'
 import type { Terminal } from './tmux.ts'
-import { canBranch, currentBranch, makeWorktree, nameBranch, removeWorktree, restoreWorktree } from './worktrees.ts'
+import { canBranch, currentBranch, makeWorktree, moveWorktree, nameBranch, removeWorktree, restoreWorktree } from './worktrees.ts'
 
 export type ChatStatus = 'stopped' | 'starting' | 'idle' | 'busy' | 'waiting'
 
@@ -249,8 +249,12 @@ const WORKBENCH_TOOLS = ['files_show', 'files_view', 'app_show', 'app_view']
 /** The GitHub surface's, for a project on GitHub with gh set up: they read it, and point at its issues. */
 const GITHUB_TOOLS = ['github_show', 'github_view']
 /** A chat in a worktree of a project on GitHub puts its finished work to the person: it only asks them. */
-const GATE_TOOLS = ['work_ready']
+const GATE_TOOLS = ['work_ready', 'chain_plan']
+/** A chat in a worktree settles the branch its work builds on: it moves only its own worktree. */
+const WORKTREE_TOOLS = ['workflow_base']
 
+/** The most of why a chat chose its base that the person is told. */
+const BASE_WHY_LIMIT = 300
 const TYPED_TIMEOUT_MS = 5000
 /** How long Send now waits after typing the queued messages before Claude Code's send now: it queues them on the Enter. */
 const SEND_NOW_AFTER_MS = 400
@@ -264,6 +268,15 @@ export function sendable(queue: readonly string[]): number {
 const POLL_MS = 25_000
 /** How long an open request waits for the plugin to ask again after `{wait}`, before it counts the plugin as gone. */
 const REJOIN_MS = 30_000
+
+/**
+ * A permission rule that lets claude read a folder outside its project, as Claude Code spells an absolute path: `//`
+ * and the path, a Windows one in the POSIX form it matches (`C:\\Users\\a` as `//c/Users/a`).
+ */
+export function readRule(folder: string, platform: NodeJS.Platform = process.platform): string {
+  const path = platform === 'win32' ? `/${folder.replace(/^([A-Za-z]):/, (_, drive: string) => drive.toLowerCase()).replaceAll('\\', '/')}` : folder
+  return `Read(/${path}/**)`
+}
 
 function quote(value: string): string {
   return `'${value.replaceAll("'", `'\\''`)}'`
@@ -286,6 +299,8 @@ function num(value: unknown): number {
 export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
   private readonly runtimes = new Map<string, Runtime>()
   private readonly timers: NodeJS.Timeout[] = []
+  /** Closed with the hub: a timer left waiting does nothing more. */
+  private closed = false
   private readonly store: Store
   private readonly terminal: Terminal
   private readonly config: Config
@@ -316,6 +331,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
   }
 
   close(): void {
+    this.closed = true
     for (const timer of this.timers) clearInterval(timer)
     for (const runtime of this.runtimes.values()) {
       for (const ask of runtime.asks.values()) clearTimeout(ask.timer)
@@ -414,8 +430,20 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     this.changed(id)
   }
 
-  /** A new chat, its claude starting at once. Without a title its first message names it. */
-  async create(input: { projectPath: string; title?: string; model?: string; effort?: string; permissionMode?: string }): Promise<ChatView> {
+  /**
+   * A new chat, its claude starting at once. Without a title its first message names it. With a base (a chain's step)
+   * its worktree starts from that branch, settled.
+   */
+  async create(input: {
+    projectPath: string
+    title?: string
+    model?: string
+    effort?: string
+    permissionMode?: string
+    base?: string
+    /** Windows: answer before the chat's worktree is made (later.ts). The app asks so; who reads the worktree next does not. */
+    atOnce?: boolean
+  }): Promise<ChatView> {
     const model = input.model ? setting(`/model ${input.model}`) : undefined
     const effort = input.effort ? setting(`/effort ${input.effort}`) : undefined
     const now = Date.now()
@@ -436,18 +464,21 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
       verbose: false,
       worktree: null,
       branch: null,
+      base: null,
+      baseChosen: true,
     }
-    // On Windows a worktree takes seconds to make, and the person would look at a button all the while: there the chat
-    // is answered for at once, as one that starts, and gets its worktree and its claude after (later.ts). Its first
-    // message waits in the queue, as for any claude that starts.
-    if (process.platform === 'win32' && this.config.worktrees) {
+    // On Windows a worktree takes seconds to make, and the person would look at a button all the while: there the app's
+    // new chat is answered for at once, as one that starts, and gets its worktree and its claude after (later.ts). Its
+    // first message waits in the queue, as for any claude that starts.
+    if (process.platform === 'win32' && this.config.worktrees && input.atOnce) {
       const { prepare } = await import('./later.ts')
       this.store.createChat(chat)
       const runtime = this.runtime(chat.id)
       Object.assign(runtime, { status: 'starting', startedAt: Date.now(), lastActivity: Date.now() })
-      runtime.preparing = prepare(chat.projectPath, chat.id, {
-        made: (worktree, branch) => {
-          this.store.updateChat(chat.id, { worktree, branch })
+      runtime.preparing = prepare(chat.projectPath, chat.id, input.base ?? null, {
+        made: (made) => {
+          // As below, where the worktree is made first: on the remote's default branch until its Claude says otherwise.
+          this.store.updateChat(chat.id, { worktree: made.path, branch: made.branch, base: made.baseName, baseChosen: made.baseName === null || input.base !== undefined })
           this.changed(chat.id)
         },
         notice: (text, level) => this.notice(chat.id, text, level),
@@ -461,8 +492,9 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     let unmade: string | undefined
     if (this.config.worktrees && (await canBranch(chat.projectPath))) {
       try {
-        const made = await makeWorktree(chat.projectPath, chat.id)
-        Object.assign(chat, { worktree: made.path, branch: made.branch })
+        // On the remote's default branch for a start: its Claude says what the work builds on (`workflow_base`).
+        const made = await makeWorktree(chat.projectPath, chat.id, input.base ?? null)
+        Object.assign(chat, { worktree: made.path, branch: made.branch, base: made.baseName, baseChosen: made.baseName === null || input.base !== undefined })
       } catch (error) {
         unmade = (error as Error).message.trim().split('\n').pop()
       }
@@ -487,11 +519,11 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     if (chat.archived) this.store.updateChat(id, { archived: false })
     if (chat.worktree !== null && chat.branch !== null) {
       // Archiving took it away: back on its branch, or anew where that went too.
-      const again = await restoreWorktree(chat.projectPath, chat.worktree, chat.branch).catch((error: Error) => {
+      const again = await restoreWorktree(chat.projectPath, chat.worktree, chat.branch, chat.base).catch((error: Error) => {
         throw new UserError(`its worktree could not be made again: ${error.message.trim().split('\n').pop()}`)
       })
       if (again === 'branch') this.notice(id, `Its worktree is back, on branch ${chat.branch}.`)
-      if (again === 'new') this.notice(id, `Its worktree is made anew: branch ${chat.branch} was gone.`)
+      if (again === 'new') this.notice(id, `Its worktree is made anew${chat.base === null ? '' : ` from ${chat.base}`}: branch ${chat.branch} was gone.`)
     }
     // Before its first turn a chat has no conversation to resume, but the claude that ran may have kept a transcript of
     // its start all the same, and `--session-id` refuses an id in use: such a chat starts a session of its own again.
@@ -511,20 +543,28 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
       ...WORKBENCH_TOOLS,
       ...(github ? GITHUB_TOOLS : []),
       ...(github && chat.worktree !== null ? GATE_TOOLS : []),
+      ...(chat.worktree !== null ? WORKTREE_TOOLS : []),
     ]
-    args.push('--allowedTools', allowed.map((tool) => `mcp__hub-link__${tool}`).join(','))
+    // And the pictures the person's markup of its app comes with, read without asking: a rule, not --add-dir, which
+    // would ask the person to trust the folder at every start.
+    args.push('--allowedTools', [...allowed.map((tool) => `mcp__hub-link__${tool}`), readRule(shotsFolder(this.config.dataDir, id))].join(','))
     // A new secret for each launch: the claude a restart (/model, /effort) replaced lives on a moment, polls and says
     // hello again, and must not pass for the new one.
     const secret = randomBytes(24).toString('base64url')
     this.store.updateChat(id, { secret })
     const env: Record<string, string> = { CI_SOCKET: this.socketPath, CI_CHAT: id, CI_SECRET: secret, CI_SCHEMATIC: this.config.schematicBin, CI_GITHUB: github }
-    // A chat in a worktree: the plugin tells Claude where the project's own folder is, which it leaves alone.
-    if (chat.worktree !== null) env.CI_PROJECT = chat.projectPath
+    // A chat in a worktree: the plugin tells Claude where the project's own folder is, which it leaves alone, and the
+    // branch its work builds on, or that it has yet to choose one.
+    if (chat.worktree !== null) {
+      env.CI_PROJECT = chat.projectPath
+      env.CI_BASE = chat.base ?? ''
+      if (!chat.baseChosen) env.CI_CHOOSE_BASE = '1'
+    }
     // On Windows the hub tells Claude at the start what the plugin tells it elsewhere, which a plugin of the person
     // may not do under an organization's Claude plan (told.ts); the plugin hears that it was said.
     if (process.platform === 'win32') {
       const { toldAtStart } = await import('./told.ts')
-      args.push('--append-system-prompt', toldAtStart(chat.worktree === null ? null : chat.projectPath, github !== '').join('\n\n'))
+      args.push('--append-system-prompt', toldAtStart(chat.worktree === null ? null : chat.projectPath, github !== '', chat.base ?? '', !chat.baseChosen).join('\n\n'))
       env.CI_TOLD = '1'
     }
     // Where no shell runs a launcher (Windows), the terminal starts claude itself, the secret in its environment.
@@ -582,7 +622,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     const chat = this.record(id)
     if (chat.worktree === null || chat.branch === null) return
     try {
-      const done = await removeWorktree(chat.projectPath, chat.worktree, chat.branch)
+      const done = await removeWorktree(chat.projectPath, chat.worktree, chat.branch, chat.base)
       if (done === 'removed') this.notice(id, `Its worktree is put away. Opening the workflow again brings it back.`)
       if (done === 'changed') this.notice(id, 'Its worktree stays: it has changes that are not committed.')
     } catch (error) {
@@ -620,7 +660,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     const chat = this.record(id)
     if (chat.worktree !== null && chat.branch !== null) {
       try {
-        if ((await removeWorktree(chat.projectPath, chat.worktree, chat.branch)) === 'changed') {
+        if ((await removeWorktree(chat.projectPath, chat.worktree, chat.branch, chat.base)) === 'changed') {
           this.notice(id, 'Left with nothing sent, but its worktree has changes: it stays.')
           return false
         }
@@ -709,10 +749,42 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     if (chat.worktree !== null) void this.branchMoved(id, nameBranch(chat.worktree, id, words ?? provisional))
   }
 
+  /**
+   * Settles the branch a chat's work builds on, and its pull request goes into (`workflow_base`): its worktree moves
+   * onto that branch on the remote, in place, with what it holds of its own. Answers what Claude is told; what cannot
+   * be done is refused, saying why.
+   */
+  async chooseBase(id: string, asked: { branch?: unknown; why?: unknown }): Promise<string> {
+    const chat = this.record(id)
+    if (chat.worktree === null) {
+      throw new UserError("this workflow works in the project's own folder, with no worktree of its own to move: it builds on what that folder has checked out")
+    }
+    const wanted = typeof asked.branch === 'string' ? asked.branch.trim() : ''
+    if (wanted === '') throw new UserError('name the branch the work builds on, as the remote has it: `main`, `release/2.0.0`')
+    const why = typeof asked.why === 'string' ? asked.why.trim().replaceAll(/\s+/g, ' ').slice(0, BASE_WHY_LIMIT) : ''
+    const result = await moveWorktree(chat.projectPath, chat.worktree, chat.base, wanted)
+    if ('refused' in result) throw new UserError(result.refused)
+    const { base, ref, how, commits, at, subject } = result.moved
+    const before = chat.baseChosen ? chat.base : null
+    this.store.updateChat(id, { base, baseChosen: true })
+    this.notice(id, `Builds on ${base}${before !== null && before !== base ? `, not ${before}` : ''}${why === '' ? '.' : `: ${why}`}`)
+    this.changed(id)
+    const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
+    const now = `${at.slice(0, 10)} ${JSON.stringify(subject)}`
+    const moved =
+      how === 'there'
+        ? `its worktree is on ${ref} already (${now})${commits > 0 ? `, with its ${plural(commits, 'commit')} on top` : ''}.`
+        : how === 'reset'
+          ? `its worktree now starts from ${ref} as fetched just now (${now}); any changes not committed came along. Install the dependencies again before you run what needs them: they may differ on this branch.`
+          : `its ${plural(commits, 'commit')} now sit on ${ref} (${now}). Install the dependencies again before you run what needs them: they may differ on this branch.`
+    return `This workflow builds on ${base}: ${moved} When the work is done, open its pull request into ${base} (\`gh pr create --base ${base}\`).`
+  }
+
   /** Keeps the branch a chat's worktree is on, as it was renamed or as Claude switched it. */
   private async branchMoved(id: string, found: Promise<string | null>): Promise<void> {
     const branch = await found.catch(() => null)
-    if (branch === null || this.store.chat(id)?.branch === branch) return
+    // git may answer after the hub closed (slowly, on Windows).
+    if (this.closed || branch === null || this.store.chat(id)?.branch === branch) return
     this.store.updateChat(id, { branch })
     this.changed(id)
   }
@@ -811,7 +883,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     runtime.typedAt = Date.now()
     runtime.lastActivity = Date.now()
     setTimeout(() => {
-      if (runtime.typedAt !== undefined && Date.now() - runtime.typedAt >= TYPED_TIMEOUT_MS) {
+      if (!this.closed && runtime.typedAt !== undefined && Date.now() - runtime.typedAt >= TYPED_TIMEOUT_MS) {
         runtime.typedAt = undefined
         void this.pump(id)
       }

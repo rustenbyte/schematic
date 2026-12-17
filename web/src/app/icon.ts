@@ -71,6 +71,16 @@ const ICONS: Record<IconName, readonly string[]> = {
   pointer: ['M5 4l13 5.5-5.5 2-2 5.5z', 'M13 14l5 5'],
   sidebar: ['M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z', 'M9 3v18'],
   settings: ['M21 4h-7', 'M10 4H3', 'M21 12h-9', 'M8 12H3', 'M21 20h-5', 'M12 20H3', 'M14 2v4', 'M8 10v4', 'M16 18v4'],
+  // Mark up's: a pen nib (the mode), a pin (Note), a T (Text), a stroke (Pen), an arrow, undo and redo, a camera.
+  markup: ['M12 19l7-7 3 3-7 7z', 'M18 13l-1.5-7.5L2 2l3.5 14.5L13 18z', 'M2 2l7.6 7.6', ring(11, 11, 2)],
+  pin: ['M12 21s-6-5.4-6-10a6 6 0 0 1 12 0c0 4.6-6 10-6 10z', ring(12, 11, 2)],
+  type: ['M5 6V4h14v2', 'M12 4v16', 'M9 20h6'],
+  pen: ['M3 17c3-1 4-9 7-9s2 8 5 8 3-4 6-6'],
+  arrow: ['M5 19L19 5', 'M9 5h10v10'],
+  undo: ['M9 14L4 9l5-5', 'M4 9h10.5a5.5 5.5 0 0 1 0 11H11'],
+  redo: ['M15 14l5-5-5-5', 'M20 9H9.5a5.5 5.5 0 0 0 0 11H13'],
+  camera: ['M4 8a2 2 0 0 1 2-2h2l2-2h4l2 2h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z', ring(12, 12.5, 3.5)],
+  send: ['M22 2L11 13', 'M22 2l-7 20-4-9-9-4z'],
 };
 
 export type IconName =
@@ -79,7 +89,7 @@ export type IconName =
   | 'info' | 'x-circle' | 'check-circle' | 'question' | 'folder' | 'branch' | 'chat' | 'thumbs-up' | 'thumbs-down' | 'grid' | 'gauge' | 'copy' | 'archive'
   | 'play' | 'power' | 'stop' | 'logo' | 'panel' | 'sun' | 'moon' | 'monitor' | 'folder-open' | 'code' | 'goto'
   | 'refresh' | 'sheet' | 'open' | 'issue' | 'pull' | 'milestone' | 'board' | 'mic' | 'pointer' | 'sidebar' | 'settings'
-  | 'landscape' | 'portrait';
+  | 'landscape' | 'portrait' | 'markup' | 'pin' | 'type' | 'pen' | 'arrow' | 'undo' | 'redo' | 'camera' | 'send';
 
 /** Which icon each of Claude's tools gets in a tool row. */
 export function toolIcon(tool: string): IconName {

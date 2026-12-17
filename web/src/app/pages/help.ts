@@ -113,6 +113,24 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
       { keys: ['Esc'], what: 'Clear the selection' },
     ],
   },
+  {
+    title: 'Mark up, on the app',
+    rows: [
+      { keys: ['M'], what: 'Mark up on or off' },
+      { keys: ['V'], what: 'Select: click an element, Shift+click adds one; drag it to move it, its handles to resize it; double-click a text to rewrite it' },
+      { keys: ['C'], what: 'Note: click an element or drag an area, and say what should change' },
+      { keys: ['T'], what: 'Text: click a text and rewrite it in place' },
+      { keys: ['P'], what: 'Pen: draw on the page' },
+      { keys: ['L'], what: 'Arrow: drag from one thing to another' },
+      { keys: ['←', '→', '↑', '↓'], what: 'Nudge what is selected a pixel; with Shift, ten' },
+      { keys: ['⌥↑', '⌥↓'], what: 'Select its parent, or back down' },
+      { keys: ['Enter'], what: 'A note on what is selected; in the note, keep it' },
+      { keys: ['⌘Enter'], what: 'Send the marks to the workflow’s chat, as one message' },
+      { keys: ['⌘Z', '⇧⌘Z'], what: 'Undo, redo' },
+      { keys: ['Backspace'], what: 'Remove the chosen mark, and what it changed' },
+      { keys: ['Esc'], what: 'Step back: the note, the selection, the tool, Mark up' },
+    ],
+  },
 ];
 
 /** The app's help: how it works and every key, for the desktop and the phone. `?` opens it at the keys. */
@@ -176,8 +194,10 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
           <h2 id="workflows-title">Workflows</h2>
           <p>
             A workflow is one piece of work on a project: a chat with Claude, in a git <strong>worktree</strong> of its own on a branch of its own
-            (<code>chat/…</code>, made from the remote's default branch), with its own running <strong>app</strong>. Claude commits there and opens a
-            pull request from there; the project's own folder is not touched. On GitHub, Claude puts the finished work to you to accept.
+            (<code>chat/…</code>), with its own running <strong>app</strong>. Before it changes anything, Claude chooses the branch the work builds on
+            from what you ask (a release branch for that release's work, say), asking you only when that is not clear; the chat says which and why, and the
+            title bar shows it after the workflow's branch (<code>→ release/2.0</code>). Claude commits there and opens a pull request into that branch;
+            the project's own folder is not touched. On GitHub, Claude puts the finished work to you to accept.
           </p>
           <ul>
             <li>
@@ -201,6 +221,16 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               shown, <strong>Switch the folder to</strong> it checks it out in the folder, as its own branch of that name: not while the folder has
               changes not committed, a workflow works in it, or the schema is being scanned, and never for schematic's own folder, which the hub
               runs from. A new workflow still builds on the branch its chat calls for.
+            </li>
+            <li>
+              A <strong>chain</strong> runs a milestone's packages one after another, each in a workflow of its own (a fresh context), onto one
+              branch, a release branch say, without you. Ask Claude in a workflow to plan the work as a chain: its draft shows under
+              <strong>Chains</strong> on the project's Workflows, where you change the title, the goal and the steps (their order too) and
+              <strong>Start chain</strong>. Each step's workflow starts on that branch as it stands, in auto mode, told its brief and what the steps
+              before it did. Its questions take the option Claude recommends and its plan is approved; its work is accepted once its pull request's
+              checks pass, which starts the next step, and failing checks or conflicts go back to it. Anything else it asks waits for you, and a
+              step that stops without its work pauses the chain: you are notified, answer in its workflow, and <strong>Resume</strong>.
+              <strong>Pause</strong> and <strong>Stop</strong> are there too; a stopped chain leaves the step at work as a workflow of its own.
             </li>
             <li>
               <strong>Rename</strong> a workflow by clicking its title in the top bar, or from its menu. <strong>Archive</strong> stops its Claude
@@ -329,7 +359,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
             <li>Beside the chat, the dock holds its Changes and Console.</li>
             <li>
               Beside a workflow's other views, the dock holds <strong>its chat</strong>, always this workflow's, with the view's own tabs (the
-              schema's Sheets, Details and Flows; GitHub's Item; the app's Element and Log). Beside a project's views it starts a new workflow.
+              schema's Sheets, Details and Flows; GitHub's Item; the app's Marks, Element and Log). Beside a project's views it starts a new workflow.
             </li>
             <li><kbd>]</kbd> shows or hides the dock, as does its ×; drag its edge to size it. Each view keeps its own.</li>
             <li>On a phone the dock is a sheet over the view: its tabs wait in a bar at the foot, and it rises when you open one.</li>
@@ -483,8 +513,8 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               when you press Start. Until then nothing starts them: not opening the App, and not Claude showing you something on it.
             </li>
             <li>
-              The app stops when its workflow stops or is archived, and with the hub. Start, Restart and Stop are in the row above it; with several
-              servers, choose which to see there.
+              The app stops when its workflow stops or is archived, and with the hub. Start, Restart and Stop are in the row above it (in its ⋯ while Mark
+              up is on); with several servers, choose which to see there.
             </li>
             <li>
               <kbd>Alt</kbd>+hover outlines an element with the component it is in; <kbd>Alt</kbd>+click selects it, and the app never hears that
@@ -492,8 +522,22 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               and how it is laid out. <kbd>A</kbd> asks the workflow's chat about it.
             </li>
             <li>
-              Claude opens pages and outlines elements here, and can offer ways to style something to <strong>try</strong> on the page: flip between
-              them, then Build this asks Claude to build the one on.
+              <strong>Mark up</strong> (<kbd>M</kbd>) is for many changes at once: numbered notes on elements and on areas you drag, the note typed on
+              the page; elements moved, resized and nudged, their text rewritten in place, their fill, stroke, corners, type and spacing changed in
+              <strong>Properties</strong> (the Element tab, with the project's own colours); freehand lines and arrows. What you change shows on the
+              page at once, and is undone by removing its mark or with <kbd>⌘Z</kbd>. The app never hears a click or a key of Mark up.
+            </li>
+            <li>
+              The <strong>Marks</strong> tab lists them. <strong>Send</strong> (<kbd>⌘Enter</kbd>) gives them to the workflow's chat as one message
+              of yours, a line for each, in exact values (<code>Corner 4px → 12px</code>); Claude can ask for one in full. With a drawing, or the
+              camera on, a picture of the page goes with it: your browser asks to share this tab, and only the app is in it (Chrome and Edge on a
+              computer; elsewhere the drawing goes in words). The hub keeps a workflow's last 12 pictures, and none once it is archived. Sent marks
+              stay on the page, dimmed, until you clear them.
+            </li>
+            <li>
+              Claude opens pages and outlines elements here, marks things on the page with a note each (dashed, lettered, also in Marks: an answer
+              to one of your marks sits on it), and can offer ways to style something to <strong>try</strong> on the page: flip between them, then
+              Build this asks Claude to build the one on.
             </li>
             <li>
               Right-click what Claude showed you (or its <app-icon class="inline" name="more" [size]="13" />), or one of its options, to
@@ -555,11 +599,13 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
             </li>
             <li>
               The dock is a sheet at the foot of the view. Its bar holds its tabs (the chat, and the view's own: Changes and Console; Sheets,
-              Details and Flows; the Item; Element and Log): tap one to raise the sheet halfway, tap it again to lower it. Drag the handle to
+              Details and Flows; the Item; Marks, Element and Log): tap one to raise the sheet halfway, tap it again to lower it. Drag the handle to
               raise it all the way, or down to the bar. While you type in the chat, the bar steps aside.
             </li>
             <li>
               On the app there is no Alt: turn on <strong>Select</strong> above it, and the next tap selects an element instead of pressing it.
+              <strong>Mark up</strong> works by touch too: a tap notes an element or rewrites a text, a drag draws or makes an arrow, and Properties
+              are in the sheet; moving and resizing need a mouse, and there is no picture.
             </li>
             <li>
               There is no <kbd>A</kbd> either: tap a part of the schema and its Details offer <strong>Ask about this</strong>; an issue, a file or an

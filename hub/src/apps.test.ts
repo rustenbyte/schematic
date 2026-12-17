@@ -222,7 +222,7 @@ test('a server that fails says so, with its last lines, for the person and for C
     text,
     [
       'The person has its app open on the workbench, the server web at / ("Shop").',
-      'Nothing is selected: they select an element with Alt+click.',
+      'Nothing is selected: they select an element with Alt+click, or with Select in Mark up.',
       `Its servers: web stopped (exit 3) on port ${run.servers[0]!.port}.`,
       'The last lines of web:',
       '  cannot read config.json',
@@ -291,6 +291,7 @@ test('Claude shows the person a page, an element and options on its app; the app
     path: '/cart',
     selector: 'button.pay',
     note: 'The pay button',
+    marks: [],
     options: [
       { label: 'Right-aligned', css: '.actions { justify-content: flex-end }', component: 'CartComponent' },
       { label: 'Full width', css: '.pay { width: 100% }', component: null },
@@ -353,7 +354,7 @@ test("the frame's size reaches Claude, as the width the app lays itself out for"
     [
       'The person has its app open on the workbench, the server web at /.',
       'It is shown 728×790 CSS pixels big: it lays itself out for that width, as on a screen that size.',
-      'Nothing is selected: they select an element with Alt+click.',
+      'Nothing is selected: they select an element with Alt+click, or with Select in Mark up.',
       'Its servers are not running.',
     ].join('\n'),
   )

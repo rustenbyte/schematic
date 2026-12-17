@@ -6,17 +6,23 @@ import type { AppEvent, Apps } from './apps.ts'
 import { slotOrigins } from './app-proxy.ts'
 import { access, fromApp, ownRead } from './auth.ts'
 import { listBranches, switchBranch } from './branches.ts'
+import type { Chains, ChainView } from './chains.ts'
 import { type Chats, type ChatView, type HubEvent, UserError } from './chats.ts'
 import type { Config } from './config.ts'
 import { ProjectFiles } from './files.ts'
 import { type GitHub, type GitHubEvent, readGitHubEdit } from './github.ts'
+import { IMAGE_LIMIT } from './images.ts'
 import { readBytes, readJson } from './link.ts'
+import { readMarkup, tellMarkup } from './markup.ts'
 import type { MapEvent, Maps } from './maps.ts'
 import { type Project, scanProjects } from './projects.ts'
 import type { Push } from './push.ts'
 import type { Store } from './store.ts'
 import { SPEECH_LIMIT, type Speech } from './speech.ts'
 import type { ShowEvent, Surfaces } from './surfaces.ts'
+
+/** A message of marks may bring the picture of a drawing, in base 64: an image's limit and a third more. */
+const MARKUP_BODY = Math.ceil((IMAGE_LIMIT * 4) / 3) + 1024 * 1024
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -100,10 +106,11 @@ export class Web {
   private readonly speech: Speech
   private readonly apps: Apps
   private readonly acceptance: Acceptance
+  private readonly chains: Chains | undefined
   /** The app's streams open now: none, and nobody is looking at anything. */
   private streams = 0
 
-  constructor(chats: Chats, store: Store, config: Config, push: Push, maps: Maps, surfaces: Surfaces, github: GitHub, speech: Speech, apps: Apps, acceptance: Acceptance) {
+  constructor(chats: Chats, store: Store, config: Config, push: Push, maps: Maps, surfaces: Surfaces, github: GitHub, speech: Speech, apps: Apps, acceptance: Acceptance, chains?: Chains) {
     this.chats = chats
     this.store = store
     this.config = config
@@ -114,6 +121,7 @@ export class Web {
     this.speech = speech
     this.apps = apps
     this.acceptance = acceptance
+    this.chains = chains
     this.define()
   }
 
@@ -277,6 +285,8 @@ export class Web {
         model: typeof body.model === 'string' ? body.model : undefined,
         effort: typeof body.effort === 'string' ? body.effort : undefined,
         permissionMode: typeof body.permissionMode === 'string' ? body.permissionMode : undefined,
+        // The app opens the chat as soon as it is answered for: on Windows, before its worktree is made (later.ts).
+        atOnce: true,
       })
     })
     this.route('GET', '/api/projects/:id/map', async (context) => this.maps.view((await this.project(param(context, 0))).path))
@@ -380,6 +390,22 @@ export class Web {
       await chats.send(param(context, 0), text(body.text, 'text'), body.spoken === true)
       return chats.get(param(context, 0))
     })
+    // The person's marks on the app, sent: kept (with the picture of a drawing) and typed into the chat as their message.
+    this.route('POST', '/api/chats/:id/markup', async (context) => {
+      const id = param(context, 0)
+      chats.get(id)
+      const markups = this.apps.markups
+      if (markups === null) throw new UserError('this hub keeps no markup')
+      const body = await readJson(context.request, MARKUP_BODY)
+      if (typeof body !== 'object' || body === null || Array.isArray(body)) throw new UserError('the body must be an object')
+      const given = body as Record<string, unknown>
+      const markup = readMarkup(given)
+      const picture = typeof given.picture === 'string' && given.picture !== '' ? Buffer.from(given.picture, 'base64') : null
+      if (picture !== null && picture.length > IMAGE_LIMIT) throw new UserError('the picture is too large')
+      const sent = await markups.keep(id, markup, picture)
+      await chats.send(id, tellMarkup(sent))
+      return chats.get(id)
+    })
     this.route('POST', '/api/chats/:id/unqueue', async (context) => {
       const body = await this.body(context)
       chats.unqueue(param(context, 0), Number(body.index))
@@ -410,6 +436,8 @@ export class Web {
     })
     this.route('POST', '/api/chats/:id/archive', async (context) => {
       await chats.archive(param(context, 0))
+      // The pictures its markup came with go with it.
+      await this.apps.markups?.forget(param(context, 0))
       return chats.get(param(context, 0))
     })
     // A new workflow the person left with nothing sent in it goes; one used in any way stays.
@@ -435,6 +463,13 @@ export class Web {
       await this.acceptance.sendBack(param(context, 0), param(context, 1), body.note)
       return chats.get(param(context, 0))
     })
+    // Chains of workflows (chains.ts): a project's, and the person's changes to one.
+    const chains = this.chains
+    if (chains !== undefined) {
+      this.route('GET', '/api/projects/:id/chains', async (context) => chains.list((await this.project(param(context, 0))).path))
+      this.route('PATCH', '/api/chains/:id', async (context) => chains.edit(param(context, 0), await this.body(context)))
+      this.route('POST', '/api/chains/:id/:action', async (context) => chains.act(param(context, 0), param(context, 1)))
+    }
     this.route('GET', '/api/push', async () => ({ publicKey: this.push.publicKey }))
     this.route('POST', '/api/push/subscribe', async (context) => {
       await this.push.subscribe(await this.body(context))
@@ -578,6 +613,8 @@ export class Web {
     this.github.on('github', github)
     const app = (event: AppEvent) => write('app', event)
     this.apps.on('app', app)
+    const chained = (chain: ChainView) => write('chain', { chain })
+    this.chains?.on('chain', chained)
     // The apps running already: the sidebar marks their workflows.
     for (const running of this.apps.runningEvents()) app(running)
     if (chatId !== null) {
@@ -600,6 +637,7 @@ export class Web {
       this.surfaces.off('show', shown)
       this.github.off('github', github)
       this.apps.off('app', app)
+      this.chains?.off('chain', chained)
     })
   }
 

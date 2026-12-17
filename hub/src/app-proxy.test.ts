@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createServer, request, type IncomingHttpHeaders, type Server } from 'node:http'
 import type { Socket } from 'node:net'
 import { after, before, test } from 'node:test'
-import { AppProxy, downstreamHeaders, frameAncestors, inject, LOG_PATH, OVERLAY_PATH, slotOrigins, upstreamHeaders } from './app-proxy.ts'
+import { AppProxy, downstreamHeaders, frameAncestors, inject, LOG_PATH, MARKUP_PATH, OVERLAY_PATH, slotOrigins, upstreamHeaders } from './app-proxy.ts'
 import { type Apps, freePort } from './apps.ts'
 import { loadConfig } from './config.ts'
 
@@ -159,6 +159,12 @@ test('the overlay is served without its types; the console it sends is taken fro
   assert.match(String(script.headers['content-type']), /^text\/javascript/)
   assert.match(script.text, /export function start\(win {2}/)
   assert.doesNotMatch(script.text, /: Window & typeof globalThis/)
+  // Mark up, which the overlay loads the first time it is wanted: served the same way, and importing nothing.
+  const markup = await get(MARKUP_PATH)
+  assert.equal(markup.status, 200)
+  assert.match(String(markup.headers['content-type']), /^text\/javascript/)
+  assert.match(markup.text, /export function install\(host +\)/)
+  assert.doesNotMatch(markup.text, /^import /m)
 
   problems.length = 0
   const sent = (headers: Record<string, string>) => get(LOG_PATH, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ text: 'TypeError: x' }) })

@@ -15,6 +15,11 @@ export type Surface<Sight extends object = object, Show extends object = object>
   /** What the person has in sight, told for Claude; `asking` is the chat whose Claude asks, when one does. */
   tell(sight: Sight, asking?: string | null): string
   /**
+   * What Claude asks of the surface beyond the sight (`<name>_view` with input, such as the app's `mark`): told
+   * whether or not the person has it open. Null where the question is none of its own: the sight is told then.
+   */
+  ask?(asking: string | null, asked: Record<string, string>): string | null
+  /**
    * Places what Claude names, in the chat's project. `open` is whether the person has the surface open now: what is
    * said back tells Claude so. A null show is nothing shown, and the text says why.
    */
@@ -54,9 +59,14 @@ export class Surfaces extends EventEmitter<{ show: [ShowEvent] }> {
     else this.sights.set(key(projectPath, name), surface.readSight(given))
   }
 
-  /** What the person has in sight on the project's surface, told for Claude (for the chat `asking`, when one asks). */
-  sight(projectPath: string, name: string, asking: string | null = null): { text: string; sight: object | null } {
+  /**
+   * What the person has in sight on the project's surface, told for Claude (for the chat `asking`, when one asks), or
+   * what Claude asked of the surface beyond it (`asked`).
+   */
+  sight(projectPath: string, name: string, asking: string | null = null, asked: Record<string, string> = {}): { text: string; sight: object | null } {
     const surface = this.get(name)
+    const answer = Object.keys(asked).length === 0 ? null : (surface.ask?.(asking, asked) ?? null)
+    if (answer !== null) return { text: answer, sight: null }
     const sight = this.sights.get(key(projectPath, name))
     if (sight === undefined) {
       return { text: `The person does not have ${surface.title} open. Show them something there with ${surface.name}_show.`, sight: null }

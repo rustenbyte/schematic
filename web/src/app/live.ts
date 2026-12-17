@@ -1,5 +1,5 @@
 import { Injectable, signal } from '@angular/core';
-import type { AppView, Chat, ChatEvent, Delta, GitHubView, Limits, MapView, Shown } from './api';
+import type { AppView, Chain, Chat, ChatEvent, Delta, GitHubView, Limits, MapView, Shown } from './api';
 
 type Listener = { onEvent: (event: ChatEvent) => void; onDelta: (delta: Delta) => void };
 
@@ -24,6 +24,8 @@ export class Live {
   readonly shown = signal<Shown | null>(null);
   /** When each chat's Claude last showed something on each surface (`chatId surface`), as this device heard it. */
   readonly lastShows = signal<ReadonlyMap<string, number>>(new Map());
+  /** The chain the stream told of last: as it stands now, or a draft another took the place of. */
+  readonly chain = signal<Chain | null>(null);
   readonly connected = signal(false);
 
   private source: EventSource | null = null;
@@ -67,6 +69,9 @@ export class Live {
     source.addEventListener('app', (message) => {
       const { chatId, app } = JSON.parse((message as MessageEvent).data) as { chatId: string; app: AppView };
       this.apps.update((all) => new Map(all).set(chatId, app));
+    });
+    source.addEventListener('chain', (message) => {
+      this.chain.set((JSON.parse((message as MessageEvent).data) as { chain: Chain }).chain);
     });
     source.addEventListener('show', (message) => {
       const { projectPath, surface, show } = JSON.parse((message as MessageEvent).data) as Shown;
