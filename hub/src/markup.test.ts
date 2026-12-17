@@ -67,7 +67,7 @@ const marks: Mark[] = [
 ]
 
 test("the person's marks become one message of theirs, a line for each, in exact values", () => {
-  const message = tellMarkup({ path: '/cart', frame: { width: 1280, height: 800 }, marks, picture: { file: '/data/shots/c1/a.webp', width: 1280, height: 800 } })
+  const message = tellMarkup({ path: '/cart', frame: { width: 1280, height: 800 }, marks, picture: { file: '/data/shots/c1/a.webp', width: 1280, height: 800, screenshot: false } })
   assert.equal(
     message,
     [
@@ -82,14 +82,24 @@ test("the person's marks become one message of theirs, a line for each, in exact
       '(Moves and drawings are by hand: what they mean counts, not their pixels. app_view with mark: n tells one in full.)',
     ].join('\n'),
   )
-  // Without a picture a drawing is told in words alone; a picture scaled down says so.
-  assert.doesNotMatch(tellMarkup({ path: '/', frame: null, marks, picture: null }), /in the picture|Picture:/)
-  assert.match(tellMarkup({ path: '/', frame: { width: 2000, height: 1000 }, marks, picture: { file: 'p.webp', width: 1568, height: 784 } }), /the frame scaled to 1568×784/)
+  // Without a picture a drawing is told in words alone, and Claude is told there is none; a picture scaled down says so.
+  const words = tellMarkup({ path: '/', frame: null, marks, picture: null })
+  assert.doesNotMatch(words, /in the picture|Picture:/)
+  assert.match(words, /\n6\. Arrow .*\nNo picture came with them: what was drawn is in words alone\.\n\(Moves/)
+  assert.doesNotMatch(tellMarkup({ path: '/', frame: null, marks: marks.slice(0, 4), picture: null }), /No picture/)
+  assert.match(tellMarkup({ path: '/', frame: { width: 2000, height: 1000 }, marks, picture: { file: 'p.webp', width: 1568, height: 784, screenshot: false } }), /the frame scaled to 1568×784/)
+
+  // A screenshot the person took, where their browser takes no picture: named as theirs, its boxes not the frame's.
+  const theirs = tellMarkup({ path: '/', frame: { width: 1199, height: 775 }, marks, picture: { file: '/data/shots/c1/b.png', width: 2398, height: 1550, screenshot: true } })
+  assert.match(theirs, /\n5\. Circled <span\.badge> "3"\n/)
+  assert.match(theirs, /\nScreenshot: \/data\/shots\/c1\/b\.png \(2398×1550, taken by the person: the boxes above are the frame's, not its own\)\n/)
+  assert.doesNotMatch(theirs, /Picture:|No picture/)
 })
 
 test('one mark in full tells its elements as a selection is told: selector, components, box, layout, HTML', () => {
   const sent = { path: '/cart', title: 'Cart', frame: null, marks, at: Date.UTC(2026, 11, 16, 14, 15, 2), picture: null }
   const told = tellMark(sent, marks[3] as Mark)
+  assert.match(tellMark({ ...sent, picture: { file: 's.png', width: 10, height: 10, screenshot: true } }, marks[4] as Mark), /\nThe screenshot that came with it: s\.png$/)
   assert.match(told, /^Mark 4 of the marks the person sent at \d\d:\d\d:\d\d, on \/cart:\n4\. Area 400×120/)
   assert.match(told, /Element 1 of 3:\n {2}<li\.row> "a", found by `app-cart > button\.pay`\.\n {2}In: CartSummary \(src\/app\/cart\/summary\.ts:12\)\./)
   assert.match(told, /Its box when sent: 400×120 at 24,300 in the frame\./)
@@ -132,8 +142,10 @@ test('pictures are known by their bytes, a chat keeps its newest twelve, and non
   const kept = (await readdir(folder)).sort()
   assert.equal(kept.length, PICTURES)
   assert.equal(kept[0], '20261216-140003-000.png')
-  assert.deepEqual(last?.picture, { file: join(folder, '20261216-140014-000.png'), width: 1280, height: 800 })
+  assert.deepEqual(last?.picture, { file: join(folder, '20261216-140014-000.png'), width: 1280, height: 800, screenshot: false })
   assert.deepEqual(await readFile(last?.picture?.file ?? ''), png(1280, 800))
+  const theirs = await markups.keep('c1', markup, png(2560, 1600), Date.UTC(2026, 11, 16, 14, 0, 30), true)
+  assert.deepEqual(theirs.picture, { file: join(folder, '20261216-140030-000.png'), width: 2560, height: 1600, screenshot: true })
 
   // A mark by its number: from the last message that has it.
   await markups.keep('c1', { ...markup, marks: [mark({ n: 7, note: 'newest' })] }, null, Date.UTC(2026, 11, 16, 15))
@@ -181,6 +193,12 @@ test("Send types the marks into the chat as the person's message; Claude reads t
   const file = /Picture: (\S+)/.exec(queued[0] ?? '')?.[1] ?? ''
   assert.equal((await stat(file)).isFile(), true)
   assert.equal(file.startsWith(shotsFolder(r.dir, chat.id)), true)
+
+  // Where the browser takes no picture, a screenshot of the person's own goes instead (not both).
+  const both = await call('POST', `/api/chats/${chat.id}/markup`, { path: '/cart', title: 'Cart', frame: null, marks, picture, screenshot: picture })
+  assert.equal(both.status, 400)
+  assert.equal((await call('POST', `/api/chats/${chat.id}/markup`, { path: '/cart', title: 'Cart', frame: null, marks, screenshot: png(2400, 1600).toString('base64') })).status, 200)
+  assert.match(r.chats.get(chat.id).queue[1] ?? '', /\nScreenshot: \S+\.png \(2400×1600, taken by the person/)
 
   // app_view with a mark tells it in full, whether or not the app is open; the sight says what was sent last.
   assert.match(r.surfaces.sight(path, 'app', chat.id, { mark: '2' }).text, /^Mark 2 of the marks the person sent at .*\n2\. <h2\.title>/)

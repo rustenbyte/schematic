@@ -11,6 +11,35 @@ export const TOOLS: readonly { tool: Tool; key: string; label: string; title: st
   { tool: 'arrow', key: 'L', label: 'Arrow', title: 'Arrow: drag from one thing to another' },
 ];
 
+/** The pictures a screenshot of the person's own may be (the hub knows them by their bytes), and its size at most (the hub's `IMAGE_LIMIT`). */
+export const SCREENSHOT_TYPES: readonly string[] = ['image/png', 'image/jpeg', 'image/webp'];
+export const SCREENSHOT_BYTES = 8 * 1024 * 1024;
+
+/** A screenshot the person gave for the next Send: its name, and its bytes as a data URL (shown in Marks, and sent). */
+export type Screenshot = { name: string; url: string };
+
+/** A screenshot's bytes in base 64, as the hub takes them. */
+export function screenshotBase64(shot: Screenshot): string {
+  return shot.url.slice(shot.url.indexOf(',') + 1);
+}
+
+/** The picture a paste or a drop brings: its first file that is an image, if any. */
+export function imageIn(data: DataTransfer | null): File | null {
+  if (data === null) return null;
+  const files = Array.from(data.files ?? []);
+  const items = Array.from(data.items ?? []).flatMap((item) => (item.kind === 'file' ? [item.getAsFile()] : []));
+  return [...files, ...items].find((file): file is File => file !== null && file.type.startsWith('image/')) ?? null;
+}
+
+function dataUrl(file: Blob): Promise<string> {
+  return new Promise((done, fail) => {
+    const reader = new FileReader();
+    reader.onload = () => done(String(reader.result));
+    reader.onerror = () => fail(reader.error ?? new Error('The screenshot could not be read.'));
+    reader.readAsDataURL(file);
+  });
+}
+
 /** Where a workflow's marks are kept for the tab: a reload of the workbench keeps them, another tab has its own. */
 const KEPT = 'schematic.markup.';
 /** The most marks one message has (the hub's `MARKS`). */
@@ -150,6 +179,8 @@ export class Markup {
   readonly swatches = signal<readonly Swatch[]>([]);
   /** A picture with the next Send, a drawing or not. */
   readonly camera = signal(false);
+  /** A screenshot of the person's own with the next Send, where the browser takes no picture of the page. */
+  readonly screenshot = signal<Screenshot | null>(null);
   readonly sending = signal(false);
   /** Why the last Send did not go. */
   readonly fault = signal('');
@@ -185,6 +216,7 @@ export class Markup {
     this.picked.set([]);
     this.design.set({});
     this.fault.set('');
+    this.screenshot.set(null);
     this.undos = [];
     this.redos = [];
     this.run = null;
@@ -298,6 +330,30 @@ export class Markup {
 
   clear(): void {
     if (this.drafts().length > 0) this.commit([]);
+    this.screenshot.set(null);
+  }
+
+  /** A screenshot given (pasted, dropped or picked) for the next Send: a PNG, JPEG or WebP up to 8 MB, else the fault says why. */
+  async giveScreenshot(file: File): Promise<void> {
+    if (!SCREENSHOT_TYPES.includes(file.type)) {
+      this.fault.set('A screenshot goes as a PNG, JPEG or WebP picture.');
+      return;
+    }
+    if (file.size > SCREENSHOT_BYTES) {
+      this.fault.set('That screenshot is over 8 MB.');
+      return;
+    }
+    const chatId = this.chatId;
+    let url: string;
+    try {
+      url = await dataUrl(file);
+    } catch (error) {
+      this.fault.set(error instanceof Error ? error.message : String(error));
+      return;
+    }
+    if (this.chatId !== chatId) return;
+    this.fault.set('');
+    this.screenshot.set({ name: file.name, url });
   }
 
   clearSent(): void {
@@ -333,6 +389,7 @@ export class Markup {
     this.redos = [];
     this.run = null;
     this.camera.set(false);
+    this.screenshot.set(null);
     this.fault.set('');
     this.flags();
     this.save();

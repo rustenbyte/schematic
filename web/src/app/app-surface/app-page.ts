@@ -28,7 +28,7 @@ import { Workspace } from '../workspace';
 import { base64, canCapture, capture } from './capture';
 import { AppElement } from './element';
 import { AppLog } from './log';
-import { briefMark, Markup, TOOLS } from './marks';
+import { briefMark, Markup, screenshotBase64, TOOLS } from './marks';
 import { MarksList } from './marks-list';
 import { Properties } from './properties';
 import {
@@ -1094,8 +1094,9 @@ export class AppPage implements OnDestroy {
 
   /**
    * Sends the marks to the workflow's chat, in one message the hub words: where each is on the page now, and with a
-   * drawing (or the camera on) a picture of the page, for which the browser asks to share this tab. Without one (a
-   * browser that cannot, or the share refused) the marks go in words alone, and the Marks tab says so.
+   * drawing (or the camera on) a picture of the page, for which the browser asks to share this tab. A browser that
+   * cannot takes the person's own screenshot instead, where they gave one. Without either the marks go in words alone,
+   * and the Marks tab says so: before Send where the browser cannot, after it (staying in sight) where the share failed.
    */
   protected async sendMarks(): Promise<void> {
     const markup = this.markup;
@@ -1111,6 +1112,7 @@ export class AppPage implements OnDestroy {
       const wanted = markup.camera() || marks.some((mark) => mark.kind === 'draw' || mark.kind === 'arrow');
       let picture: string | undefined;
       let without = '';
+      const shot = this.canPicture ? null : markup.screenshot();
       if (wanted && frame !== undefined && this.canPicture) {
         try {
           picture = await base64(await capture(frame));
@@ -1119,11 +1121,12 @@ export class AppPage implements OnDestroy {
         }
       }
       this.workspace.sending(chatId);
-      await this.api.sendMarkup(chatId, { path: this.path(), title: this.title(), frame: this.frameSize(), marks, ...(picture === undefined ? {} : { picture }) });
+      const image = picture !== undefined ? { picture } : shot !== null ? { screenshot: screenshotBase64(shot) } : {};
+      await this.api.sendMarkup(chatId, { path: this.path(), title: this.title(), frame: this.frameSize(), marks, ...image });
       if (this.chatId() !== chatId) return;
       markup.markSent(marks);
       if (without !== '') markup.fault.set(`Sent without a picture: ${without}`);
-      this.bench().show('chat');
+      this.bench().show(without === '' ? 'chat' : 'marks');
     } catch (error) {
       if (this.chatId() === chatId) {
         markup.fault.set(`Not sent: ${error instanceof Error ? error.message : String(error)}`);

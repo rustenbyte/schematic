@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Mark, OverlaySelection } from '../../overlay/overlay';
-import { briefMark, changeWords, Markup, MARKS, markWhat, mergeChanges, numberFor, readTool } from './marks';
+import { briefMark, changeWords, imageIn, Markup, MARKS, markWhat, mergeChanges, numberFor, readTool, SCREENSHOT_BYTES, screenshotBase64 } from './marks';
 import { readMark, readOverlayMessage } from './model';
 import { stepped, parseNumber } from './scrub-field';
 import { clear, toHex } from './properties';
@@ -173,5 +173,45 @@ describe('the picture', () => {
   it('is a CSS pixel for a pixel, but for a side longer than 1568', () => {
     expect(pictureSize(1280, 800)).toEqual({ width: 1280, height: 800 });
     expect(pictureSize(2000, 1000)).toEqual({ width: 1568, height: 784 });
+  });
+});
+
+describe('a screenshot of the person’s own', () => {
+  const png = (name = 'Screenshot.png', size = 4) => new File([new Uint8Array(size).fill(7)], name, { type: 'image/png' });
+
+  it('is a PNG, JPEG or WebP up to 8 MB, kept until the marks are sent, cleared, or another workflow is in sight', async () => {
+    const markup = new Markup();
+    markup.load('c1');
+    await markup.giveScreenshot(new File(['GIF89a'], 'a.gif', { type: 'image/gif' }));
+    expect(markup.screenshot()).toBeNull();
+    expect(markup.fault()).toMatch(/PNG, JPEG or WebP/);
+    await markup.giveScreenshot(png('big.png', SCREENSHOT_BYTES + 1));
+    expect(markup.fault()).toMatch(/over 8 MB/);
+
+    await markup.giveScreenshot(png());
+    expect(markup.fault()).toBe('');
+    const shot = markup.screenshot();
+    expect(shot?.name).toBe('Screenshot.png');
+    expect(shot?.url.startsWith('data:image/png;base64,')).toBe(true);
+    expect(screenshotBase64(shot!)).toBe(btoa('\x07\x07\x07\x07'));
+
+    markup.add(mark());
+    markup.clear();
+    expect(markup.screenshot()).toBeNull();
+    await markup.giveScreenshot(png());
+    markup.markSent([mark()]);
+    expect(markup.screenshot()).toBeNull();
+    await markup.giveScreenshot(png());
+    markup.load('c2');
+    expect(markup.screenshot()).toBeNull();
+  });
+
+  it('is the first picture a paste or a drop brings, as a file or as an item', () => {
+    const file = png();
+    const text = { kind: 'string', type: 'text/plain', getAsFile: () => null };
+    expect(imageIn(null)).toBeNull();
+    expect(imageIn({ files: [new File(['x'], 'a.txt', { type: 'text/plain' }), file], items: [] } as unknown as DataTransfer)).toBe(file);
+    expect(imageIn({ files: [], items: [text, { kind: 'file', type: 'image/png', getAsFile: () => file }] } as unknown as DataTransfer)).toBe(file);
+    expect(imageIn({ files: [], items: [text] } as unknown as DataTransfer)).toBeNull();
   });
 });

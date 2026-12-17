@@ -75,7 +75,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
       { keys: ['Esc'], what: 'Stop Claude; while dictating, drop the recording; while an answer is read aloud, stop reading' },
       { keys: ['Shift+Tab'], what: 'The next permission mode, in the message box' },
       { keys: ['/'], what: 'Claude Code’s commands, at the start of a message: ↑ ↓ choose, Tab completes, Esc hides them' },
-      { keys: ['⌘V'], what: 'In the message box, a screenshot or files copied are attached to the message; text pastes as text' },
+      { keys: ['⌘V'], what: 'In the message box, a screenshot or files copied are attached to the message; text pastes as text. In Marks, where the browser takes no picture, a screenshot goes with the marks' },
       { keys: ['Ctrl+O'], what: 'Verbose mode on or off' },
       { keys: ['Ctrl+M'], what: 'Dictate into the message box (in voice mode: speak to Claude): hold it while you talk, or tap it to start and again (or Enter) to stop. Esc cancels' },
       { keys: ['Y', 'A', 'N'], what: 'Allow, always allow, or deny the newest permission request, while the message box is empty' },
@@ -577,8 +577,9 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               The <strong>Marks</strong> tab lists them. <strong>Send</strong> (<kbd>⌘Enter</kbd>) gives them to the workflow's chat as one message
               of yours, a line for each, in exact values (<code>Corner 4px → 12px</code>); Claude can ask for one in full. With a drawing, or the
               camera on, a picture of the page goes with it: your browser asks to share this tab, and only the app is in it (Chrome and Edge on a
-              computer; elsewhere the drawing goes in words). The hub keeps a workflow's last 12 pictures, and none once it is archived. Sent marks
-              stay on the page, dimmed, until you clear them.
+              computer). Other browsers take no picture: Marks says so, and takes a <strong>screenshot</strong> of yours instead, to go with the
+              marks: paste it into its box (<kbd>⌘V</kbd>; <kbd>⌃⇧⌘4</kbd> copies a part of the screen), drop it, or pick it. The hub keeps a
+              workflow's last 12 pictures, and none once it is archived. Sent marks stay on the page, dimmed, until you clear them.
             </li>
             <li>
               Claude opens pages and outlines elements here, marks things on the page with a note each (dashed, lettered, also in Marks: an answer
@@ -652,7 +653,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
             <li>
               On the app there is no Alt: turn on <strong>Select</strong> above it, and the next tap selects an element instead of pressing it.
               <strong>Mark up</strong> works by touch too: a tap notes an element or rewrites a text, a drag draws or makes an arrow, and Properties
-              are in the sheet; moving and resizing need a mouse, and there is no picture.
+              are in the sheet; moving and resizing need a mouse, and the picture is a screenshot you add in Marks.
             </li>
             <li>
               There is no <kbd>A</kbd> either: tap a part of the schema and its Details offer <strong>Ask about this</strong>; an issue, a file or an
