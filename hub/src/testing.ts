@@ -424,6 +424,10 @@ if (/markPullRequestReadyForReview/.test(query)) {
  * A stand-in for gh: `api graphql` answers the GitHub surface's queries for the repository `acme/shop` (two pages of
  * open issues, a pull request, the recently closed, milestones and a Project), and writes each call's variables to
  * `gh.log`, one JSON line each. The owner `broken` fails as GitHub would.
+ *
+ * For new projects, GitHub is the folder `github/` beside it, a bare repository for each (`github/<owner>/<name>.git`)
+ * and the person is `me`: `api user/repos` lists three repositories, `repo clone` clones one there, and `repo create`
+ * makes one of `me`'s and pushes to it.
  */
 export async function fakeGh(dir: string): Promise<string> {
   const path = join(dir, standIn('gh'))
@@ -433,6 +437,38 @@ export async function fakeGh(dir: string): Promise<string> {
 const fs = require('node:fs')
 const args = process.argv.slice(2)
 const log = (entry) => fs.appendFileSync(${JSON.stringify(join(dir, 'gh.log'))}, JSON.stringify(entry) + '\\n')
+const hub = ${JSON.stringify(join(dir, 'github'))}
+const git = (...rest) => require('node:child_process').execFileSync('git', rest, { stdio: ['ignore', 'pipe', 'pipe'] })
+const fail = (said) => {
+  process.stderr.write(said + '\\n')
+  process.exit(1)
+}
+if (args[0] === 'api' && args[1].startsWith('user/repos')) {
+  log({ kind: 'repos', path: args[1] })
+  process.stdout.write(JSON.stringify([
+    { full_name: 'acme/shop', description: 'The shop', private: true, archived: false, pushed_at: '2026-12-01T10:00:00Z', size: 120 },
+    { full_name: 'me/notes', description: null, private: false, archived: true, pushed_at: null, size: 0 },
+    { id: 3 },
+  ]))
+  process.exit(0)
+}
+if (args[0] === 'repo' && args[1] === 'clone') {
+  log({ kind: 'clone', repo: args[2], to: args[3] })
+  const remote = require('node:path').join(hub, ...args[2].split('/')) + '.git'
+  if (!fs.existsSync(remote)) fail("GraphQL: Could not resolve to a Repository with the name '" + args[2] + "'. (repository)")
+  git('clone', '-q', remote, args[3])
+  process.exit(0)
+}
+if (args[0] === 'repo' && args[1] === 'create') {
+  const option = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : null)
+  log({ kind: 'create', name: args[2], private: args.includes('--private'), source: option('--source'), remote: option('--remote'), push: args.includes('--push'), description: option('--description') })
+  const remote = require('node:path').join(hub, 'me', args[2] + '.git')
+  if (fs.existsSync(remote)) fail('GraphQL: Name already exists on this account (createRepository)')
+  git('init', '-q', '--bare', remote)
+  git('-C', option('--source'), 'remote', 'add', option('--remote'), remote)
+  git('-C', option('--source'), 'push', '-q', '-u', option('--remote'), 'HEAD')
+  process.exit(0)
+}
 // What was changed, as GitHub would keep it: Status by Project item, milestone and state by number.
 const statePath = ${JSON.stringify(join(dir, 'gh-state.json'))}
 const saved = fs.existsSync(statePath) ? JSON.parse(fs.readFileSync(statePath, 'utf8')) : { status: {}, milestone: {}, state: {} }

@@ -8,6 +8,7 @@ import { isHelpKey, isTyping } from './keys';
 import { Layout } from './layout';
 import { Live } from './live';
 import { Notify } from './notify';
+import { NewProject } from './new-project';
 import { isSection, PhoneTabs } from './phone-tabs';
 import { Presence } from './presence';
 import { Sidebar } from './sidebar';
@@ -16,11 +17,12 @@ import { Theme } from './theme';
 import { AppUpdates } from './updates';
 import { BranchPicker } from './workbench/branch-picker';
 import { ProjectBranches } from './workbench/branches';
+import { Workspace } from './workspace';
 
 /** On a wide screen the workspace: the sidebar beside the page. On a phone, the page alone, and on its sections the tab bar. */
 @Component({
   selector: 'app-root',
-  imports: [RouterOutlet, Sidebar, ContextMenuHost, PhoneTabs, BranchPicker],
+  imports: [RouterOutlet, Sidebar, ContextMenuHost, PhoneTabs, BranchPicker, NewProject],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'onKey($event)' },
   template: `
@@ -36,6 +38,9 @@ import { ProjectBranches } from './workbench/branches';
     <app-context-menu />
     @if (branches.picking(); as projectId) {
       <app-branch-picker [projectId]="projectId" (closed)="branches.picking.set(null)" />
+    }
+    @if (workspace.addingProject()) {
+      <app-new-project (closed)="workspace.addingProject.set(false)" />
     }
     @if (updates.ready()) {
       <div class="update" [class.wide]="layout.wide()" role="status">
@@ -70,6 +75,7 @@ export class App implements OnInit {
   private readonly speech = inject(Speech);
   protected readonly updates = inject(AppUpdates);
   protected readonly branches = inject(ProjectBranches);
+  protected readonly workspace = inject(Workspace);
   private readonly url = toSignal(
     this.router.events.pipe(
       filter((event) => event instanceof NavigationEnd),

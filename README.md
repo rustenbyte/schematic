@@ -58,6 +58,15 @@ hub ─ 127.0.0.1:4410…4419  a port of its own for each chat's running app (it
   views, its chat. A project's page has **Workflows · Schema · Files · GitHub**, its own, where asking about something
   starts a workflow. `]` shows or hides the dock, `[` the sidebar, and `A` puts what is selected into the chat's box.
   On the phone, the views and the dock's tabs are a row under the top bar.
+- **New projects**: New project (on the Overview's projects, the phone's Projects, or the + beside Projects in the
+  sidebar) clones one of your repositories from GitHub, or makes one from scratch. **From GitHub** lists the
+  repositories you can reach, pushed to last first, to find by name; type `owner/name` or paste its address for any
+  other, and one you have here already opens instead. **From scratch** makes a git repository with a README and its
+  first commit, on your own first branch (`init.defaultBranch`, else `main`), and with **On GitHub too** a private
+  repository of yours, pushed to, so that its workflows have pull requests to put their work to you with. Either goes
+  in a folder of its own named after it, in the first of `roots` (or the one you pick where there are more), and opens
+  once it is whole: it is made in a hidden folder beside it first, so a clone half done never shows as a project and
+  one that fails leaves nothing.
 - **A project's branches**: the branch under a project's name is the one its folder has checked out; click it to look
   at another (the folder's own or a remote's, fetched as the list opens). Its Schema and Files then show that branch as
   committed, read from git and scanned for it once, without touching the folder. While another branch is shown, the
@@ -248,7 +257,7 @@ All settings live in `~/.schematic/config.json`. Everything is optional:
 | Key | Default | |
 | --- | --- | --- |
 | `port` | `4400` | on 127.0.0.1 only |
-| `roots` | `["~/dev/projects"]` | each git repository one level below a root is a project |
+| `roots` | `["~/dev/projects"]` | each git repository one level below a root is a project; New project makes them here |
 | `pinned` | `[]` | more project folders |
 | `allowedLogins` | `[]` | Tailscale logins allowed in through Serve; when empty, the hub works only on the Mac itself |
 | `idleStopMinutes` | `60` | stops idle chats; `0` never stops them |
@@ -309,7 +318,9 @@ or `/effort` into a chat, because they would save the value as your default for 
   Claude writes. Commands you have not started in the project before are shown to you first and wait for your Start.
   Nothing else starts them: not opening the App, and not Claude's `app_show`, which never asks.
 - There is no telemetry and nothing loads from third parties. Data stays in `~/.schematic` (`hub.db` is SQLite).
-- GitHub is read by the hub, with `gh` as you are logged in, and only for a project with a GitHub remote. The app shows
+- GitHub is read by the hub, with `gh` as you are logged in, and only for a project with a GitHub remote. New project
+  asks it for your repositories, clones with `gh repo clone` and makes a private repository with `gh repo create`, the
+  repository named as `owner/name` only (no other address or option reaches git), into a folder of a root. The app shows
   no pictures from GitHub (people are their initials), descriptions and comments go through the same sanitized
   markdown, and Open on GitHub is a plain link.
 - Notifications are the one thing that leaves the tailnet: the hub posts them to the push service of the device's

@@ -16,6 +16,7 @@ import { readBytes, readJson } from './link.ts'
 import type { Live } from './live.ts'
 import { readMarkup, tellMarkup } from './markup.ts'
 import type { MapEvent, Maps } from './maps.ts'
+import { NewProjects, readProjectRequest } from './new-project.ts'
 import { type Project, scanProjects } from './projects.ts'
 import type { Push } from './push.ts'
 import type { Store } from './store.ts'
@@ -108,6 +109,7 @@ export class Web {
   private readonly config: Config
   private readonly push: Push
   private readonly files = new ProjectFiles()
+  private readonly newProjects: NewProjects
   private readonly maps: Maps
   private readonly surfaces: Surfaces
   private readonly github: GitHub
@@ -133,6 +135,7 @@ export class Web {
     this.acceptance = acceptance
     this.chains = chains
     this.live = live
+    this.newProjects = new NewProjects(config)
     this.define()
   }
 
@@ -211,6 +214,21 @@ export class Web {
           updatedAt: Math.max(0, ...own.map((chat) => chat.updatedAt)),
         }
       })
+    })
+    // A new project: where it may go, the GitHub repositories to clone, and the project made (cloned, or from scratch).
+    this.route('GET', '/api/projects/new', async () => ({ roots: this.newProjects.roots(), github: this.newProjects.githubOff() }))
+    this.route('GET', '/api/projects/new/repos', async () => {
+      const repos = await this.newProjects.repositories()
+      const projects = await this.scan()
+      // Those cloned here already open their project instead.
+      const here = new Map(projects.flatMap((project) => (project.github === null ? [] : [[project.github.toLowerCase(), project.id] as const])))
+      return { repos: repos.map((repo) => ({ ...repo, project: here.get(repo.name.toLowerCase()) ?? null })) }
+    })
+    this.route('POST', '/api/projects', async (context) => {
+      const path = await this.newProjects.make(readProjectRequest(await this.body(context)))
+      const made = (await this.scan()).find((project) => project.path === path)
+      if (made === undefined) throw new UserError(`${path} was made, but is not among the projects`)
+      return made
     })
     this.route('PUT', '/api/projects/order', async (context) => {
       const body = await this.body(context)

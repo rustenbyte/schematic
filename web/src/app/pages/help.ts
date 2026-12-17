@@ -51,6 +51,14 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
     ],
   },
   {
+    title: 'New project',
+    rows: [
+      { keys: ['↑', '↓', 'Ctrl+N', 'Ctrl+P'], what: 'Choose a repository, From GitHub' },
+      { keys: ['Enter'], what: 'Clone it, or open it where it is here already; From scratch, create the project' },
+      { keys: ['Esc'], what: 'Close it: a project being made still is' },
+    ],
+  },
+  {
     title: 'In a chat',
     rows: [
       { keys: ['Enter'], what: 'Send, or queue it while Claude works; in an empty box, stop Claude and send what is queued now' },
@@ -177,6 +185,14 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
             project in <strong>workflows</strong>, and each project has a <strong>schema</strong>: its architecture, drawn.
           </p>
           <ul>
+            <li>
+              <strong>A new project</strong>: New project on the Overview (Projects on the phone), or the <app-icon class="inline" name="plus" [size]="13" />
+              beside Projects in the sidebar. <strong>From GitHub</strong> lists your repositories, to find by name: Enter clones the one chosen (type
+              <code>owner/name</code> or paste its address for another), and one you have here already opens. <strong>From scratch</strong> makes a
+              repository with a README, committed, and with On GitHub too a private repository of yours, so its workflows have pull requests to put
+              their work to you with. It goes in a folder named after it in <code>~/dev/projects</code> (the first of <code>roots</code>), and opens
+              once it is made; close the window meanwhile and it still is.
+            </li>
             <li>
               <strong>A new workflow</strong>: the <app-icon class="inline" name="plus" [size]="13" /> beside a project in the sidebar, or New workflow
               on the project's page or the Overview (which asks for the project). It opens at once; your first message names it.
