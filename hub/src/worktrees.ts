@@ -80,10 +80,10 @@ export async function remoteOf(cwd: string): Promise<string | null> {
 /**
  * What a chat's branch starts from: the branch on the remote its work builds on (`base`, as `release/2.0.0`), or the
  * remote's default branch for a new chat that has not chosen one yet; fetched first when the remote answers in time, so
- * that it starts from what was merged last. Without a remote, the commit checked out in the project's folder. `name`
- * is the branch as the remote has it, null for that commit.
+ * that it starts from what was merged last, unless `fetch` is false (as fetched before). Without a remote, the commit
+ * checked out in the project's folder. `name` is the branch as the remote has it, null for that commit.
  */
-async function baseFor(project: string, base: string | null = null): Promise<{ ref: string; name: string | null }> {
+async function baseFor(project: string, base: string | null = null, fetch = true): Promise<{ ref: string; name: string | null }> {
   const remote = await remoteOf(project)
   if (remote === null) return { ref: 'HEAD', name: null }
   let head = base === null ? '' : `${remote}/${base}`
@@ -95,7 +95,7 @@ async function baseFor(project: string, base: string | null = null): Promise<{ r
   }
   if (head === '') return { ref: 'HEAD', name: null }
   const name = head.slice(remote.length + 1)
-  await git(project, ['fetch', '-q', remote, name], FETCH_MS).catch(() => undefined)
+  if (fetch) await git(project, ['fetch', '-q', remote, name], FETCH_MS).catch(() => undefined)
   return { ref: head, name }
 }
 
@@ -134,22 +134,42 @@ async function furnish(project: string, path: string): Promise<void> {
   }
 }
 
-/** A chat's new worktree: its folder, its branch, and what that started from (`origin/main`, or `HEAD` without a remote). */
-export type Worktree = { path: string; branch: string; base: string; baseName: string | null }
+/**
+ * A chat's new worktree: its folder, its branch, what that started from (`origin/main`, or `HEAD` without a remote) and
+ * the commit it started on.
+ */
+export type Worktree = { path: string; branch: string; base: string; baseName: string | null; at: string }
 
 /**
  * Makes a chat's worktree, on a new branch `chat/<chat id>` from the remote's default branch: a place to start in, until
- * the chat says which branch its work builds on (`moveWorktree`). A chain's step starts from its branch (`on`) at once.
+ * the chat says which branch its work builds on (`moveWorktree`). The person does not wait for the remote: it starts
+ * from that branch as fetched before, and `catchUp` brings it to what was merged last. A chain's step starts from its
+ * branch (`on`) at once, fetched first: what the step before it merged.
  */
 export async function makeWorktree(project: string, chatId: string, on: string | null = null): Promise<Worktree> {
   const path = worktreePath(project, chatId)
   const branch = `chat/${chatId}`
-  const base = await baseFor(project, on)
+  const base = await baseFor(project, on, on !== null)
   await exclude(project)
   // Not tracking the base: the branch is pushed as itself, for a pull request.
   await git(project, ['worktree', 'add', '-q', '--no-track', '-b', branch, path, base.ref])
   await furnish(project, path)
-  return { path, branch, base: base.ref, baseName: base.name }
+  return { path, branch, base: base.ref, baseName: base.name, at: await git(path, ['rev-parse', 'HEAD']) }
+}
+
+/**
+ * Brings a new worktree up to the remote's branch it started from, fetched now, while nothing was done in it: on the
+ * commit it was made on, with no changes, and `untouched()` (nothing sent to its chat yet). Forward only. Says whether
+ * it moved.
+ */
+export async function catchUp(project: string, made: Worktree, untouched: () => boolean = () => true): Promise<boolean> {
+  if (made.baseName === null) return false
+  const remote = made.base.slice(0, -(made.baseName.length + 1))
+  await git(project, ['fetch', '-q', remote, made.baseName], FETCH_MS).catch(() => undefined)
+  if (!untouched() || (await git(made.path, ['rev-parse', 'HEAD'])) !== made.at) return false
+  if ((await git(made.path, ['rev-parse', '--verify', '-q', `${made.base}^{commit}`])) === made.at) return false
+  if ((await git(made.path, ['status', '--porcelain', '--untracked-files=no'])) !== '' || !untouched()) return false
+  return succeeds(git(made.path, ['merge', '-q', '--ff-only', made.base]))
 }
 
 /**

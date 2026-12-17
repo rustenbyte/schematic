@@ -164,7 +164,7 @@ export async function rig(overrides: Partial<Config> = {}): Promise<Rig> {
     done: async () => {
       speech.close()
       apps.close()
-      chats.close()
+      await chats.close()
       github.close()
       maps.close()
       store.close()
