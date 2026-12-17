@@ -65,6 +65,19 @@ test('the api lists projects and makes a chat from the app', async () => {
   assert.equal((made.body as { title: string }).title, 'One')
 })
 
+test('the person puts the projects in an order of their own: kept, from the app only, and checked', async () => {
+  const [alpha] = (await call({ path: '/api/projects' })).body as { id: string; place: number | null }[]
+  assert.equal(alpha?.place, null)
+  assert.equal((await call({ method: 'PUT', path: '/api/projects/order', body: { ids: [alpha!.id] } })).status, 403)
+  assert.equal((await call({ method: 'PUT', path: '/api/projects/order', headers: app, body: { ids: 'all' } })).status, 400)
+  assert.equal((await call({ method: 'PUT', path: '/api/projects/order', headers: app, body: { ids: ['../x'] } })).status, 400)
+  const put = await call({ method: 'PUT', path: '/api/projects/order', headers: app, body: { ids: ['gone1', alpha!.id, alpha!.id] } })
+  assert.deepEqual(put, { status: 200, body: { ids: ['gone1', alpha!.id] } })
+  const [again] = (await call({ path: '/api/projects' })).body as { place: number | null }[]
+  assert.equal(again?.place, 1)
+  await call({ method: 'PUT', path: '/api/projects/order', headers: app, body: { ids: [] } })
+})
+
 test('the app discards a new chat it left with nothing sent; one with a message stays', async () => {
   const [alpha] = (await call({ path: '/api/projects' })).body as { id: string }[]
   const made = (await call({ method: 'POST', path: `/api/projects/${alpha!.id}/chats`, headers: app, body: {} })).body as { id: string }
