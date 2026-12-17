@@ -96,6 +96,11 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
     moved in place onto the branch the work builds on, as the chat's Claude chooses it from the request
     (`workflow_base`; the chat's `base`, which its PR goes into), named after the chat, put away when it is archived
     (if nothing would be lost) and made again when it is opened.
+  - `later.ts`: on Windows, where a worktree takes seconds to make, the app's new chat is answered for at once
+    (`Chats.create` asked `atOnce`, as the app's request does), as one that starts (`preparing` in its view), and
+    gets its worktree and its claude after. What would start, stop or restart it meanwhile waits for that
+    (`runtime.preparing` in `chats.ts`). Who makes a chat and reads its worktree next (a chain's step) does not ask
+    so, and gets the chat whole.
   - `chains.ts`: chains of workflows: a milestone's steps run one after another onto one branch (a release branch),
     each in a workflow of its own, unattended. Claude drafts one (`chain_plan`), the person starts it in the project's
     Workflows. A step's questions take the recommended option and its plan is approved (it hears `permission.ask` and

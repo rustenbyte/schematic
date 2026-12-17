@@ -308,6 +308,8 @@ export class Web {
         model: typeof body.model === 'string' ? body.model : undefined,
         effort: typeof body.effort === 'string' ? body.effort : undefined,
         permissionMode: typeof body.permissionMode === 'string' ? body.permissionMode : undefined,
+        // The app opens the chat as soon as it is answered for: on Windows, before its worktree is made (later.ts).
+        atOnce: true,
       })
     })
     this.route('GET', '/api/projects/:id/map', async (context) => this.maps.view((await this.project(param(context, 0))).path))

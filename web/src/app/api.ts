@@ -53,6 +53,8 @@ export type Chat = {
   workdirId: string;
   /** Work its Claude put to the person to accept, while it waits for them. */
   review?: { workId: string; title: string; at: number } | null;
+  /** It is new and its worktree is still being made (a hub on Windows answers before it is): `workdir` is not yet its folder. */
+  preparing?: boolean;
 };
 
 export type Project = {

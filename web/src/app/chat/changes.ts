@@ -12,7 +12,15 @@ export type FileChange = {
   added: number;
   removed: number;
   created: boolean;
+  /** How many lines its diffs show together: how tall it is, before it is drawn. */
+  lines: number;
 };
+
+/**
+ * What each edit's diff counts, kept by the edit's result: the files are listed again at every event of the chat (each
+ * piece of streaming text is one), and an edit's diff does not change.
+ */
+const counted = new WeakMap<object, { added: number; removed: number; lines: number }>();
 
 /** Every file the chat changed, the latest first, with each of its edits in order. */
 export function fileChanges(items: readonly Item[]): FileChange[] {
@@ -21,11 +29,17 @@ export function fileChanges(items: readonly Item[]): FileChange[] {
     if (item.kind !== 'tool' || !item.result?.ok || item.result.filePath === undefined) continue;
     const { filePath, patch, content, kind, truncated } = item.result;
     if ((patch?.length ?? 0) === 0 && content === undefined) continue;
-    const file = files.get(filePath) ?? { path: filePath, edits: [], added: 0, removed: 0, created: false };
-    const stats = diffStats(diffLines(patch, content));
+    const file = files.get(filePath) ?? { path: filePath, edits: [], added: 0, removed: 0, created: false, lines: 0 };
+    let stats = counted.get(item.result);
+    if (stats === undefined) {
+      const lines = diffLines(patch, content);
+      stats = { ...diffStats(lines), lines: lines.length };
+      counted.set(item.result, stats);
+    }
     file.edits.push({ key: item.key, tool: item.tool, patch, content, truncated: truncated === true, created: kind === 'create' });
     file.added += stats.added;
     file.removed += stats.removed;
+    file.lines += stats.lines;
     file.created ||= kind === 'create';
     files.delete(filePath); // most recent last, then reversed
     files.set(filePath, file);
@@ -47,7 +61,7 @@ export function fileChanges(items: readonly Item[]): FileChange[] {
       </div>
       <div class="files">
         @for (file of files(); track file.path) {
-          <div class="file" [class.open]="isOpen(file.path)">
+          <div class="file" [class.open]="isOpen(file.path)" [style.--lines]="isOpen(file.path) ? file.lines : 0">
             <div class="file-head">
               <button class="head" (click)="toggle(file.path)" [attr.aria-expanded]="isOpen(file.path)" [title]="file.path">
                 <app-icon class="caret" name="chevron-right" [size]="12" [stroke]="2.2" />
@@ -86,7 +100,8 @@ export function fileChanges(items: readonly Item[]): FileChange[] {
     .count { font-weight: 600; color: var(--text); }
     .summary .btn { margin-left: auto; }
     .files { display: flex; flex-direction: column; gap: var(--s2); padding: var(--s3); }
-    .file { border: 1px solid var(--border); border-radius: var(--r); overflow: hidden; background: var(--surface); }
+    /* A file out of sight is not drawn until it is scrolled to: a long workflow changes many, and the page would pay for every line of them at each key typed. Until then it is as tall as it was drawn last, or as its lines make it. */
+    .file { border: 1px solid var(--border); border-radius: var(--r); overflow: hidden; background: var(--surface); content-visibility: auto; contain-intrinsic-block-size: auto calc(38px + var(--lines, 0) * var(--fs-sm) * 1.6); }
     .file-head { display: flex; align-items: center; background: var(--surface); }
     .file.open .file-head { border-bottom: 1px solid var(--border); }
     .open-file { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 28px; height: 28px; margin-right: 4px; border: 0; border-radius: var(--r-sm); background: none; color: var(--muted); }

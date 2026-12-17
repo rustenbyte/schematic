@@ -282,7 +282,7 @@ All routes live under `/api`. Every request that changes something needs `X-CI: 
 | `GET /api/live`, `POST /api/live` | Reload newest: `{started}`, when the hub that answers started; `POST` (`{}`) first brings what runs up to the hub's folder as accepting schematic's own work does (below), and answers once the web app is built: `{state: 'live', built, head}`, `{state: 'restarting', built}` (the hub stops for launchd to start it again: the app waits for a hub with another `started`, then reloads), `{state: 'manual', built, reason}` or `{state: 'failed', error}`, each with `started`. 400 where the hub runs from no checkout of its own |
 | `GET /api/projects`, `GET /api/projects/:id` | projects with chat counts; in the list each has `place`: where the person put it (0 first), or null |
 | `PUT /api/projects/order` | the person's order of the projects `{ids}`, first to last (at most 500, each `[\w-]`): kept in the store (`projects.order`), the same on every device; any project not in it comes after |
-| `GET /api/projects/:id/chats?archived=1`, `POST` the same path | list, create `{title?, model?, effort?, permissionMode?}` (the app sends `{}`) |
+| `GET /api/projects/:id/chats?archived=1`, `POST` the same path | list, create `{title?, model?, effort?, permissionMode?}` (the app sends `{}`). A hub on Windows answers before the chat's worktree is made: the chat is `starting` with `preparing: true` and its `workdir` still the project's folder, until a `chat` on the stream brings its worktree |
 | `GET /api/chats?archived=1` | every chat |
 | `GET` and `PATCH /api/chats/:id` | a chat; change `{title?, verbose?}` (rename, or every step shown) |
 | `GET /api/chats/:id/events?after=&last=` | stored events, oldest first |

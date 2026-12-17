@@ -50,6 +50,12 @@ const VALUES: Record<string, { value: string; description: string }[]> = {
   ],
 };
 
+/**
+ * Whether the box grows with its text by itself (`field-sizing`). Where it does not, its height is set after each
+ * change, which makes the browser lay the page out twice more at every key typed.
+ */
+const SIZES_ITSELF = typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('field-sizing', 'content');
+
 /** A line of the list above the box: a command, or a value for the command typed. */
 type Suggestion = { key: string; label: string; description: string; fill: string };
 
@@ -213,7 +219,7 @@ export type Engine = { model: string; effort: string | null; own: boolean; title
     @media (max-width: 640px) { .composer { padding: 0 var(--s3) calc(var(--s3) + var(--bottom)); } }
     .box { display: flex; align-items: flex-end; gap: var(--s2); padding: var(--s2) var(--s2) var(--s2) var(--s4); border: 1px solid var(--border-strong); border-radius: var(--r-xl); background: var(--surface); box-shadow: 0 8px 24px rgb(0 0 0 / 12%), var(--shadow-sm); transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease); }
     .box:focus-within { border-color: var(--ink-3); }
-    textarea { flex: 1; resize: none; border: 0; outline: 0; background: transparent; padding: 6px 0; min-height: 32px; max-height: 40vh; font-size: var(--fs-body); line-height: 1.5; }
+    textarea { flex: 1; min-width: 0; resize: none; border: 0; outline: 0; background: transparent; padding: 6px 0; min-height: 32px; max-height: 40vh; font-size: var(--fs-body); line-height: 1.5; field-sizing: content; }
     .actions { display: flex; align-items: center; gap: 6px; flex: none; }
     .send { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px; border-radius: var(--r); border: 0; background: var(--primary); color: var(--primary-text); transition: background-color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease), transform var(--t-fast) var(--ease); }
     .send:hover:not(:disabled) { background: var(--primary-strong); }
@@ -442,6 +448,7 @@ export class Composer {
   }
 
   private resize(): void {
+    if (SIZES_ITSELF) return;
     const area = this.area().nativeElement;
     area.style.height = 'auto';
     area.style.height = `${area.scrollHeight}px`;
