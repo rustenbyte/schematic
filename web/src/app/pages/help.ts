@@ -61,7 +61,9 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
   {
     title: 'New chain',
     rows: [
-      { keys: ['⌘Enter', 'Ctrl+Enter'], what: 'Plan the steps: Claude plans them in a workflow of its own' },
+      { keys: ['⌘Enter', 'Ctrl+Enter'], what: 'Start the chain: its first package starts in a workflow of its own' },
+      { keys: ['Alt+↑', 'Alt+↓'], what: 'Move the step in focus up or down' },
+      { keys: ['Space'], what: 'Take the step in focus in, or leave it out' },
       { keys: ['Esc'], what: 'Close it' },
     ],
   },
@@ -252,13 +254,15 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               runs from. A new workflow still builds on the branch its chat calls for.
             </li>
             <li>
-              A <strong>chain</strong> does a larger piece of work, a milestone's say, in steps one after another, each in a workflow of its own (a
-              fresh context), onto one branch, a release branch say, without you. <strong>New chain</strong>, beside New workflow on the project's
-              Workflows, asks for one: choose a milestone or say what it should deliver, and the branch it goes onto, or let Claude choose. Claude
-              plans the steps in a workflow of its own while the chain shows under <strong>Chains</strong> as planning, and its draft takes its
-              place there (ask Claude in any workflow to plan work as a chain, and its draft shows there too). Change the title, the goal and the
-              steps (their order too) and <strong>Start chain</strong>, or <strong>Discard</strong> it. Each step's workflow starts on that branch as it stands, in auto mode, told its brief and what the steps
-              before it did. Its questions take the option Claude recommends and its plan is approved; its work is accepted once its pull request's
+              A <strong>chain</strong> does a milestone's packages, planned already, one after another, each in a workflow of its own (a fresh
+              context), onto one branch, a release branch say, without you. <strong>New chain</strong>, beside New workflow on the project's
+              Workflows, makes one: choose a milestone on GitHub, and its open issues are listed as the steps, in the order each says it comes
+              after another (<code>After: m3.2-b3</code>, <code>Depends on #12</code>, or GitHub's own blocked by). Questions are left out. Take
+              steps in or out, move them, choose the branch (the one named after the milestone, else main) and <strong>Start chain</strong>: it
+              shows under <strong>Chains</strong>. A step marked <em>not done, and not before it</em> comes after a package left out or later. Ask
+              Claude in a workflow to draft a chain of other work, and its draft shows there too: change its title, goal and steps, and
+              <strong>Start chain</strong> or <strong>Discard</strong> it. Each step's workflow starts on that branch as it stands, in auto mode,
+              told its brief (a package: do its issue as it says) and what the steps before it did. Its questions take the option Claude recommends and its plan is approved; its work is accepted once its pull request's
               checks pass, which starts the next step, and failing checks or conflicts go back to it. Anything else it asks waits for you, and a
               step that stops without its work pauses the chain: you are notified, answer in its workflow, and <strong>Resume</strong>.
               <strong>Pause</strong> and <strong>Stop</strong> are there too; a stopped chain leaves the step at work as a workflow of its own.

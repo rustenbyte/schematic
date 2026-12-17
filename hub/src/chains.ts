@@ -4,20 +4,22 @@ import { EventEmitter } from 'node:events'
 import { promisify } from 'node:util'
 import type { Acceptance } from './accept.ts'
 import { type Chats, type HubEvent, type PermissionAnswer, UserError } from './chats.ts'
+import type { GitHub, MilestoneIssue, MilestoneIssues } from './github.ts'
 import { projectId } from './projects.ts'
 import type { Notice } from './push.ts'
 import type { Store } from './store.ts'
 import { remoteOf } from './worktrees.ts'
 
 /**
- * Chains of workflows: a milestone's design packages run one after another onto one branch (a release branch), each
- * in a workflow of its own with a fresh context, unattended.
+ * Chains of workflows: a milestone's packages, planned already, run one after another onto one branch (a release
+ * branch), each in a workflow of its own with a fresh context, unattended.
  *
- * The person asks for one with New chain in the project's Workflows (a milestone, what it should do, the branch it goes
- * onto): a workflow of its own is made, where Claude plans the steps, and the chain shows as planning until Claude
- * drafts it there (`chain_plan`); Claude drafts one in any workflow asked to, too. The person reads the draft in the
- * project's Workflows, changes what they want and starts it. Each step then gets a workflow made on the chain's branch as it stands, in auto permission mode,
- * with its brief typed in, and what the steps before it did. While the chain runs, a step's questions take the option
+ * The person makes one with New chain in the project's Workflows: a milestone on GitHub, whose open issues are its
+ * packages, in the order they say they come after each other (`After: m3.2-b3`, `Depends on #12`, or GitHub's own
+ * "blocked by"); they choose which, in what order, and the branch, and it starts. Claude drafts one in a workflow asked
+ * to, too (`chain_plan`): the person changes that draft in the project's Workflows and starts it. Each step then gets
+ * a workflow made on the chain's branch as it stands, in auto permission mode, with its brief typed in (a package's:
+ * its issue), and what the steps before it did. While the chain runs, a step's questions take the option
  * Claude marked (Recommended), or the first, and its plan is approved; any other request waits for the person, who is
  * told. Its work, presented as any (`work_ready`), is accepted once its pull request's checks pass, which merges it
  * into the branch and starts the next step; failing checks and conflicts go back to it, a few times. A step that ends
@@ -38,16 +40,17 @@ const SUMMARY_TOLD = 1_200
 /** How often a step's work goes back to it (failing checks, conflicts) before the chain pauses instead. */
 const RETURNS = 3
 const RECOMMENDED = /\(recommended\)/i
-/** How much of what the person asked for names a chain without a milestone. */
-const NAME_LIMIT = 80
+/** How much of a milestone's description every step reads, as the chain's goal. */
+const GOAL_LIMIT = 4_000
 const NO_REMOTE = "the project has no remote: a chain's steps go in as pull requests"
 
-/** `planning`: asked for in New chain, while Claude plans its steps in its workflow; then a draft, to start. */
-export type ChainState = 'planning' | 'draft' | 'running' | 'paused' | 'done' | 'stopped'
+export type ChainState = 'draft' | 'running' | 'paused' | 'done' | 'stopped'
 
 export type ChainStep = {
   title: string
   brief: string
+  /** The issue it does, for a package of a milestone. */
+  issue?: number
   /** The step's workflow, once it started. */
   chatId: string | null
   /** Its pull request and Claude's summary of it, once accepted. */
@@ -59,12 +62,12 @@ export type ChainStep = {
 export type Chain = {
   id: string
   projectPath: string
-  /** The workflow Claude drafts it in. */
-  chatId: string
+  /** The workflow Claude drafted it in; null for one made of a milestone's packages. */
+  chatId: string | null
   title: string
-  /** What it delivers as a whole: every step reads it. While planning, what the person asked for. */
+  /** What it delivers as a whole: every step reads it. */
   goal: string
-  /** The branch every step builds on and goes into; while planning, '' where Claude chooses it. */
+  /** The branch every step builds on and goes into. */
   base: string
   state: ChainState
   /** Why it paused by itself. */
@@ -78,6 +81,8 @@ export type StepState = 'waiting' | 'working' | 'asking' | 'presented' | 'accept
 export type ChainView = Omit<Chain, 'steps'> & { projectId: string; steps: (ChainStep & { state: StepState })[] }
 
 export type ChainsOptions = {
+  /** Where a milestone's packages are read. */
+  github?: Pick<GitHub, 'milestoneIssues'>
   /** Tells the person's devices: a chain that needs them, paused, or done. */
   notify?: (notice: Notice) => void
   /** Between two looks at a running chain. */
@@ -108,39 +113,104 @@ export function recommended(input: unknown): string[] | undefined {
   })
 }
 
-/** What the person asks for in New chain: a milestone, what the chain should do, the branch it goes onto. */
-export type ChainAsk = { milestone: { number: number; title: string } | null; request: string; base: string | null }
+/** An open issue of a milestone, offered as a step of its chain, where it comes in the order the issues give. */
+export type ChainPackage = {
+  number: number
+  title: string
+  url: string
+  labels: string[]
+  /** The issues of the milestone it comes after, as it says or GitHub does; `open`: not done yet. */
+  after: { number: number; name: string; open: boolean }[]
+  /** Offered as work: named as a package (`m3.2-b3 …`), where its milestone names them so, and no question. */
+  picked: boolean
+}
 
-/** The person's New chain, checked: a milestone, or what the chain should do, or both. */
-export function askOf(value: Record<string, unknown>): ChainAsk {
-  let milestone: ChainAsk['milestone'] = null
-  if (value.milestone !== undefined && value.milestone !== null) {
-    const given = value.milestone as { number?: unknown; title?: unknown }
-    if (typeof given.number !== 'number' || !Number.isInteger(given.number) || given.number < 1) throw new UserError('a milestone is known by its number')
-    milestone = { number: given.number, title: text(given.title, 'the milestone its title', TITLE_LIMIT) }
+/** What a milestone's chain is made of: the milestone, and its open issues as packages, in order. */
+export type ChainPackages = { milestone: { number: number; title: string }; packages: ChainPackage[] }
+
+/** The name a package goes by: the first word of its title where it is one (`m3.2-b3`, `WP-12`, `B1`), else `#12`. */
+export function packageName(issue: Pick<MilestoneIssue, 'number' | 'title'>): string {
+  const [first, ...rest] = issue.title.trim().split(/\s+/)
+  const word = (first ?? '').replace(/:$/, '')
+  return rest.length > 0 && word.length <= 24 && /^[\w][\w.-]*$/.test(word) && /\d/.test(word) && /[a-z]/i.test(word) ? word : `#${issue.number}`
+}
+
+/** A line that says what an issue comes after: `After: m3.2-o2`, `**Depends on:** #12`, `Blocked by #12`. */
+const AFTER_LINE = /^[\s>*+-]*(?:\*\*|__)?(?:after|depends on|blocked by|requires)(?:\*\*|__)?(?:\s*:|(?=\s+#\d))(.*)$/gim
+
+const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/** The issues of the milestone one says it comes after, and those GitHub says block it. */
+function afterOf(issue: MilestoneIssue, all: readonly MilestoneIssue[]): number[] {
+  const found = new Set(issue.blockedBy)
+  for (const [, said = ''] of issue.body.matchAll(AFTER_LINE)) {
+    for (const [, number] of said.matchAll(/#(\d+)\b/g)) found.add(Number(number))
+    for (const other of all) {
+      const name = packageName(other)
+      if (!name.startsWith('#') && new RegExp(`(?<![\\w.-])${escaped(name)}(?![\\w-])`, 'i').test(said)) found.add(other.number)
+    }
   }
-  const request = typeof value.request === 'string' ? value.request.trim() : ''
-  if (request.length > TEXT_LIMIT) throw new UserError(`what the chain should do may have at most ${TEXT_LIMIT} characters`)
-  if (milestone === null && request === '') throw new UserError('choose a milestone, or say what the chain should do')
-  const base = typeof value.base === 'string' && value.base.trim() !== '' ? value.base.trim() : null
-  return { milestone, request, base }
+  found.delete(issue.number)
+  return [...found].filter((number) => all.some((other) => other.number === number))
 }
 
 /**
- * What the workflow that plans a chain is told, typed in as the person's own words: the work, the branch, and to
- * draft it with chain_plan, changing nothing itself.
+ * A milestone's open issues as the packages of a chain, in the order they come after each other: each after those it
+ * names, the one with the longest line of packages waiting on it first, then the one after the package before it, then
+ * by name (b2 before b10). Those that wait on each other in a circle follow by name; those not offered (a question)
+ * come last.
  */
-export function planPrompt(ask: ChainAsk): string {
-  const work = ask.milestone === null ? 'Plan a chain of workflows' : `Plan the milestone "${ask.milestone.title}" (#${ask.milestone.number} on GitHub) as a chain of workflows`
-  const lines = [`${work} onto ${ask.base ?? 'the branch its work belongs on'}.`]
-  if (ask.request !== '') lines.push('', ask.request)
-  lines.push(
-    '',
-    `First learn what the work is: ${ask.milestone === null ? '' : 'the milestone and its issues (gh), '}the schema and the code. ` +
-      `Then cut it into steps that each build on the one before and can be checked on their own, and draft the chain with chain_plan${ask.base === null ? '' : ` (base ${ask.base})`}. ` +
-      "Change nothing yourself: the chain's steps do the work. I check the draft in the project's Workflows and start it there.",
-  )
-  return lines.join('\n')
+export function packagesOf(issues: readonly MilestoneIssue[]): ChainPackage[] {
+  const open = issues.filter((issue) => issue.state === 'open')
+  const isOpen = new Set(open.map((issue) => issue.number))
+  const after = new Map(issues.map((issue) => [issue.number, afterOf(issue, issues)]))
+  const waits = new Map(open.map((issue) => [issue.number, (after.get(issue.number) ?? []).filter((number) => isOpen.has(number))]))
+  // How long the line of open packages after each is: those first keep the chain moving.
+  const depth = new Map<number, number>()
+  const depthOf = (number: number, seen: Set<number>): number => {
+    const known = depth.get(number)
+    if (known !== undefined) return known
+    if (seen.has(number)) return 0
+    seen.add(number)
+    const deeper = open.filter((other) => waits.get(other.number)?.includes(number)).map((other) => depthOf(other.number, seen))
+    seen.delete(number)
+    const found = 1 + Math.max(0, ...deeper)
+    depth.set(number, found)
+    return found
+  }
+  const byName = (a: MilestoneIssue, b: MilestoneIssue): number => packageName(a).localeCompare(packageName(b), undefined, { numeric: true }) || a.number - b.number
+  const ordered: MilestoneIssue[] = []
+  let left = open
+  while (left.length > 0) {
+    const waiting = new Set(left.map((issue) => issue.number))
+    const ready = left.filter((issue) => (waits.get(issue.number) ?? []).every((number) => !waiting.has(number)))
+    // Of two as far from the end, the one after the package placed last keeps its line together.
+    const last = ordered.at(-1)?.number ?? 0
+    const follows = (issue: MilestoneIssue): number => ((waits.get(issue.number) ?? []).includes(last) ? 1 : 0)
+    const first = (a: MilestoneIssue, b: MilestoneIssue): number => depthOf(b.number, new Set()) - depthOf(a.number, new Set()) || follows(b) - follows(a) || byName(a, b)
+    const next = (ready.length > 0 ? ready.sort(first) : [...left].sort(byName))[0] as MilestoneIssue
+    ordered.push(next)
+    left = left.filter((issue) => issue !== next)
+  }
+  const named = open.some((issue) => !packageName(issue).startsWith('#'))
+  const packages = ordered.map((issue) => ({
+    number: issue.number,
+    title: issue.title,
+    url: issue.url,
+    labels: issue.labels,
+    after: (after.get(issue.number) ?? []).map((number) => {
+      const other = issues.find((found) => found.number === number) as MilestoneIssue
+      return { number, name: packageName(other), open: other.state === 'open' }
+    }),
+    picked: (!named || !packageName(issue).startsWith('#')) && !issue.labels.some((label) => /question/i.test(label)),
+  }))
+  // Those not offered after the packages: they are no step of the chain unless the person says so.
+  return [...packages.filter((found) => found.picked), ...packages.filter((found) => !found.picked)]
+}
+
+/** What a package's step is told to do: its issue, planned already, done the project's way. */
+export function packageBrief(issue: Pick<MilestoneIssue, 'number'>): string {
+  return `Do issue #${issue.number} on GitHub. It is planned already and is this step's brief: read it (\`gh issue view ${issue.number}\`) and do it as it says, the way this project does its work.`
 }
 
 const newId = (): string => randomBytes(6).toString('base64url').replaceAll(/[-_]/g, 'x')
@@ -214,6 +284,7 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
   private readonly store: Store
   private readonly chats: Chats
   private readonly acceptance: Acceptance
+  private readonly github: Pick<GitHub, 'milestoneIssues'> | undefined
   private readonly notify: (notice: Notice) => void
   private readonly everyMs: number
   private readonly quietMs: number
@@ -230,6 +301,7 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
     this.store = store
     this.chats = chats
     this.acceptance = acceptance
+    this.github = options.github
     this.notify = options.notify ?? (() => undefined)
     this.everyMs = options.everyMs ?? 30_000
     this.quietMs = options.quietMs ?? 90_000
@@ -276,7 +348,7 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
 
   /**
    * Starts a draft, pauses or resumes a running chain, or stops it: the step at work goes on as any workflow. Or
-   * discards one not started: the workflow it was planned in stays.
+   * discards a draft: the workflow it was drafted in stays.
    */
   async act(id: string, action: string): Promise<ChainView> {
     if (action === 'discard') return this.serial(id, async () => this.discard(id))
@@ -284,9 +356,9 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
       const chain = this.find(id)
       const over = chain.state === 'done' || chain.state === 'stopped'
       if (action === 'start') {
-        if (chain.state === 'planning') throw new UserError('Claude is still planning its steps: start it once they are drafted')
         if (chain.state !== 'draft') throw new UserError('this chain has started already')
-        await this.checkBase(chain.projectPath, chain.base)
+        if (chain.steps.length === 0) throw new UserError('this chain has no steps: give it some, or discard it')
+        this.alone(chain.projectPath, await this.checkBase(chain.projectPath, chain.base))
         this.update(id, { state: 'running' })
       } else if (action === 'pause') {
         if (chain.state !== 'running') throw new UserError('this chain is not running')
@@ -310,26 +382,59 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
     return this.view(this.find(id))
   }
 
+  /** New chain: a milestone's open issues, as the packages of its chain, in the order they come after each other. */
+  async packages(projectPath: string, milestone: number): Promise<ChainPackages> {
+    const read = await this.milestone(projectPath, milestone)
+    return { milestone: { number: read.number, title: read.title }, packages: packagesOf(read.issues) }
+  }
+
   /**
-   * The person's New chain: a workflow of its own, on the branch asked for, told to plan the steps (as the person's
-   * own words); the chain shows as planning until Claude drafts it there.
+   * New chain: the milestone's packages the person chose, in their order, run onto the branch they chose, starting
+   * now. Each step is told its issue; the issues are read again here, so each is one of the milestone's, still open.
    */
-  async plan(projectPath: string, asked: Record<string, unknown>): Promise<ChainView> {
-    const ask = askOf(asked)
-    const base = ask.base === null ? null : await this.checkBase(projectPath, ask.base)
-    if (base === null && (await remoteOf(projectPath)) === null) throw new UserError(NO_REMOTE)
-    const title = ask.milestone?.title ?? clip(ask.request.split('\n')[0] ?? '', NAME_LIMIT)
-    const chat = await this.chats.create({ projectPath, title: `Plan chain: ${title}`, ...(base === null ? {} : { base }) })
-    await this.chats.send(chat.id, planPrompt({ ...ask, base }))
-    const chain: Chain = { id: newId(), projectPath, chatId: chat.id, title, goal: ask.request, base: base ?? '', state: 'planning', reason: null, steps: [], at: Date.now() }
+  async run(projectPath: string, asked: Record<string, unknown>): Promise<ChainView> {
+    const number = asked.milestone
+    if (typeof number !== 'number' || !Number.isInteger(number) || number < 1) throw new UserError('a milestone is known by its number')
+    const chosen = asked.issues
+    if (!Array.isArray(chosen) || chosen.length === 0) throw new UserError("choose the milestone's issues the chain does, in order")
+    if (chosen.length > STEPS_LIMIT) throw new UserError(`a chain has at most ${STEPS_LIMIT} steps: run the rest in a chain after it`)
+    if (new Set(chosen).size !== chosen.length) throw new UserError('each issue is one step: choose it once')
+    if (typeof asked.base !== 'string' || asked.base.trim() === '') throw new UserError('choose the branch every step builds on and goes into')
+    const base = await this.checkBase(projectPath, asked.base.trim())
+    this.alone(projectPath, base)
+    const read = await this.milestone(projectPath, number)
+    const steps = chosen.map((wanted: unknown): ChainStep => {
+      const issue = read.issues.find((found) => found.number === wanted)
+      if (issue === undefined) throw new UserError(`#${String(wanted)} is not an issue of the milestone ${read.title}`)
+      if (issue.state !== 'open') throw new UserError(`#${issue.number} is closed: it is done already`)
+      return { title: clip(issue.title, TITLE_LIMIT), brief: packageBrief(issue), issue: issue.number, chatId: null, accepted: null, returned: 0 }
+    })
+    const goal =
+      read.description.trim() === ''
+        ? `The milestone ${read.title} on GitHub: its packages, planned already, one after another.`
+        : `The milestone ${read.title} on GitHub:\n${clip(read.description, GOAL_LIMIT)}`
+    const chain: Chain = { id: newId(), projectPath, chatId: null, title: read.title, goal, base, state: 'running', reason: null, steps, at: Date.now() }
     this.add(chain)
+    this.look(chain.id)
     return this.view(chain)
   }
 
-  /** Takes a chain not started away: a draft, or one still planned. */
+  private async milestone(projectPath: string, number: number): Promise<MilestoneIssues> {
+    if (this.github === undefined) throw new UserError('this hub reads no GitHub')
+    return this.github.milestoneIssues(projectPath, number)
+  }
+
+  /** Refuses a second chain onto a branch one runs onto: their steps would build on each other's work half done. */
+  private alone(projectPath: string, base: string): void {
+    if (this.all().some((chain) => chain.projectPath === projectPath && chain.base === base && (chain.state === 'running' || chain.state === 'paused'))) {
+      throw new UserError(`a chain runs onto ${base} already: let it finish, or stop it first`)
+    }
+  }
+
+  /** Takes a draft away; the workflow it was drafted in stays. */
   private discard(id: string): ChainView {
     const chain = this.find(id)
-    if (chain.state !== 'draft' && chain.state !== 'planning') throw new UserError('only a chain not started is discarded: stop this one instead')
+    if (chain.state !== 'draft') throw new UserError('only a chain not started is discarded: stop this one instead')
     this.write(this.all().filter((found) => found.id !== id))
     const view = this.view(chain)
     this.emit('chain', view)
@@ -344,22 +449,20 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
   // What Claude asks.
 
   /**
-   * Claude's draft of a chain (`chain_plan`), for the person: the chain the person asked this workflow to plan, or in
-   * place of the draft it made before. Without a branch, the one the person asked for, else the workflow's own.
+   * Claude's draft of a chain (`chain_plan`), for the person, in place of the draft it made before; without a branch,
+   * the workflow's own.
    */
   async draft(chatId: string, asked: Record<string, unknown>): Promise<string> {
     const chat = this.chats.get(chatId)
     const title = text(asked.title, 'the chain a title', TITLE_LIMIT)
     const goal = text(asked.goal, 'the goal: what the chain delivers as a whole, which every step reads', TEXT_LIMIT)
     const steps = stepsOf(asked.steps)
-    const planning = this.all().find((chain) => chain.chatId === chatId && chain.state === 'planning')
-    const base = await this.checkBase(chat.projectPath, typeof asked.base === 'string' && asked.base.trim() !== '' ? asked.base.trim() : planning?.base || chat.base)
-    const replaced = this.all().filter((chain) => chain.chatId === chatId && (chain.state === 'draft' || chain.state === 'planning'))
+    const base = await this.checkBase(chat.projectPath, typeof asked.base === 'string' && asked.base.trim() !== '' ? asked.base.trim() : chat.base)
+    const replaced = this.all().filter((chain) => chain.chatId === chatId && chain.state === 'draft')
     this.write(this.all().filter((chain) => !replaced.includes(chain)))
-    for (const chain of replaced) if (chain !== planning) this.emit('chain', this.view(chain))
-    // The chain planned keeps its place; a draft again is a new one, so changes not saved to the one before stay apart.
-    const id = planning?.id ?? newId()
-    this.add({ id, projectPath: chat.projectPath, chatId, title, goal, base, state: 'draft', reason: null, steps, at: Date.now() })
+    for (const chain of replaced) this.emit('chain', this.view(chain))
+    // A new one, so changes not saved to the one before stay apart.
+    this.add({ id: newId(), projectPath: chat.projectPath, chatId, title, goal, base, state: 'draft', reason: null, steps, at: Date.now() })
     return (
       `Drafted as a chain of ${steps.length} step${steps.length === 1 ? '' : 's'} onto ${base}. The person finds it in the project's Workflows in schematic, ` +
       'changes what they want and starts it, or asks you to change it: call chain_plan again then, and the new draft takes the place of this one. ' +
@@ -386,7 +489,8 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
   // Kept.
 
   private all(): Chain[] {
-    this.kept ??= JSON.parse(this.store.get(KEY) ?? '[]') as Chain[]
+    // A chain kept while its steps were planned in a workflow, as New chain once did, is a draft without them.
+    this.kept ??= (JSON.parse(this.store.get(KEY) ?? '[]') as Chain[]).map((chain) => ((chain.state as string) === 'planning' ? { ...chain, state: 'draft' } : chain))
     return this.kept
   }
 

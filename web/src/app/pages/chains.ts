@@ -1,15 +1,12 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { Api, type Chain, type ChainState, type ChainStep, type ChainStepState, type Chat } from '../api';
-import { needsYou } from '../format';
+import { Api, type Chain, type ChainState, type ChainStep, type ChainStepState } from '../api';
 import { Icon } from '../icon';
 import { Live } from '../live';
 import { workflowLink } from '../workbench/views';
-import { Workspace } from '../workspace';
 
 /** A chain's state in words, and its dot. */
 export const CHAIN_STATE: Record<ChainState, { label: string; dot: string }> = {
-  planning: { label: 'Planning', dot: 'busy' },
   draft: { label: 'Draft', dot: '' },
   running: { label: 'Running', dot: 'busy' },
   paused: { label: 'Paused', dot: 'waiting' },
@@ -30,16 +27,6 @@ export function stepStatus(step: Pick<ChainStep, 'state' | 'accepted'>, chain: C
   return words[step.state];
 }
 
-/** Where the workflow planning a chain stands, in words, and its dot: at work, waiting for the person, or done without a draft. */
-export function plannerStatus(chat: Pick<Chat, 'status' | 'asks' | 'review' | 'queue'> | undefined): { label: string; dot: string } {
-  if (chat === undefined) return { label: 'Claude plans the steps in its workflow.', dot: 'busy' };
-  if (needsYou(chat)) return { label: 'Claude needs you in its workflow before it drafts the steps.', dot: 'waiting' };
-  if ((chat.status === 'idle' || chat.status === 'stopped') && chat.queue.length === 0) {
-    return { label: 'Claude stopped without drafting the steps: answer it in its workflow.', dot: 'waiting' };
-  }
-  return { label: 'Claude is reading the work and cutting it into steps. Its draft shows here.', dot: 'busy' };
-}
-
 /** How far a chain came: its steps accepted, of all. */
 export function progressOf(chain: Pick<Chain, 'steps'>): string {
   return `${chain.steps.filter((step) => step.accepted !== null).length} of ${chain.steps.length}`;
@@ -48,10 +35,10 @@ export function progressOf(chain: Pick<Chain, 'steps'>): string {
 type Draft = { id: string; title: string; goal: string; steps: { title: string; brief: string }[] };
 
 /**
- * The chains of workflows of a project, in its Workflows: those asked for in New chain while Claude plans them, Claude's
- * drafts (`chain_plan`), which the person changes and starts or discards, and the chains running their steps one after
- * another, each step a workflow of its own. The hub runs them
- * (`chains.ts`); here they are read, started, paused, resumed and stopped.
+ * The chains of workflows of a project, in its Workflows: a milestone's packages started in New chain, Claude's drafts
+ * (`chain_plan`), which the person changes and starts or discards, and the chains running their steps one after
+ * another, each step a workflow of its own. The hub runs them (`chains.ts`); here they are read, started, paused,
+ * resumed and stopped.
  */
 @Component({
   selector: 'app-chains',
@@ -67,12 +54,12 @@ type Draft = { id: string; title: string; goal: string; steps: { title: string; 
         @for (chain of chains(); track chain.id) {
           <section class="card chain" [attr.aria-label]="chain.title">
             <button class="head" [attr.aria-expanded]="isOpen(chain)" (click)="toggle(chain)">
-              <span class="dot" [class]="chain.state === 'planning' ? plannerOf(chain).dot : state[chain.state].dot"></span>
+              <span class="dot" [class]="state[chain.state].dot"></span>
               <span class="grow">
                 <span class="name ellipsis">{{ chain.title }}</span>
-                <span class="meta"><app-icon name="branch" [size]="12" /> onto {{ chain.base || 'the branch Claude chooses' }}</span>
+                <span class="meta"><app-icon name="branch" [size]="12" /> onto {{ chain.base }}</span>
               </span>
-              <span class="side">{{ chain.state === 'planning' ? state.planning.label : state[chain.state].label + ' · ' + progress(chain) }}</span>
+              <span class="side">{{ state[chain.state].label }} · {{ progress(chain) }}</span>
               <app-icon class="fold" name="chevron-down" [size]="14" />
             </button>
             @if (isOpen(chain)) {
@@ -80,21 +67,7 @@ type Draft = { id: string; title: string; goal: string; steps: { title: string; 
                 @if (chain.reason) {
                   <p class="reason"><app-icon name="alert" [size]="14" /> {{ chain.reason }}</p>
                 }
-                @if (chain.state === 'planning') {
-                  <p class="planning">{{ plannerOf(chain).label }}</p>
-                  @if (discarding() === chain.id) {
-                    <div class="actions">
-                      <span class="confirm">Discard this chain? The workflow planning it stays, as any.</span>
-                      <button class="btn danger" [disabled]="busy() !== null" (click)="act(chain, 'discard')">Discard chain</button>
-                      <button class="btn ghost" (click)="discarding.set(null)">Keep it</button>
-                    </div>
-                  } @else {
-                    <div class="actions">
-                      <a class="btn" [routerLink]="link(chain.chatId)">Open its workflow</a>
-                      <button class="btn ghost" (click)="discarding.set(chain.id)">Discard</button>
-                    </div>
-                  }
-                } @else if (chain.state === 'draft') {
+                @if (chain.state === 'draft') {
                   @let draft = draftOf(chain);
                   <label class="field">
                     <span>Title</span>
@@ -132,7 +105,9 @@ type Draft = { id: string; title: string; goal: string; steps: { title: string; 
                       <button class="btn" [disabled]="busy() !== null || !edited(chain)" (click)="save(chain)">Save</button>
                       <button class="btn ghost" [disabled]="busy() !== null" (click)="addStep(chain)"><app-icon name="plus" [size]="14" /> Add step</button>
                       <button class="btn ghost" [disabled]="busy() !== null" (click)="discarding.set(chain.id)">Discard</button>
-                      <a class="planned" [routerLink]="link(chain.chatId)">Drafted in its workflow</a>
+                      @if (chain.chatId) {
+                        <a class="planned" [routerLink]="link(chain.chatId)">Drafted in its workflow</a>
+                      }
                     </div>
                   }
                 } @else {
@@ -164,7 +139,9 @@ type Draft = { id: string; title: string; goal: string; steps: { title: string; 
                         <button class="btn primary" [disabled]="busy() !== null" (click)="act(chain, 'resume')"><app-icon name="play" [size]="14" /> Resume</button>
                       }
                       <button class="btn ghost" (click)="stopping.set(chain.id)"><app-icon name="stop" [size]="14" /> Stop</button>
-                      <a class="planned" [routerLink]="link(chain.chatId)">Drafted in its workflow</a>
+                      @if (chain.chatId) {
+                        <a class="planned" [routerLink]="link(chain.chatId)">Drafted in its workflow</a>
+                      }
                     </div>
                   }
                 }
@@ -189,7 +166,6 @@ type Draft = { id: string; title: string; goal: string; steps: { title: string; 
     .meta { display: inline-flex; align-items: center; gap: 4px; font: var(--fs-xs) var(--mono); color: var(--muted); }
     .side { flex: none; font-size: var(--fs-sm); color: var(--muted); font-variant-numeric: tabular-nums; }
     .body { display: flex; flex-direction: column; gap: var(--s3); padding: 0 var(--s4) var(--s4); }
-    .planning { margin: 0; font-size: var(--fs-sm); color: var(--muted); }
     .reason { display: flex; align-items: flex-start; gap: var(--s2); margin: 0; color: var(--waiting); font-size: var(--fs-sm); }
     .reason app-icon { margin-top: 2px; flex: none; }
     .field { display: flex; flex-direction: column; gap: 4px; margin: 0; font-size: var(--fs-sm); color: var(--muted); }
@@ -222,7 +198,6 @@ export class Chains {
   readonly projectId = input.required<string>();
   private readonly api = inject(Api);
   private readonly live = inject(Live);
-  private readonly workspace = inject(Workspace);
   private readonly all = signal<Chain[]>([]);
   /** The ones still going first, then the newest. */
   protected readonly chains = computed(() => {
@@ -254,7 +229,7 @@ export class Chains {
     });
   }
 
-  /** A chain New chain just asked for, before the stream tells of it. */
+  /** A chain New chain just started, before the stream tells of it. */
   added(chain: Chain): void {
     this.all.update((all) => [chain, ...all.filter((found) => found.id !== chain.id)]);
   }
@@ -266,10 +241,6 @@ export class Chains {
     } catch (error) {
       this.error.set((error as Error).message);
     }
-  }
-
-  protected plannerOf(chain: Chain): { label: string; dot: string } {
-    return plannerStatus(this.workspace.chat(chain.chatId));
   }
 
   protected isOpen(chain: Chain): boolean {

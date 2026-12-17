@@ -381,16 +381,18 @@ export type BroughtUp = Exclude<GoingLive, { state: 'building' }> & { started: n
 export type Answer = { allow: boolean; always?: boolean; answers?: string[]; message?: string };
 
 /**
- * A chain of workflows (the hub's `chains.ts`): asked for in New chain and planned by Claude in its workflow, Claude's
- * draft the person starts, then running its steps one after another onto one branch (`base`), paused (by them, or by
- * itself with a `reason`), done or stopped.
+ * A chain of workflows (the hub's `chains.ts`): a milestone's packages, made and started in New chain, or Claude's draft
+ * the person starts; then running its steps one after another onto one branch (`base`), paused (by them, or by itself
+ * with a `reason`), done or stopped.
  */
-export type ChainState = 'planning' | 'draft' | 'running' | 'paused' | 'done' | 'stopped';
+export type ChainState = 'draft' | 'running' | 'paused' | 'done' | 'stopped';
 /** Where a step stands: not started, at work, waiting for the person, its work presented, accepted, or left out. */
 export type ChainStepState = 'waiting' | 'working' | 'asking' | 'presented' | 'accepted' | 'dropped';
 export type ChainStep = {
   title: string;
   brief: string;
+  /** The issue it does, for a package of a milestone. */
+  issue?: number;
   chatId: string | null;
   accepted: { pull: number; summary: string } | null;
   state: ChainStepState;
@@ -398,12 +400,12 @@ export type ChainStep = {
 export type Chain = {
   id: string;
   projectId: string;
-  /** The workflow Claude drafts it in. */
-  chatId: string;
+  /** The workflow Claude drafted it in; null for one made of a milestone's packages. */
+  chatId: string | null;
   title: string;
-  /** What it delivers as a whole; while planning, what the person asked for. */
+  /** What it delivers as a whole: every step reads it. */
   goal: string;
-  /** The branch it goes onto; while planning, '' where Claude chooses it. */
+  /** The branch every step builds on and goes into. */
   base: string;
   state: ChainState;
   reason: string | null;
@@ -411,8 +413,20 @@ export type Chain = {
   at: number;
 };
 
-/** What the person asks for in New chain: a milestone, what the chain should do, or both; and the branch it goes onto. */
-export type ChainAsk = { milestone: { number: number; title: string } | null; request: string; base: string | null };
+/** An open issue of a milestone, offered in New chain as a step, where it comes in the order the issues give. */
+export type ChainPackage = {
+  number: number;
+  title: string;
+  url: string;
+  labels: string[];
+  /** The issues of the milestone it comes after; `open`: not done yet. */
+  after: { number: number; name: string; open: boolean }[];
+  /** Offered as work: a package, no question. */
+  picked: boolean;
+};
+export type ChainPackages = { milestone: { number: number; title: string }; packages: ChainPackage[] };
+/** What New chain starts: the milestone's issues chosen, in order, onto a branch. */
+export type ChainRun = { milestone: number; issues: number[]; base: string };
 
 /** What shows a project's files on the machine the hub runs on. */
 export type FileManager = 'Finder' | 'Explorer';
@@ -640,9 +654,13 @@ export class Api {
   editChain(id: string, patch: { title?: string; goal?: string; steps?: { title: string; brief: string }[] }) {
     return this.call<Chain>('PATCH', `/api/chains/${id}`, patch);
   }
-  /** New chain: a workflow of its own plans its steps, on the branch asked for (none: Claude chooses). */
-  planChain(projectId: string, ask: ChainAsk) {
-    return this.call<Chain>('POST', `/api/projects/${projectId}/chains`, ask);
+  /** New chain: a milestone's open issues as packages, in the order they come after each other. */
+  chainPackages(projectId: string, milestone: number) {
+    return this.call<ChainPackages>('GET', `/api/projects/${projectId}/chains/milestones/${milestone}`);
+  }
+  /** New chain: the packages chosen run in their order onto the branch, starting now. */
+  runChain(projectId: string, run: ChainRun) {
+    return this.call<Chain>('POST', `/api/projects/${projectId}/chains`, run);
   }
   chainAction(id: string, action: 'start' | 'pause' | 'resume' | 'stop' | 'discard') {
     return this.call<Chain>('POST', `/api/chains/${id}/${action}`, {});

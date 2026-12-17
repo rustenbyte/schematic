@@ -44,6 +44,18 @@ export type GitHubProject = {
   statusField: string | null
   statuses: { id: string; name: string; color: string }[]
 }
+/** An issue of a milestone as a chain reads it: what it says, and the issues GitHub says block it. */
+export type MilestoneIssue = {
+  number: number
+  title: string
+  state: 'open' | 'closed'
+  url: string
+  labels: string[]
+  body: string
+  blockedBy: number[]
+}
+/** A milestone with its issues, open and closed, for a chain of its packages. */
+export type MilestoneIssues = { number: number; title: string; description: string; state: 'open' | 'closed'; issues: MilestoneIssue[] }
 /** A project's GitHub as the app shows it: its milestones, its open items and the recently done, its Projects. */
 export type GitHubView = {
   enabled: boolean
@@ -175,6 +187,18 @@ const DETAIL_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
 }
 ${ISSUE}
 ${PULL}`
+
+/** A milestone's issues, the first 100; with the issues that block each, where this GitHub knows issue dependencies. */
+const milestoneQuery = (blocked: boolean): string => `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    milestone(number: $number) {
+      number title description state
+      issues(first: 100, orderBy: { field: CREATED_AT, direction: ASC }) {
+        nodes { number title state url body labels(first: 10) { nodes { name } }${blocked ? ' blockedBy(first: 20) { nodes { number } }' : ''} }
+      }
+    }
+  }
+}`
 
 type Connection<T> = { nodes: T[]; pageInfo?: { hasNextPage: boolean; endCursor: string | null } }
 type RawPlaced = { id: string; project: RawProject; status: { name?: string } | null }
@@ -500,6 +524,33 @@ export class GitHub extends EventEmitter<{ github: [GitHubEvent] }> {
             reviewDecision: (found.reviewDecision as string | null) ?? null,
           }
         : {}),
+    }
+  }
+
+  /** A milestone and its issues, open and closed, as they say now: a chain of its packages is made from them. */
+  async milestoneIssues(projectPath: string, number: number): Promise<MilestoneIssues> {
+    const [owner, name] = await this.repoOf(projectPath)
+    type RawIssue = { number: number; title: string; state: string; url: string; body: string | null; labels: Connection<{ name: string }>; blockedBy?: Connection<{ number: number }> }
+    type RawMilestone = { number: number; title: string; description: string | null; state: string; issues: Connection<RawIssue> }
+    const read = (blocked: boolean) => this.graphql<{ repository: { milestone: RawMilestone | null } }>(milestoneQuery(blocked), { owner, name, number })
+    // Issue dependencies are newer than the rest: a GitHub that does not know them is read without.
+    const data = await read(true).catch((error: unknown) => (/blockedBy/.test((error as Error).message) ? read(false) : Promise.reject(error)))
+    const found = data.repository.milestone
+    if (found === null) throw new UserError(`${owner}/${name} has no milestone ${number}`)
+    return {
+      number: found.number,
+      title: found.title,
+      description: found.description ?? '',
+      state: found.state === 'OPEN' ? 'open' : 'closed',
+      issues: found.issues.nodes.map((raw) => ({
+        number: raw.number,
+        title: raw.title,
+        state: raw.state === 'OPEN' ? 'open' : 'closed',
+        url: raw.url,
+        labels: raw.labels.nodes.map((label) => label.name),
+        body: raw.body ?? '',
+        blockedBy: (raw.blockedBy?.nodes ?? []).map((blocking) => blocking.number),
+      })),
     }
   }
 

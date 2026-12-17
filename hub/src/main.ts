@@ -49,7 +49,7 @@ const acceptance = new Acceptance(store, chats, github, maps, live)
 acceptance.open()
 const push = new Push(store, config.pushSubject)
 // Chains of workflows, run unattended: a step's turns tell nobody, the chain tells what needs the person.
-const chains = new Chains(store, chats, acceptance, { notify: (notice) => void push.notify(notice) })
+const chains = new Chains(store, chats, acceptance, { github, notify: (notice) => void push.notify(notice) })
 push.listen(chats, (chatId) => chains.unattended(chatId))
 const link = await serveLink(chats, surfaces, acceptance, chains)
 const speech = new Speech(config)
