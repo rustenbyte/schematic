@@ -1,9 +1,8 @@
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { Api, type Chain, type Chat } from '../api';
-import { Workspace } from '../workspace';
-import { Chains, plannerStatus, progressOf, stepStatus } from './chains';
+import { Api, type Chain } from '../api';
+import { Chains, progressOf, stepStatus } from './chains';
 
 const chain = (changes: Partial<Chain> = {}): Chain => ({
   id: 'k1',
@@ -33,29 +32,17 @@ describe('a chain’s words', () => {
     running.steps[0] = { ...running.steps[0]!, state: 'accepted', accepted: { pull: 7, summary: '' } };
     expect(progressOf(running)).toBe('1 of 2');
   });
-
-  it('says where the workflow planning a chain stands', () => {
-    const chat = { status: 'busy', asks: [], review: null, queue: [] } as unknown as Chat;
-    expect(plannerStatus(chat)).toEqual({ label: 'Claude is reading the work and cutting it into steps. Its draft shows here.', dot: 'busy' });
-    expect(plannerStatus({ ...chat, status: 'idle', queue: ['Plan it'] }).dot).toBe('busy');
-    expect(plannerStatus({ ...chat, status: 'idle' }).label).toBe('Claude stopped without drafting the steps: answer it in its workflow.');
-    expect(plannerStatus({ ...chat, status: 'waiting' }).label).toBe('Claude needs you in its workflow before it drafts the steps.');
-    expect(plannerStatus(undefined).dot).toBe('busy');
-  });
 });
 
 describe('the chains in a project’s Workflows', () => {
   let listed: Chain[];
   let calls: unknown[][];
-  let planner: Chat | undefined;
 
   beforeEach(() => {
     calls = [];
-    planner = undefined;
     TestBed.configureTestingModule({
       providers: [
         provideRouter([]),
-        { provide: Workspace, useValue: { chat: () => planner } },
         {
           provide: Api,
           useValue: {
@@ -134,22 +121,15 @@ describe('the chains in a project’s Workflows', () => {
     expect(calls).toEqual([['stop', 'k1']]);
   });
 
-  it('shows a chain New chain asked for while Claude plans it, with its workflow, and discards it once asked', async () => {
-    listed = [chain({ state: 'planning', title: 'Agent interface', base: '', goal: '', steps: [] })];
-    planner = { status: 'busy', asks: [], review: null, queue: [] } as unknown as Chat;
-    const { element, click } = await mount();
-    expect(element.textContent).toContain('Agent interface');
-    expect(element.textContent).toContain('onto the branch Claude chooses');
-    expect(element.querySelector('.side')?.textContent?.trim()).toBe('Planning');
-    expect(element.textContent).toContain('Claude is reading the work and cutting it into steps.');
-    expect(element.querySelector('a.btn')?.getAttribute('href')).toBe('/c/planner');
-    expect(element.textContent).not.toContain('Start chain');
-    await click('Discard');
-    expect(element.textContent).toContain('Discard this chain?');
-    expect(calls).toEqual([]);
-    await click('Discard chain');
-    expect(calls).toEqual([['discard', 'k1']]);
-    expect(element.textContent?.trim()).toBe('');
+  it('shows a chain of a milestone’s packages running, with no workflow it was drafted in', async () => {
+    const running = chain({ state: 'running', chatId: null, title: '0.3.2', base: 'release/0.3.2' });
+    running.steps = running.steps.map((step, at) => ({ ...step, issue: 783 + at }));
+    listed = [running];
+    const { element } = await mount();
+    expect(element.textContent).toContain('onto release/0.3.2');
+    expect(element.querySelector('.side')?.textContent?.trim()).toBe('Running · 0 of 2');
+    expect(element.textContent).not.toContain('Drafted in its workflow');
+    expect(element.textContent).toContain('Pause');
   });
 
   it('discards a draft once asked', async () => {

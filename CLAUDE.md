@@ -102,9 +102,10 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
     moved in place onto the branch the work builds on, as the chat's Claude chooses it from the request
     (`workflow_base`; the chat's `base`, which its PR goes into), named after the chat, put away when it is archived
     (if nothing would be lost) and made again when it is opened.
-  - `chains.ts`: chains of workflows: a milestone's steps run one after another onto one branch (a release branch),
-    each in a workflow of its own, unattended. The person asks for one (New chain: `plan`, a workflow of its own told
-    to plan it, the chain `planning` meanwhile), Claude drafts it (`chain_plan`), the person starts it in the project's
+  - `chains.ts`: chains of workflows: a milestone's packages, planned already, run one after another onto one branch (a
+    release branch), each in a workflow of its own, unattended. New chain makes one of a milestone's open issues, in
+    the order they say they come after each other (`packagesOf`: `After:` lines, GitHub's blocked by), and starts it
+    (`run`); a workflow asked to drafts one of other work (`chain_plan`), which the person starts in the project's
     Workflows. A step's questions take the recommended option and its plan is approved (it hears `permission.ask` and
     answers through `Chats.answer`); its work is accepted once its checks pass, failing checks and conflicts go back
     to it (the gate's `sendBack`); a step that stops without its work, or a request auto mode leaves, waits for the
@@ -141,10 +142,11 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
     `Attached:` lines back out of a message, and `chat/attached-files.ts` shows them under it.
   - `chat/work-card.ts`: work to accept: Claude's summary, the PR and its checks, the change on the schema, Claude's
     walk, Accept changes (no key: a stray letter must never merge) and Send back (N).
-  - `pages/chains.ts`: the chains in a project's Workflows: one planning (its workflow, Discard), a draft to change
-    (title, goal, steps) and start or discard, then each step's state in words with one mark and its workflow, with
-    Pause, Resume and Stop (asked first). `pages/new-chain.ts`: New chain, beside New workflow: a milestone or what it
-    should deliver, and the branch. Nothing of a chain is anywhere else in the app: its steps are workflows as any.
+  - `pages/chains.ts`: the chains in a project's Workflows: a draft to change (title, goal, steps) and start or
+    discard, then each step's state in words with one mark and its workflow, with Pause, Resume and Stop (asked
+    first). `pages/new-chain.ts`: New chain, beside New workflow: a milestone, its open issues as the steps in order
+    (in or out, moved), and the branch; Start chain. Nothing of a chain is anywhere else in the app: its steps are
+    workflows as any.
   - `pages/chat.ts`: the chat view.
   - `chat/*`: the chat's parts.
   - `files/*` and `pages/files.ts`: the code browser (tree, viewer, ⌘P, search), also the chat's Files panel.

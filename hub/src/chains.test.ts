@@ -4,8 +4,9 @@ import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { Chains, type ChainView, recommended, stepPrompt, stepsOf } from './chains.ts'
+import { Chains, type ChainView, packageName, packagesOf, recommended, stepPrompt, stepsOf } from './chains.ts'
 import type { ChatView } from './chats.ts'
+import type { MilestoneIssue, MilestoneIssues } from './github.ts'
 import type { Notice } from './push.ts'
 import { fakePullGh, type Rig, rig } from './testing.ts'
 
@@ -24,6 +25,21 @@ let chains: Chains
 let notices: Notice[]
 /** The workflow Claude drafts the chain in. */
 let planner: ChatView
+
+/** An issue of a milestone as GitHub has it: open, unless said. */
+const issue = (number: number, title: string, body = '', more: Partial<MilestoneIssue> = {}): MilestoneIssue => ({
+  number,
+  title,
+  state: 'open',
+  url: `https://github.com/acme/shop/issues/${number}`,
+  labels: [],
+  body,
+  blockedBy: [],
+  ...more,
+})
+
+/** The milestone New chain reads: its packages planned already, each saying what it comes after. */
+let milestone: MilestoneIssues
 
 const STEPS = [
   { title: 'Passkeys', brief: 'Sign in with a passkey: add passkeys.py with sign_in().' },
@@ -52,7 +68,20 @@ beforeEach(async () => {
   git(project, 'config', `url.${remote}.insteadOf`, 'https://github.com/acme/shop.git')
   r = await rig({ worktrees: true, roots: [roots], ghBin: await fakePullGh(dir, remote) })
   notices = []
-  chains = new Chains(r.store, r.chats, r.acceptance, { notify: (notice) => notices.push(notice), everyMs: 60_000, quietMs: 0, settleMs: 10 })
+  milestone = {
+    number: 1,
+    title: 'Milestone 1',
+    description: 'Passkeys for the shop.',
+    state: 'open',
+    issues: [
+      issue(10, 'm1-d1 Design round: passkeys', '', { state: 'closed' }),
+      issue(12, 'm1-b2 Passkey settings', '- **After:** m1-b1.'),
+      issue(11, 'm1-b1 Passkeys', '- **After:** m1-d1 (#10).'),
+      issue(13, 'Which passkey provider?', '', { labels: ['question'] }),
+    ],
+  }
+  const github = { milestoneIssues: async (_path: string, number: number) => (number === milestone.number ? milestone : Promise.reject(new Error(`gh: no milestone ${number}`))) }
+  chains = new Chains(r.store, r.chats, r.acceptance, { github, notify: (notice) => notices.push(notice), everyMs: 60_000, quietMs: 0, settleMs: 10 })
   chains.open()
   planner = await r.chats.create({ projectPath: project, title: 'Plan milestone 1' })
 })
@@ -164,56 +193,129 @@ test("Claude's draft is checked and a new one takes its place; the person change
   await assert.rejects(chains.act(chain().id, 'start'), /started already/)
 })
 
-test("New chain: a workflow of its own plans the steps, told in the person's words; Claude's draft there fills that chain in", async () => {
-  await assert.rejects(chains.plan(project, {}), /choose a milestone, or say what the chain should do/)
-  await assert.rejects(chains.plan(project, { milestone: { number: 0, title: 'M' } }), /a milestone is known by its number/)
-  await assert.rejects(chains.plan(project, { request: 'Passkeys.', base: 'release/9' }), /origin has no branch release\/9/)
-  assert.deepEqual(chains.list(project), [])
-
-  const planned = await chains.plan(project, { milestone: { number: 1, title: 'Milestone 1' }, request: 'Passkeys before settings.', base: 'origin/release/1' })
-  assert.equal(planned.state, 'planning')
-  assert.equal(planned.title, 'Milestone 1')
-  assert.equal(planned.goal, 'Passkeys before settings.')
-  assert.equal(planned.base, 'release/1')
-  assert.deepEqual(planned.steps, [])
-  const planning = r.chats.get(planned.chatId)
-  assert.equal(planning.title, 'Plan chain: Milestone 1')
-  assert.equal(planning.base, 'release/1')
-  connect(planned.chatId)
-  await until('the ask', () => typed(planned.chatId).length === 1)
-  assert.match(
-    typed(planned.chatId)[0] ?? '',
-    /^Plan the milestone "Milestone 1" \(#1 on GitHub\) as a chain of workflows onto release\/1\.\n\nPasskeys before settings\.\n\nFirst learn what the work is: the milestone and its issues \(gh\), the schema and the code\.[\s\S]*chain_plan \(base release\/1\)\. Change nothing yourself/,
-  )
-  await assert.rejects(chains.act(planned.id, 'start'), /still planning its steps/)
-  await assert.rejects(chains.edit(planned.id, { title: 'M1' }), /only a draft changes/)
-
-  // Drafted there without a branch: the one the person asked for, in the chain planned.
-  assert.match(await chains.draft(planned.chatId, { title: 'Milestone 1', goal: 'Passkeys for the shop.', steps: STEPS }), /onto release\/1/)
-  assert.equal(chains.list(project).length, 1)
-  assert.equal(chain().id, planned.id)
-  assert.equal(chain().state, 'draft')
-  assert.equal(chain().base, 'release/1')
-  assert.equal(chain().goal, 'Passkeys for the shop.')
+test("a package goes by the first word of its title where that is a name, else by its number", () => {
+  assert.equal(packageName(issue(1, 'm3.2-b3 Roles from alignment')), 'm3.2-b3')
+  assert.equal(packageName(issue(1, 'WP-12: Sign in')), 'WP-12')
+  assert.equal(packageName(issue(1, 'B1 Sign in')), 'B1')
+  assert.equal(packageName(issue(7, 'Sign in with a passkey')), '#7')
+  assert.equal(packageName(issue(7, '0.3.2 release notes')), '#7', 'a version is no name')
+  assert.equal(packageName(issue(7, 'm3.2-b3')), '#7', 'a title of one word is no name')
 })
 
-test('a chain not started is discarded, and the workflow it was planned in stays; a running one is stopped instead', async () => {
-  const planned = await chains.plan(project, { request: `Passkeys for the shop, ${'and more '.repeat(20)}\nThen settings.` })
-  assert.equal(planned.base, '', 'Claude chooses the branch')
-  assert.ok(planned.title.length <= 80 && planned.title.startsWith('Passkeys for the shop, and more'))
-  connect(planned.chatId)
-  await until('the ask', () => typed(planned.chatId).length === 1)
-  assert.match(typed(planned.chatId)[0] ?? '', /^Plan a chain of workflows onto the branch its work belongs on\.\n\nPasskeys[\s\S]*Then settings\.\n\nFirst learn what the work is: the schema and the code\.[\s\S]*with chain_plan\. Change nothing/)
-  await chains.act(planned.id, 'discard')
-  assert.deepEqual(chains.list(project), [])
-  assert.equal(r.chats.get(planned.chatId).archived, false)
+test("a milestone's open issues come in the order they say they come after each other; questions are not offered", () => {
+  const issues = [
+    issue(649, 'm3.2-d1 Design round: importing instance data', '', { state: 'closed', labels: ['design'] }),
+    issue(653, 'm3.2-p1 Imports of 60,000 entities', '', { state: 'closed' }),
+    issue(654, 'm3.2-a1 The acceptance of 0.3.2', '- **After:** m3.2-p1 and m3.2-u1.'),
+    issue(765, 'm3.2-u1 Import wizard', '', { state: 'closed' }),
+    issue(781, 'm3.2-d2 Design round: an ontology from standard files', '- After the answers: the bodies of the build packages and of m3.2-a1 (#654) name ADR 0025.', { labels: ['design'] }),
+    issue(782, 'm3.2-o2 The outcome tests of the ontology import', '- **After:** m3.2-d2 (ADR 0025 accepted, its question issue answered).'),
+    issue(783, 'm3.2-b3 Roles from alignment', '- **Goal:** …\n- **After:** m3.2-o2.\n- **Branch:** `wp/m3.2-b3` from `release/0.3.2`.'),
+    issue(784, 'm3.2-b4 Ontology imports as jobs', '- **After:** m3.2-b3.'),
+    issue(785, 'm3.2-u4 The ontology import wizard', '**After:** m3.2-b4.'),
+    issue(768, 'Does a link keep the graph it was stated in?', '', { labels: ['question'] }),
+  ]
+  const packages = packagesOf(issues)
+  assert.deepEqual(
+    packages.map((found) => [packageName(found), found.picked]),
+    [
+      ['m3.2-d2', true],
+      ['m3.2-o2', true],
+      ['m3.2-b3', true],
+      ['m3.2-b4', true],
+      ['m3.2-u4', true],
+      ['m3.2-a1', true],
+      ['#768', false],
+    ],
+    'the longest line first, kept together; "After the answers" is no package',
+  )
+  assert.deepEqual(packages.find((found) => found.number === 654)?.after, [
+    { number: 653, name: 'm3.2-p1', open: false },
+    { number: 765, name: 'm3.2-u1', open: false },
+  ])
+  assert.deepEqual(packages.find((found) => found.number === 783)?.after, [{ number: 782, name: 'm3.2-o2', open: true }])
 
+  // Numbers, GitHub's own "blocked by", names in order (b2 before b10), and a circle by name.
+  assert.deepEqual(
+    packagesOf([
+      issue(5, 'Settings page', 'Depends on #4'),
+      issue(4, 'Settings API', '', { blockedBy: [3] }),
+      issue(3, 'Settings store'),
+      issue(6, 'Docs'),
+    ]).map((found) => [found.number, found.picked]),
+    [
+      [3, true],
+      [4, true],
+      [5, true],
+      [6, true],
+    ],
+  )
+  assert.deepEqual(
+    packagesOf([issue(1, 'B10 Ten'), issue(2, 'B2 Two'), issue(3, 'B1 One', 'After: B3'), issue(4, 'B3 Three', 'After: B1')]).map((found) => packageName(found)),
+    ['B2', 'B10', 'B1', 'B3'],
+  )
+})
+
+test("New chain: the milestone's packages chosen run in their order onto the branch chosen, starting now", async () => {
+  assert.deepEqual(
+    (await chains.packages(project, 1)).packages.map((found) => [found.number, found.picked]),
+    [
+      [11, true],
+      [12, true],
+      [13, false],
+    ],
+  )
+  await assert.rejects(chains.run(project, { milestone: 0, issues: [11], base: 'release/1' }), /a milestone is known by its number/)
+  await assert.rejects(chains.run(project, { milestone: 1, issues: [], base: 'release/1' }), /choose the milestone's issues/)
+  await assert.rejects(chains.run(project, { milestone: 1, issues: [11, 11], base: 'release/1' }), /choose it once/)
+  await assert.rejects(chains.run(project, { milestone: 1, issues: [11] }), /choose the branch/)
+  await assert.rejects(chains.run(project, { milestone: 1, issues: [11], base: 'release/9' }), /origin has no branch release\/9/)
+  await assert.rejects(chains.run(project, { milestone: 1, issues: [99], base: 'release/1' }), /#99 is not an issue of the milestone Milestone 1/)
+  await assert.rejects(chains.run(project, { milestone: 1, issues: [10, 11], base: 'release/1' }), /#10 is closed: it is done already/)
+  assert.deepEqual(chains.list(project), [])
+
+  const ran = await chains.run(project, { milestone: 1, issues: [11, 12], base: 'origin/release/1' })
+  assert.equal(ran.state, 'running')
+  assert.equal(ran.chatId, null)
+  assert.equal(ran.title, 'Milestone 1')
+  assert.equal(ran.base, 'release/1')
+  assert.equal(ran.goal, 'The milestone Milestone 1 on GitHub:\nPasskeys for the shop.')
+  assert.deepEqual(
+    ran.steps.map((step) => [step.title, step.issue]),
+    [
+      ['m1-b1 Passkeys', 11],
+      ['m1-b2 Passkey settings', 12],
+    ],
+  )
+  await until('step 1', () => chain().steps[0]?.chatId !== null)
+  const first = stepChat(0)
+  assert.equal(r.chats.get(first).title, 'm1-b1 Passkeys')
+  assert.equal(r.chats.get(first).base, 'release/1')
+  connect(first)
+  await until('its brief', () => typed(first).length === 1)
+  assert.match(
+    typed(first)[0] ?? '',
+    /^Step 1 of 2 of the chain "Milestone 1", onto release\/1\.[\s\S]*Passkeys for the shop\.[\s\S]*This step: m1-b1 Passkeys\nDo issue #11 on GitHub\. It is planned already and is this step's brief: read it \(`gh issue view 11`\)[\s\S]*2\. m1-b2 Passkey settings/,
+  )
+  await assert.rejects(chains.run(project, { milestone: 1, issues: [12], base: 'release/1' }), /a chain runs onto release\/1 already: let it finish, or stop it first/)
+  await assert.rejects(chains.act(ran.id, 'discard'), /stop this one instead/)
+  await chains.act(ran.id, 'stop')
+})
+
+test('a draft is discarded and the workflow it was drafted in stays; one kept from when New chain planned is a draft without steps', async () => {
   await draft()
   await chains.act(chain().id, 'discard')
   assert.deepEqual(chains.list(project), [])
-  await draft()
-  await chains.act(chain().id, 'start')
-  await assert.rejects(chains.act(chain().id, 'discard'), /only a chain not started is discarded: stop this one instead/)
+  assert.equal(r.chats.get(planner.id).archived, false)
+
+  await chains.close()
+  r.store.set('chains', JSON.stringify([{ id: 'old', projectPath: project, chatId: planner.id, title: '0.3.2', goal: '', base: 'release/1', state: 'planning', reason: null, steps: [], at: 1 }]))
+  chains = new Chains(r.store, r.chats, r.acceptance, { everyMs: 60_000, quietMs: 0, settleMs: 10 })
+  chains.open()
+  assert.equal(chain().state, 'draft')
+  await assert.rejects(chains.act('old', 'start'), /no steps: give it some, or discard it/)
+  await chains.act('old', 'discard')
+  assert.deepEqual(chains.list(project), [])
 })
 
 test("a step is a workflow on the chain's branch, in auto mode, told its brief; its questions take the recommended option, the rest wait", async () => {

@@ -136,12 +136,12 @@ hub ─ 127.0.0.1:4410…4419  a port of its own for each chat's running app (it
   goes live as it is accepted: the hub rebuilds its web app where that changed and restarts where its own code did,
   and the card says when schematic runs it. **Reload newest** (under Version) does the same for whatever is in the
   hub's folder, then reloads the app.
-- **Chains of workflows.** A milestone's packages, each building on the one before, run one after another without you,
-  each in a workflow of its own so each starts with a clean context. **New chain** in the project's Workflows asks for
-  one: a milestone or what it should deliver, and the branch it goes onto (a release branch), or Claude chooses. Claude
-  plans it in a workflow of its own, reading the milestone, its issues and the code, and drafts it (`chain_plan`; any
-  workflow asked to plan work as a chain does too). The chain shows under Chains at once, planning, then as the draft:
-  change its steps, their order, and start it, or discard it.
+- **Chains of workflows.** A milestone's packages, planned already and each building on the one before, run one after
+  another without you, each in a workflow of its own so each starts with a clean context. **New chain** in the
+  project's Workflows lists a milestone's open issues on GitHub in the order each says it comes after another
+  (`After: m3.2-b3`, `Depends on #12`, or GitHub's own blocked by), questions left out: take steps in or out, move them,
+  choose the branch (the one named after the milestone, a release branch), and start it. A workflow asked to draft a
+  chain of other work does so with `chain_plan`: change that draft under Chains and start it, or discard it.
   Each step's workflow starts on that branch with the steps before it merged in, told its brief and what they did, in
   auto mode: a question takes the option Claude recommends, a plan is approved. Its work is accepted once its pull
   request's checks pass, and the next step starts; failing checks and conflicts go back to it. A request auto mode
