@@ -12,7 +12,9 @@ import type { Store } from './store.ts'
  * serves where the merge changed it (installing first where its lockfile changed), and restarts itself where the merge
  * changed its own code or the engine, for launchd to start it again (`ops/com.schematic.hub.plist`; on Windows
  * `ops\hub.ps1 run`, kept-windows.ts). A hub nothing keeps running is not restarted: the work's card says so. The plugin
- * needs neither: each chat loads it as it starts.
+ * needs neither: each chat loads it as it starts. Reload newest does the same for no work in particular (`refresh`):
+ * what a hub that missed a work never took live (one older than this, one stopped meanwhile, a folder brought up to
+ * date by hand) goes live with it.
  *
  * What runs is compared with the folder, not with the one merge: the commit the web app was built from (kept), and the
  * one this hub started at. So work merged meanwhile, or on GitHub, goes live with the next accepted work.
@@ -37,6 +39,9 @@ export type LiveState =
   | { state: 'live'; built: boolean; head: string }
   | { state: 'manual'; built: boolean; reason: string }
   | { state: 'failed'; error: string }
+
+/** An accepted work going live: the chat whose card hears how far it came. */
+type Work = { chatId: string; workId: string }
 
 /** Whether launchd starts this hub again when it exits: its agent started it, not a shell or a chat. */
 export function keptAlive(platform: NodeJS.Platform = process.platform, parent: number = process.ppid, env: NodeJS.ProcessEnv = process.env): boolean {
@@ -123,20 +128,48 @@ export class Live {
     if (typeof work.chatId === 'string' && typeof work.workId === 'string') void this.follow(work.chatId, work.workId)
   }
 
+  /** Whether the hub runs from a git checkout, which it can be brought up to. */
+  get checkout(): boolean {
+    return this.running !== null
+  }
+
   /** Whether a project is the folder this hub runs from. */
   owns(projectPath: string): boolean {
     return this.running !== null && real(projectPath) === this.repo
   }
 
   /** Brings what runs up to the folder after a work of it was accepted; its card hears how far it came. */
-  follow(chatId: string, workId: string): Promise<void> {
-    const next = this.queue.then(() => this.update(chatId, workId))
-    this.queue = next.catch(() => undefined)
+  async follow(chatId: string, workId: string): Promise<void> {
+    await this.bringUp({ chatId, workId })
+  }
+
+  /**
+   * Reload newest: brings what runs up to the folder, for no work in particular. It answers once the web app is built:
+   * `restarting` where the hub stops for launchd (ops\hub.ps1) to start it again, `live` where nothing of it changed,
+   * `manual` where nothing starts it again, `failed` where a step failed.
+   */
+  refresh(): Promise<LiveState> {
+    return this.bringUp(undefined)
+  }
+
+  /** One at a time: a work and Reload newest at once wait for each other, and the second finds nothing left to do. */
+  private bringUp(work: Work | undefined): Promise<LiveState> {
+    const next = this.queue.then(() => this.update(work))
+    this.queue = next.then(
+      () => undefined,
+      () => undefined,
+    )
     return next
   }
 
-  private async update(chatId: string, workId: string): Promise<void> {
-    if (this.stopping) return
+  private async update(work: Work | undefined): Promise<LiveState> {
+    // A work's card hears each step; Reload newest hears the last, as the answer.
+    const report = (state: LiveState): LiveState => {
+      if (work !== undefined) this.report(work.chatId, work.workId, state)
+      return state
+    }
+    // The hub is stopping for launchd to start it again: a work accepted meanwhile goes live with the next one.
+    if (this.stopping) return { state: 'restarting', built: false }
     try {
       const head = await this.head()
       const sinceBuilt = await this.changed(this.store.get(BUILT))
@@ -150,7 +183,7 @@ export class Live {
       const restart = sync || sinceStart === null || sinceStart.some((path) => (path.startsWith('hub/src/') && !path.endsWith('.test.ts')) || path.startsWith('schematic/src/'))
 
       if (build) {
-        this.report(chatId, workId, { state: 'building' })
+        report({ state: 'building' })
         if (install) await this.run('npm', ['ci', '--no-audit', '--no-fund'], web)
         await this.buildWeb(web)
         this.store.set(BUILT, head)
@@ -158,22 +191,24 @@ export class Live {
       if (sync) await this.run('uv', ['sync', '--no-dev', '--inexact'], join(this.repo, 'schematic'))
       if (!restart) {
         this.running = head
-        return this.report(chatId, workId, { state: 'live', built: build, head })
+        return report({ state: 'live', built: build, head })
       }
       if (!this.supervised) {
         const reason =
           process.platform === 'win32'
             ? 'ops\\hub.ps1 does not keep this hub running, so restart it with ops\\hub.ps1 restart'
             : 'the hub runs without launchd here, so restart it yourself'
-        return this.report(chatId, workId, { state: 'manual', built: build, reason })
+        return report({ state: 'manual', built: build, reason })
       }
       this.stopping = true
-      this.store.set(RESTARTED, JSON.stringify({ chatId, workId }))
-      this.report(chatId, workId, { state: 'restarting', built: build })
-      // The card hears it first; launchd (ops\hub.ps1) starts the hub again.
+      // The next hub tells the work's card it runs it; Reload newest waits for that hub itself.
+      if (work !== undefined) this.store.set(RESTARTED, JSON.stringify(work))
+      const restarting = report({ state: 'restarting', built: build })
+      // The card, or Reload newest, hears it first; launchd (ops\hub.ps1) starts the hub again.
       setTimeout(() => this.restart(), 300).unref()
+      return restarting
     } catch (error) {
-      this.report(chatId, workId, { state: 'failed', error: (error as Error).message })
+      return report({ state: 'failed', error: (error as Error).message })
     }
   }
 

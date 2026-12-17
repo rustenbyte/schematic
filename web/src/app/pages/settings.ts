@@ -5,7 +5,7 @@ import { Live } from '../live';
 import { Notify, NotifySwitch } from '../notify';
 import { SidebarToggle } from '../sidebar-toggle';
 import { ThemeSwitch } from '../theme';
-import { ReloadNewest } from '../updates';
+import { AppUpdates, ReloadNewest } from '../updates';
 import { VoicePicker } from '../voice';
 
 /** The phone's Settings: this device's theme, notifications and voice, the hub's connection and newest version, and the help. */
@@ -52,7 +52,15 @@ import { VoicePicker } from '../voice';
         <div class="row setting">
           <span class="name">Version</span>
           <app-reload-newest />
-          <p class="note">Fetches the newest schematic from the hub and reloads. What you were typing stays.</p>
+          <p class="note">
+            Runs the newest schematic in the hub's folder: the hub rebuilds its web app and restarts where they changed, then the app reloads. What
+            you were typing stays.
+          </p>
+          @if (updates.problem(); as problem) {
+            <p class="note problem" [class.error]="problem.failed" role="status">
+              <app-icon [name]="problem.failed ? 'alert' : 'info'" [size]="14" /> {{ problem.text }}
+            </p>
+          }
         </div>
       </div>
 
@@ -74,6 +82,8 @@ import { VoicePicker } from '../voice';
     .name { font-size: var(--fs-md); font-weight: 550; color: var(--text-strong); }
     .note { grid-column: 1 / -1; margin: 0; font-size: var(--fs-sm); color: var(--muted); }
     .note.error { display: flex; align-items: center; gap: var(--s1); padding: 0; color: var(--danger); }
+    .note.problem { display: flex; align-items: flex-start; gap: var(--s1); }
+    .note.problem app-icon { flex: none; margin-top: 2px; }
     .conn { display: inline-flex; align-items: center; gap: var(--s2); font-size: var(--fs-ui); color: var(--muted); }
     .help { margin-top: var(--s6); }
     .link { color: var(--muted); }
@@ -84,4 +94,5 @@ import { VoicePicker } from '../voice';
 export class SettingsPage {
   protected readonly notify = inject(Notify);
   protected readonly live = inject(Live);
+  protected readonly updates = inject(AppUpdates);
 }

@@ -277,6 +277,7 @@ All routes live under `/api`. Every request that changes something needs `X-CI: 
 | | |
 | --- | --- |
 | `GET /api/me` | `{login, limits}` |
+| `GET /api/live`, `POST /api/live` | Reload newest: `{started}`, when the hub that answers started; `POST` (`{}`) first brings what runs up to the hub's folder as accepting schematic's own work does (below), and answers once the web app is built: `{state: 'live', built, head}`, `{state: 'restarting', built}` (the hub stops for launchd to start it again: the app waits for a hub with another `started`, then reloads), `{state: 'manual', built, reason}` or `{state: 'failed', error}`, each with `started`. 400 where the hub runs from no checkout of its own |
 | `GET /api/projects`, `GET /api/projects/:id` | projects with chat counts |
 | `GET /api/projects/:id/chats?archived=1`, `POST` the same path | list, create `{title?, model?, effort?, permissionMode?}` (the app sends `{}`) |
 | `GET /api/chats?archived=1` | every chat |
@@ -328,7 +329,9 @@ hub's database) and the one the hub started at. Where `web/` changed (its tests 
 `schematic/src/`, the engine's lockfile, which `uv sync --no-dev --inexact` installs first) it restarts: launchd starts
 it again (`ops/com.schematic.hub.plist`), and the next hub records that it runs the work. A hub launchd did not start
 is not restarted. The plugin needs neither: each chat loads it as it starts. The app asks for its new version once
-schematic runs the work, and offers to reload into it.
+schematic runs the work, and offers to reload into it. Reload newest (`POST /api/live`) does the same for no work in
+particular, so what a hub missed (one older than this, one stopped meanwhile, a folder brought up to date by hand) runs
+too: no card hears it, and the next hub has no work to tell.
 
 ### Maps
 
