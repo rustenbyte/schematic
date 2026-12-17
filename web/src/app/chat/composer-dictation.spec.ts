@@ -67,7 +67,7 @@ async function mount(options: { offered?: boolean; supported?: boolean; draft?: 
   fixture.componentInstance.said.subscribe((text) => said.push(text));
   const failed: string[] = [];
   let interrupts = 0;
-  fixture.componentInstance.send.subscribe((text) => sent.push(text));
+  fixture.componentInstance.send.subscribe((message) => sent.push(message.text));
   fixture.componentInstance.failed.subscribe((text) => failed.push(text));
   fixture.componentInstance.interrupt.subscribe(() => interrupts++);
   await fixture.whenStable();

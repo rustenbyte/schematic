@@ -73,6 +73,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
       { keys: ['Esc'], what: 'Stop Claude; while dictating, drop the recording; while an answer is read aloud, stop reading' },
       { keys: ['Shift+Tab'], what: 'The next permission mode, in the message box' },
       { keys: ['/'], what: 'Claude Code’s commands, at the start of a message: ↑ ↓ choose, Tab completes, Esc hides them' },
+      { keys: ['⌘V'], what: 'In the message box, a screenshot or files copied are attached to the message; text pastes as text' },
       { keys: ['Ctrl+O'], what: 'Verbose mode on or off' },
       { keys: ['Ctrl+M'], what: 'Dictate into the message box (in voice mode: speak to Claude): hold it while you talk, or tap it to start and again (or Enter) to stop. Esc cancels' },
       { keys: ['Y', 'A', 'N'], what: 'Allow, always allow, or deny the newest permission request, while the message box is empty' },
@@ -305,6 +306,12 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
             </li>
             <li>
               <strong>Screenshots</strong> and other images a tool brings back stay in sight under their step. Click one to see it full size.
+            </li>
+            <li>
+              <strong>Files</strong>: paste a screenshot into the message box (<kbd>⌘V</kbd>), drop files on the chat, or pick them with the paperclip
+              (on a phone: a photo, the camera or a file). They go to the Mac at once and show small in the box; × takes one out. Sent, the message
+              tells Claude where each is, and Claude reads them without asking. Up to 10 files a message, 25 MB each. The pictures show under your
+              message, any other file by its name. A workflow keeps its newest 50 files, and they go when it is archived.
             </li>
             <li>
               <strong>Context and cost</strong>: the meter in the top bar is how much of the context window the chat has used. The amount beside it is

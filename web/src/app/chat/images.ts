@@ -16,7 +16,7 @@ const SEVERAL = 180;
   imports: [Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="strip" [class.several]="images().length > 1">
+    <div class="strip" [class.several]="images().length > 1" [class.end]="end()">
       @for (image of images(); track image.id; let at = $index) {
         <button type="button" class="thumb" (click)="zoom.set(at)" [title]="'View ' + name(at)">
           <img
@@ -45,6 +45,7 @@ const SEVERAL = 180;
   styles: `
     :host { display: block; }
     .strip { display: flex; flex-wrap: wrap; gap: var(--s2); }
+    .strip.end { justify-content: flex-end; }
     .thumb { display: block; flex: 0 1 auto; max-width: 100%; padding: 0; border: 1px solid var(--border); border-radius: var(--r-sm); background: repeating-conic-gradient(var(--surface-2) 0 25%, var(--surface) 0 50%) 0 0 / 16px 16px; overflow: hidden; cursor: zoom-in; transition: border-color var(--t-fast) var(--ease); }
     .thumb:hover { border-color: var(--border-strong); }
     .thumb img { display: block; max-width: 100%; height: auto; max-height: 360px; }
@@ -62,6 +63,8 @@ export class Images {
   readonly images = input.required<readonly ImageRef[]>();
   /** What they are, for their alt text: the file read, or "Image". */
   readonly label = input('Image');
+  /** Lined up at the end, under a message of the person's. */
+  readonly end = input(false);
   private readonly api = inject(Api);
   protected readonly zoom = signal<number | null>(null);
   private readonly dialog = viewChild<ElementRef<HTMLDialogElement>>('dialog');
@@ -80,7 +83,7 @@ export class Images {
   }
 
   protected url(image: ImageRef): string {
-    return this.api.imageUrl(image.id);
+    return image.src ?? this.api.imageUrl(image.id);
   }
 
   protected name(at: number): string {

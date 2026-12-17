@@ -52,6 +52,9 @@ hub ─ 127.0.0.1:4410…4419  a port of its own for each chat's running app (it
   image file Claude read) stays in sight under its step, even in a quiet chat, sized to fit; a click shows it full size
   (arrow keys go through several, Escape closes). Each chat's Claude knows this: asked for a screenshot, it reads the
   file so that you see it. The hub keeps the pictures in its database.
+- **Files to Claude**: paste a screenshot into the message box, drop files on the chat, or pick them with the paperclip
+  (on a phone: a photo or the camera). Each goes to the hub at once; the message names where it is, and Claude reads it
+  without asking. Pictures show under your message.
 - **Workflows and their views**: the sidebar lists each project's workflows, nothing else. A workflow's top bar holds
   its views, **Chat · App · Schema · Files · GitHub** (⌥1–⌥5), and every view is the workflow's own: its app, its
   worktree's files, what its Claude shows. Beside the chat the dock holds its changes and console; beside its other

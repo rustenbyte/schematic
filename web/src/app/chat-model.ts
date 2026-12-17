@@ -1,9 +1,10 @@
 import type { AppShow, ChatEvent, Checkout, Delta, FilesShow, GitHubShow, GoingLive, MapShow, SurfaceName, WorkCommit, WorkFile, WorkMap } from './api';
+import { type AttachedFile, splitAttached } from './chat/attached';
 
 export type Hunk = { oldStart: number; oldLines: number; newStart: number; newLines: number; lines: string[] };
 
 /** An image a tool result held, as the hub keeps it: a screenshot, an image file Claude read. */
-export type ImageRef = { id: string; type: string; width?: number; height?: number };
+export type ImageRef = { id: string; type: string; width?: number; height?: number; /** Where it is, where not among the hub's images (a file attached). */ src?: string };
 
 export type ToolResult = {
   ok: boolean;
@@ -56,7 +57,8 @@ export type ToolItem = { kind: 'tool'; key: string; id: string; tool: string; in
 
 /** One thing the chat view shows. */
 export type Item =
-  | { kind: 'prompt'; key: string; text: string; command: boolean; origin: string; at: number; spoken: boolean }
+  /** The person's message: its own words, and the files it names as attached (their lines taken out of the words). */
+  | { kind: 'prompt'; key: string; text: string; command: boolean; origin: string; at: number; spoken: boolean; files: AttachedFile[] }
   | { kind: 'text'; key: string; text: string; streaming: boolean; agent: boolean }
   | { kind: 'thinking'; key: string; text: string; agent: boolean }
   | ToolItem
@@ -333,7 +335,8 @@ export class ChatModel {
         // Claude Code telling Claude that a background task ended, in a message of the person's: not theirs, and
         // nothing said to them.
         if (origin === 'task-notification') return;
-        list.push({ kind: 'prompt', key: `p${event.seq}`, text, command: text.startsWith('/'), origin, at: event.at, spoken: data['spoken'] === true });
+        const { text: words, files } = splitAttached(text);
+        list.push({ kind: 'prompt', key: `p${event.seq}`, text: words, command: text.startsWith('/'), origin, at: event.at, spoken: data['spoken'] === true, files });
         return;
       }
       case 'text': {

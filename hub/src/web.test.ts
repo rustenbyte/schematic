@@ -107,7 +107,12 @@ test('a new project: where it goes, the repositories to clone (those here open),
   const config = join(r.dir, 'gitconfig')
   await writeFile(config, '[user]\n\tname = Test\n\temail = test@example.com\n[commit]\n\tgpgsign = false\n')
   process.env.GIT_CONFIG_GLOBAL = config
-  const made = await call({ method: 'POST', path: '/api/projects', headers: app, body: { from: 'new', name: 'notes', description: 'Things' } }).finally(() => delete process.env.GIT_CONFIG_GLOBAL)
+  // Git for Windows names a first branch of its own (`init.defaultBranch`) in the system's config: the test has none.
+  if (process.platform === 'win32') process.env.GIT_CONFIG_NOSYSTEM = '1'
+  const made = await call({ method: 'POST', path: '/api/projects', headers: app, body: { from: 'new', name: 'notes', description: 'Things' } }).finally(() => {
+    delete process.env.GIT_CONFIG_GLOBAL
+    if (process.platform === 'win32') delete process.env.GIT_CONFIG_NOSYSTEM
+  })
   assert.equal(made.status, 200)
   const notes = made.body as { id: string; name: string; path: string; branch: string; github: string | null }
   assert.deepEqual({ name: notes.name, path: notes.path, branch: notes.branch, github: notes.github }, { name: 'notes', path: join(r.dir, 'projects', 'notes'), branch: 'main', github: null })
