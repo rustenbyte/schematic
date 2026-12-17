@@ -13,6 +13,7 @@ import { ProjectFiles } from './files.ts'
 import { type GitHub, type GitHubEvent, readGitHubEdit } from './github.ts'
 import { IMAGE_LIMIT } from './images.ts'
 import { readBytes, readJson } from './link.ts'
+import type { Live } from './live.ts'
 import { readMarkup, tellMarkup } from './markup.ts'
 import type { MapEvent, Maps } from './maps.ts'
 import { type Project, scanProjects } from './projects.ts'
@@ -21,6 +22,8 @@ import type { Store } from './store.ts'
 import { SPEECH_LIMIT, type Speech } from './speech.ts'
 import type { ShowEvent, Surfaces } from './surfaces.ts'
 
+/** When this hub started: Reload newest knows the hub launchd starts again by another. */
+const STARTED = Math.round(performance.timeOrigin)
 /** A message of marks may bring the picture of a drawing, in base 64: an image's limit and a third more. */
 const MARKUP_BODY = Math.ceil((IMAGE_LIMIT * 4) / 3) + 1024 * 1024
 
@@ -107,10 +110,12 @@ export class Web {
   private readonly apps: Apps
   private readonly acceptance: Acceptance
   private readonly chains: Chains | undefined
+  /** schematic going live with its folder (Reload newest); none where the hub runs from no checkout of its own. */
+  private readonly live: Live | undefined
   /** The app's streams open now: none, and nobody is looking at anything. */
   private streams = 0
 
-  constructor(chats: Chats, store: Store, config: Config, push: Push, maps: Maps, surfaces: Surfaces, github: GitHub, speech: Speech, apps: Apps, acceptance: Acceptance, chains?: Chains) {
+  constructor(chats: Chats, store: Store, config: Config, push: Push, maps: Maps, surfaces: Surfaces, github: GitHub, speech: Speech, apps: Apps, acceptance: Acceptance, chains?: Chains, live?: Live) {
     this.chats = chats
     this.store = store
     this.config = config
@@ -122,6 +127,7 @@ export class Web {
     this.apps = apps
     this.acceptance = acceptance
     this.chains = chains
+    this.live = live
     this.define()
   }
 
@@ -484,6 +490,13 @@ export class Web {
       if (body.chat !== null && typeof body.chat !== 'string') throw new UserError('chat must be text or null')
       this.push.watch(client, body.chat)
       return null
+    })
+    // Reload newest: the hub brought up to its folder first (live.ts), its web app built and the hub restarted where they
+    // changed, for launchd to start it again. `started` tells the hub that answers from the next one.
+    this.route('GET', '/api/live', async () => ({ started: STARTED }))
+    this.route('POST', '/api/live', async () => {
+      if (this.live?.checkout !== true) throw new UserError('this hub runs from no checkout of schematic')
+      return { ...(await this.live.refresh()), started: STARTED }
     })
     this.route('GET', '/api/usage', async (context) => {
       const days = Math.min(90, Math.max(1, Number(context.url.searchParams.get('days') ?? 14)))

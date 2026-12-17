@@ -85,6 +85,15 @@ test('a change without the app header is refused, so another site cannot send pr
   assert.equal(foreign.status, 403)
 })
 
+test('Reload newest asks the hub when it started, and only the app has it brought up to its folder', async () => {
+  const asked = await call({ path: '/api/live' })
+  assert.equal(asked.status, 200)
+  assert.equal(typeof (asked.body as { started: unknown }).started, 'number')
+  assert.equal((await call({ method: 'POST', path: '/api/live', body: {} })).status, 403)
+  // A hub that runs from no checkout of its own has nothing to bring up: the app reloads all the same.
+  assert.deepEqual(await call({ method: 'POST', path: '/api/live', headers: app, body: {} }), { status: 400, body: { error: 'this hub runs from no checkout of schematic' } })
+})
+
 test('a page elsewhere cannot make the hub read: not another site, not an app on another port of this machine', async () => {
   assert.equal((await call({ path: '/api/chats', headers: { 'sec-fetch-site': 'cross-site' } })).status, 403)
   assert.equal((await call({ path: '/api/chats', headers: { 'sec-fetch-site': 'same-site' } })).status, 403)

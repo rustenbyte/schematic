@@ -39,8 +39,8 @@ apps.follow(chats)
 surfaces.register(appSurface(apps))
 const proxy = new AppProxy(config, apps)
 apps.useSlots(await proxy.listen())
-// schematic's own accepted work goes live: the web app built, the hub restarted where its code changed, for launchd to
-// start again, or on Windows ops\hub.ps1. Its code is loaded there only.
+// schematic's own accepted work goes live, and so does Reload newest: the web app built, the hub restarted where its code
+// changed, for launchd to start again, or on Windows ops\hub.ps1. Its code is loaded there only.
 const supervised = process.platform === 'win32' ? (await import('./kept-windows.ts')).keptByScript() : keptAlive()
 const live = new Live(store, chats, { repo: resolve(import.meta.dirname, '../..'), supervised, restart: () => shutdown() })
 await live.open()
@@ -53,7 +53,7 @@ const chains = new Chains(store, chats, acceptance, { notify: (notice) => void p
 push.listen(chats, (chatId) => chains.unattended(chatId))
 const link = await serveLink(chats, surfaces, acceptance, chains)
 const speech = new Speech(config)
-const site = new Web(chats, store, config, push, maps, surfaces, github, speech, apps, acceptance, chains)
+const site = new Web(chats, store, config, push, maps, surfaces, github, speech, apps, acceptance, chains, live)
 const web = await site.listen()
 // GitHub in sight is read again after a turn and every two minutes: only while the app is open somewhere.
 github.follow(chats, (path) => site.watched() && surfaces.open(path, 'github'))

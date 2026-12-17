@@ -586,7 +586,8 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
             <li>The phone reaches the Mac over your tailnet. Add the app to the Home Screen.</li>
             <li>
               A new version of the app comes in by itself: while you are away from it, or with Reload when it says it was updated.
-              <strong>Reload newest</strong> in Settings fetches it at once. What you were typing stays.
+              <strong>Reload newest</strong> in Settings runs the newest schematic at once, restarting the hub where its code changed. What you
+              were typing stays.
             </li>
             <li>
               The tab bar at the foot holds what the Mac's sidebar does: <strong>Workflows</strong> (what needs you, every workflow, and New
@@ -647,8 +648,10 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               <strong>Theme</strong>: Paper (light), Blueprint (dark), or the system's choice; at the foot of the sidebar, or in the phone's Settings.
             </li>
             <li>
-              <strong>Reload newest</strong>, under Version at the foot of the sidebar or in the phone's Settings: fetches the newest schematic
-              from the hub and reloads, without waiting for it to come in by itself. What you were typing stays.
+              <strong>Reload newest</strong>, under Version at the foot of the sidebar or in the phone's Settings: runs the newest schematic in
+              the hub's folder and reloads, without waiting for it to come in by itself. The hub rebuilds its web app where that changed and
+              restarts where its own code did, so work merged outside the app, or that the hub missed, runs too. Where the hub cannot restart
+              itself, it says so under the button. What you were typing stays.
             </li>
             <li>
               The hub's settings are in <code>~/.schematic/config.json</code>: <code>roots</code> and <code>pinned</code> for the projects,
