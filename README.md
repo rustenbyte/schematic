@@ -120,7 +120,8 @@ hub ─ 127.0.0.1:4410…4419  a port of its own for each chat's running app (it
   **Accept changes** merges the pull request at the commit you were shown and brings the project's folder up to date;
   **Send back** (N) tells Claude what to change, as your own message. Claude never merges. Work on schematic itself
   goes live as it is accepted: the hub rebuilds its web app where that changed and restarts where its own code did,
-  and the card says when schematic runs it.
+  and the card says when schematic runs it. **Reload newest** (under Version) does the same for whatever is in the
+  hub's folder, then reloads the app.
 - **Chains of workflows.** A milestone's packages, each building on the one before, run one after another without you,
   each in a workflow of its own so each starts with a clean context. Ask a workflow to plan the work as a chain: Claude
   reads the milestone, its issues and the code and drafts it (`chain_plan`), its steps going into one branch, the

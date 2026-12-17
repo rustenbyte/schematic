@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { LAUNCH_ELSEWHERE } from './apps.ts'
 import { type Rig, rig } from './testing.ts'
-import { branchFor, canBranch, currentBranch, makeWorktree, moveWorktree, nameBranch, removeWorktree, restoreWorktree, worktreePath } from './worktrees.ts'
+import { branchFor, canBranch, catchUp, currentBranch, makeWorktree, moveWorktree, nameBranch, removeWorktree, restoreWorktree, worktreePath } from './worktrees.ts'
 
 const git = (cwd: string, ...args: string[]): string =>
   execFileSync('git', ['-C', cwd, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args], {
@@ -67,12 +67,15 @@ test('only the top of a repository with a commit gets worktrees', async () => {
   assert.equal(await canBranch(join(dir, 'empty')), false)
 })
 
-test("a chat's worktree starts from the remote's main as merged last, on a branch of its own that tracks nothing", async () => {
+test("a chat's worktree starts at once from the remote's main as fetched before, on a branch of its own that tracks nothing, and catches up with what was merged last", async () => {
   const made = await makeWorktree(project, 'abc123')
   assert.equal(made.path, worktreePath(project, 'abc123'))
   assert.equal(made.path, join(project, '.claude', 'worktrees', 'abc123'))
-  assert.deepEqual([made.branch, made.base], ['chat/abc123', 'origin/main'])
+  assert.deepEqual([made.branch, made.base, made.at], ['chat/abc123', 'origin/main', git(project, 'rev-parse', 'HEAD')])
+  assert.equal(await readFile(join(made.path, 'README.md'), 'utf8'), 'one\n')
+  assert.equal(await catchUp(project, made), true)
   assert.equal(await readFile(join(made.path, 'README.md'), 'utf8'), 'two\n')
+  assert.equal(await catchUp(project, made), false)
   assert.equal(await currentBranch(made.path), 'chat/abc123')
   assert.throws(() => git(made.path, 'rev-parse', '--abbrev-ref', '@{upstream}'))
   // The project's own folder is left as it was, and does not list the worktrees as new files.
@@ -86,6 +89,26 @@ test("a chat's worktree starts from the remote's main as merged last, on a branc
   assert.equal(await readFile(join(made.path, '.env'), 'utf8'), 'SECRET=1\n')
 })
 
+test('a new worktree catches up only while nothing was done in it', async () => {
+  const changed = await makeWorktree(project, 'c1')
+  await writeFile(join(changed.path, 'README.md'), 'mine\n')
+  assert.equal(await catchUp(project, changed), false)
+  assert.equal(await readFile(join(changed.path, 'README.md'), 'utf8'), 'mine\n')
+
+  const committed = await makeWorktree(project, 'c2')
+  await writeFile(join(committed.path, 'work.txt'), 'work\n')
+  git(committed.path, 'add', '.')
+  git(committed.path, 'commit', '-q', '-m', 'Work')
+  const work = git(committed.path, 'rev-parse', 'HEAD')
+  assert.equal(await catchUp(project, committed), false)
+  assert.equal(git(committed.path, 'rev-parse', 'HEAD'), work)
+
+  // Its chat sent something meanwhile: Claude may be at work in it.
+  const sent = await makeWorktree(project, 'c3')
+  assert.equal(await catchUp(project, sent, () => false), false)
+  assert.equal(git(sent.path, 'rev-parse', 'HEAD'), sent.at)
+})
+
 test('without a remote, the worktree starts from what the project has checked out', async () => {
   const local = join(dir, 'local')
   git(dir, 'init', '-q', '-b', 'trunk', local)
@@ -95,6 +118,7 @@ test('without a remote, the worktree starts from what the project has checked ou
   const made = await makeWorktree(local, 'x1')
   assert.equal(made.base, 'HEAD')
   assert.equal(git(made.path, 'rev-parse', 'HEAD'), git(local, 'rev-parse', 'HEAD'))
+  assert.equal(await catchUp(local, made), false)
 })
 
 test("the branch takes the chat's title once, while nobody pushed it, and never another chat's name", async () => {
@@ -153,6 +177,7 @@ test('a workflow moves onto the branch its work builds on, in place, with its ch
   const tip = await release()
   const made = await makeWorktree(project, 'm1')
   assert.equal(made.baseName, 'main')
+  await catchUp(project, made)
   await writeFile(join(made.path, 'README.md'), 'mine\n')
   await writeFile(join(made.path, 'notes.txt'), 'draft\n')
   const moved = await moveWorktree(project, made.path, 'main', 'release/2.0')
@@ -251,6 +276,22 @@ chatsTest('the few words of its first message name its branch, and archiving put
   await r.chats.start(chat.id)
   assert.equal(await currentBranch(chat.worktree!), 'chat/fix-the-toolbar')
   assert.equal(r.terminal.started.at(-1)!.cwd, chat.worktree)
+})
+
+chatsTest("a new workflow does not wait for the remote: its worktree catches up after, while nothing was sent in it", async () => {
+  const quiet = await r.chats.create({ projectPath: project })
+  assert.equal(git(quiet.worktree!, 'log', '-1', '--format=%s'), 'one')
+  // Choosing what it builds on waits for the catch-up.
+  assert.match(await r.chats.chooseBase(quiet.id, { branch: 'main', why: '' }), /its worktree is on origin\/main already \(\S+ "two"\)/)
+  assert.equal(await readFile(join(quiet.worktree!, 'README.md'), 'utf8'), 'two\n')
+
+  const seed = join(dir, 'seed')
+  await writeFile(join(seed, 'README.md'), 'three\n')
+  git(seed, 'commit', '-q', '-am', 'three')
+  git(seed, 'push', '-q', remote, 'main')
+  const sent = await r.chats.create({ projectPath: project })
+  await r.chats.send(sent.id, 'Fix the toolbar')
+  assert.match(await r.chats.chooseBase(sent.id, { branch: 'main', why: '' }), /its worktree now starts from origin\/main as fetched just now \(\S+ "three"\)/)
 })
 
 chatsTest('a new workflow left with nothing sent goes with its worktree and branch; one whose worktree has changes stays', async () => {
@@ -385,4 +426,13 @@ windowsTest('on Windows a new chat in a folder that is no repository starts in t
   await r.chats.prepared(chat.id)
   assert.deepEqual([r.chats.get(chat.id).worktree, r.terminal.started.map((started) => started.cwd)], [null, [plain]])
   assert.doesNotMatch(JSON.stringify(r.chats.events(chat.id)), /worktree/)
+})
+
+windowsTest('on Windows a worktree made after its chat was answered for catches up with the remote, as any other', async () => {
+  const chat = await r.chats.create({ projectPath: project, atOnce: true })
+  await r.chats.prepared(chat.id)
+  const quiet = r.chats.get(chat.id)
+  // Made from the remote's main as fetched before; choosing what it builds on waits for the catch-up.
+  assert.match(await r.chats.chooseBase(quiet.id, { branch: 'main', why: '' }), /its worktree is on origin\/main already \(\S+ "two"\)/)
+  assert.equal(await readFile(join(quiet.worktree!, 'README.md'), 'utf8'), 'two\n')
 })

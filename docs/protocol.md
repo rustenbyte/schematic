@@ -189,7 +189,9 @@ surfaces asks there.
 What a workflow builds on: Claude settles the branch its work belongs on with the plugin's `workflow_base {branch,
 why}`, which posts `{branch, why}` here. The plugin offers it to a chat in a worktree of its own (`CI_PROJECT`), and the
 hub allows it with `--allowedTools`; it never asks. A new workflow's worktree starts on the remote's default branch
-(the chat's `base`, with `baseChosen` false), and the plugin tells Claude at the session's start (`CI_CHOOSE_BASE`) to
+(the chat's `base`, with `baseChosen` false) as fetched before, so that the workflow opens without waiting for the
+remote; the hub fetches it then and moves the worktree forward while nothing is sent in the chat and nothing changed in
+it (choosing a base, archiving and discarding wait for that). The plugin tells Claude at the session's start (`CI_CHOOSE_BASE`) to
 choose before it changes anything; once chosen, it tells the branch (`CI_BASE`) and to open the pull request into it.
 
 The hub moves the worktree onto `<remote>/<branch>` as fetched just then, in place: already there with only its own
@@ -277,7 +279,9 @@ All routes live under `/api`. Every request that changes something needs `X-CI: 
 | | |
 | --- | --- |
 | `GET /api/me` | `{login, limits}` |
-| `GET /api/projects`, `GET /api/projects/:id` | projects with chat counts |
+| `GET /api/live`, `POST /api/live` | Reload newest: `{started}`, when the hub that answers started; `POST` (`{}`) first brings what runs up to the hub's folder as accepting schematic's own work does (below), and answers once the web app is built: `{state: 'live', built, head}`, `{state: 'restarting', built}` (the hub stops for launchd to start it again: the app waits for a hub with another `started`, then reloads), `{state: 'manual', built, reason}` or `{state: 'failed', error}`, each with `started`. 400 where the hub runs from no checkout of its own |
+| `GET /api/projects`, `GET /api/projects/:id` | projects with chat counts; in the list each has `place`: where the person put it (0 first), or null |
+| `PUT /api/projects/order` | the person's order of the projects `{ids}`, first to last (at most 500, each `[\w-]`): kept in the store (`projects.order`), the same on every device; any project not in it comes after |
 | `GET /api/projects/:id/chats?archived=1`, `POST` the same path | list, create `{title?, model?, effort?, permissionMode?}` (the app sends `{}`). A hub on Windows answers before the chat's worktree is made: the chat is `starting` with `preparing: true` and its `workdir` still the project's folder, until a `chat` on the stream brings its worktree |
 | `GET /api/chats?archived=1` | every chat |
 | `GET` and `PATCH /api/chats/:id` | a chat; change `{title?, verbose?}` (rename, or every step shown) |
@@ -328,7 +332,9 @@ hub's database) and the one the hub started at. Where `web/` changed (its tests 
 `schematic/src/`, the engine's lockfile, which `uv sync --no-dev --inexact` installs first) it restarts: launchd starts
 it again (`ops/com.schematic.hub.plist`), and the next hub records that it runs the work. A hub launchd did not start
 is not restarted. The plugin needs neither: each chat loads it as it starts. The app asks for its new version once
-schematic runs the work, and offers to reload into it.
+schematic runs the work, and offers to reload into it. Reload newest (`POST /api/live`) does the same for no work in
+particular, so what a hub missed (one older than this, one stopped meanwhile, a folder brought up to date by hand) runs
+too: no card hears it, and the next hub has no work to tell.
 
 ### Maps
 
@@ -348,7 +354,7 @@ schematic runs the work, and offers to reload into it.
 | `GET /api/projects/:id/app?chat=` | `{chatId, workdir, servers, error, print, unconfirmed, run}`: the chat's app. `servers` are the names its launch file gives, `error` why it gives none; `print` names the launch file's commands as they are now, and `unconfirmed` lists them, a line each, while the person has not started them in this project before (else null); `run` is null when it is not running, else `{servers: [{name, cwd, port, state, code, output}], shown, slot, problems: [{at, kind, text}], startedAt}` |
 | `POST /api/projects/:id/app/start`, `…/restart`, `…/stop` | with `{chat}`: runs the chat's app (unless it runs), runs it anew, or stops it; answers the app. Commands that are `unconfirmed` start only with `{chat, print}`, the print of the commands the person was shown: without it, or with one the launch file no longer has, nothing starts or stops, and the app answered says which commands wait |
 | `POST /api/projects/:id/app/server` | with `{chat, server}`: shows that server of the app on its slot |
-| `POST /api/chats/:id/markup` | `{path, title, frame, marks, picture?}`: the person's marks on the chat's app, sent. Up to 20 marks (`{id, n, kind, note, targets, changes, anchor, points, box, shape, path}`, as the overlay has them); `picture` a PNG, JPEG or WebP in base 64 (up to 8 MiB), known by its bytes. The hub keeps the picture in `shots/<chat>` of its data (the chat's newest 12, gone when it is archived; claude starts allowed to read that folder, `Read(//<folder>/**)` in `--allowedTools`, so it reads them without asking; a folder added with `--add-dir` would ask the person to trust it at every start) and the last five sends in memory, for `sight?mark=`, then queues one message, as the person's: `Marked up on the app, <path> (<w>×<h>):`, a line for each mark, and the picture's file. Answers the chat |
+| `POST /api/chats/:id/markup` | `{path, title, frame, marks, picture?}`: the person's marks on the chat's app, sent. Up to 20 marks (`{id, n, kind, note, targets, changes, anchor, points, box, shape, path}`, as the overlay has them); `picture` a PNG, JPEG or WebP in base 64 (up to 8 MiB), known by its bytes. The hub keeps the picture in `shots/<chat>` of its data (the chat's newest 12, gone when it is archived; claude starts allowed to read that folder, `Read(//<folder>/**)` in `--allowedTools`, so it reads them without asking; a folder added with `--add-dir` would ask the person to trust it at every start) and the last five sends in memory, for `sight?mark=`, then queues one message, as the person's: `Marked up on the app, <path> (<w>×<h>):`, a line for each mark, the picture's file, and that moves and drawings are by hand: what they mean counts, not their pixels. Answers the chat |
 
 A chat's app is what `.claude/launch.json` in its worktree names (the file Claude Code's desktop app reads, comments
 allowed): each configuration with `runtimeExecutable` and `runtimeArgs`, or `program` and `args` (run with node), in

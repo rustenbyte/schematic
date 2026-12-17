@@ -20,6 +20,7 @@ const ICONS: Record<IconName, readonly string[]> = {
   x: ['M18 6L6 18', 'M6 6l12 12'],
   check: ['M20 6L9 17l-5-5'],
   'arrow-up': ['M12 19V5', 'M5 12l7-7 7 7'],
+  'arrow-down': ['M12 5v14', 'M19 12l-7 7-7-7'],
   more: [dot(5, 12), dot(12, 12), dot(19, 12)],
   search: ['M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z', 'M20 20l-4-4'],
   terminal: ['M4 17l6-6-6-6', 'M12 19h8'],
@@ -84,7 +85,7 @@ const ICONS: Record<IconName, readonly string[]> = {
 };
 
 export type IconName =
-  | 'chevron-left' | 'chevron-right' | 'chevron-down' | 'plus' | 'minus' | 'x' | 'check' | 'arrow-up' | 'more' | 'search'
+  | 'chevron-left' | 'chevron-right' | 'chevron-down' | 'plus' | 'minus' | 'x' | 'check' | 'arrow-up' | 'arrow-down' | 'more' | 'search'
   | 'terminal' | 'diff' | 'file' | 'pencil' | 'globe' | 'bolt' | 'list' | 'agent' | 'sparkle' | 'shield' | 'alert'
   | 'info' | 'x-circle' | 'check-circle' | 'question' | 'folder' | 'branch' | 'chat' | 'thumbs-up' | 'thumbs-down' | 'grid' | 'gauge' | 'copy' | 'archive'
   | 'play' | 'power' | 'stop' | 'logo' | 'panel' | 'sun' | 'moon' | 'monitor' | 'folder-open' | 'code' | 'goto'

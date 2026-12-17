@@ -14,7 +14,7 @@ import { Live } from './live';
 import { Notify, NotifySwitch } from './notify';
 import { VoicePicker } from './voice';
 import { ThemeSwitch } from './theme';
-import { ReloadNewest } from './updates';
+import { AppUpdates, ReloadNewest } from './updates';
 import { views, workflowLink } from './workbench/views';
 import { Workspace, type ProjectSummary } from './workspace';
 
@@ -128,6 +128,11 @@ const OPEN_KEY = 'ci.sidebar.open';
       <div class="setting"><span>Notifications</span><app-notify-switch /></div>
       <div class="setting" title="The voice that reads Claude's answers in voice mode (a workflow's menu)"><span>Voice</span><app-voice-picker /></div>
       <div class="setting"><span>Version</span><app-reload-newest /></div>
+      @if (updates.problem(); as problem) {
+        <p class="setting-note" [class.failed]="problem.failed" role="status">
+          <app-icon [name]="problem.failed ? 'alert' : 'info'" [size]="12" /><span>{{ problem.text }}</span>
+        </p>
+      }
       @if (notify.error()) {
         <p class="setting-error">{{ notify.error() }}</p>
       }
@@ -190,6 +195,11 @@ const OPEN_KEY = 'ci.sidebar.open';
     .foot { flex: none; border-top: 1px solid var(--border); padding: var(--s2) var(--s2) calc(var(--s2) + var(--bottom)); }
     .setting { display: flex; align-items: center; justify-content: space-between; padding: var(--s1) var(--s1) 0 10px; font-size: var(--fs-xs); font-weight: 600; color: var(--faint); }
     .setting-error { margin: var(--s1) var(--s1) 0 10px; font-size: var(--fs-xs); color: var(--danger); }
+    /* Why Reload newest did not reload: in words, with one mark. */
+    .setting-note { display: flex; align-items: flex-start; gap: 6px; margin: var(--s1) var(--s1) 0 10px; font-size: var(--fs-xs); color: var(--muted); }
+    .setting-note app-icon { flex: none; margin-top: 2px; color: var(--faint); }
+    .setting-note.failed app-icon { color: var(--danger); }
+    .setting-note span { min-width: 0; overflow-wrap: anywhere; }
     .action-error { display: flex; align-items: flex-start; gap: var(--s1); }
     .action-error span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
     .dismiss { display: inline-flex; flex: none; padding: 2px; border: 0; border-radius: var(--r-sm); background: none; color: inherit; }
@@ -202,6 +212,7 @@ export class Sidebar {
   protected readonly live = inject(Live);
   protected readonly workspace = inject(Workspace);
   protected readonly notify = inject(Notify);
+  protected readonly updates = inject(AppUpdates);
   private readonly router = inject(Router);
   private readonly api = inject(Api);
   private readonly actions = inject(ChatActions);
@@ -284,6 +295,8 @@ export class Sidebar {
       'separator',
       { label: this.isOpen(project.id) ? 'Hide workflows' : 'Show workflows', icon: 'chat', run: () => this.toggle(project.id) },
       { label: 'Copy path', icon: 'copy', run: () => void copyText(project.path) },
+      'separator',
+      ...this.workspace.placeMenu(project.id),
     ];
   }
 

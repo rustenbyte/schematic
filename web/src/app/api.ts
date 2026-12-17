@@ -68,6 +68,8 @@ export type Project = {
   running: number;
   waiting: number;
   updatedAt: number;
+  /** Where the person put it among the projects (0 first), or null where they have not; a hub before the order has none. */
+  place?: number | null;
 };
 
 /** A branch of a project: one of its folder's own (`remote` null), or a remote's as last fetched. */
@@ -366,6 +368,8 @@ export type GoingLive =
   | { state: 'live'; built: boolean; head: string }
   | { state: 'manual'; built: boolean; reason: string }
   | { state: 'failed'; error: string };
+/** Reload newest's answer: where the hub stands, brought up to its folder, and when the hub that answers started. */
+export type BroughtUp = Exclude<GoingLive, { state: 'building' }> & { started: number };
 
 export type Answer = { allow: boolean; always?: boolean; answers?: string[]; message?: string };
 
@@ -424,6 +428,14 @@ export class Api {
   me() {
     return this.call<{ login: string | null; limits: Limits | null; speech?: boolean }>('GET', '/api/me');
   }
+  /** Reload newest: the hub brought up to its folder, its web app built and itself restarted where they changed. */
+  bringUp() {
+    return this.call<BroughtUp>('POST', '/api/live', {});
+  }
+  /** When the hub that answers started: one launchd started again answers another. */
+  hubStarted() {
+    return this.call<{ started: number }>('GET', '/api/live').then((hub) => hub.started);
+  }
   /** What was said in a recording (a 16 kHz mono WAV), transcribed on the Mac; `project` adds its name to the words expected. */
   async transcribe(recording: Blob, project?: string): Promise<string> {
     const query = project === undefined ? '' : `?project=${encodeURIComponent(project)}`;
@@ -439,6 +451,10 @@ export class Api {
   }
   projects() {
     return this.call<Project[]>('GET', '/api/projects');
+  }
+  /** The order of the projects the person put them in, first to last, kept on the hub for every device. */
+  projectOrder(ids: readonly string[]) {
+    return this.call<{ ids: string[] }>('PUT', '/api/projects/order', { ids });
   }
   project(id: string) {
     return this.call<Project>('GET', `/api/projects/${id}`);

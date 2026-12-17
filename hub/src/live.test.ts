@@ -206,3 +206,59 @@ test('a web app never built here is built', async () => {
   await hub.follow(chat.id, 'w1')
   assert.deepEqual(ran, ['npm run build -- --output-path=dist/.next in web'])
 })
+
+test('Reload newest restarts a hub older than its folder, for no work: no card hears it, and the next hub has none to tell', async () => {
+  const hub = live()
+  await hub.open()
+  await commit({ 'hub/src/chats.ts': 'two' })
+  assert.equal(hub.checkout, true)
+  assert.deepEqual(await hub.refresh(), { state: 'restarting', built: false })
+  await new Promise((done) => setTimeout(done, 400))
+  assert.equal(restarts, 1)
+  assert.deepEqual(states(), [])
+  assert.equal(r.store.get('live.restart') ?? '', '')
+  // Asked again while it stops, it says so and does nothing more.
+  assert.deepEqual(await hub.refresh(), { state: 'restarting', built: false })
+  await new Promise((done) => setTimeout(done, 400))
+  assert.equal(restarts, 1)
+})
+
+test('Reload newest builds a web app older than its folder, and a hub that runs it already stays', async () => {
+  const hub = live()
+  await hub.open()
+  const head = await commit({ 'web/src/app.ts': 'two' })
+  assert.deepEqual(await hub.refresh(), { state: 'live', built: true, head })
+  assert.equal(await readFile(join(repo, 'web/dist/web/browser/index.html'), 'utf8'), 'new')
+  assert.deepEqual(await hub.refresh(), { state: 'live', built: false, head })
+  assert.deepEqual(ran, ['npm run build -- --output-path=dist/.next in web'])
+  await new Promise((done) => setTimeout(done, 400))
+  assert.equal(restarts, 0)
+  assert.deepEqual(states(), [])
+})
+
+test('Reload newest on a hub nothing starts again says to restart it, and a failed step says why', async () => {
+  const hub = live(false)
+  await hub.open()
+  await commit({ 'hub/src/chats.ts': 'two' })
+  const manual = await hub.refresh()
+  assert.equal(manual.state, 'manual')
+  assert.equal(restarts, 0)
+
+  const kept = live()
+  await kept.open()
+  await commit({ 'web/src/app.ts': 'three', 'hub/src/chats.ts': 'three' })
+  building = 'fails'
+  assert.deepEqual(await kept.refresh(), { state: 'failed', error: 'npm run: ✘ [ERROR] TS2322: Type of nothing' })
+  await new Promise((done) => setTimeout(done, 400))
+  assert.equal(restarts, 0)
+})
+
+test('a work and Reload newest at once go one after the other: the second finds nothing left to do', async () => {
+  const hub = live()
+  await hub.open()
+  const head = await commit({ 'web/src/app.ts': 'two' })
+  const [, refreshed] = await Promise.all([hub.follow(chat.id, 'w1'), hub.refresh()])
+  assert.deepEqual(refreshed, { state: 'live', built: false, head })
+  assert.deepEqual(ran, ['npm run build -- --output-path=dist/.next in web'])
+  assert.deepEqual(states().at(-1), { workId: 'w1', state: 'live', built: true, head })
+})

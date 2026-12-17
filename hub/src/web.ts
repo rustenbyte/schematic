@@ -13,6 +13,7 @@ import { ProjectFiles } from './files.ts'
 import { type GitHub, type GitHubEvent, readGitHubEdit } from './github.ts'
 import { IMAGE_LIMIT } from './images.ts'
 import { readBytes, readJson } from './link.ts'
+import type { Live } from './live.ts'
 import { readMarkup, tellMarkup } from './markup.ts'
 import type { MapEvent, Maps } from './maps.ts'
 import { type Project, scanProjects } from './projects.ts'
@@ -21,6 +22,8 @@ import type { Store } from './store.ts'
 import { SPEECH_LIMIT, type Speech } from './speech.ts'
 import type { ShowEvent, Surfaces } from './surfaces.ts'
 
+/** When this hub started: Reload newest knows the hub launchd starts again by another. */
+const STARTED = Math.round(performance.timeOrigin)
 /** A message of marks may bring the picture of a drawing, in base 64: an image's limit and a third more. */
 const MARKUP_BODY = Math.ceil((IMAGE_LIMIT * 4) / 3) + 1024 * 1024
 
@@ -88,6 +91,11 @@ function text(value: unknown, name: string): string {
   return value
 }
 
+/** The order the person put the projects in, by id, first to last (`projects.order` in the store): any other after. */
+const PROJECT_ORDER = 'projects.order'
+/** At most so many projects are kept in an order. */
+const ORDERED = 500
+
 /** Why schematic's own folder is not switched to another branch from the app. */
 const HUB_FOLDER = 'schematic runs from this folder, so it stays on its branch: look at other branches here, and work on them in a workflow'
 
@@ -107,10 +115,12 @@ export class Web {
   private readonly apps: Apps
   private readonly acceptance: Acceptance
   private readonly chains: Chains | undefined
+  /** schematic going live with its folder (Reload newest); none where the hub runs from no checkout of its own. */
+  private readonly live: Live | undefined
   /** The app's streams open now: none, and nobody is looking at anything. */
   private streams = 0
 
-  constructor(chats: Chats, store: Store, config: Config, push: Push, maps: Maps, surfaces: Surfaces, github: GitHub, speech: Speech, apps: Apps, acceptance: Acceptance, chains?: Chains) {
+  constructor(chats: Chats, store: Store, config: Config, push: Push, maps: Maps, surfaces: Surfaces, github: GitHub, speech: Speech, apps: Apps, acceptance: Acceptance, chains?: Chains, live?: Live) {
     this.chats = chats
     this.store = store
     this.config = config
@@ -122,6 +132,7 @@ export class Web {
     this.apps = apps
     this.acceptance = acceptance
     this.chains = chains
+    this.live = live
     this.define()
   }
 
@@ -186,16 +197,28 @@ export class Web {
     this.route('GET', '/api/projects', async () => {
       const projects = await this.scan()
       const all = chats.list()
+      const order = this.projectOrder()
       return projects.map((project) => {
         const own = all.filter((chat) => chat.projectPath === project.path)
+        const place = order.indexOf(project.id)
         return {
           ...project,
+          // Where the person put it among the projects, or null where they have not.
+          place: place === -1 ? null : place,
           chats: own.length,
           running: own.filter((chat) => chat.status !== 'stopped').length,
           waiting: own.filter((chat) => chat.status === 'waiting' || chat.asks.length > 0 || chat.review !== null).length,
           updatedAt: Math.max(0, ...own.map((chat) => chat.updatedAt)),
         }
       })
+    })
+    this.route('PUT', '/api/projects/order', async (context) => {
+      const body = await this.body(context)
+      if (!Array.isArray(body.ids) || body.ids.length > ORDERED) throw new UserError(`ids must be a list of at most ${ORDERED} projects`)
+      const ids = [...new Set(body.ids.map((id) => text(id, 'a project id')))]
+      if (ids.some((id) => !/^[\w-]{1,64}$/.test(id))) throw new UserError('a project id is letters, digits, - and _')
+      this.store.set(PROJECT_ORDER, JSON.stringify(ids))
+      return { ids }
     })
     this.route('GET', '/api/projects/:id', async (context) => this.project(param(context, 0)))
     const path = (context: Context) => context.url.searchParams.get('path') ?? ''
@@ -487,6 +510,13 @@ export class Web {
       this.push.watch(client, body.chat)
       return null
     })
+    // Reload newest: the hub brought up to its folder first (live.ts), its web app built and the hub restarted where they
+    // changed, for launchd to start it again. `started` tells the hub that answers from the next one.
+    this.route('GET', '/api/live', async () => ({ started: STARTED }))
+    this.route('POST', '/api/live', async () => {
+      if (this.live?.checkout !== true) throw new UserError('this hub runs from no checkout of schematic')
+      return { ...(await this.live.refresh()), started: STARTED }
+    })
     this.route('GET', '/api/usage', async (context) => {
       const days = Math.min(90, Math.max(1, Number(context.url.searchParams.get('days') ?? 14)))
       const since = Date.now() - days * 86_400_000
@@ -532,6 +562,16 @@ export class Web {
       return json(response, 404, { error: 'not found' })
     }
     return this.file(url.pathname, request, response)
+  }
+
+  /** The order the person put the projects in; none where they have not, or what is kept is not a list of ids. */
+  private projectOrder(): string[] {
+    try {
+      const kept: unknown = JSON.parse(this.store.get(PROJECT_ORDER) ?? '[]')
+      return Array.isArray(kept) ? kept.filter((id): id is string => typeof id === 'string') : []
+    } catch {
+      return []
+    }
   }
 
   /**

@@ -1,3 +1,4 @@
+import type { MenuEntry } from './context-menu';
 import { computed, effect, Injectable, inject, signal } from '@angular/core';
 import { NavigationEnd, Router } from '@angular/router';
 import { Api, type Chat, type Project } from './api';
@@ -6,6 +7,11 @@ import { addToDraft, draftKey } from './drafts';
 import { needsYou } from './format';
 
 export type ProjectSummary = Project & { recent: Chat[] };
+
+/** Where a project goes among the others: where the person put it, else after all they placed. */
+function placeOf(project: Project): number {
+  return project.place ?? Number.MAX_SAFE_INTEGER;
+}
 
 /** The names a workflow has until its first message names it (the hub's, now and before). */
 const UNTITLED = ['New workflow', 'New chat'];
@@ -61,7 +67,10 @@ export class Workspace {
     return [...all.values()].filter((chat) => !chat.archived && !gone.has(chat.id)).sort((a, b) => b.updatedAt - a.updatedAt);
   });
 
-  /** The projects with their chats' counts worked out here, the busiest and latest first. */
+  /**
+   * The projects with their chats' counts worked out here: in the order the person put them in, and any they have not
+   * placed after those, the busiest and latest first.
+   */
   readonly summaries = computed<ProjectSummary[]>(() => {
     const chats = this.chats();
     return this.projects()
@@ -76,8 +85,39 @@ export class Workspace {
           updatedAt: Math.max(0, ...own.map((chat) => chat.updatedAt)),
         };
       })
-      .sort((a, b) => b.waiting - a.waiting || b.updatedAt - a.updatedAt || a.name.localeCompare(b.name));
+      .sort((a, b) => placeOf(a) - placeOf(b) || b.waiting - a.waiting || b.updatedAt - a.updatedAt || a.name.localeCompare(b.name));
   });
+
+  /** Move earlier and Move later, for a project's menu: where it is among the projects as they show. */
+  placeMenu(id: string): MenuEntry[] {
+    const projects = this.summaries();
+    const at = projects.findIndex((project) => project.id === id);
+    return [
+      { label: 'Move earlier', icon: 'arrow-up', disabled: at <= 0, run: () => void this.moveProject(id, at - 1) },
+      { label: 'Move later', icon: 'arrow-down', disabled: at === -1 || at >= projects.length - 1, run: () => void this.moveProject(id, at + 1) },
+    ];
+  }
+
+  /**
+   * Moves a project to `index` among the others as they show (0 first), and keeps that order on the hub, for every
+   * device: what shows changes at once, and back again where the hub does not keep it.
+   */
+  async moveProject(id: string, index: number): Promise<void> {
+    const ids = this.summaries()
+      .map((project) => project.id)
+      .filter((one) => one !== id);
+    const at = Math.max(0, Math.min(index, ids.length));
+    if (this.summaries()[at]?.id === id) return;
+    ids.splice(at, 0, id);
+    const before = this.projects();
+    this.projects.update((projects) => projects.map((project) => ({ ...project, place: ids.indexOf(project.id) })));
+    try {
+      await this.api.projectOrder(ids);
+    } catch (error) {
+      this.projects.set(before);
+      this.error.set(`The projects' order was not kept: ${(error as Error).message}`);
+    }
+  }
 
   constructor() {
     void this.refresh();
