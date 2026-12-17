@@ -61,6 +61,8 @@ const ICONS: Record<IconName, readonly string[]> = {
   copy: ['M9 9h11v11H9z', 'M5 15H4V4h11v1'],
   archive: ['M3 4h18v4H3z', 'M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8', 'M10 12h4'],
   play: ['M7 4l13 8-13 8z'],
+  /** Steps one after another: a chain of workflows. */
+  chain: [ring(4.5, 12, 2.5), ring(12, 12, 2.5), ring(19.5, 12, 2.5), 'M7 12h2.5', 'M14.5 12h2.5'],
   power: ['M12 3v9', 'M18.4 6.6a9 9 0 1 1-12.8 0'],
   stop: ['M7 7h10v10H7z'],
   mic: ['M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z', 'M19 11a7 7 0 0 1-14 0', 'M12 18v3'],
@@ -87,7 +89,7 @@ const ICONS: Record<IconName, readonly string[]> = {
 
 export type IconName =
   | 'chevron-left' | 'chevron-right' | 'chevron-down' | 'plus' | 'minus' | 'x' | 'check' | 'arrow-up' | 'arrow-down' | 'more' | 'search'
-  | 'terminal' | 'diff' | 'file' | 'pencil' | 'globe' | 'bolt' | 'list' | 'agent' | 'sparkle' | 'shield' | 'alert'
+  | 'chain' | 'terminal' | 'diff' | 'file' | 'pencil' | 'globe' | 'bolt' | 'list' | 'agent' | 'sparkle' | 'shield' | 'alert'
   | 'info' | 'x-circle' | 'check-circle' | 'question' | 'folder' | 'branch' | 'chat' | 'thumbs-up' | 'thumbs-down' | 'grid' | 'gauge' | 'copy' | 'archive'
   | 'play' | 'power' | 'stop' | 'logo' | 'panel' | 'sun' | 'moon' | 'monitor' | 'folder-open' | 'code' | 'goto'
   | 'refresh' | 'sheet' | 'open' | 'issue' | 'pull' | 'milestone' | 'board' | 'mic' | 'pointer' | 'sidebar' | 'settings'

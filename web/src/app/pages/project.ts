@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked, viewChild } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { Api, type Chat } from '../api';
 import { ago, asksYou, needsYou, plain, STATUS_LABEL } from '../format';
@@ -13,6 +13,7 @@ import { Workbench } from '../workbench/frame';
 import { workflowLink } from '../workbench/views';
 import { Chains } from './chains';
 import { FilesPage } from './files';
+import { NewChain } from './new-chain';
 
 /**
  * A project (`/p/:projectId`, `…/schema`, `…/files`, `…/github`): its workflows and their chains, and its own schema,
@@ -21,7 +22,7 @@ import { FilesPage } from './files';
  */
 @Component({
   selector: 'app-project',
-  imports: [RouterLink, Limits, Icon, Workbench, MapPage, FilesPage, GitHubPage, Chains],
+  imports: [RouterLink, Limits, Icon, Workbench, MapPage, FilesPage, GitHubPage, Chains, NewChain],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @switch (view()) {
@@ -52,13 +53,18 @@ import { FilesPage } from './files';
                     <span class="path">{{ project()?.path }}</span>
                   </p>
                 </div>
-                <button class="btn primary" [disabled]="starting()" (click)="newChat()">
-                  @if (starting()) {
-                    <span class="spin" aria-hidden="true"></span> Starting…
-                  } @else {
-                    <app-icon name="plus" [size]="15" [stroke]="2.2" /> New workflow
-                  }
-                </button>
+                <div class="starts">
+                  <button class="btn" (click)="addingChain.set(true)" title="Larger work in steps, one after another, each a workflow of its own, without you">
+                    <app-icon name="chain" [size]="15" /> New chain
+                  </button>
+                  <button class="btn primary" [disabled]="starting()" (click)="newChat()">
+                    @if (starting()) {
+                      <span class="spin" aria-hidden="true"></span> Starting…
+                    } @else {
+                      <app-icon name="plus" [size]="15" [stroke]="2.2" /> New workflow
+                    }
+                  </button>
+                </div>
               </div>
               <app-chains [projectId]="projectId()" />
               <div class="toolbar">
@@ -112,6 +118,9 @@ import { FilesPage } from './files';
         </app-workbench>
       }
     }
+    @if (addingChain()) {
+      <app-new-chain [projectId]="projectId()" (planned)="chains()?.added($event)" (closed)="addingChain.set(false)" />
+    }
   `,
   styles: `
     :host { display: flex; flex-direction: column; height: 100%; min-height: 0; }
@@ -124,7 +133,8 @@ import { FilesPage } from './files';
     .folder { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 44px; height: 44px; border-radius: var(--r-lg); background: var(--surface-2); border: 1px solid var(--border); color: var(--accent); }
     .branch { display: inline-flex; align-items: center; gap: 4px; flex: none; padding: 0 7px; height: 20px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); font: var(--fs-xs) var(--mono); color: var(--muted); }
     .path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--fs-sm) var(--mono); color: var(--faint); }
-    @media (max-width: 640px) { .page-head { flex-wrap: wrap; } .page-head .btn { width: 100%; } .page-head .folder { display: none; } }
+    .starts { display: flex; gap: var(--s2); flex: none; }
+    @media (max-width: 640px) { .page-head { flex-wrap: wrap; } .starts { width: 100%; } .starts .btn { flex: 1; } .page-head .folder { display: none; } }
     .toolbar { display: flex; align-items: center; gap: var(--s3); margin-bottom: var(--s3); }
     .toolbar .n { font-size: var(--fs-sm); color: var(--faint); }
     .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
@@ -149,6 +159,9 @@ export class ProjectPage {
   protected readonly layout = inject(Layout);
   private readonly archivedChats = signal<Chat[]>([]);
   protected readonly archived = signal(false);
+  /** Whether New chain is open. */
+  protected readonly addingChain = signal(false);
+  protected readonly chains = viewChild(Chains);
   protected readonly error = signal('');
   protected readonly label = STATUS_LABEL;
   protected readonly ago = ago;

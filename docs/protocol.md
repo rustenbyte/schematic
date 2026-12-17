@@ -233,7 +233,8 @@ A chain of workflows (`hub/src/chains.ts`): Claude drafts one with the plugin's 
 [{title, brief}]}`, which posts that here. The plugin offers it beside `work_ready`, and the hub allows it with
 `--allowedTools`; it never asks. The hub refuses (400 `{error}`) a draft without a title, a goal or a step, with more
 than 20 steps, or onto a branch the remote does not have (`git ls-remote`; without `base`, the branch the workflow
-builds on). Otherwise it keeps the draft in place of the one the workflow made before and answers 200 `{text}`.
+builds on, or the one New chain asked for). Otherwise it keeps the draft in place of the chain New chain asked the
+workflow to plan, which keeps its id, or of the draft it made before, and answers 200 `{text}`.
 
 The person starts it in the project's Workflows (below). The hub then runs it, one step at a time, looking again on a
 step's events and every 30 seconds: a step gets a workflow made from `<remote>/<base>` as fetched then (`POST`'s
@@ -296,9 +297,10 @@ All routes live under `/api`. Every request that changes something needs `X-CI: 
 | `GET /api/chats/:id/works/:work` | where the work's pull request stands now: `{state: open\|closed\|merged, checks: passing\|failing\|running\|none, mergeable: yes\|conflicts\|unknown, draft, moved}` |
 | `POST /api/chats/:id/works/:work/accept` | `{}`: accepts the open work, answering the chat (below) |
 | `POST /api/chats/:id/works/:work/return` | `{note}` (required): sends it back, typing `Not accepted yet: <note>` into the chat as the person's message |
-| `GET /api/projects/:id/chains` | the project's chains, newest first: `{id, projectId, chatId, title, goal, base, state: draft\|running\|paused\|done\|stopped, reason, steps: [{title, brief, chatId, accepted: {pull, summary}\|null, returned, state: waiting\|working\|asking\|presented\|accepted\|dropped}], at}` (`chatId`: the workflow that drafted it) |
+| `GET /api/projects/:id/chains` | the project's chains, newest first: `{id, projectId, chatId, title, goal, base, state: planning\|draft\|running\|paused\|done\|stopped, reason, steps: [{title, brief, chatId, accepted: {pull, summary}\|null, returned, state: waiting\|working\|asking\|presented\|accepted\|dropped}], at}` (`chatId`: the workflow that drafts it; while `planning`, no steps, `goal` what the person asked for and `base` '' where Claude chooses it) |
+| `POST /api/projects/:id/chains` | New chain: `{milestone?: {number, title}, request?, base?}` (a milestone or a request, or both): a workflow titled `Plan chain: <title>` (on `base` where given, checked as `chain_plan`'s), with the ask typed in as the person's message, and the chain in it, `planning`, answered as listed above |
 | `PATCH /api/chains/:id` | `{title?, goal?, steps?: [{title, brief}]}`: a draft's changes, answering the chain |
-| `POST /api/chains/:id/{start,pause,resume,stop}` | `{}`: starts a draft (its first step at once), pauses or resumes a running chain (resumed, a step at rest without its work is told to go on), or stops it: the steps not started are dropped, the one at work stays a workflow as any |
+| `POST /api/chains/:id/{start,pause,resume,stop,discard}` | `{}`: starts a draft (its first step at once; not while planning), pauses or resumes a running chain (resumed, a step at rest without its work is told to go on), stops it: the steps not started are dropped, the one at work stays a workflow as any; or discards one planning or a draft, its workflow staying |
 | `GET /api/usage?days=` | `{limits, days: [{day, projectPath, turns, …tokens}]}` |
 | `GET /api/projects/:id/tree?path=` | a folder: `{path, entries: [{name, kind: dir\|file, link?, ignored?}], truncated?}` |
 | `GET /api/projects/:id/file?path=` | `{path, size, modifiedAt, kind: text\|binary\|image, text?, truncated?}` (the first MiB) |

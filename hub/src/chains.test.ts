@@ -164,6 +164,58 @@ test("Claude's draft is checked and a new one takes its place; the person change
   await assert.rejects(chains.act(chain().id, 'start'), /started already/)
 })
 
+test("New chain: a workflow of its own plans the steps, told in the person's words; Claude's draft there fills that chain in", async () => {
+  await assert.rejects(chains.plan(project, {}), /choose a milestone, or say what the chain should do/)
+  await assert.rejects(chains.plan(project, { milestone: { number: 0, title: 'M' } }), /a milestone is known by its number/)
+  await assert.rejects(chains.plan(project, { request: 'Passkeys.', base: 'release/9' }), /origin has no branch release\/9/)
+  assert.deepEqual(chains.list(project), [])
+
+  const planned = await chains.plan(project, { milestone: { number: 1, title: 'Milestone 1' }, request: 'Passkeys before settings.', base: 'origin/release/1' })
+  assert.equal(planned.state, 'planning')
+  assert.equal(planned.title, 'Milestone 1')
+  assert.equal(planned.goal, 'Passkeys before settings.')
+  assert.equal(planned.base, 'release/1')
+  assert.deepEqual(planned.steps, [])
+  const planning = r.chats.get(planned.chatId)
+  assert.equal(planning.title, 'Plan chain: Milestone 1')
+  assert.equal(planning.base, 'release/1')
+  connect(planned.chatId)
+  await until('the ask', () => typed(planned.chatId).length === 1)
+  assert.match(
+    typed(planned.chatId)[0] ?? '',
+    /^Plan the milestone "Milestone 1" \(#1 on GitHub\) as a chain of workflows onto release\/1\.\n\nPasskeys before settings\.\n\nFirst learn what the work is: the milestone and its issues \(gh\), the schema and the code\.[\s\S]*chain_plan \(base release\/1\)\. Change nothing yourself/,
+  )
+  await assert.rejects(chains.act(planned.id, 'start'), /still planning its steps/)
+  await assert.rejects(chains.edit(planned.id, { title: 'M1' }), /only a draft changes/)
+
+  // Drafted there without a branch: the one the person asked for, in the chain planned.
+  assert.match(await chains.draft(planned.chatId, { title: 'Milestone 1', goal: 'Passkeys for the shop.', steps: STEPS }), /onto release\/1/)
+  assert.equal(chains.list(project).length, 1)
+  assert.equal(chain().id, planned.id)
+  assert.equal(chain().state, 'draft')
+  assert.equal(chain().base, 'release/1')
+  assert.equal(chain().goal, 'Passkeys for the shop.')
+})
+
+test('a chain not started is discarded, and the workflow it was planned in stays; a running one is stopped instead', async () => {
+  const planned = await chains.plan(project, { request: `Passkeys for the shop, ${'and more '.repeat(20)}\nThen settings.` })
+  assert.equal(planned.base, '', 'Claude chooses the branch')
+  assert.ok(planned.title.length <= 80 && planned.title.startsWith('Passkeys for the shop, and more'))
+  connect(planned.chatId)
+  await until('the ask', () => typed(planned.chatId).length === 1)
+  assert.match(typed(planned.chatId)[0] ?? '', /^Plan a chain of workflows onto the branch its work belongs on\.\n\nPasskeys[\s\S]*Then settings\.\n\nFirst learn what the work is: the schema and the code\.[\s\S]*with chain_plan\. Change nothing/)
+  await chains.act(planned.id, 'discard')
+  assert.deepEqual(chains.list(project), [])
+  assert.equal(r.chats.get(planned.chatId).archived, false)
+
+  await draft()
+  await chains.act(chain().id, 'discard')
+  assert.deepEqual(chains.list(project), [])
+  await draft()
+  await chains.act(chain().id, 'start')
+  await assert.rejects(chains.act(chain().id, 'discard'), /only a chain not started is discarded: stop this one instead/)
+})
+
 test("a step is a workflow on the chain's branch, in auto mode, told its brief; its questions take the recommended option, the rest wait", async () => {
   const id = await started()
   const stepId = stepChat(0)
