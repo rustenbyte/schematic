@@ -13,6 +13,8 @@ async function mount(mode: string | null) {
       { provide: Layout, useValue: { desktop: signal(true), wide: signal(true) } },
     ],
   });
+  // A draft another spec left for this chat would be in the box: its specs share the storage.
+  localStorage.clear();
   const fixture = TestBed.createComponent(Composer);
   fixture.componentRef.setInput('chatId', 'c');
   fixture.componentRef.setInput('mode', mode);

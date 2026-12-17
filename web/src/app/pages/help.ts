@@ -194,8 +194,10 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
           <h2 id="workflows-title">Workflows</h2>
           <p>
             A workflow is one piece of work on a project: a chat with Claude, in a git <strong>worktree</strong> of its own on a branch of its own
-            (<code>chat/…</code>, made from the remote's default branch), with its own running <strong>app</strong>. Claude commits there and opens a
-            pull request from there; the project's own folder is not touched. On GitHub, Claude puts the finished work to you to accept.
+            (<code>chat/…</code>), with its own running <strong>app</strong>. Before it changes anything, Claude chooses the branch the work builds on
+            from what you ask (a release branch for that release's work, say), asking you only when that is not clear; the chat says which and why, and the
+            title bar shows it after the workflow's branch (<code>→ release/2.0</code>). Claude commits there and opens a pull request into that branch;
+            the project's own folder is not touched. On GitHub, Claude puts the finished work to you to accept.
           </p>
           <ul>
             <li>
@@ -219,6 +221,16 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               shown, <strong>Switch the folder to</strong> it checks it out in the folder, as its own branch of that name: not while the folder has
               changes not committed, a workflow works in it, or the schema is being scanned, and never for schematic's own folder, which the hub
               runs from. A new workflow still builds on the branch its chat calls for.
+            </li>
+            <li>
+              A <strong>chain</strong> runs a milestone's packages one after another, each in a workflow of its own (a fresh context), onto one
+              branch, a release branch say, without you. Ask Claude in a workflow to plan the work as a chain: its draft shows under
+              <strong>Chains</strong> on the project's Workflows, where you change the title, the goal and the steps (their order too) and
+              <strong>Start chain</strong>. Each step's workflow starts on that branch as it stands, in auto mode, told its brief and what the steps
+              before it did. Its questions take the option Claude recommends and its plan is approved; its work is accepted once its pull request's
+              checks pass, which starts the next step, and failing checks or conflicts go back to it. Anything else it asks waits for you, and a
+              step that stops without its work pauses the chain: you are notified, answer in its workflow, and <strong>Resume</strong>.
+              <strong>Pause</strong> and <strong>Stop</strong> are there too; a stopped chain leaves the step at work as a workflow of its own.
             </li>
             <li>
               <strong>Rename</strong> a workflow by clicking its title in the top bar, or from its menu. <strong>Archive</strong> stops its Claude

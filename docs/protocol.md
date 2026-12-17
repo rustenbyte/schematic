@@ -184,6 +184,23 @@ surface is not open. A bad request answers 400 `{error}`; so does a surface ther
 `POST /link/:chat/show` and `GET /link/:chat/sight` are the map's: the plugin a chat started with before the other
 surfaces asks there.
 
+### `POST /link/:chat/base`
+
+What a workflow builds on: Claude settles the branch its work belongs on with the plugin's `workflow_base {branch,
+why}`, which posts `{branch, why}` here. The plugin offers it to a chat in a worktree of its own (`CI_PROJECT`), and the
+hub allows it with `--allowedTools`; it never asks. A new workflow's worktree starts on the remote's default branch
+(the chat's `base`, with `baseChosen` false), and the plugin tells Claude at the session's start (`CI_CHOOSE_BASE`) to
+choose before it changes anything; once chosen, it tells the branch (`CI_BASE`) and to open the pull request into it.
+
+The hub moves the worktree onto `<remote>/<branch>` as fetched just then, in place: already there with only its own
+commits on top, it stays; with no commit of its own on the branch it built on so far, it starts again from the new one
+(`reset --keep`: changes not committed come along); with commits of its own, nothing pushed and nothing uncommitted,
+they are rebased onto it. It refuses (400 `{error}`) a name that is no branch of the remote, changes git cannot carry
+over, commits already pushed (Claude moves those by hand with the person's OK, then calls again) and a rebase that
+conflicts (aborted, the worktree as it was). Otherwise it records the chat's `base` and `baseChosen`, adds a notice
+("Builds on release/2.0: why"), and answers 200 `{text, base}`: where the worktree is now and how to open the pull
+request. Archiving and opening the chat again compare with, and make the worktree anew from, that branch.
+
 ### `POST /link/:chat/work`
 
 The gate: Claude puts its finished work to the person with the plugin's `work_ready {title, summary}`, which posts
@@ -192,7 +209,8 @@ project is on GitHub (`CI_GITHUB`), and the hub allows it with `--allowedTools`;
 
 The hub refuses (400 `{error}`, said so Claude can act on it) work that is not whole: no worktree, changes not
 committed (`.claude/settings.local.json` aside), a detached head, no remote, the branch not pushed or not at the commit
-checked out, no open pull request for it at that commit, or nothing beyond the branch it goes into. Otherwise it keeps
+checked out, no open pull request for it at that commit, a pull request into another branch than the one the workflow
+builds on (`base`), or nothing beyond the branch it goes into. Otherwise it keeps
 the work in `works` (its `base`, the merge base with the pull request's base branch, and `head`, the commit
 presented), stands the chat's open work before it aside (`work.superseded`), records `work.ready` with up to 50 commits
 and 300 files, and answers 200 `{text}`: what was put to the person, and that Claude ends its turn and never merges.
@@ -206,6 +224,26 @@ each container above them; a sheet counts the changes inside it, and draws a nei
 
 The chat's `review` is `{workId, title, at}` while it has open work: it counts as waiting for the person, and the turn
 that presented it notifies "Work to accept: <title>".
+
+### `POST /link/:chat/chain`
+
+A chain of workflows (`hub/src/chains.ts`): Claude drafts one with the plugin's `chain_plan {title, goal, base?, steps:
+[{title, brief}]}`, which posts that here. The plugin offers it beside `work_ready`, and the hub allows it with
+`--allowedTools`; it never asks. The hub refuses (400 `{error}`) a draft without a title, a goal or a step, with more
+than 20 steps, or onto a branch the remote does not have (`git ls-remote`; without `base`, the branch the workflow
+builds on). Otherwise it keeps the draft in place of the one the workflow made before and answers 200 `{text}`.
+
+The person starts it in the project's Workflows (below). The hub then runs it, one step at a time, looking again on a
+step's events and every 30 seconds: a step gets a workflow made from `<remote>/<base>` as fetched then (`POST`'s
+`base`, settled), in `--permission-mode auto`, titled as the step, with its prompt typed in: where it stands, that it
+runs unattended, the goal, each step before it with its pull request and Claude's summary, its brief and the steps
+after it. While the chain runs, the step's `AskUserQuestion` is answered with the options marked `(Recommended)`, or
+the first, and its `ExitPlanMode` approved; any other request waits for the person, who is notified, and its turns
+notify nobody. Work it presents is accepted (as `…/works/:work/accept`) once its pull request is open, mergeable and
+its checks pass, or there are none after 90 seconds; failing checks, conflicts, and a branch moved with Claude at rest
+are sent back (as `…/return`), three times at most. A step whose turn ends without its work, a pull request closed, a
+failed accept or a step that cannot start pause the chain with a `reason`, a notice in the step's chat and a
+notification. Once its work is accepted the step's claude stops and the next starts; after the last the chain is done.
 
 ## Hub → claude
 
@@ -251,6 +289,9 @@ All routes live under `/api`. Every request that changes something needs `X-CI: 
 | `GET /api/chats/:id/works/:work` | where the work's pull request stands now: `{state: open\|closed\|merged, checks: passing\|failing\|running\|none, mergeable: yes\|conflicts\|unknown, draft, moved}` |
 | `POST /api/chats/:id/works/:work/accept` | `{}`: accepts the open work, answering the chat (below) |
 | `POST /api/chats/:id/works/:work/return` | `{note}` (required): sends it back, typing `Not accepted yet: <note>` into the chat as the person's message |
+| `GET /api/projects/:id/chains` | the project's chains, newest first: `{id, projectId, chatId, title, goal, base, state: draft\|running\|paused\|done\|stopped, reason, steps: [{title, brief, chatId, accepted: {pull, summary}\|null, returned, state: waiting\|working\|asking\|presented\|accepted\|dropped}], at}` (`chatId`: the workflow that drafted it) |
+| `PATCH /api/chains/:id` | `{title?, goal?, steps?: [{title, brief}]}`: a draft's changes, answering the chain |
+| `POST /api/chains/:id/{start,pause,resume,stop}` | `{}`: starts a draft (its first step at once), pauses or resumes a running chain (resumed, a step at rest without its work is told to go on), or stops it: the steps not started are dropped, the one at work stays a workflow as any |
 | `GET /api/usage?days=` | `{limits, days: [{day, projectPath, turns, …tokens}]}` |
 | `GET /api/projects/:id/tree?path=` | a folder: `{path, entries: [{name, kind: dir\|file, link?, ignored?}], truncated?}` |
 | `GET /api/projects/:id/file?path=` | `{path, size, modifiedAt, kind: text\|binary\|image, text?, truncated?}` (the first MiB) |
@@ -402,6 +443,8 @@ The stream sends:
   note, at}`, on `github` `{chatId, view, milestone, project, lit: [{number, title}], where, note, at}`, on the `app`
   `{chatId, path, selector, note, options, at}`;
 - `app` (`{projectPath, chatId, app}`) when a chat's app changes;
+- `chain` (`{chain}`, as `GET …/chains` lists it) when a chain changes, a step's request comes or goes, a running
+  chain is looked at, or a draft is put in another's place (the one replaced);
 - with `chat=`, that chat's `event` messages (each with `id: seq`, so `Last-Event-ID` resumes) and its `delta`
   messages;
 - `ready` once it has caught up, and a ping every 20 s.
@@ -422,7 +465,9 @@ When a main-loop `turn.end` arrives, the hub sends a notification to every devic
 - someone is using the chat. Each open app names the chat it shows with `POST /api/presence` while its window is
   visible, focused and had a key, click, touch or scroll in the last two minutes. It renews that every 20 s and says
   `null` once that stops being true (with `keepalive`, so it still goes as the page hides). The hub forgets a word
-  that is not renewed within 45 s.
+  that is not renewed within 45 s;
+- the chat is the step a running chain is at, which nobody attends. The chain notifies instead: a request its step
+  makes that the chain does not answer, the chain paused by itself, and the chain done.
 
 A message is a Web Push message: the JSON is encrypted for the device (RFC 8291, `aes128gcm`) and the request is
 signed with the hub's key (VAPID, RFC 8292; `pushSubject` is its `sub`). The hub makes that key at its first start and

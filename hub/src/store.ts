@@ -27,6 +27,16 @@ export type ChatRecord = {
   worktree: string | null
   /** The branch the hub made for the worktree. */
   branch: string | null
+  /**
+   * The branch on the remote its work builds on, and its pull request goes into, as `main` or `release/2.0.0`; null
+   * where none is known (no remote, or made before workflows chose one): the remote's default branch.
+   */
+  base: string | null
+  /**
+   * Whether the chat chose `base` for its work (`workflow_base`). A new workflow starts on the remote's default branch
+   * until it does.
+   */
+  baseChosen: boolean
 }
 
 /** One stored event of a chat, in order. */
@@ -67,7 +77,9 @@ create table if not exists chats (
   archived integer not null default 0,
   verbose integer not null default 0,
   worktree text,
-  branch text
+  branch text,
+  base text,
+  base_chosen integer not null default 1
 );
 create index if not exists chats_project on chats (project_path, updated_at);
 create table if not exists events (
@@ -128,7 +140,7 @@ export type WorkPull = { number: number; url: string; title: string }
 
 /**
  * Work a chat's Claude put to the person to accept (`work_ready`): its branch at the commit presented (`head`), the
- * commit it starts from on the default branch (`base`), and its pull request. `map` says whether the map compared the
+ * commit it starts from on the branch it goes into (`base`), and its pull request. `map` says whether the map compared the
  * two yet; `merged` is the commit accepting made.
  */
 export type WorkRecord = {
@@ -188,6 +200,8 @@ function chatOf(row: Row): ChatRecord {
     verbose: row.verbose === 1,
     worktree: row.worktree === null || row.worktree === undefined ? null : String(row.worktree),
     branch: row.branch === null || row.branch === undefined ? null : String(row.branch),
+    base: row.base === null || row.base === undefined ? null : String(row.base),
+    baseChosen: row.base_chosen !== 0,
   }
 }
 
@@ -212,6 +226,8 @@ const COLUMNS: Record<keyof Omit<ChatRecord, 'id'>, string> = {
   verbose: 'verbose',
   worktree: 'worktree',
   branch: 'branch',
+  base: 'base',
+  baseChosen: 'base_chosen',
 }
 
 function sqlValue(value: unknown): string | number | null {
@@ -233,6 +249,9 @@ export class Store {
     if (!columns.has('verbose')) this.db.exec('alter table chats add column verbose integer not null default 0')
     if (!columns.has('worktree')) this.db.exec('alter table chats add column worktree text')
     if (!columns.has('branch')) this.db.exec('alter table chats add column branch text')
+    // Chats from before workflows chose their base build on the remote's default branch, as chosen.
+    if (!columns.has('base')) this.db.exec('alter table chats add column base text')
+    if (!columns.has('base_chosen')) this.db.exec('alter table chats add column base_chosen integer not null default 1')
   }
 
   close(): void {
@@ -243,7 +262,8 @@ export class Store {
     this.db
       .prepare(
         `insert into chats (id, project_path, title, session_id, launched, model, effort, permission_mode, secret,
-           created_at, updated_at, last_text, archived, verbose, worktree, branch) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           created_at, updated_at, last_text, archived, verbose, worktree, branch, base, base_chosen)
+           values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         chat.id,
@@ -262,6 +282,8 @@ export class Store {
         chat.verbose ? 1 : 0,
         chat.worktree,
         chat.branch,
+        chat.base,
+        chat.baseChosen ? 1 : 0,
       )
   }
 

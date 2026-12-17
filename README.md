@@ -101,10 +101,14 @@ hub ─ 127.0.0.1:4410…4419  a port of its own for each chat's running app (it
   prompt, which reaches Claude unchanged), and its answers are read aloud by the device's own Dutch voice, without
   code and tables. A permission request or a question is announced. Pick the voice in Settings.
 - **Each workflow has its own worktree.** A new workflow in a git project works in its own worktree
-  (`.claude/worktrees/<chat id>`, where `claude --worktree` puts them) on its own branch, made from the remote's
-  default branch as fetched just then. Workflows then work side by side without touching each other's files or the
-  project's own folder, and each one's work goes in as a pull request. The branch takes the workflow's name
-  (`chat/fix-the-toolbar`) and shows under its title. The worktree shares the project's local Claude
+  (`.claude/worktrees/<chat id>`, where `claude --worktree` puts them) on its own branch. Workflows then work side by
+  side without touching each other's files or the project's own folder, and each one's work goes in as a pull request.
+  **What a workflow builds on is chosen for its work.** The worktree starts on the remote's default branch, and before
+  changing anything Claude chooses the branch the work belongs on, from what you ask and how the project is worked on:
+  its release branches, the branch the project folder is on, where recent pull requests went, the open milestones. It
+  asks you only when that is not clear. The worktree then moves onto that branch as fetched just then (`workflow_base`),
+  the chat says which and why, and the pull request goes into it. The branch takes the workflow's name
+  (`chat/fix-the-toolbar`) and shows under its title, with the branch it builds on (`→ release/2.0`). The worktree shares the project's local Claude
   settings and copies what `.worktreeinclude` names (an `.env`, say); dependencies are installed in it as needed. The
   workflow's Files view reads the worktree. Archiving a workflow puts its worktree away if nothing would be lost, and its
   branch too when all of it is merged; opening the workflow again brings the worktree back. Claude Code asks whether
@@ -117,6 +121,14 @@ hub ─ 127.0.0.1:4410…4419  a port of its own for each chat's running app (it
   **Send back** (N) tells Claude what to change, as your own message. Claude never merges. Work on schematic itself
   goes live as it is accepted: the hub rebuilds its web app where that changed and restarts where its own code did,
   and the card says when schematic runs it.
+- **Chains of workflows.** A milestone's packages, each building on the one before, run one after another without you,
+  each in a workflow of its own so each starts with a clean context. Ask a workflow to plan the work as a chain: Claude
+  reads the milestone, its issues and the code and drafts it (`chain_plan`), its steps going into one branch, the
+  release branch. The draft shows under Chains in the project's Workflows: change its steps, their order, and start it.
+  Each step's workflow starts on that branch with the steps before it merged in, told its brief and what they did, in
+  auto mode: a question takes the option Claude recommends, a plan is approved. Its work is accepted once its pull
+  request's checks pass, and the next step starts; failing checks and conflicts go back to it. A request auto mode
+  leaves, or a step that stops without its work, pauses the chain and notifies you.
 - **Stopped workflows** resume with `claude --resume`. Workflows left idle for an hour are stopped to save memory (their
   apps with them), and your next message starts them again.
 - **Menus**: right-click a workflow or a project in the sidebar, or a part of the schema (Shift+F10 or the menu key from

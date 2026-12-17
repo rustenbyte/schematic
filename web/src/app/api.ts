@@ -42,6 +42,12 @@ export type Chat = {
   /** Its own git worktree of the project and the branch checked out there; null works in the project folder. */
   worktree: string | null;
   branch: string | null;
+  /**
+   * The branch on the remote its work builds on, and its pull request goes into (`release/2.0.0`); null where none is
+   * known. Until it is chosen (`baseChosen`), a new workflow is on the remote's default branch for a start.
+   */
+  base: string | null;
+  baseChosen: boolean;
   /** The folder its claude works in (the worktree, or the project's), and the id its files are read by. */
   workdir: string;
   workdirId: string;
@@ -361,6 +367,34 @@ export type GoingLive =
 
 export type Answer = { allow: boolean; always?: boolean; answers?: string[]; message?: string };
 
+/**
+ * A chain of workflows (the hub's `chains.ts`): Claude's draft the person starts, then running its steps one after
+ * another onto one branch (`base`), paused (by them, or by itself with a `reason`), done or stopped.
+ */
+export type ChainState = 'draft' | 'running' | 'paused' | 'done' | 'stopped';
+/** Where a step stands: not started, at work, waiting for the person, its work presented, accepted, or left out. */
+export type ChainStepState = 'waiting' | 'working' | 'asking' | 'presented' | 'accepted' | 'dropped';
+export type ChainStep = {
+  title: string;
+  brief: string;
+  chatId: string | null;
+  accepted: { pull: number; summary: string } | null;
+  state: ChainStepState;
+};
+export type Chain = {
+  id: string;
+  projectId: string;
+  /** The workflow Claude drafted it in. */
+  chatId: string;
+  title: string;
+  goal: string;
+  base: string;
+  state: ChainState;
+  reason: string | null;
+  steps: ChainStep[];
+  at: number;
+};
+
 /** A commit to read the files at, as the address gives it: none for the folder as it is. */
 function atParam(at: string | null): string {
   return at ? `&at=${encodeURIComponent(at)}` : '';
@@ -550,6 +584,17 @@ export class Api {
   /** Sends a work back, the note going to Claude as the person's message. */
   returnWork(id: string, workId: string, note: string) {
     return this.call<Chat>('POST', `/api/chats/${id}/works/${workId}/return`, { note });
+  }
+  /** A project's chains, newest first. */
+  chains(projectId: string) {
+    return this.call<Chain[]>('GET', `/api/projects/${projectId}/chains`);
+  }
+  /** Changes a draft: its title, goal and steps, in their order. */
+  editChain(id: string, patch: { title?: string; goal?: string; steps?: { title: string; brief: string }[] }) {
+    return this.call<Chain>('PATCH', `/api/chains/${id}`, patch);
+  }
+  chainAction(id: string, action: 'start' | 'pause' | 'resume' | 'stop') {
+    return this.call<Chain>('POST', `/api/chains/${id}/${action}`, {});
   }
   answer(id: string, askId: string, answer: Answer) {
     return this.call<null>('POST', `/api/chats/${id}/asks/${askId}`, {

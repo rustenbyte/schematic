@@ -11,15 +11,17 @@ import { Live } from '../live';
 import { MapPage } from '../map/map-page';
 import { Workbench } from '../workbench/frame';
 import { workflowLink } from '../workbench/views';
+import { Chains } from './chains';
 import { FilesPage } from './files';
 
 /**
- * A project (`/p/:projectId`, `…/schema`, `…/files`, `…/github`): its workflows, and its own schema, files (the main
- * checkout) and GitHub, to look around without a workflow. Asking about something there starts a workflow.
+ * A project (`/p/:projectId`, `…/schema`, `…/files`, `…/github`): its workflows and their chains, and its own schema,
+ * files (the main checkout) and GitHub, to look around without a workflow. Asking about something there starts a
+ * workflow.
  */
 @Component({
   selector: 'app-project',
-  imports: [RouterLink, Limits, Icon, Workbench, MapPage, FilesPage, GitHubPage],
+  imports: [RouterLink, Limits, Icon, Workbench, MapPage, FilesPage, GitHubPage, Chains],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @switch (view()) {
@@ -58,6 +60,7 @@ import { FilesPage } from './files';
                   }
                 </button>
               </div>
+              <app-chains [projectId]="projectId()" />
               <div class="toolbar">
                 <div class="seg" role="group" aria-label="Which workflows">
                   <button [class.on]="!archived()" [attr.aria-pressed]="!archived()" (click)="archived() && toggleArchived()">Current</button>

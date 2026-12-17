@@ -11,9 +11,11 @@ import type { EngineInterface, Register } from 'claude-code'
  *   workflow by, from a small model through the session's own client);
  * - puts permission requests, Claude's questions (AskUserQuestion) and its plan (ExitPlanMode, whole) to the chat,
  *   while the terminal dialog stays open: whichever answers first wins; its own tools never ask;
- * - with `CI_PROJECT` set, tells Claude it works in a worktree of its own, apart from that project folder; with
- *   `CI_GITHUB` too, that finished work is put to the person with `work_ready`, who accepts it in the app (the hub
- *   merges it) or sends it back;
+ * - with `CI_PROJECT` set, tells Claude it works in a worktree of its own, apart from that project folder, on the
+ *   branch its work builds on (`CI_BASE`), or that it has yet to choose that branch (`CI_CHOOSE_BASE`) and settle it
+ *   with `workflow_base`, which moves the worktree there; with `CI_GITHUB` too, that finished work is put to the
+ *   person with `work_ready`, who accepts it in the app (the hub merges it) or sends it back, and that a chain of
+ *   workflows is drafted with `chain_plan`, for the person to start;
  * - gives Claude the workbench beside the chat in the app: `files_show` opens a file at the lines it means,
  *   `files_view` tells what the person has open there; with `CI_SCHEMATIC` set, schematic's read-only queries, and
  *   the project's schema (its map): `map_show` shows the person parts of it, `map_view` tells what they have in sight; with
@@ -57,11 +59,12 @@ const PLAN_TOOL = 'ExitPlanMode'
 /** The most of a plan the chat is sent: enough for any plan, short of what would weigh on the hub. */
 const PLAN_LIMIT = 100_000
 /**
- * This plugin's own tools: schematic's queries and the workbench's `_show` and `_view`. They only read, or point the
- * person at something, so they never ask, in any permission mode. The plugin answers them at `tool.call`, before the
+ * This plugin's own tools: schematic's queries, the workbench's `_show` and `_view`, the gate's `work_ready`,
+ * `workflow_base` and `chain_plan`. They only read, point the person at something, ask them, or move the chat's own
+ * worktree, so they never ask, in any permission mode. The plugin answers them at `tool.call`, before the
  * permission check: plan mode holds a registered tool as a write, whatever `--allowedTools` or a hook's allow says.
  */
-const OWN_TOOL = /^(mcp__hub-link__)?(schematic_(routes|trace|chip|flows|flow)|(map|files|github|app)_(show|view)|work_ready)$/
+const OWN_TOOL = /^(mcp__hub-link__)?(schematic_(routes|trace|chip|flows|flow)|(map|files|github|app)_(show|view)|work_ready|workflow_base|chain_plan)$/
 
 /** The tool calls running now, by id, each with its tool and its input as `canonical` writes it. */
 const running = new Map<string, { tool: string; input: string }>()
@@ -140,24 +143,44 @@ const WALK_THE_PLAN_SHORT =
   'Before ExitPlanMode, walk the plan on the schema with map_show: what each step adds, changes and removes.'
 
 /**
- * What Claude learns at each session start in a chat that has a worktree of its own (`CI_PROJECT`): to work there, and
- * how its work goes in. On GitHub (`gate`) the person accepts it in the app, which merges it; elsewhere it is theirs.
+ * What Claude learns at each session start in a chat that has a worktree of its own (`CI_PROJECT`): to work there, on
+ * the branch its work builds on (`base`), or first to choose that branch (`choose`), and how its work goes in. On
+ * GitHub (`gate`) the person accepts it in the app, which merges it; elsewhere it is theirs.
  */
-function inWorktree(project: string, gate: boolean): string {
+function inWorktree(project: string, gate: boolean, base: string, choose: boolean): string {
+  const into = base === '' || choose ? 'into the branch it builds on' : `into ${base} (\`gh pr create --base ${base}\`)`
+  const first = choose ? chooseBase(project, base) : base === '' ? '' : `It builds on ${base}. `
   const finish = gate
-    ? 'Commit to this branch. When the work is done and checked: push it, open its pull request into the default ' +
-      'branch (`gh pr create`), show the person what to look at (app_show on the page where a UI change shows, ' +
-      'files_show for the code that matters), then put it to them with work_ready and end your turn. The person ' +
-      'accepts the work in schematic, which merges it, or sends it back with what to change. Never merge it yourself, ' +
-      'and do not tell them that merging is theirs. '
-    : 'Commit to this branch; when the work is ready, push it and open a pull request into the default branch, and ' +
-      'leave merging to the person. '
+    ? `Commit to this branch. When the work is done and checked: push it, open its pull request ${into}, show the ` +
+      'person what to look at (app_show on the page where a UI change shows, files_show for the code that matters), ' +
+      'then put it to them with work_ready and end your turn. The person accepts the work in schematic, which merges ' +
+      'it, or sends it back with what to change. Never merge it yourself, and do not tell them that merging is theirs. '
+    : `Commit to this branch; when the work is ready, push it and open a pull request ${into}, and leave merging to ` +
+      'the person. '
   return (
     `This chat works in its own git worktree of the project, on a branch of its own, so that other chats and the ` +
     `project's own folder (${project}) are not touched by your work. Make every change here, never in ${project}. ` +
+    first +
     finish +
     'A new worktree has no installed dependencies (node_modules, virtual environments): install them before you run ' +
     'what needs them.'
+  )
+}
+
+/**
+ * What a new workflow's Claude does first: choose the branch the work builds on, from what the person asks and how
+ * the project is worked on, and settle it with `workflow_base`. Until then the worktree is on the remote's default
+ * branch (`base`), a place to start from and nothing more.
+ */
+function chooseBase(project: string, base: string): string {
+  return (
+    `This workflow has not chosen the branch its work builds on yet: its worktree starts on ${base || "the remote's default branch"} ` +
+    'for now. Before you change anything, choose the branch the work belongs on, from what the person asks and how the ' +
+    `project is worked on: its branches on the remote (\`git branch -r\`), the branch the project folder is on ` +
+    `(\`git -C ${project} branch --show-current\`), the branches recent pull requests went into (\`gh pr list --state all ` +
+    '--json number,title,baseRefName` on GitHub) and the open milestones. Work for a release goes on its release ' +
+    'branch; a hotfix on the branch it fixes. Then call workflow_base with that branch and why, which moves the ' +
+    'worktree onto it. Ask the person first (AskUserQuestion) only when it is not clear. '
   )
 }
 
@@ -165,7 +188,7 @@ function inWorktree(project: string, gate: boolean): string {
 const WORK_TOOL = {
   name: 'work_ready',
   description:
-    "Puts your finished work to the person to accept, in the schematic app beside this chat: a card with your summary, the commits and files, the change drawn on the project's schema (the default branch compared with your branch), and what you showed them right before (app_show, files_show, map_show). Accepting merges the pull request; sending it back reaches you as their message, saying what to change. Call it when the work is done and checked: committed, pushed, with its pull request open into the default branch. Right before it, show what they should look at: the page where a UI change shows (app_show), the code that matters (files_show). It refuses work that is not whole yet, and says what to do first. After it, end your turn with one short line at most: the card shows your summary, so do not repeat it. Never merge the pull request yourself.",
+    "Puts your finished work to the person to accept, in the schematic app beside this chat: a card with your summary, the commits and files, the change drawn on the project's schema (the branch it goes into compared with yours), and what you showed them right before (app_show, files_show, map_show). Accepting merges the pull request; sending it back reaches you as their message, saying what to change. Call it when the work is done and checked: committed, pushed, with its pull request open into the branch this workflow builds on. Right before it, show what they should look at: the page where a UI change shows (app_show), the code that matters (files_show). It refuses work that is not whole yet, and says what to do first. After it, end your turn with one short line at most: the card shows your summary, so do not repeat it. Never merge the pull request yourself.",
   searchHint: 'finished work done accept review pull request merge present',
   inputSchema: {
     type: 'object',
@@ -178,6 +201,60 @@ const WORK_TOOL = {
       },
     },
     required: ['title', 'summary'],
+    additionalProperties: false,
+  },
+} as const
+
+/** A workflow settles the branch its work builds on: the hub moves its worktree there. */
+const BASE_TOOL = {
+  name: 'workflow_base',
+  description:
+    "Settles the branch this workflow builds on, and its pull request goes into: a branch on the project's remote, such as main or a release branch (release/2.0.0). The schematic app moves this workflow's worktree onto it, in place, as fetched just now: its changes not committed come along, and its commits too while nothing is pushed. The person sees which branch and why. Call it first in a new workflow, before you change anything, once you know where the work belongs; and when the person asks to build on another branch. It refuses what it cannot do, and says why.",
+  searchHint: 'base branch worktree release which branch build on move rebase',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      branch: { type: 'string', description: 'The branch on the remote, as `git branch -r` lists it without the remote: `main`, `release/2.0.0`.' },
+      why: { type: 'string', description: 'Why the work belongs there, in one short line for the person: "the 2.0.0 milestone\'s work goes on release/2.0.0".' },
+    },
+    required: ['branch', 'why'],
+    additionalProperties: false,
+  },
+} as const
+
+/** A chain of workflows: Claude drafts it, the person starts it in the project's Workflows, the hub runs its steps. */
+const CHAIN_TOOL = {
+  name: 'chain_plan',
+  description:
+    "Drafts a chain of workflows for the person to start in the schematic app: a milestone's design packages run one after another onto one branch (a release branch), each in a workflow of its own with a fresh context, unattended. Each step's workflow is told its brief and what the steps before it did; its questions take their (Recommended) option, and its work is accepted once its pull request's checks pass, which starts the next step. Call it when the person asks to plan work as a chain. First learn what the work is (the milestone and its issues with gh, the schema, the code), then cut it into steps that each build on the one before and can be checked on their own. The person reads the draft in the project's Workflows, changes it and starts it. Calling it again puts a new draft in the place of the one this workflow made.",
+  searchHint: 'chain workflows milestone packages steps plan unattended release automate',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      title: { type: 'string', description: 'The chain, in a few words: the milestone.' },
+      goal: { type: 'string', description: 'What the chain delivers as a whole, in Markdown: every step reads it.' },
+      base: {
+        type: 'string',
+        description: 'The branch every step builds on and goes into, as the remote has it: `release/2.0.0`. Without it, the branch this workflow builds on.',
+      },
+      steps: {
+        type: 'array',
+        description: 'The steps, in order: at most 20.',
+        items: {
+          type: 'object',
+          properties: {
+            title: { type: 'string', description: 'The step, in a few words.' },
+            brief: {
+              type: 'string',
+              description: 'All a fresh workflow needs, in Markdown: what the step does, the issue it closes, and how it is checked.',
+            },
+          },
+          required: ['title', 'brief'],
+          additionalProperties: false,
+        },
+      },
+    },
+    required: ['title', 'goal', 'steps'],
     additionalProperties: false,
   },
 } as const
@@ -423,6 +500,10 @@ let schematicBin: string | undefined
 const surfaced = new Set<string>()
 /** Whether work_ready is registered. */
 let gated = false
+/** Whether `workflow_base` is registered. */
+let based = false
+/** The branch `workflow_base` settled in this process: newer than what the hub said at launch (`CI_BASE`). */
+let settled: string | undefined
 /** What each `_show` call showed, by its tool call: it goes to the hub with the call's result, for the chat. */
 const shownBy = new Map<string, unknown>()
 
@@ -614,7 +695,11 @@ async function ownTool($: EngineInterface, name: string, input: Record<string, u
     ? await schematic($, name, input)
     : /(^|__)work_ready$/.test(name)
       ? await presentWork($, input)
-      : await surfaceTool($, name, input)
+      : /(^|__)workflow_base$/.test(name)
+        ? await settleBase($, input)
+        : /(^|__)chain_plan$/.test(name)
+          ? await planChain($, input)
+          : await surfaceTool($, name, input)
   return answered.deny === undefined ? { result: answered.result } : { deny: answered.deny }
 }
 
@@ -647,6 +732,50 @@ async function presentWork($: EngineInterface, input: Record<string, unknown>) {
       headers: { 'content-type': 'application/json', 'x-ci-secret': secret as string },
       body: JSON.stringify(asked),
       timeoutMs: 120_000,
+    })
+  } catch (error) {
+    return { deny: `the schematic app did not answer: ${(error as Error).message}` }
+  }
+  const answered = JSON.parse(response.text || '{}') as { text?: string; error?: string }
+  if (!response.ok) return { deny: answered.error ?? `the schematic app answered ${response.status}` }
+  const text = answered.text ?? ''
+  return { result: text, content: [{ type: 'text' as const, text }] }
+}
+
+/** Settles the branch the workflow builds on: the hub moves its worktree there, and says how, or why it cannot. */
+async function settleBase($: EngineInterface, input: Record<string, unknown>) {
+  if (!linked()) return { deny: 'the workflow is in the schematic app, which this session is not linked to' }
+  let response: { ok: boolean; status: number; text: string }
+  try {
+    response = await $.http.fetch(`${hub()}/link/${chat}/base`, {
+      method: 'POST',
+      ...overSocket(),
+      headers: { 'content-type': 'application/json', 'x-ci-secret': secret as string },
+      body: JSON.stringify({ branch: input.branch, why: input.why }),
+      timeoutMs: 120_000,
+    })
+  } catch (error) {
+    return { deny: `the schematic app did not answer: ${(error as Error).message}` }
+  }
+  const answered = JSON.parse(response.text || '{}') as { text?: string; error?: string; base?: unknown }
+  if (!response.ok) return { deny: answered.error ?? `the schematic app answered ${response.status}` }
+  // What a session start after this (a compaction, /clear) tells Claude.
+  if (typeof answered.base === 'string') settled = answered.base
+  const text = answered.text ?? ''
+  return { result: text, content: [{ type: 'text' as const, text }] }
+}
+
+/** Drafts a chain of workflows: the hub checks it and keeps it for the person, and says what Claude is to do next. */
+async function planChain($: EngineInterface, input: Record<string, unknown>) {
+  if (!linked()) return { deny: 'chains are in the schematic app, which this session is not linked to' }
+  let response: { ok: boolean; status: number; text: string }
+  try {
+    response = await $.http.fetch(`${hub()}/link/${chat}/chain`, {
+      method: 'POST',
+      ...overSocket(),
+      headers: { 'content-type': 'application/json', 'x-ci-secret': secret as string },
+      body: JSON.stringify({ title: input.title, goal: input.goal, base: input.base, steps: input.steps }),
+      timeoutMs: 60_000,
     })
   } catch (error) {
     return { deny: `the schematic app did not answer: ${(error as Error).message}` }
@@ -869,10 +998,17 @@ export const register: Register = (on) => {
     if (schematicBin !== undefined) await registerSurface($, 'map')
     const github = await $.env.get('CI_GITHUB')
     if (github) await registerSurface($, 'github')
-    // A chat in a worktree of its own, on GitHub: its work goes in through the gate.
-    if (github && (await $.env.get('CI_PROJECT')) && !gated) {
+    // A chat in a worktree of its own: it settles the branch its work builds on; on GitHub its work goes in through
+    // the gate.
+    const project = await $.env.get('CI_PROJECT')
+    if (project && !based) {
+      based = true
+      await $.tool.register({ ...BASE_TOOL, isReadOnly: true })
+    }
+    if (github && project && !gated) {
       gated = true
       await $.tool.register({ ...WORK_TOOL, isReadOnly: true })
+      await $.tool.register({ ...CHAIN_TOOL, isReadOnly: true })
     }
     await hello($)
     if (!polling) {
@@ -887,6 +1023,8 @@ export const register: Register = (on) => {
     schematic($, e.tool, e as Record<string, unknown>),
   ).catch(($, e, next) => next(e))
   on('tool.run', { tool: /^(mcp__hub-link__)?work_ready$/ }, async ($, e) => presentWork($, e as Record<string, unknown>)).catch(($, e, next) => next(e))
+  on('tool.run', { tool: /^(mcp__hub-link__)?workflow_base$/ }, async ($, e) => settleBase($, e as Record<string, unknown>)).catch(($, e, next) => next(e))
+  on('tool.run', { tool: /^(mcp__hub-link__)?chain_plan$/ }, async ($, e) => planChain($, e as Record<string, unknown>)).catch(($, e, next) => next(e))
   on('tool.run', { tool: /^(mcp__hub-link__)?(map|files|github|app)_(show|view)$/ }, async ($, e) => surfaceTool($, e.tool, e as Record<string, unknown>)).catch(
     ($, e, next) => next(e),
   )
@@ -1012,7 +1150,10 @@ export const register: Register = (on) => {
     // The hub said it already, as it started claude: on Windows, where a person's plugin may not be let to.
     if (await $.env.get('CI_TOLD')) return result
     const project = await $.env.get('CI_PROJECT')
-    const told = [SHOWING_IMAGES, WEIGHING_OPTIONS, ...(project ? [inWorktree(project, Boolean(await $.env.get('CI_GITHUB')))] : [])]
+    const base = settled ?? (await $.env.get('CI_BASE')) ?? ''
+    const choose = settled === undefined && Boolean(await $.env.get('CI_CHOOSE_BASE'))
+    const gate = Boolean(await $.env.get('CI_GITHUB'))
+    const told = [SHOWING_IMAGES, WEIGHING_OPTIONS, ...(project ? [inWorktree(project, gate, base, choose)] : [])]
     return { ...result, additionalContext: [...(result.additionalContext ?? []), ...told] }
   }).catch(($, e, next) => next(e))
 

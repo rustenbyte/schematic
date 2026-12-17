@@ -15,9 +15,10 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
 
 - The repository is `rustenbyte/schematic` on GitHub, private. `main` changes only through pull requests: work on a
   branch, push it and open a PR. Never commit or push to `main`, and never merge.
-- Each chat the app starts works in its own worktree (`.claude/worktrees/<chat id>`) on its own branch, made from
-  `origin/main`: commit there and open the PR from there. A new worktree has no `node_modules` or `.venv`: install
-  what the checks need (`npm ci` in `hub/` and `web/`, `uv sync` in `schematic/`).
+- Each chat the app starts works in its own worktree (`.claude/worktrees/<chat id>`) on its own branch. It starts on
+  `origin/main` until Claude chooses the branch the work builds on (`workflow_base`), here `main`: commit there and open
+  the PR from there, into that branch. A new worktree has no `node_modules` or `.venv`: install what the checks need
+  (`npm ci` in `hub/` and `web/`, `uv sync` in `schematic/`).
 - When the work is done and checked, push it, open its PR, show what to look at (`app_show`, `files_show`) and put it
   to the person with `work_ready`. They accept it in the app, which merges it, or send it back with what to change.
 - The live hub runs from the main checkout, which stays on `main`. Accepting fast-forwards it and takes schematic live
@@ -80,8 +81,9 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
     (`GitHubEdit`: a Status, a milestone, open or closed), checked against what was read; keep it short. Claude changes
     GitHub with `gh` in Bash. The repository comes from the git remotes (`githubRepo` in `projects.ts`).
   - `accept.ts`: the gate a chat's finished work passes (`work_ready`): checked to be whole (committed, pushed, an open
-    PR at the same commit), kept with its base and head, compared on the map (`compareCommits` scans both commits), and
-    accepted (the PR merged at the commit presented, the project folder fast-forwarded) or sent back as a message.
+    PR at the same commit, into the branch the workflow builds on), kept with its base and head, compared on the map
+    (`compareCommits` scans both commits), and accepted (the PR merged at the commit presented, the project folder
+    fast-forwarded) or sent back as a message.
   - `live.ts`: schematic going live with its own accepted work: what runs compared with the folder the hub runs from,
     the web app built beside the one served and put in its place, the hub restarted for launchd to start again. On
     Windows `ops\hub.ps1 run` starts it again, and says so in the hub's environment (`kept-windows.ts`).
@@ -89,8 +91,16 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
     project's page, and its folder switched to one (`switchBranch`): never schematic's own (`runsHub`), never under
     changes not committed. A branch looked at is read from git at its commit (`files.ts`, `at=`) and its schema is that
     commit scanned (`scanRevision`): the folder is not touched.
-  - `worktrees.ts`: each chat's own git worktree and branch: made from the remote's default branch, named after the
-    chat, put away when it is archived (if nothing would be lost) and made again when it is opened.
+  - `worktrees.ts`: each chat's own git worktree and branch: made from the remote's default branch for a start, then
+    moved in place onto the branch the work builds on, as the chat's Claude chooses it from the request
+    (`workflow_base`; the chat's `base`, which its PR goes into), named after the chat, put away when it is archived
+    (if nothing would be lost) and made again when it is opened.
+  - `chains.ts`: chains of workflows: a milestone's steps run one after another onto one branch (a release branch),
+    each in a workflow of its own, unattended. Claude drafts one (`chain_plan`), the person starts it in the project's
+    Workflows. A step's questions take the recommended option and its plan is approved (it hears `permission.ask` and
+    answers through `Chats.answer`); its work is accepted once its checks pass, failing checks and conflicts go back
+    to it (the gate's `sendBack`); a step that stops without its work, or a request auto mode leaves, waits for the
+    person. Kept in the store's key-value table; each look works out where a step stands, so a restart loses nothing.
   - `markup.ts`: the person's marks on an app, sent (`POST /api/chats/:id/markup`): checked, worded as one message of
     theirs, kept for `app_view` with `mark` to tell one in full, and the picture of a drawing kept in the chat's
     `shots/` folder (its newest 12, gone with the chat; claude may read it by a rule in `--allowedTools`, not `--add-dir`, which asks to trust it at each start).
@@ -117,6 +127,9 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
   - `chat-model.ts`: turns events into items.
   - `chat/work-card.ts`: work to accept: Claude's summary, the PR and its checks, the change on the schema, Claude's
     walk, Accept changes (no key: a stray letter must never merge) and Send back (N).
+  - `pages/chains.ts`: the chains in a project's Workflows: a draft to change (title, goal, steps) and start, then each
+    step's state in words with one mark and its workflow, with Pause, Resume and Stop (asked first). Nothing of a chain
+    is anywhere else in the app: its steps are workflows as any.
   - `pages/chat.ts`: the chat view.
   - `chat/*`: the chat's parts.
   - `files/*` and `pages/files.ts`: the code browser (tree, viewer, ⌘P, search), also the chat's Files panel.

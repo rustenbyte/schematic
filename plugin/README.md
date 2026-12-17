@@ -6,6 +6,8 @@ each chat with `--plugin-dir` pointing at this folder and puts these variables i
 - `CI_SOCKET`, `CI_CHAT` and `CI_SECRET`: the hub's Unix socket (on Windows, which has none, the address of its link:
   `http://127.0.0.1:<port>`), the chat's id and the chat's secret;
 - `CI_PROJECT`: the project folder, for a chat that works in a worktree of its own (optional);
+- `CI_BASE`: the branch on the remote such a chat's work builds on, and `CI_CHOOSE_BASE` set while it has yet to
+  choose it (optional);
 - `CI_SCHEMATIC`: the schematic CLI (optional);
 - `CI_TOLD`: set where the hub told Claude at the start itself what this plugin tells it (on Windows): the plugin then
   does not say it a second time.
@@ -23,6 +25,10 @@ What it does:
 - Long-polls the hub for requests: a resync, usage, the command list.
 - Sends each permission request to the hub while the terminal also shows it. Whichever is answered first wins. Claude's
   questions (AskUserQuestion) come as permission requests too: the chat's answers go to the tool as the dialog's do.
+- With `CI_PROJECT`, tells Claude it works in a worktree of its own, never in the project folder, and gives it
+  `workflow_base`: a new workflow chooses first the branch its work builds on, and the hub moves the worktree there.
+  With `CI_GITHUB` too, finished work is put to the person with `work_ready`, and a chain of workflows is drafted for
+  them with `chain_plan`: steps the hub runs one after another, each in a workflow of its own.
 - With `CI_SCHEMATIC`, gives Claude schematic's read-only queries as tools, and the project's schema in the app:
   `map_show` shows the person parts of it, `map_view` tells what they have in sight there. The hub answers both.
 

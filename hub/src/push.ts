@@ -189,10 +189,10 @@ export class Push {
     return [...this.watching.values()].some((seen) => seen.chatId === chatId && seen.until > now)
   }
 
-  /** Hears every chat: a turn that ends while nobody is looking goes to each device. */
-  listen(chats: Chats): void {
+  /** Hears every chat: a turn that ends while nobody is looking goes to each device, but a `quiet` chat's (a chain's step). */
+  listen(chats: Chats, quiet: (chatId: string) => boolean = () => false): void {
     chats.on('hub', (hub) => {
-      if (hub.kind !== 'event' || hub.event.type !== 'turn.end') return
+      if (hub.kind !== 'event' || hub.event.type !== 'turn.end' || quiet(hub.event.chatId)) return
       const notice = turnNotice(chats.get(hub.event.chatId), hub.event.data, hub.event.at)
       if (notice !== undefined && !this.watched(hub.event.chatId)) void this.notify(notice)
     })

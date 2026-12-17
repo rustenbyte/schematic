@@ -6,6 +6,7 @@ import type { AppEvent, Apps } from './apps.ts'
 import { slotOrigins } from './app-proxy.ts'
 import { access, fromApp, ownRead } from './auth.ts'
 import { listBranches, switchBranch } from './branches.ts'
+import type { Chains, ChainView } from './chains.ts'
 import { type Chats, type ChatView, type HubEvent, UserError } from './chats.ts'
 import type { Config } from './config.ts'
 import { ProjectFiles } from './files.ts'
@@ -105,10 +106,11 @@ export class Web {
   private readonly speech: Speech
   private readonly apps: Apps
   private readonly acceptance: Acceptance
+  private readonly chains: Chains | undefined
   /** The app's streams open now: none, and nobody is looking at anything. */
   private streams = 0
 
-  constructor(chats: Chats, store: Store, config: Config, push: Push, maps: Maps, surfaces: Surfaces, github: GitHub, speech: Speech, apps: Apps, acceptance: Acceptance) {
+  constructor(chats: Chats, store: Store, config: Config, push: Push, maps: Maps, surfaces: Surfaces, github: GitHub, speech: Speech, apps: Apps, acceptance: Acceptance, chains?: Chains) {
     this.chats = chats
     this.store = store
     this.config = config
@@ -119,6 +121,7 @@ export class Web {
     this.speech = speech
     this.apps = apps
     this.acceptance = acceptance
+    this.chains = chains
     this.define()
   }
 
@@ -458,6 +461,13 @@ export class Web {
       await this.acceptance.sendBack(param(context, 0), param(context, 1), body.note)
       return chats.get(param(context, 0))
     })
+    // Chains of workflows (chains.ts): a project's, and the person's changes to one.
+    const chains = this.chains
+    if (chains !== undefined) {
+      this.route('GET', '/api/projects/:id/chains', async (context) => chains.list((await this.project(param(context, 0))).path))
+      this.route('PATCH', '/api/chains/:id', async (context) => chains.edit(param(context, 0), await this.body(context)))
+      this.route('POST', '/api/chains/:id/:action', async (context) => chains.act(param(context, 0), param(context, 1)))
+    }
     this.route('GET', '/api/push', async () => ({ publicKey: this.push.publicKey }))
     this.route('POST', '/api/push/subscribe', async (context) => {
       await this.push.subscribe(await this.body(context))
@@ -601,6 +611,8 @@ export class Web {
     this.github.on('github', github)
     const app = (event: AppEvent) => write('app', event)
     this.apps.on('app', app)
+    const chained = (chain: ChainView) => write('chain', { chain })
+    this.chains?.on('chain', chained)
     // The apps running already: the sidebar marks their workflows.
     for (const running of this.apps.runningEvents()) app(running)
     if (chatId !== null) {
@@ -623,6 +635,7 @@ export class Web {
       this.surfaces.off('show', shown)
       this.github.off('github', github)
       this.apps.off('app', app)
+      this.chains?.off('chain', chained)
     })
   }
 
