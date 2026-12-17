@@ -1,16 +1,27 @@
-import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, ElementRef, inject, input, output, signal } from '@angular/core';
 import type { ClaudeMark } from '../../overlay/overlay';
 import { Icon } from '../icon';
-import { changeWords, type Markup, markWhat } from './marks';
+import { changeWords, imageIn, type Markup, markWhat, SCREENSHOT_TYPES } from './marks';
+
+/** How this computer copies a part of the screen, for the screenshot's hint. */
+const COPY_KEYS = /Mac/.test(navigator.userAgent) ? '⌃⇧⌘4 copies a part of the screen' : 'Windows+Shift+S copies a part of the screen';
 
 /**
  * The Marks tab: the person's marks on the app not sent yet, each with its number, what it is on, what it asks and
- * what it changes; Send and Clear; then the marks sent (dimmed on the page until cleared), and Claude's.
+ * what it changes; Send and Clear; then the marks sent (dimmed on the page until cleared), and Claude's. Where the
+ * browser takes no picture of the page (`canPicture`), it says so, and takes a screenshot of the person's own instead:
+ * pasted, dropped or picked, it goes with the marks.
  */
 @Component({
   selector: 'app-marks-list',
   imports: [Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {
+    '(document:paste)': 'pasted($event)',
+    '(dragover)': 'dragOver($event)',
+    '(dragleave)': 'dragLeave($event)',
+    '(drop)': 'dropped($event)',
+  },
   template: `
     @let drafts = markup().drafts();
     @let sent = markup().sent();
@@ -43,6 +54,46 @@ import { changeWords, type Markup, markWhat } from './marks';
         </div>
         @if (markup().fault()) {
           <p class="fault">{{ markup().fault() }}</p>
+        }
+        @if (!canPicture()) {
+          @if (markup().screenshot(); as shot) {
+            <div class="shot">
+              <img [src]="shot.url" alt="Your screenshot" />
+              <span class="shot-words">Your screenshot goes with {{ drafts.length === 1 ? 'this mark' : 'these marks' }}</span>
+              <button type="button" class="icon-btn" (click)="markup().screenshot.set(null)" aria-label="Remove the screenshot" title="Remove the screenshot">
+                <app-icon name="x" [size]="13" />
+              </button>
+            </div>
+          } @else {
+            <div class="shot-drop" [class.over]="over()">
+              <p class="shot-words">
+                <app-icon name="camera" [size]="14" />
+                <span>
+                  @if (drawn()) {
+                    This browser takes no picture of the page: your drawing goes in words. For Claude to see it, add a screenshot.
+                  } @else {
+                    A screenshot of yours can go with these marks.
+                  }
+                </span>
+              </p>
+              <div class="shot-take">
+                @if (!touch()) {
+                  <!-- An editable box, so that ⌘V reaches the page in every browser (Safari pastes into an editable only); it keeps no text. -->
+                  <div
+                    class="paste"
+                    contenteditable="true"
+                    role="textbox"
+                    aria-label="Paste a screenshot here"
+                    [attr.data-hint]="'Paste one here (⌘V), or drop one'"
+                    [title]="copyKeys"
+                    (beforeinput)="$event.preventDefault()"
+                  ></div>
+                }
+                <button type="button" class="btn small ghost" (click)="picker.click()" title="Pick a screenshot (PNG, JPEG or WebP)">{{ touch() ? 'Add a screenshot' : 'Pick…' }}</button>
+                <input #picker type="file" [accept]="types" hidden (change)="picked(picker)" />
+              </div>
+            </div>
+          }
         }
         <ol class="marks">
           @for (mark of drafts; track mark.id) {
@@ -151,6 +202,18 @@ import { changeWords, type Markup, markWhat } from './marks';
     .change { font-family: var(--mono, ui-monospace, monospace); font-size: var(--fs-xs); color: var(--text); overflow-wrap: anywhere; }
     .faint { color: var(--faint); font-size: var(--fs-sm); }
     .marks li > .icon-btn { margin-top: 4px; }
+    .shot-drop { margin: 0 0 var(--s2); padding: var(--s2); border: 1px dashed var(--border-strong); border-radius: var(--r-sm); }
+    .shot-drop.over { background: var(--surface-2); }
+    .shot-words { display: flex; align-items: flex-start; gap: 6px; margin: 0; color: var(--muted); font-size: var(--fs-sm); }
+    .shot-words app-icon { flex: none; margin-top: 2px; }
+    .shot-take { display: flex; align-items: center; gap: var(--s2); margin-top: var(--s2); }
+    .shot-take .btn { flex: none; }
+    .paste { flex: 1; min-width: 0; min-height: 26px; padding: 4px 8px; border-radius: var(--r-sm); background: var(--surface-2); color: var(--muted); font-size: var(--fs-sm); caret-color: transparent; cursor: text; outline: none; overflow: hidden; white-space: nowrap; }
+    .paste:empty::before { content: attr(data-hint); }
+    .paste:focus { box-shadow: 0 0 0 1px var(--accent); }
+    .shot { display: flex; align-items: center; gap: var(--s2); margin: 0 0 var(--s2); }
+    .shot img { flex: none; width: 72px; height: 48px; object-fit: cover; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface-2); }
+    .shot .shot-words { flex: 1; }
     .empty-state { padding: var(--s5) var(--s2); }
     kbd { font-size: 10px; }
   `,
@@ -169,6 +232,65 @@ export class MarksList {
   protected readonly drawn = computed(() => this.markup().drafts().some((mark) => mark.kind === 'draw' || mark.kind === 'arrow'));
   protected readonly what = markWhat;
   protected readonly changes = changeWords;
+  protected readonly types = SCREENSHOT_TYPES.join(',');
+  protected readonly copyKeys = COPY_KEYS;
+  /** A file dragged over the tab, to drop as the screenshot. */
+  protected readonly over = signal(false);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+
+  /** Whether a screenshot is wanted now: marks to send, in a browser that takes no picture itself. */
+  private wanted(): boolean {
+    return !this.canPicture() && this.markup().drafts().length > 0;
+  }
+
+  /**
+   * A paste on the workbench while a screenshot is wanted: its picture, unless it goes to a field of another (the chat's
+   * message box takes its own); in the paste box, nothing else either.
+   */
+  protected pasted(event: ClipboardEvent): void {
+    if (!this.wanted()) return;
+    const target = event.target instanceof Element ? event.target : null;
+    const box = target?.closest('.paste') ?? null;
+    const inBox = box !== null && this.host.nativeElement.contains(box);
+    if (!inBox && (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])') ?? null) !== null) return;
+    const file = imageIn(event.clipboardData);
+    if (file === null) {
+      if (inBox) {
+        event.preventDefault();
+        this.markup().fault.set('No picture to paste: copy a part of the screen first.');
+      }
+      return;
+    }
+    event.preventDefault();
+    void this.markup().giveScreenshot(file);
+  }
+
+  protected dragOver(event: DragEvent): void {
+    if (!this.wanted() || !event.dataTransfer?.types.includes('Files')) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+    this.over.set(true);
+  }
+
+  protected dragLeave(event: DragEvent): void {
+    if (event.relatedTarget instanceof Node && this.host.nativeElement.contains(event.relatedTarget)) return;
+    this.over.set(false);
+  }
+
+  protected dropped(event: DragEvent): void {
+    this.over.set(false);
+    if (!this.wanted()) return;
+    event.preventDefault();
+    const file = imageIn(event.dataTransfer);
+    if (file === null) this.markup().fault.set('Only a picture goes with the marks: a PNG, JPEG or WebP.');
+    else void this.markup().giveScreenshot(file);
+  }
+
+  protected picked(input: HTMLInputElement): void {
+    const file = input.files?.[0];
+    input.value = '';
+    if (file !== undefined) void this.markup().giveScreenshot(file);
+  }
 
   protected letter(index: number): string {
     return String.fromCharCode(65 + index);

@@ -27,7 +27,7 @@ import type { ShowEvent, Surfaces } from './surfaces.ts'
 
 /** When this hub started: Reload newest knows the hub launchd starts again by another. */
 const STARTED = Math.round(performance.timeOrigin)
-/** A message of marks may bring the picture of a drawing, in base 64: an image's limit and a third more. */
+/** A message of marks may bring the picture of a drawing (or a screenshot), in base 64: an image's limit and a third more. */
 const MARKUP_BODY = Math.ceil((IMAGE_LIMIT * 4) / 3) + 1024 * 1024
 
 const TYPES: Record<string, string> = {
@@ -502,9 +502,14 @@ export class Web {
       if (typeof body !== 'object' || body === null || Array.isArray(body)) throw new UserError('the body must be an object')
       const given = body as Record<string, unknown>
       const markup = readMarkup(given)
-      const picture = typeof given.picture === 'string' && given.picture !== '' ? Buffer.from(given.picture, 'base64') : null
-      if (picture !== null && picture.length > IMAGE_LIMIT) throw new UserError('the picture is too large')
-      const sent = await markups.keep(id, markup, picture)
+      // A picture of the frame, as the browser took it; or where it takes none, a screenshot the person took.
+      const bytes = (value: unknown) => (typeof value === 'string' && value !== '' ? Buffer.from(value, 'base64') : null)
+      const picture = bytes(given.picture)
+      const screenshot = bytes(given.screenshot)
+      if (picture !== null && screenshot !== null) throw new UserError('a picture of the page or a screenshot, not both')
+      const image = picture ?? screenshot
+      if (image !== null && image.length > IMAGE_LIMIT) throw new UserError(`the ${picture === null ? 'screenshot' : 'picture'} is too large`)
+      const sent = await markups.keep(id, markup, image, Date.now(), screenshot !== null)
       await chats.send(id, tellMarkup(sent))
       return chats.get(id)
     })

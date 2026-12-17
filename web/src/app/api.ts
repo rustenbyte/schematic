@@ -334,7 +334,8 @@ export type AppSight = {
   marks: Mark[];
 };
 /** The person's marks, sent: the page, the frame's size, and the picture of a drawing (WebP or PNG, in base 64). */
-export type MarkupSend = { path: string; title: string; frame: { width: number; height: number } | null; marks: Mark[]; picture?: string };
+/** Marks to send, with a picture of the page the browser took, or where it takes none a screenshot of the person's own. */
+export type MarkupSend = { path: string; title: string; frame: { width: number; height: number } | null; marks: Mark[]; picture?: string; screenshot?: string };
 
 /** What a chat's Claude showed, as the stream tells it: on which surface, in which project. */
 export type Shown = { projectPath: string } & (

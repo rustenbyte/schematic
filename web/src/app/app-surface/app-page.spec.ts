@@ -11,6 +11,7 @@ import { Sight } from '../workbench/sight';
 import { Workspace } from '../workspace';
 import type { Mark } from '../../overlay/overlay';
 import { AppPage } from './app-page';
+import type { Markup } from './marks';
 
 const show: AppShow = {
   chatId: 'c1',
@@ -193,6 +194,20 @@ describe('Mark up on the app', () => {
     expect(api.sendMarkup).toHaveBeenCalledExactlyOnceWith('c1', { path: '/', title: '', frame: null, marks: [mark] });
     expect(markup.drafts()).toEqual([]);
     expect(markup.sent().map((one) => one.id)).toEqual(['m1']);
+    expect(bench.show).toHaveBeenCalledWith('chat');
+  });
+
+  it('sends the person’s own screenshot with them where the browser takes no picture of the page', async () => {
+    const { page, api } = await mount();
+    const bench = benched(page);
+    const markup = (page as unknown as { markup: Markup }).markup;
+    expect((page as unknown as { canPicture: boolean }).canPicture).toBe(false);
+    markup.add({ ...mark, kind: 'draw', shape: 'circle', note: '' });
+    await markup.giveScreenshot(new File([new Uint8Array([1, 2, 3])], 'Screenshot.png', { type: 'image/png' }));
+    await (page as unknown as { sendMarks: () => Promise<void> }).sendMarks();
+    expect(api.sendMarkup).toHaveBeenCalledExactlyOnceWith('c1', expect.objectContaining({ screenshot: btoa('\x01\x02\x03') }));
+    expect((api.sendMarkup.mock.lastCall as unknown[] | undefined)?.[1]).not.toHaveProperty('picture');
+    expect(markup.screenshot()).toBeNull();
     expect(bench.show).toHaveBeenCalledWith('chat');
   });
 

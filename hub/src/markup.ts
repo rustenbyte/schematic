@@ -58,8 +58,11 @@ export type ClaudeMark = { selector: string | null; mark: number | null; note: s
 /** The marks the person sends, on the page they were made on, and the size of the frame the app was shown in. */
 export type Markup = { path: string; title: string; frame: { width: number; height: number } | null; marks: Mark[] }
 
-/** Marks sent, as the hub keeps them: when, and the picture that came with them (its file and size). */
-export type Sent = Markup & { at: number; picture: { file: string; width: number; height: number } | null }
+/**
+ * Marks sent, as the hub keeps them: when, and the picture that came with them (its file and size): of the app's frame
+ * as the browser took it, or a screenshot the person took themselves where their browser takes none (`screenshot`).
+ */
+export type Sent = Markup & { at: number; picture: { file: string; width: number; height: number; screenshot: boolean } | null }
 
 /** The most marks one message has. */
 export const MARKS = 20
@@ -292,11 +295,16 @@ export function markLine(mark: Mark, picture = false): string {
 /** The message the person's marks make, typed into the workflow's chat as theirs. */
 export function tellMarkup(sent: Pick<Sent, 'path' | 'frame' | 'marks' | 'picture'>): string {
   const frame = sent.frame === null ? '' : ` (${sent.frame.width}×${sent.frame.height})`
-  const lines = [`Marked up on the app, ${sent.path}${frame}:`, ...sent.marks.map((mark) => markLine(mark, sent.picture !== null))]
   const picture = sent.picture
-  if (picture !== null) {
+  const lines = [`Marked up on the app, ${sent.path}${frame}:`, ...sent.marks.map((mark) => markLine(mark, picture !== null && !picture.screenshot))]
+  if (picture?.screenshot === true) {
+    lines.push(`Screenshot: ${picture.file} (${picture.width}×${picture.height}, taken by the person: the boxes above are the frame's, not its own)`)
+  } else if (picture !== null) {
     const same = sent.frame !== null && picture.width === sent.frame.width && picture.height === sent.frame.height
     lines.push(`Picture: ${picture.file} (${same ? 'a pixel for each CSS pixel: the boxes above are where they are in it' : `the frame scaled to ${picture.width}×${picture.height}`})`)
+  } else if (sent.marks.some((mark) => mark.kind === 'draw' || mark.kind === 'arrow')) {
+    // Their browser takes no picture (or they did not share the tab): Claude knows it has the words only.
+    lines.push('No picture came with them: what was drawn is in words alone.')
   }
   lines.push('(Moves and drawings are by hand: what they mean counts, not their pixels. app_view with mark: n tells one in full.)')
   return lines.join('\n')
@@ -315,7 +323,7 @@ export function tellMark(sent: Sent, mark: Mark): string {
   if (mark.kind === 'area' || mark.kind === 'draw') {
     if (mark.box !== null) lines.push(`Its box when sent: ${mark.box.width}×${mark.box.height} at ${mark.box.x},${mark.box.y} in the frame.`)
   }
-  if (sent.picture !== null) lines.push(`The picture that came with it: ${sent.picture.file}`)
+  if (sent.picture !== null) lines.push(`The ${sent.picture.screenshot ? 'screenshot' : 'picture'} that came with it: ${sent.picture.file}`)
   return lines.join('\n')
 }
 
@@ -338,8 +346,11 @@ export class Markups {
     this.dataDir = dataDir
   }
 
-  /** Keeps what a chat's person sent, and its picture (PNG, JPEG or WebP, by its bytes): its file is in the message. */
-  async keep(chatId: string, markup: Markup, bytes: Buffer | null, at = Date.now()): Promise<Sent> {
+  /**
+   * Keeps what a chat's person sent, and its picture (PNG, JPEG or WebP, by its bytes): of the frame, or a `screenshot`
+   * of their own. Its file is in the message.
+   */
+  async keep(chatId: string, markup: Markup, bytes: Buffer | null, at = Date.now(), screenshot = false): Promise<Sent> {
     let picture: Sent['picture'] = null
     if (bytes !== null) {
       const image = imageOf(bytes)
@@ -349,7 +360,7 @@ export class Markups {
       const file = join(folder, pictureName(at, image.type))
       await writeFile(file, bytes)
       await this.prune(folder)
-      picture = { file, width: image.width, height: image.height }
+      picture = { file, width: image.width, height: image.height, screenshot }
     }
     const sent: Sent = { ...markup, at, picture }
     const sends = [...(this.sends.get(chatId) ?? []), sent].slice(-SENDS)
