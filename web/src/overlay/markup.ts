@@ -150,6 +150,11 @@ export function strokeShape(flat: readonly number[]): Shape {
   return 'scribble';
 }
 
+/** Where a point falls among boxes laid out in rows (a grid, wrapped cards): how many come before it, read row by row. */
+export function readingSlot(boxes: readonly { top: number; bottom: number; left: number; width: number }[], point: Point): number {
+  return boxes.filter((box) => box.bottom < point.y || (box.top <= point.y && box.left + box.width / 2 < point.x)).length;
+}
+
 /** Whether a box lies within an area, a few pixels' slack allowed. */
 export function inside(box: Box, area: Box, slack = 2): boolean {
   return box.x >= area.x - slack && box.y >= area.y - slack && box.x + box.width <= area.x + area.width + slack && box.y + box.height <= area.y + area.height + slack;
@@ -704,19 +709,26 @@ export function install(host: MarkupHost): Markup {
     const centre = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
     const outer = parent.getBoundingClientRect();
     if (!inside({ x: centre.x, y: centre.y, width: 0, height: 0 }, rectBox(outer), 0)) {
+      // Out of its parent: into another element there, else where it is from its parent (not "into" the page round both).
       const over = (typeof doc.elementsFromPoint === 'function' ? doc.elementsFromPoint(centre.x, centre.y) : []).find(
         (at) => at !== holder && at !== doc.documentElement && !moved.contains(at),
       );
-      return over === undefined ? { words: null, line: null } : { words: `into ${brief(over)}`, line: null };
+      if (over !== undefined && !over.contains(parent)) return { words: `into ${brief(over)}`, line: null };
+      const side = centre.y > outer.bottom ? 'below' : centre.y < outer.top ? 'above' : centre.x < outer.left ? 'left of' : 'right of';
+      return { words: `out of its parent, ${side} ${brief(parent)}`, line: null };
     }
     const flow = win.getComputedStyle(parent);
-    const across = flow.display.includes('flex') && flow.flexDirection.startsWith('row');
+    const grid = flow.display.includes('grid');
+    const across = grid || (flow.display.includes('flex') && flow.flexDirection.startsWith('row'));
     const siblings = [...parent.children].filter((one) => one !== moved && !['SCRIPT', 'STYLE', 'TEMPLATE'].includes(one.tagName));
     const boxes = siblings.map((one) => one.getBoundingClientRect());
-    const at = slot(
-      boxes.map((box) => (across ? box.left + box.width / 2 : box.top + box.height / 2)),
-      across ? centre.x : centre.y,
-    );
+    // A grid is read row by row: what ends above, and what is left of it on its row, comes before.
+    const at = grid
+      ? readingSlot(boxes, centre)
+      : slot(
+          boxes.map((box) => (across ? box.left + box.width / 2 : box.top + box.height / 2)),
+          across ? centre.x : centre.y,
+        );
     const was = siblings.filter((one) => one.compareDocumentPosition(moved) & 4 /* following */).length;
     if (at === was) return { words: null, line: null };
     const next = boxes[at];

@@ -79,7 +79,7 @@ test("the person's marks become one message of theirs, a line for each, in exact
       '5. Circled <span.badge> "3" (in the picture)',
       '6. Arrow from <span.badge> to <header.bar>: up here',
       'Picture: /data/shots/c1/a.webp (a pixel for each CSS pixel: the boxes above are where they are in it)',
-      '(app_view with mark: n tells one in full.)',
+      '(Moves and drawings are by hand: what they mean counts, not their pixels. app_view with mark: n tells one in full.)',
     ].join('\n'),
   )
   // Without a picture a drawing is told in words alone; a picture scaled down says so.
