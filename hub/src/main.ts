@@ -51,6 +51,8 @@ const push = new Push(store, config.pushSubject)
 // Chains of workflows, run unattended: a step's turns tell nobody, the chain tells what needs the person.
 const chains = new Chains(store, chats, acceptance, { github, notify: (notice) => void push.notify(notice) })
 push.listen(chats, (chatId) => chains.unattended(chatId))
+// A step waiting on its background work (a gate, say) is not stopped as idle: that would end the work it waits on.
+chats.keepWaiting = (chatId) => chains.unattended(chatId)
 const link = await serveLink(chats, surfaces, acceptance, chains)
 const speech = new Speech(config)
 const site = new Web(chats, store, config, push, maps, surfaces, github, speech, apps, acceptance, chains, live)

@@ -144,8 +144,10 @@ hub ─ 127.0.0.1:4410…4419  a port of its own for each chat's running app (it
   chain of other work does so with `chain_plan`: change that draft under Chains and start it, or discard it.
   Each step's workflow starts on that branch with the steps before it merged in, told its brief and what they did, in
   auto mode: a question takes the option Claude recommends, a plan is approved. Its work is accepted once its pull
-  request's checks pass, and the next step starts; failing checks and conflicts go back to it. A request auto mode
-  leaves, or a step that stops without its work, pauses the chain and notifies you.
+  request's checks pass, and the next step starts; failing checks and conflicts go back to it. A step that ends its
+  turn to wait on what it runs in the background (a long gate) is woken by it, and the chain waits. A request auto
+  mode leaves, or a step that stops without its work, pauses the chain and notifies you; it goes on by itself once the
+  step does: you answer in its workflow, or accept its work there yourself.
 - **Stopped workflows** resume with `claude --resume`. Workflows left idle for an hour are stopped to save memory (their
   apps with them), and your next message starts them again.
 - **Menus**: right-click a workflow or a project in the sidebar, or a part of the schema (Shift+F10 or the menu key from

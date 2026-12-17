@@ -546,6 +546,25 @@ async function mode($: EngineInterface): Promise<string | undefined> {
 /** The main loop's model and effort as its last request named them, and as last posted. */
 let ran: { model?: string; effort?: string } = {}
 
+/**
+ * What the main loop's turn leaves running that wakes the session again, as its Stop hook heard just before the turn
+ * ends: background work (a shell, an agent, a monitor) and timers (ScheduleWakeup, a cron), a few words each.
+ */
+let waits: string[] = []
+const WAITS_LIMIT = 10
+
+/** A Stop hook's background work and timers, as the hub is told them. */
+function waitsOf(stop: { background_tasks?: unknown; session_crons?: unknown }): string[] {
+  const tasks = Array.isArray(stop.background_tasks) ? stop.background_tasks : []
+  const crons = Array.isArray(stop.session_crons) ? stop.session_crons : []
+  return [
+    ...tasks.map((task: { type?: unknown; description?: unknown; command?: unknown }) => `${String(task?.type ?? 'task')}: ${String(task?.description || task?.command || '')}`),
+    ...crons.map((cron: { schedule?: unknown; recurring?: unknown }) => `${cron?.recurring === true ? 'cron' : 'wakeup'}: ${String(cron?.schedule ?? '')}`),
+  ]
+    .slice(0, WAITS_LIMIT)
+    .map((line) => (line.length > 200 ? `${line.slice(0, 199)}…` : line))
+}
+
 /** The main loop's model, as `/model` shows it; undefined where the engine does not say. */
 async function model($: EngineInterface): Promise<string | undefined> {
   try {
@@ -1059,9 +1078,16 @@ export const register: Register = (on) => {
   }).catch(($, e, next) => next(e))
 
   on('turn.start', async ($, e, next) => {
+    if (e.agentId === undefined) waits = []
     await post($, { type: 'turn.start', turnId: e.turnId, agentId: e.agentId })
     return next(e)
   })
+
+  // Right before the main loop's turn ends: what it leaves running, which the turn's end tells the hub.
+  on('classic.Stop', async ($, e, next) => {
+    if (e.agent_id === undefined) waits = waitsOf(e)
+    return next(e)
+  }).catch(($, e, next) => next(e))
 
   on('turn.step', async function* ($, e, next) {
     const stream = next(e)
@@ -1204,6 +1230,9 @@ export const register: Register = (on) => {
 
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
+    const main = e.agentId === undefined
+    const left = main ? waits : []
+    if (main) waits = []
     await post($, {
       type: 'turn.end',
       turnId: e.turnId,
@@ -1212,6 +1241,7 @@ export const register: Register = (on) => {
       durationMs: e.durationMs,
       answer: trim(e.answer, 20_000),
       usage: result.usage ?? null,
+      ...(left.length > 0 ? { waits: left } : {}),
     })
     if (e.agentId === undefined) await usage($)
     return result

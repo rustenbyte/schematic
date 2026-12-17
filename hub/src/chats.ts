@@ -147,6 +147,8 @@ type Runtime = {
   ended?: boolean
   /** The hub answered, or tried to answer, Claude Code's folder trust question in this launch: it does so once. */
   trustTried?: boolean
+  /** What the main loop's last turn left running that wakes it again (background work, timers), and when it ended. */
+  waits?: { on: string[]; since: number }
 }
 
 /**
@@ -576,7 +578,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     // Its requests go with it: the plugin's wait ends, and the cards say nobody answered.
     for (const ask of [...runtime.asks.values()]) ask.settle('ended')
     runtime.poll?.([])
-    Object.assign(runtime, { status: 'stopped', connected: false, waitingFor: undefined, hint: undefined, poll: undefined, inbox: [], typedAt: undefined, model: undefined, effort: undefined, ended: true })
+    Object.assign(runtime, { status: 'stopped', connected: false, waitingFor: undefined, hint: undefined, poll: undefined, inbox: [], typedAt: undefined, model: undefined, effort: undefined, ended: true, waits: undefined })
     this.notice(id, reason)
     this.changed(id)
   }
@@ -1115,6 +1117,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
         // The session has a conversation now, which the next start resumes. Until its first turn there is none to
         // resume: such a chat starts a new session (`start`).
         if (event.agentId === undefined && !this.record(id).launched) this.store.updateChat(id, { launched: true })
+        if (event.agentId === undefined) runtime.waits = undefined
         this.add(id, type, this.data(event))
         return
       case 'text':
@@ -1132,6 +1135,10 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
         // No request outlives the turn that made it (one interrupted while a dialog was open, say).
         if (event.agentId === undefined) this.closeAsks(id, () => true, 'ended')
         if (event.agentId === undefined) runtime.spoken = undefined
+        if (event.agentId === undefined) {
+          const on = Array.isArray(event.waits) ? event.waits.filter((line): line is string => typeof line === 'string') : []
+          runtime.waits = on.length > 0 ? { on, since: Date.now() } : undefined
+        }
         const worktree = this.record(id).worktree
         if (worktree !== null && event.agentId === undefined) void this.branchMoved(id, currentBranch(worktree))
         this.add(id, type, this.data(event))
@@ -1274,12 +1281,27 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     return true
   }
 
+  /**
+   * What a chat's claude left running when its last turn ended, which wakes it again: its background work (a shell,
+   * an agent, a monitor) and its timers, a few words each, and since when. Undefined when nothing was, or it stopped.
+   */
+  waiting(id: string): { on: string[]; since: number } | undefined {
+    return this.runtimes.get(id)?.waits
+  }
+
+  /**
+   * Whether the idle stop leaves a chat running while it waits on what its last turn left running, which a stop would
+   * end: a chain's step, which nobody attends (`main.ts`). Others stop as any.
+   */
+  keepWaiting: (id: string) => boolean = () => false
+
   /** Stops chats nobody has used for a while; the next message resumes them. */
   async stopIdle(now = Date.now()): Promise<void> {
     const minutes = this.config.idleStopMinutes
     if (minutes <= 0) return
     for (const [id, runtime] of this.runtimes) {
       const idle = runtime.status === 'idle' && runtime.queue.length === 0 && runtime.asks.size === 0
+      if (idle && runtime.waits !== undefined && this.keepWaiting(id)) continue
       if (idle && now - runtime.lastActivity > minutes * 60_000) {
         await this.stop(id, `Stopped after ${minutes} minutes without use. Your next message resumes it.`)
       }

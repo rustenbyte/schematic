@@ -527,6 +527,33 @@ test('a chat whose terminal ended is stopped; one idle too long is stopped', asy
   assert.equal(r.chats.get(idle.id).status, 'stopped')
 })
 
+test('what a turn left running is known until the next turn starts; a chain step waiting on it is not stopped as idle', async () => {
+  const kept = await r.chats.create({ projectPath: project() })
+  const other = await r.chats.create({ projectPath: project() })
+  for (const chat of [kept, other]) {
+    r.chats.receive(chat.id, [
+      { type: 'hello', sessionId: chat.sessionId, state: { status: 'idle' } },
+      { type: 'turn.start', turnId: 't1' },
+      { type: 'turn.end', turnId: 't1', reason: 'answer', answer: 'The gate runs.', waits: ['shell: Run the gate', 7] },
+    ])
+  }
+  assert.deepEqual(r.chats.waiting(kept.id)?.on, ['shell: Run the gate'])
+  assert.equal(r.store.events(kept.id).findLast((event) => event.type === 'turn.end')?.data.waits?.toString(), 'shell: Run the gate,7')
+  r.chats.keepWaiting = (id) => id === kept.id
+  await r.chats.stopIdle(Date.now() + 61 * 60_000)
+  assert.equal(r.chats.get(kept.id).status, 'idle')
+  assert.equal(r.chats.get(other.id).status, 'stopped')
+  assert.equal(r.chats.waiting(other.id), undefined)
+
+  // A subagent's turn is not the session's.
+  r.chats.receive(kept.id, [{ type: 'turn.start', turnId: 's1', agentId: 'a1' }])
+  assert.notEqual(r.chats.waiting(kept.id), undefined)
+  r.chats.receive(kept.id, [{ type: 'turn.start', turnId: 't2' }])
+  assert.equal(r.chats.waiting(kept.id), undefined)
+  await r.chats.stopIdle(Date.now() + 61 * 60_000)
+  assert.equal(r.chats.get(kept.id).status, 'stopped')
+})
+
 /** Claude Code's folder trust question as its terminal shows it, the cursor on No (as it starts) or on Yes. */
 const trustScreen = (cursorOnYes: boolean) =>
   [
