@@ -30,6 +30,18 @@ export function access(headers: IncomingHttpHeaders, allowedLogins: readonly str
 }
 
 /**
+ * Whether the page that asks is on the machine the hub runs on, where what the hub opens shows: a request straight to
+ * 127.0.0.1 (which `access` lets through from this machine only), or one Tailscale Serve brought from one of this
+ * machine's own addresses (`own`). Serve names where it came from last in `X-Forwarded-For`.
+ */
+export function onThisMachine(headers: IncomingHttpHeaders, own: ReadonlySet<string>): boolean {
+  const forwarded = header(headers, 'x-forwarded-for')
+  if (header(headers, 'tailscale-user-login') === undefined) return forwarded === undefined && header(headers, 'forwarded') === undefined
+  const from = (forwarded ?? '').split(',').at(-1)!.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/^::ffff:(?=\d)/, '').replace(/%.*$/, '')
+  return from !== '' && own.has(from)
+}
+
+/**
  * Whether a request that changes something comes from the web app itself. A page on another site can make a phone on
  * the tailnet send a form or a simple fetch to the hub, but it cannot add a custom header without CORS, which the hub
  * never grants; the Origin and Fetch Metadata headers say the same where the browser sends them.

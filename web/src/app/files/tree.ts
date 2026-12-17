@@ -1,6 +1,8 @@
 import { afterNextRender, ChangeDetectionStrategy, Component, computed, effect, ElementRef, inject, Injector, input, output, signal, untracked } from '@angular/core';
 import { Api, type Listing } from '../api';
+import { MenuTrigger } from '../context-menu';
 import { Icon } from '../icon';
+import { Desktop } from './desktop';
 import { ancestors, childPath, dirName } from './paths';
 
 type Row =
@@ -22,7 +24,7 @@ function storedFolders(projectId: string): string[] {
 /** A project's folders and files, opened folder by folder as they are needed. Arrow keys move through it. */
 @Component({
   selector: 'app-file-tree',
-  imports: [Icon],
+  imports: [Icon, MenuTrigger],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="tree" role="tree" aria-label="Files" (keydown)="onKey($event)">
@@ -42,6 +44,7 @@ function storedFolders(projectId: string): string[] {
             [class.ignored]="row.ignored"
             [style.padding-left.px]="pad(row.depth)"
             [title]="row.path"
+            [appMenu]="desktop.menu(projectId(), at(), row.path, row.kind)"
             (click)="activate(row.path)"
             (focus)="focused.set(row.path)"
           >
@@ -68,7 +71,7 @@ function storedFolders(projectId: string): string[] {
     :host { display: block; }
     .tree { padding: var(--s1) var(--s2) var(--s4); font-size: var(--fs-ui); }
     .row { display: flex; align-items: center; gap: 4px; height: 26px; padding-right: var(--s2); border-radius: var(--r-sm); color: var(--text); cursor: pointer; user-select: none; white-space: nowrap; transition: background-color var(--t-fast) var(--ease); }
-    .row:hover { background: var(--surface-2); }
+    .row:hover, .row.menu-open { background: var(--surface-2); }
     .row.selected { background: var(--accent-soft); color: var(--text-strong); }
     .row:focus-visible { outline-offset: -2px; }
     .row.ignored { color: var(--faint); }
@@ -93,6 +96,8 @@ export class FileTree {
   readonly open = output<string>();
 
   private readonly api = inject(Api);
+  /** Open a file, or show it in Finder: each row's menu, on the hub's machine. */
+  protected readonly desktop = inject(Desktop);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly injector = inject(Injector);
   private readonly listings = signal<ReadonlyMap<string, Listing | { error: string }>>(new Map());

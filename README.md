@@ -87,7 +87,9 @@ hub ─ 127.0.0.1:4410…4419  a port of its own for each chat's running app (it
 - **Files**: browse a workflow's worktree (read only), as Claude changed it, with its chat beside it; a project's Files
   are its own folder. ⌘P goes to a file by name (`:12` for a line), ⇧⌘F searches the files, and each file Claude read
   or changed opens there from the chat. `A` asks the chat about the open file, at the line marked. Claude sees the file you have open and the lines in
-  sight, and marks the lines it shows you.
+  sight, and marks the lines it shows you. On the computer the hub runs on, a file also opens in its default app (a
+  script opens as text, never run) and a file or folder shows in Finder or Explorer: beside the open file, in a row's
+  menu, and for the whole folder.
 - **The app**: the project's own app, running from the workflow's worktree, with its chat beside it. The hub runs what
   the project's `.claude/launch.json` names (the file Claude Code's desktop app reads) in that worktree, so Claude's changes
   show as it makes them: each server on a free port (`PORT`, and `PORT_<NAME>` for the others), dependencies installed
@@ -311,6 +313,9 @@ or `/effort` into a chat, because they would save the value as your default for 
 - The app's pages run the hub's own files and nothing else (a content security policy): script written into a page
   would not run, even if the sanitizing ever failed. On this origin such script could send prompts.
 - Files open read only and only inside the project: the hub refuses a path that leaves it, by `..` or through a link.
+  Opening one in its default app, or showing it in Finder or Explorer, is done for a page on the hub's own computer
+  only (straight to 127.0.0.1, or through Tailscale Serve from one of its own addresses), and never runs a file:
+  one that would run (a script, an executable) opens as text.
 - Speech is turned into text on the Mac. A recording travels over the tailnet to the hub, which hands it to whisper.cpp
   on a private socket. It is never written to disk or kept, and the microphone is let go as soon as you stop.
 - A project's app never runs under the hub's address: each is shown on a port of its own, an origin of its own, so

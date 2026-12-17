@@ -37,7 +37,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
       { keys: ['['], what: 'Fold the sidebar away, or show it again' },
       { keys: [']'], what: 'Show or hide the dock beside the view in the middle' },
       { keys: ['⌥1–⌥5'], what: 'The views of a workflow (Chat, App, Schema, Files, GitHub) or of a project, in the order of its top bar; while typing too' },
-      { keys: ['Right-click', 'Shift+F10', 'Menu key'], what: 'The menu of a workflow, a project, a part of the schema, or what Claude showed you on the app' },
+      { keys: ['Right-click', 'Shift+F10', 'Menu key'], what: 'The menu of a workflow, a project, a file or folder in the files, a part of the schema, or what Claude showed you on the app' },
       { keys: ['Shift+right-click'], what: 'The browser’s own menu instead' },
     ],
   },
@@ -87,6 +87,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
       { keys: ['→'], what: 'Open a folder' },
       { keys: ['←'], what: 'Close a folder, or go to the folder it is in' },
       { keys: ['Enter', 'Space'], what: 'Open a file' },
+      { keys: ['Shift+F10', 'Menu key'], what: 'On the computer schematic runs on: open the file in its default app, or show it in Finder or Explorer' },
       { keys: ['A'], what: 'Ask the workflow’s chat about the open file, at the line marked; on a project, start a workflow about it' },
     ],
   },
@@ -414,6 +415,10 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               <strong>Files</strong>, a view of its own: the workflow's worktree, read only, as Claude changed it (a project's Files are its folder).
               Browse the tree or search it. <kbd>⌘P</kbd> goes to a file by name (<code>:12</code> for a line) and <kbd>⇧⌘F</kbd> searches the
               files, also from the chat. A file Claude read or changed opens here from the chat, and so do the lines Claude marks for you.
+              On the computer schematic runs on, a file also opens in its default app, as a double-click would (one that would run, a script, opens
+              as text instead), and a file or folder shows in Finder, or Explorer on Windows: the buttons beside the open file's name, a row's
+              menu in the tree, and Show in Finder above the files for the whole worktree or folder. On a phone or another computer they are not
+              offered: what opened would open there, out of sight.
             </li>
           </ul>
         </section>
@@ -579,7 +584,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
         <section id="menus" aria-labelledby="menus-title">
           <h2 id="menus-title">Menus</h2>
           <p>
-            Right-click a workflow or a project in the sidebar, a part of the schema, or what Claude showed you on the app, for what you can do with
+            Right-click a workflow or a project in the sidebar, a file or folder in the files, a part of the schema, or what Claude showed you on the app, for what you can do with
             it. A project's menu opens its
             views. The <app-icon class="inline" name="more" [size]="13" /> button on a workflow's chat has the same menu as its row. From the keyboard, <kbd>Shift+F10</kbd> or the
             menu key opens the menu of what has the focus. <kbd>Shift</kbd> with a right-click gives the browser's own menu, to copy a link.

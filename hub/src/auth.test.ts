@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { access, fromApp, fromSlotPage, ownRead } from './auth.ts'
+import { access, fromApp, fromSlotPage, onThisMachine, ownRead } from './auth.ts'
 
 const allowed = ['me@example.com']
 
@@ -62,4 +62,17 @@ test("a slot answers its app's own pages and the workbench's frame, not what ano
   assert.equal(fromSlotPage({ ...slot, 'sec-fetch-site': 'same-site', 'sec-fetch-mode': 'cors' }, 'GET'), false)
   assert.equal(fromSlotPage({ ...slot, 'sec-fetch-site': 'same-site', 'sec-fetch-mode': 'navigate', origin: 'https://mac.tail1.ts.net' }, 'POST'), false)
   assert.equal(fromSlotPage({ ...slot, origin: 'https://mac.tail1.ts.net:4411' }, 'GET', true), false)
+})
+
+test('a page is on this machine when it asks 127.0.0.1 itself, or Tailscale Serve brings it from an address of ours', () => {
+  const own = new Set(['127.0.0.1', '::1', '100.88.1.2', 'fd7a:115c:a1e0::2'])
+  const serve = { host: 'mac.tail1.ts.net', 'tailscale-user-login': 'me@example.com' }
+  assert.equal(onThisMachine({ host: '127.0.0.1:4400' }, own), true)
+  assert.equal(onThisMachine({ ...serve, 'x-forwarded-for': '100.88.1.2' }, own), true)
+  assert.equal(onThisMachine({ ...serve, 'x-forwarded-for': 'FD7A:115C:A1E0::2' }, own), true)
+  // Another device on the tailnet: a phone, another computer; and what Serve itself names last.
+  assert.equal(onThisMachine({ ...serve, 'x-forwarded-for': '100.64.0.9' }, own), false)
+  assert.equal(onThisMachine({ ...serve, 'x-forwarded-for': '100.88.1.2, 100.64.0.9' }, own), false)
+  assert.equal(onThisMachine(serve, own), false)
+  assert.equal(onThisMachine({ host: '127.0.0.1:4400', 'x-forwarded-for': '127.0.0.1' }, own), false)
 })
