@@ -162,6 +162,7 @@ test('a step is told it runs unattended, the goal, what the steps before it did,
   assert.match(told, /This step: Passkey settings\nLet the person name their passkeys/)
   assert.match(told, /leave their work to them\.\n3\. Docs/)
   assert.match(told, /gh pr create --base release\/1.*work_ready/)
+  assert.match(told, /run it in the background: its end wakes you, and the chain waits for it/)
 })
 
 test("Claude's draft is checked and a new one takes its place; the person changes a draft, and nothing once it runs", async () => {
@@ -440,5 +441,104 @@ test('a chain the hub was running goes on after it restarts: work accepted meanw
   chains = new Chains(r.store, r.chats, r.acceptance, { everyMs: 60_000, quietMs: 0, settleMs: 10 })
   chains.open()
   await until('step 2', () => chain().steps[1]?.chatId !== null)
+  assert.deepEqual(chain().steps[0]?.accepted, { pull: 7, summary: 'Adds **passkeys.py**.' })
+})
+
+test('a step whose turn ends on work it left running is woken by it: the chain waits, and pauses when nothing woke it for long', async () => {
+  const id = await started()
+  const stepId = stepChat(0)
+  await until('its brief', () => typed(stepId).length === 1)
+  r.chats.receive(stepId, [
+    { type: 'prompt', text: typed(stepId)[0] ?? '', origin: { kind: 'composer' } },
+    { type: 'turn.start', turnId: 't1' },
+    { type: 'turn.end', turnId: 't1', reason: 'answer', answer: 'The gate runs; I present the work once it passes.', waits: ['shell: Run the quick gate'] },
+  ])
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  assert.equal(chain().state, 'running', 'its gate wakes it')
+  assert.equal(chain().steps[0]?.state, 'working')
+  assert.deepEqual(r.chats.waiting(stepId)?.on, ['shell: Run the quick gate'])
+
+  // The gate's end wakes it; this turn ends on nothing left running, and without its work.
+  r.chats.receive(stepId, [
+    { type: 'prompt', text: '<task-notification>…</task-notification>', origin: { kind: 'task-notification' } },
+    { type: 'turn.start', turnId: 't2' },
+  ])
+  assert.equal(r.chats.waiting(stepId), undefined)
+  r.chats.receive(stepId, [
+    { type: 'turn.start', turnId: 't3' },
+    { type: 'turn.end', turnId: 't3', reason: 'answer', answer: 'Waiting on the gate.', waits: ['shell: Run the quick gate'] },
+  ])
+  // Nothing woke it for longer than the chain waits.
+  await chains.close()
+  chains = new Chains(r.store, r.chats, r.acceptance, { everyMs: 20, quietMs: 0, settleMs: 10, waitMs: 40 })
+  chains.open()
+  await until('the pause', () => chain().state === 'paused')
+  assert.match(chain().reason ?? '', /^step 1 waited \d+ minutes on what it left running \(shell: Run the quick gate\), and nothing woke it$/)
+  assert.equal(chain().id, id)
+})
+
+test('a chain paused by itself goes on as its step does: answered in its workflow, or its work presented', async () => {
+  await started()
+  const stepId = stepChat(0)
+  await until('its brief', () => typed(stepId).length === 1)
+  const ends = (turnId: string) => r.chats.receive(stepId, [{ type: 'turn.end', turnId, reason: 'answer', answer: 'Which colour do you want?' }])
+  ends('t1')
+  await until('the pause', () => chain().state === 'paused')
+
+  // The person answers in its workflow: a turn of its own.
+  r.chats.receive(stepId, [{ type: 'turn.start', turnId: 'sub', agentId: 'a1' }])
+  await new Promise((resolve) => setTimeout(resolve, 40))
+  assert.equal(chain().state, 'paused', "a subagent's turn is no step of its own")
+  r.chats.receive(stepId, [
+    { type: 'prompt', text: 'Blue.', origin: { kind: 'composer' } },
+    { type: 'turn.start', turnId: 't2' },
+  ])
+  await until('it goes on', () => chain().state === 'running')
+  assert.equal(chain().reason, null)
+  assert.equal(events(stepId, 'notice').at(-1)?.data.text, 'The chain goes on with this step.')
+
+  // It pauses again, and its work presented takes it on: accepted once its checks pass.
+  ends('t2')
+  await until('the pause', () => chain().state === 'paused')
+  await finish(stepId, 7, 'passkeys.py', 'SUCCESS')
+  await until('step 2', () => chain().steps[1]?.chatId !== null)
+  assert.equal(chain().state, 'running')
+  assert.deepEqual(chain().steps[0]?.accepted, { pull: 7, summary: 'Adds **passkeys.py**.' })
+})
+
+test('work accepted in the app counts while the chain is paused: paused by the person, it stays so', async () => {
+  const id = await started()
+  const stepId = stepChat(0)
+  await chains.act(id, 'pause')
+  await finish(stepId, 7, 'passkeys.py', 'SUCCESS')
+  await new Promise((resolve) => setTimeout(resolve, 40))
+  assert.equal(chain().state, 'paused', 'paused by the person, its work presented waits for them')
+  await r.acceptance.accept(stepId, r.store.openWork(stepId)?.id as string)
+  await until('step 1 accepted', () => chain().steps[0]?.state === 'accepted')
+  assert.deepEqual(chain().steps[0]?.accepted, { pull: 7, summary: 'Adds **passkeys.py**.' })
+  assert.equal(chain().state, 'paused')
+  assert.equal(chain().steps[1]?.chatId, null)
+  await until('its claude stopped', () => r.chats.get(stepId).status === 'stopped')
+  assert.match(events(stepId, 'notice').at(-1)?.data.text as string, /^Its work is in release\/1\.$/)
+
+  await chains.act(id, 'resume')
+  await until('step 2', () => chain().steps[1]?.chatId !== null)
+})
+
+test('a chain paused by itself whose work was accepted in the app before the hub looked goes on with the next step', async () => {
+  await started()
+  const stepId = stepChat(0)
+  await until('its brief', () => typed(stepId).length === 1)
+  r.chats.receive(stepId, [{ type: 'turn.end', turnId: 't1', reason: 'answer', answer: 'The quick gate runs; I open the pull request once it passes.' }])
+  await until('the pause', () => chain().state === 'paused')
+  // The hub was not listening when its work came, and the person accepted it.
+  await chains.close()
+  await finish(stepId, 7, 'passkeys.py', 'SUCCESS')
+  await r.acceptance.accept(stepId, r.store.openWork(stepId)?.id as string)
+  chains = new Chains(r.store, r.chats, r.acceptance, { everyMs: 60_000, quietMs: 0, settleMs: 10 })
+  chains.open()
+  await until('step 2', () => chain().steps[1]?.chatId !== null)
+  assert.equal(chain().state, 'running')
+  assert.equal(chain().reason, null)
   assert.deepEqual(chain().steps[0]?.accepted, { pull: 7, summary: 'Adds **passkeys.py**.' })
 })

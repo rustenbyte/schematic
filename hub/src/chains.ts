@@ -22,11 +22,13 @@ import { remoteOf } from './worktrees.ts'
  * its issue), and what the steps before it did. While the chain runs, a step's questions take the option
  * Claude marked (Recommended), or the first, and its plan is approved; any other request waits for the person, who is
  * told. Its work, presented as any (`work_ready`), is accepted once its pull request's checks pass, which merges it
- * into the branch and starts the next step; failing checks and conflicts go back to it, a few times. A step that ends
- * its turn without presenting its work pauses the chain: the person answers in its workflow and resumes the chain.
+ * into the branch and starts the next step; failing checks and conflicts go back to it, a few times. A step whose turn
+ * ends on work it left running (a gate in the background, say) is woken by that work, and the chain waits for it. A step
+ * that ends its turn without presenting its work, and with nothing left running, pauses the chain: the person answers
+ * in its workflow, and the chain goes on as its step does. Its work accepted in the app counts as the chain's own.
  *
- * Chains are kept in the hub's key-value store. Each look at a running chain works out from its step's workflow where
- * it stands, so it goes on after the hub restarts (schematic's own accepted work restarts it).
+ * Chains are kept in the hub's key-value store. Each look at a running or paused chain works out from its step's
+ * workflow where it stands, so it goes on after the hub restarts (schematic's own accepted work restarts it).
  */
 
 const exec = promisify(execFile)
@@ -40,6 +42,8 @@ const SUMMARY_TOLD = 1_200
 /** How often a step's work goes back to it (failing checks, conflicts) before the chain pauses instead. */
 const RETURNS = 3
 const RECOMMENDED = /\(recommended\)/i
+/** How long a step at rest waits on what it left running, which never woke it, before the chain pauses for the person. */
+const WAIT_MS = 2 * 60 * 60_000
 /** How much of a milestone's description every step reads, as the chain's goal. */
 const GOAL_LIMIT = 4_000
 const NO_REMOTE = "the project has no remote: a chain's steps go in as pull requests"
@@ -91,6 +95,8 @@ export type ChainsOptions = {
   quietMs?: number
   /** After a step's turn ends, before the chain looks whether it presented its work. */
   settleMs?: number
+  /** How long a step at rest waits on what its turn left running before the chain pauses. */
+  waitMs?: number
 }
 
 /**
@@ -249,7 +255,7 @@ export function stepPrompt(chain: Pick<Chain, 'title' | 'goal' | 'base' | 'steps
   }
   lines.push(
     '',
-    `When the step is done and checked, open its pull request into ${chain.base} (\`gh pr create --base ${chain.base}\`) and present it with work_ready: the chain accepts it once its checks pass. If it cannot be done without the person, say why and end your turn: the chain pauses for them.`,
+    `When the step is done and checked, open its pull request into ${chain.base} (\`gh pr create --base ${chain.base}\`) and present it with work_ready: the chain accepts it once its checks pass. To wait on something long, a gate say, run it in the background: its end wakes you, and the chain waits for it. If it cannot be done without the person, say why and end your turn with nothing left running: the chain pauses for them.`,
   )
   return lines.join('\n')
 }
@@ -289,6 +295,7 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
   private readonly everyMs: number
   private readonly quietMs: number
   private readonly settleMs: number
+  private readonly waitMs: number
   /** The chains as kept: read once, written through. */
   private kept: Chain[] | undefined
   /** Each chain's line: one look at a time, in order. */
@@ -306,9 +313,10 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
     this.everyMs = options.everyMs ?? 30_000
     this.quietMs = options.quietMs ?? 90_000
     this.settleMs = options.settleMs ?? 3_000
+    this.waitMs = options.waitMs ?? WAIT_MS
   }
 
-  /** Hears the chats, and looks at the running chains now and every while. */
+  /** Hears the chats, and looks at the running and paused chains now and every while. */
   open(): void {
     this.chats.on('hub', (hub) => this.heard(hub))
     this.timer = setInterval(() => this.lookAll(), this.everyMs)
@@ -365,9 +373,8 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
         this.update(id, { state: 'paused', reason: null })
       } else if (action === 'resume') {
         if (chain.state !== 'paused') throw new UserError('this chain is not paused')
-        const index = currentOf(chain)
-        this.update(id, { state: 'running', reason: null, steps: chain.steps.map((step, at) => (at === index ? { ...step, returned: 0 } : step)) })
-        const chatId = chain.steps[index]?.chatId
+        this.resumed(chain)
+        const chatId = chain.steps[currentOf(chain)]?.chatId
         if (chatId && this.resting(chatId) && this.store.openWork(chatId) === undefined) {
           await this.chats.send(chatId, 'The person resumed the chain: go on with your step, and present it with work_ready when it is done and checked.')
         }
@@ -559,7 +566,8 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
   }
 
   private lookAll(): void {
-    for (const chain of this.all()) if (chain.state === 'running') this.look(chain.id)
+    // A paused one too: its step's work may have been accepted in the app meanwhile.
+    for (const chain of this.all()) if (chain.state === 'running' || chain.state === 'paused') this.look(chain.id)
   }
 
   /** Looks at a chain, after what it does now; `turnEnded`: its step's turn just ended. What goes wrong pauses it. */
@@ -578,11 +586,38 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
     const { chain, index } = found
     if (type === 'permission.ask' && chain.state === 'running') return this.answer(chain, index, chatId, data)
     if (type.startsWith('permission.')) this.emit('chain', this.view(chain))
-    if (chain.state !== 'running') return
+    const main = data.agentId === undefined
+    if (chain.state === 'paused') {
+      // Paused by itself for its step, it goes on as the step does: a turn of its own (the person answered it, or what
+      // it left running woke it), or its work presented. Its work accepted counts however the chain was paused.
+      if (chain.reason !== null && ((type === 'turn.start' && main) || type === 'work.ready')) this.goOn(chain.id)
+      else if (type === 'work.accepted') this.look(chain.id)
+      return
+    }
     if (type === 'work.ready' || type === 'work.accepted') this.look(chain.id)
-    if (type === 'turn.end' && data.agentId === undefined && data.reason !== 'aborted') {
+    if (type === 'turn.end' && main && data.reason !== 'aborted') {
       setTimeout(() => this.look(chain.id, true), this.settleMs).unref()
     }
+  }
+
+  /** A chain paused by itself goes on, as its step did. */
+  private goOn(id: string): void {
+    void this.serial(id, async () => {
+      const chain = this.find(id)
+      if (chain.state !== 'paused' || chain.reason === null) return
+      this.resumed(chain)
+      const chatId = chain.steps[currentOf(chain)]?.chatId ?? null
+      if (chatId !== null && this.store.chat(chatId) !== undefined) this.chats.addEvent(chatId, 'notice', { text: 'The chain goes on with this step.', level: 'info' })
+    }).then(
+      () => this.look(id),
+      () => undefined,
+    )
+  }
+
+  /** Runs a paused chain again, its step's work sent back counted afresh. */
+  private resumed(chain: Chain): Chain {
+    const index = currentOf(chain)
+    return this.update(chain.id, { state: 'running', reason: null, steps: chain.steps.map((step, at) => (at === index ? { ...step, returned: 0 } : step)) })
   }
 
   /** A running step's request: its questions take the recommended options, its plan is approved, the rest wait. */
@@ -619,10 +654,13 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
     return (chat.status === 'idle' || chat.status === 'stopped') && chat.queue.length === 0 && chat.asks.length === 0
   }
 
-  /** Moves a running chain on: starts its step, accepts the step's work once its checks pass, or ends it. */
+  /**
+   * Moves a running chain on: starts its step, accepts the step's work once its checks pass, or ends it. Of a paused
+   * one, takes in its step's work accepted in the app: one that paused by itself goes on with the next step.
+   */
   private async step(id: string, turnEnded: boolean): Promise<void> {
     const chain = this.find(id)
-    if (chain.state !== 'running') return
+    if (chain.state !== 'running' && chain.state !== 'paused') return
     const index = currentOf(chain)
     const step = chain.steps[index]
     if (step === undefined) {
@@ -630,20 +668,32 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
       this.notify({ title: chain.title, body: `Done: its ${chain.steps.length} steps are merged into ${chain.base}.`, tag: `chain-${id}`, url: `/p/${projectId(chain.projectPath)}` })
       return
     }
-    if (step.chatId === null || this.store.chat(step.chatId) === undefined) return this.begin(chain, index)
-    const chatId = step.chatId
-    const accepted = this.acceptedIn(chatId)
-    if (accepted !== null) {
+    const chatId = step.chatId !== null && this.store.chat(step.chatId) !== undefined ? step.chatId : null
+    const accepted = chatId === null ? null : this.acceptedIn(chatId)
+    if (chatId !== null && accepted !== null) {
       this.updateStep(id, index, { accepted })
+      // The person paused it: it stays so. Paused by itself, for this step, it goes on.
+      const goes = chain.state === 'running' || chain.reason !== null
+      if (chain.state === 'paused' && goes) this.resumed(this.find(id))
       // Its part is done: its claude and its app stop, to be opened again as any workflow.
-      await this.chats.stop(chatId, `Its work is in ${chain.base}: the chain goes on.`).catch(() => undefined)
+      await this.chats.stop(chatId, `Its work is in ${chain.base}${goes ? ': the chain goes on.' : '.'}`).catch(() => undefined)
       return this.step(id, false)
     }
+    if (chain.state !== 'running') return
+    if (chatId === null) return this.begin(chain, index)
     const work = this.store.openWork(chatId)
     if (work === undefined) {
-      if (turnEnded && this.resting(chatId)) {
-        const last = clip(this.chats.get(chatId).lastText, 300)
-        return this.halt(id, `step ${index + 1} ended its turn without presenting its work${last === '' ? '' : `: “${last}”`}`)
+      if (this.resting(chatId)) {
+        const waits = this.chats.waiting(chatId)
+        // Its turn ended on work it left running (a gate in the background, say), which wakes it: the chain waits, unless
+        // nothing did for long.
+        if (waits !== undefined && Date.now() - waits.since > this.waitMs) {
+          return this.halt(id, `step ${index + 1} waited ${Math.round((Date.now() - waits.since) / 60_000)} minutes on what it left running (${clip(waits.on.join('; '), 300)}), and nothing woke it`)
+        }
+        if (waits === undefined && turnEnded) {
+          const last = clip(this.chats.get(chatId).lastText, 300)
+          return this.halt(id, `step ${index + 1} ended its turn without presenting its work${last === '' ? '' : `: “${last}”`}`)
+        }
       }
       // Made just before the hub stopped, its brief may not have reached it.
       if (!this.store.hasEvent(chatId, 'prompt') && this.resting(chatId) && Date.now() - this.chats.get(chatId).createdAt > 2 * this.everyMs) {

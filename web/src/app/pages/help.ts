@@ -264,9 +264,11 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               Claude in a workflow to draft a chain of other work, and its draft shows there too: change its title, goal and steps, and
               <strong>Start chain</strong> or <strong>Discard</strong> it. Each step's workflow starts on that branch as it stands, in auto mode,
               told its brief (a package: do its issue as it says) and what the steps before it did. Its questions take the option Claude recommends and its plan is approved; its work is accepted once its pull request's
-              checks pass, which starts the next step, and failing checks or conflicts go back to it. Anything else it asks waits for you, and a
-              step that stops without its work pauses the chain: you are notified, answer in its workflow, and <strong>Resume</strong>.
-              <strong>Pause</strong> and <strong>Stop</strong> are there too; a stopped chain leaves the step at work as a workflow of its own.
+              checks pass, which starts the next step, and failing checks or conflicts go back to it. A step that waits on what it runs in the
+              background, a long gate say, is woken by it, and the chain waits. Anything else it asks waits for you, and a step that stops without
+              its work pauses the chain: you are notified, and the chain goes on by itself once the step does, as you answer in its workflow or
+              accept its work there yourself. <strong>Pause</strong> keeps it paused until you <strong>Resume</strong> it, whatever its step
+              does, though work you accept still counts; <strong>Stop</strong> leaves the step at work as a workflow of its own.
             </li>
             <li>
               <strong>Rename</strong> a workflow by clicking its title in the top bar, or from its menu. <strong>Archive</strong> stops its Claude

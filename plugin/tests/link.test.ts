@@ -154,6 +154,8 @@ function world(
   on('classic.PermissionRequest', () => ({}))
   on('classic.SessionStart', () => ({}))
   on('classic.UserPromptSubmit', () => ({}))
+  on('classic.Stop', () => ({}))
+  on('turn.start', (_$, e) => ({ turnId: e.turnId }))
   on('turn.step', async function* (_$, e) {
     yield { kind: 'text', index: 0, text: 'Hel', ref: 1 } as never
     yield { kind: 'text', index: 0, text: 'lo', ref: 2 } as never
@@ -179,6 +181,26 @@ test('a linked session says hello with its id and state, and reports its state',
   await $.session.state({ status: 'waiting', waitingFor: 'permission prompt' })
   expect(w.posted[0]).toEqual({ type: 'hello', sessionId: 'session-1', state: { status: 'idle' } })
   expect(w.posted[1]).toEqual({ type: 'state', status: 'waiting', waitingFor: 'permission prompt' })
+})
+
+test("a turn's end tells what it left running, as its Stop heard it: background work and timers", async ($, on) => {
+  const w = world(on)
+  await $.session.start(start)
+  await $.turn.start({ turnId: 't1', prompt: 'Run the gate' } as never)
+  await $.classic.Stop({
+    stop_hook_active: false,
+    background_tasks: [{ id: 'b1', type: 'shell', status: 'running', description: 'Run the quick gate', command: 'prek run' }],
+    session_crons: [{ id: 'c1', schedule: '30 16 17 12 *', recurring: false, prompt: 'look again' }],
+  } as never)
+  await $.turn.complete({ turnId: 't1', answer: 'The gate runs.', durationMs: 5, isAborted: false, reason: 'answer' } as never)
+  const ends = () => w.posted.filter((event) => event.type === 'turn.end')
+  expect(ends()[0]?.waits).toEqual(['shell: Run the quick gate', 'wakeup: 30 16 17 12 *'])
+
+  // A subagent's Stop is not the session's, and the next turn starts afresh.
+  await $.turn.start({ turnId: 't2', prompt: 'Go on' } as never)
+  await $.classic.Stop({ stop_hook_active: false, agent_id: 'a1', background_tasks: [{ id: 'b2', type: 'shell', status: 'running', description: 'x' }] } as never)
+  await $.turn.complete({ turnId: 't2', answer: 'Done.', durationMs: 5, isAborted: false, reason: 'answer' } as never)
+  expect(ends()[1]?.waits).toBeUndefined()
 })
 
 test('a turn streams its text as deltas, then the whole block, then its end and usage', async ($, on) => {

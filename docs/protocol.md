@@ -29,7 +29,7 @@ The body is one event or a list of events, in order. The plugin posts:
 | `text`, `thinking` | a block ends | `turnId`, `step`, `index`, `text`, `agentId`? |
 | `tool` | before a tool runs | `id`, `tool`, `input`, `agentId`? |
 | `tool.result` | after it runs | `id`, `tool`, `ok`, `text`, `filePath`?, `kind`? (`create`, `edit` or `overwrite`), `patch`? (structured hunks, up to 800 lines), `content`? (a new file), `truncated`?, `images`? (below), `answers`? (AskUserQuestion: what was answered, one per question, `null` for none), `show`? (what a `_show` tool showed, `map_show`, `files_show`, `github_show` or `app_show`, as the stream's `show` has it) |
-| `turn.end` | `turn.complete` | `turnId`, `reason` (`answer`, `aborted`, …), `durationMs`, `answer`, `usage` |
+| `turn.end` | `turn.complete` | `turnId`, `reason` (`answer`, `aborted`, …), `durationMs`, `answer`, `usage`, `waits`? (a main-loop turn's: what it left running that wakes the session again, as its `classic.Stop` heard just before: background work as `<type>: <description>`, `shell: Run the gate` say, and timers as `wakeup: <cron>` or `cron: <cron>`; ten at most, absent when nothing) |
 | `usage` | after each turn, and on request | `usage: {startedAt, context, rateLimits, cost}` |
 | `commands` | on request | `commands: [{name, description, source}]` |
 | `session.end` | `session.end` | `reason` (`clear` means `/clear`; the session goes on with a new id) |
@@ -243,9 +243,15 @@ after it. While the chain runs, the step's `AskUserQuestion` is answered with th
 the first, and its `ExitPlanMode` approved; any other request waits for the person, who is notified, and its turns
 notify nobody. Work it presents is accepted (as `…/works/:work/accept`) once its pull request is open, mergeable and
 its checks pass, or there are none after 90 seconds; failing checks, conflicts, and a branch moved with Claude at rest
-are sent back (as `…/return`), three times at most. A step whose turn ends without its work, a pull request closed, a
-failed accept or a step that cannot start pause the chain with a `reason`, a notice in the step's chat and a
-notification. Once its work is accepted the step's claude stops and the next starts; after the last the chain is done.
+are sent back (as `…/return`), three times at most. A step whose turn ends on what it left running (`turn.end`'s
+`waits`: a gate in the background, say) is woken by it, and the chain waits; the idle stop leaves that step running.
+A step whose turn ends without its work and with nothing left running, or that waited two hours on what it left running
+with nothing waking it, a pull request closed, a failed accept or a step that cannot start pause the chain with a
+`reason`, a notice in the step's chat and a notification. A chain paused so goes on by itself as its step does: a
+main-loop `turn.start` (the person answered it, or its background work woke it) or its work presented, with a notice
+in the step's chat. Once its work is accepted, by the chain or by the person in the app, the step's claude stops and the
+next starts; after the last the chain is done. A chain the person paused takes in its step's work accepted in the app,
+and stays paused.
 
 ## Hub → claude
 
@@ -302,7 +308,7 @@ All routes live under `/api`. Every request that changes something needs `X-CI: 
 | `GET /api/projects/:id/chains/milestones/:number` | New chain: `{milestone: {number, title}, packages: [{number, title, url, labels, after: [{number, name, open}], picked}]}`, the milestone's open issues (of its first 100) in order: each after the issues of the milestone it names on a line `After:`, `Depends on:`, `Blocked by:` or `Requires:` (by `#12` or by the first word of their title where that is a name, as `m3.2-b3`) or GitHub's issue dependencies name; of those ready, the one with the longest line after it first, then the one after the issue before it, then by name. `picked`: offered, where no `question` label and, where the milestone names its issues so, a name |
 | `POST /api/projects/:id/chains` | New chain: `{milestone, issues: [number], base}`: the milestone's issues, read again, each open and of it, at most 20, as the steps in that order (title: the issue's; brief: do issue #N as it says), onto `base` (checked as `chain_plan`'s), running at once; the goal is the milestone's description. Refused while a chain runs or is paused onto that branch in the project. Answers the chain as listed above |
 | `PATCH /api/chains/:id` | `{title?, goal?, steps?: [{title, brief}]}`: a draft's changes, answering the chain |
-| `POST /api/chains/:id/{start,pause,resume,stop,discard}` | `{}`: starts a draft (its first step at once; not one without steps, nor while another chain runs onto its branch), pauses or resumes a running chain (resumed, a step at rest without its work is told to go on), stops it: the steps not started are dropped, the one at work stays a workflow as any; or discards a draft, its workflow staying. A chain kept as `planning` (New chain once planned in a workflow) reads as a draft without steps |
+| `POST /api/chains/:id/{start,pause,resume,stop,discard}` | `{}`: starts a draft (its first step at once; not one without steps, nor while another chain runs onto its branch), pauses or resumes a running chain (resumed, a step at rest without its work is told to go on; one the chain paused by itself also goes on as its step does, above), stops it: the steps not started are dropped, the one at work stays a workflow as any; or discards a draft, its workflow staying. A chain kept as `planning` (New chain once planned in a workflow) reads as a draft without steps |
 | `GET /api/usage?days=` | `{limits, days: [{day, projectPath, turns, …tokens}]}` |
 | `GET /api/projects/:id/tree?path=` | a folder: `{path, entries: [{name, kind: dir\|file, link?, ignored?}], truncated?}` |
 | `GET /api/projects/:id/file?path=` | `{path, size, modifiedAt, kind: text\|binary\|image, text?, truncated?}` (the first MiB) |
