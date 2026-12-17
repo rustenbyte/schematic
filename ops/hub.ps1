@@ -68,6 +68,9 @@ function Start-Hub {
 function Invoke-Hub {
   New-Item -ItemType Directory -Force (Join-Path $data 'run') | Out-Null
   $node = Get-HubNode
+  # That Node first on the PATH, as install.ps1 builds with it: what the hub starts runs on it too, where an older one
+  # comes first (an app's npm, the web app's build for accepted work, the workflows' shells).
+  $env:Path = (Split-Path -Parent $node) + ';' + $env:Path
   $main = Join-Path $repo 'hub\src\main.ts'
   # Tells the hub that it is started again here: it then restarts itself for accepted work (hub\src\kept-windows.ts).
   $env:CI_KEPT_BY = 'hub.ps1'

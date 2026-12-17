@@ -189,6 +189,9 @@ The app also runs on Windows 10 (1809 or later) and 11, without administrator ri
 ops\install.ps1                      # -Node <node.exe> and -Claude <claude.exe> name them where they are not on the PATH
 ```
 
+The Node it found runs the hub, and comes first on the PATH of what the hub starts: the apps, the web app's build
+and the workflows, also where an older Node is on your PATH.
+
 The script sets up the map engine, builds the web app, writes `%USERPROFILE%\.schematic\config.json` if it isn't
 there yet, and puts a shortcut in your Startup folder that starts the hub at each sign-in and again if it stops.
 So accepted work on schematic goes live here as on the Mac: the hub restarts itself. `ops\hub.ps1 restart` (and
