@@ -70,6 +70,15 @@ export type Project = {
   place?: number | null;
 };
 
+/** Where new projects go: the hub's roots (`label` as the person reads it), and why GitHub is off (null when it is on). */
+export type ProjectPlaces = { roots: { path: string; label: string }[]; github: string | null };
+
+/** A repository on GitHub the person can clone; `project` is the project that is its clone here already. */
+export type Repository = { name: string; description: string; private: boolean; archived: boolean; pushedAt: string | null; project: string | null };
+
+/** A new project: a clone of a repository on GitHub, or one from scratch (on GitHub too with `github`). `root` by its place. */
+export type ProjectRequest = { from: 'github'; repo: string; root: number } | { from: 'new'; name: string; description: string; github: boolean; root: number };
+
 /** A branch of a project: one of its folder's own (`remote` null), or a remote's as last fetched. */
 export type Branch = {
   name: string;
@@ -449,6 +458,18 @@ export class Api {
   }
   projects() {
     return this.call<Project[]>('GET', '/api/projects');
+  }
+  /** Where a new project may go, and whether GitHub can be used. */
+  projectPlaces() {
+    return this.call<ProjectPlaces>('GET', '/api/projects/new');
+  }
+  /** The person's repositories on GitHub, pushed to last first. */
+  repositories() {
+    return this.call<{ repos: Repository[] }>('GET', '/api/projects/new/repos').then((answer) => answer.repos);
+  }
+  /** Makes a project, cloned or from scratch: it answers once the project is whole (a clone may take a while). */
+  addProject(request: ProjectRequest) {
+    return this.call<Project>('POST', '/api/projects', request);
   }
   /** The order of the projects the person put them in, first to last, kept on the hub for every device. */
   projectOrder(ids: readonly string[]) {

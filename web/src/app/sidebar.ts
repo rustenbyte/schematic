@@ -56,7 +56,12 @@ const OPEN_KEY = 'ci.sidebar.open';
       <a class="link" routerLink="/usage" routerLinkActive="active"><app-icon name="gauge" /> Usage</a>
       <a class="link" routerLink="/help" routerLinkActive="active" title="How schematic works, and its keys (?)"><app-icon name="question" /> Help <kbd>?</kbd></a>
     </nav>
-    <div class="label">Projects</div>
+    <div class="label">
+      <span>Projects</span>
+      <button type="button" class="new add" (click)="workspace.addingProject.set(true)" title="New project: from GitHub, or from scratch" aria-label="New project">
+        <app-icon name="plus" [size]="14" />
+      </button>
+    </div>
     <nav class="tree" aria-label="Projects">
       @for (project of shown(); track project.id) {
         <div class="project">
@@ -162,7 +167,9 @@ const OPEN_KEY = 'ci.sidebar.open';
     .link .badge, .link kbd { margin-left: auto; }
     .link kbd { opacity: 0; transition: opacity var(--t-fast) var(--ease); }
     .link:hover kbd, .link:focus-visible kbd { opacity: 1; }
-    .label { padding: var(--s5) var(--s5) var(--s2); font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--faint); }
+    .label { display: flex; align-items: center; justify-content: space-between; padding: var(--s5) calc(var(--s2) + var(--s1)) var(--s2) var(--s5); font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--faint); }
+    .label .new { margin: -6px 0; }
+    .label:hover .new.add { opacity: 1; }
     .tree { flex: 1; overflow-y: auto; padding: 0 var(--s2) var(--s3); }
     .project + .project { margin-top: 1px; }
     .project-row { display: flex; align-items: center; gap: 2px; height: 32px; padding: 0 var(--s1) 0 2px; border-radius: var(--r); transition: background-color var(--t-fast) var(--ease); }

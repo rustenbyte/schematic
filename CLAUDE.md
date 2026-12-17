@@ -87,6 +87,9 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
   - `live.ts`: schematic going live with its own accepted work: what runs compared with the folder the hub runs from,
     the web app built beside the one served and put in its place, the hub restarted for launchd to start again. On
     Windows `ops\hub.ps1 run` starts it again, and says so in the hub's environment (`kept-windows.ts`).
+  - `new-project.ts`: a new project, in one of the roots: a repository on GitHub cloned (`gh repo clone`), or one made
+    from scratch (a README committed, on GitHub too with `gh repo create` if asked); made in a hidden folder beside
+    its place and moved there whole, so the scan never lists one half made.
   - `branches.ts`: a project's branches, its folder's own and its remotes' (fetched on asking), to look at one on the
     project's page, and its folder switched to one (`switchBranch`): never schematic's own (`runsHub`), never under
     changes not committed. A branch looked at is read from git at its commit (`files.ts`, `at=`) and its schema is that
@@ -140,6 +143,8 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
   - `workbench/branches.ts` and `workbench/branch-picker.ts`: the branch a project's page looks at (its top bar's
     branch opens the picker, over the whole app): the project's Schema and Files show it as committed, and the folder
     can be switched to it. Kept for the tab (`sessionStorage`); a workflow's views never follow it.
+  - `new-project.ts`: New project, over the whole app (`Workspace.addingProject`): From GitHub (the person's
+    repositories, or one typed as `owner/name` or its address) and From scratch.
   - `sidebar.ts` and `workspace.ts`: the desktop shell. `phone-tabs.ts`: the phone's, a tab bar on its sections
     (Workflows, Projects, Usage, Settings: the `pages/` of those names, the first `overview.ts`); a project and a
     workflow open over them with a Back.

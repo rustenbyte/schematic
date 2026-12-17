@@ -9,7 +9,7 @@ import { serveLink } from './link.ts'
 import type { FilesShow } from './files.ts'
 import type { MapShow } from './maps.ts'
 import type { ShowEvent } from './surfaces.ts'
-import { fakeBrowser, fakeSchematic, fakeWhisper, linkOf, png, type Rig, rig, wav } from './testing.ts'
+import { fakeBrowser, fakeGh, fakeSchematic, fakeWhisper, linkOf, png, type Rig, rig, wav } from './testing.ts'
 import { contentPolicy, Web } from './web.ts'
 
 let r: Rig
@@ -76,6 +76,45 @@ test('the person puts the projects in an order of their own: kept, from the app 
   const [again] = (await call({ path: '/api/projects' })).body as { place: number | null }[]
   assert.equal(again?.place, 1)
   await call({ method: 'PUT', path: '/api/projects/order', headers: app, body: { ids: [] } })
+})
+
+test('a new project: where it goes, the repositories to clone (those here open), made from the app only', async () => {
+  // alpha is acme/shop's clone.
+  await writeFile(join(r.dir, 'projects', 'alpha', '.git', 'config'), '[remote "origin"]\n\turl = https://github.com/acme/shop.git\n')
+  const [alpha] = (await call({ path: '/api/projects' })).body as { id: string }[]
+  // The label has ~ for the home folder, which holds the test's folder on Windows.
+  const places = (await call({ path: '/api/projects/new' })).body as { roots: { path: string; label: string }[]; github: string | null }
+  assert.deepEqual(places.roots.map((place) => place.path), [join(r.dir, 'projects')])
+  assert.ok(places.roots[0]?.label.endsWith(join(r.dir, 'projects').slice(-30)))
+  assert.equal(places.github, 'gh is not set up for the hub: set ghBin in its config.')
+  assert.deepEqual(await call({ path: '/api/projects/new/repos' }), { status: 400, body: { error: 'gh is not set up for the hub: set ghBin in its config.' } })
+  r.config.ghBin = await fakeGh(r.dir)
+  assert.equal(((await call({ path: '/api/projects/new' })).body as { github: unknown }).github, null)
+  const { repos } = (await call({ path: '/api/projects/new/repos' })).body as { repos: { name: string; project: string | null }[] }
+  assert.deepEqual(
+    repos.map((repo) => [repo.name, repo.project]),
+    [
+      ['acme/shop', alpha!.id],
+      ['me/notes', null],
+    ],
+  )
+  // Made from the app only, and checked.
+  assert.equal((await call({ method: 'POST', path: '/api/projects', body: { from: 'new', name: 'notes' } })).status, 403)
+  assert.equal((await call({ method: 'POST', path: '/api/projects', headers: app, body: { from: 'new', name: '../notes' } })).status, 400)
+  const config = join(r.dir, 'gitconfig')
+  await writeFile(config, '[user]\n\tname = Test\n\temail = test@example.com\n[commit]\n\tgpgsign = false\n')
+  process.env.GIT_CONFIG_GLOBAL = config
+  const made = await call({ method: 'POST', path: '/api/projects', headers: app, body: { from: 'new', name: 'notes', description: 'Things' } }).finally(() => delete process.env.GIT_CONFIG_GLOBAL)
+  assert.equal(made.status, 200)
+  const notes = made.body as { id: string; name: string; path: string; branch: string; github: string | null }
+  assert.deepEqual({ name: notes.name, path: notes.path, branch: notes.branch, github: notes.github }, { name: 'notes', path: join(r.dir, 'projects', 'notes'), branch: 'main', github: null })
+  assert.deepEqual(
+    ((await call({ path: '/api/projects' })).body as { id: string }[]).map((project) => project.id),
+    [alpha!.id, notes.id],
+  )
+  const again = await call({ method: 'POST', path: '/api/projects', headers: app, body: { from: 'new', name: 'notes' } })
+  assert.equal(again.status, 400)
+  assert.match((again.body as { error: string }).error, /there is a folder .*notes already/)
 })
 
 test('the app discards a new chat it left with nothing sent; one with a message stays', async () => {

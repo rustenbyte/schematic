@@ -30,6 +30,7 @@ export function dropSlot(cards: readonly { top: number; bottom: number; left: nu
         <app-icon name="search" [size]="14" />
         <input type="search" placeholder="Find a project" aria-label="Find a project" [value]="query()" (input)="query.set($any($event.target).value)" />
       </div>
+      <button type="button" class="btn small" (click)="workspace.addingProject.set(true)" title="From GitHub, or from scratch"><app-icon name="plus" [size]="14" [stroke]="2.2" /> New project</button>
     </div>
     <div class="grid" #grid [class.arranging]="dragging() !== null" (dragover)="dragOver($event)" (dragleave)="dragLeave($event)" (drop)="drop($event)">
       @if (dropLine(); as line) {
@@ -73,7 +74,8 @@ export function dropSlot(cards: readonly { top: number; bottom: number; left: nu
               <h2>No project matches “{{ query() }}”</h2>
             } @else {
               <h2>No projects yet</h2>
-              <p>Add folders under <code>roots</code> or <code>pinned</code> in the hub's <code>config.json</code>.</p>
+              <p>Clone one of your repositories from GitHub, or start one from scratch.</p>
+              <button type="button" class="btn primary small" (click)="workspace.addingProject.set(true)"><app-icon name="plus" [size]="14" [stroke]="2.2" /> New project</button>
             }
           </div>
         }
@@ -85,7 +87,9 @@ export function dropSlot(cards: readonly { top: number; bottom: number; left: nu
     .projects-head { display: flex; align-items: center; gap: var(--s3); margin-bottom: var(--s3); }
     .projects-head .section-title { margin: 0; flex: 1; }
     .projects-head .search-box { width: 240px; }
-    @media (max-width: 640px) { .projects-head { flex-wrap: wrap; } .projects-head .search-box { width: 100%; } }
+    .projects-head .btn { flex: none; }
+    @media (max-width: 640px) { .projects-head { flex-wrap: wrap; } .projects-head .search-box { flex: 1; width: auto; min-width: 0; } }
+    .empty-state .btn { margin-top: var(--s3); }
     .grid { position: relative; display: grid; gap: var(--s2); grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
     /* While a card is dragged there is room under the last row, to drop it last. */
     .grid.arranging { padding-bottom: var(--s6); }

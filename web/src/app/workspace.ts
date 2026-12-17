@@ -50,6 +50,8 @@ export class Workspace {
   readonly starting = signal<string | null>(null);
   /** Why the last new chat did not start; the project's page shows it. */
   readonly startError = signal('');
+  /** Whether New project is open, over the whole app. */
+  readonly addingProject = signal(false);
   private readonly loaded = signal<ReadonlyMap<string, Chat>>(new Map());
   readonly error = signal('');
   readonly ready = signal(false);

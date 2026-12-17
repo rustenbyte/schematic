@@ -82,6 +82,7 @@ const ICONS: Record<IconName, readonly string[]> = {
   redo: ['M15 14l5-5-5-5', 'M20 9H9.5a5.5 5.5 0 0 0 0 11H13'],
   camera: ['M4 8a2 2 0 0 1 2-2h2l2-2h4l2 2h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z', ring(12, 12.5, 3.5)],
   send: ['M22 2L11 13', 'M22 2l-7 20-4-9-9-4z'],
+  lock: ['M6 11h12v9H6z', 'M8.5 11V8a3.5 3.5 0 0 1 7 0v3'],
 };
 
 export type IconName =
@@ -90,7 +91,7 @@ export type IconName =
   | 'info' | 'x-circle' | 'check-circle' | 'question' | 'folder' | 'branch' | 'chat' | 'thumbs-up' | 'thumbs-down' | 'grid' | 'gauge' | 'copy' | 'archive'
   | 'play' | 'power' | 'stop' | 'logo' | 'panel' | 'sun' | 'moon' | 'monitor' | 'folder-open' | 'code' | 'goto'
   | 'refresh' | 'sheet' | 'open' | 'issue' | 'pull' | 'milestone' | 'board' | 'mic' | 'pointer' | 'sidebar' | 'settings'
-  | 'landscape' | 'portrait' | 'markup' | 'pin' | 'type' | 'pen' | 'arrow' | 'undo' | 'redo' | 'camera' | 'send';
+  | 'landscape' | 'portrait' | 'markup' | 'pin' | 'type' | 'pen' | 'arrow' | 'undo' | 'redo' | 'camera' | 'send' | 'lock';
 
 /** Which icon each of Claude's tools gets in a tool row. */
 export function toolIcon(tool: string): IconName {
