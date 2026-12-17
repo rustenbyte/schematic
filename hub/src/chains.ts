@@ -13,8 +13,10 @@ import { remoteOf } from './worktrees.ts'
  * Chains of workflows: a milestone's design packages run one after another onto one branch (a release branch), each
  * in a workflow of its own with a fresh context, unattended.
  *
- * Claude drafts a chain in a workflow (`chain_plan`); the person reads it in the project's Workflows, changes what they
- * want and starts it. Each step then gets a workflow made on the chain's branch as it stands, in auto permission mode,
+ * The person asks for one with New chain in the project's Workflows (a milestone, what it should do, the branch it goes
+ * onto): a workflow of its own is made, where Claude plans the steps, and the chain shows as planning until Claude
+ * drafts it there (`chain_plan`); Claude drafts one in any workflow asked to, too. The person reads the draft in the
+ * project's Workflows, changes what they want and starts it. Each step then gets a workflow made on the chain's branch as it stands, in auto permission mode,
  * with its brief typed in, and what the steps before it did. While the chain runs, a step's questions take the option
  * Claude marked (Recommended), or the first, and its plan is approved; any other request waits for the person, who is
  * told. Its work, presented as any (`work_ready`), is accepted once its pull request's checks pass, which merges it
@@ -36,8 +38,12 @@ const SUMMARY_TOLD = 1_200
 /** How often a step's work goes back to it (failing checks, conflicts) before the chain pauses instead. */
 const RETURNS = 3
 const RECOMMENDED = /\(recommended\)/i
+/** How much of what the person asked for names a chain without a milestone. */
+const NAME_LIMIT = 80
+const NO_REMOTE = "the project has no remote: a chain's steps go in as pull requests"
 
-export type ChainState = 'draft' | 'running' | 'paused' | 'done' | 'stopped'
+/** `planning`: asked for in New chain, while Claude plans its steps in its workflow; then a draft, to start. */
+export type ChainState = 'planning' | 'draft' | 'running' | 'paused' | 'done' | 'stopped'
 
 export type ChainStep = {
   title: string
@@ -53,12 +59,12 @@ export type ChainStep = {
 export type Chain = {
   id: string
   projectPath: string
-  /** The workflow Claude drafted it in. */
+  /** The workflow Claude drafts it in. */
   chatId: string
   title: string
-  /** What it delivers as a whole: every step reads it. */
+  /** What it delivers as a whole: every step reads it. While planning, what the person asked for. */
   goal: string
-  /** The branch every step builds on and goes into. */
+  /** The branch every step builds on and goes into; while planning, '' where Claude chooses it. */
   base: string
   state: ChainState
   /** Why it paused by itself. */
@@ -101,6 +107,43 @@ export function recommended(input: unknown): string[] | undefined {
     return marked[0] ?? first
   })
 }
+
+/** What the person asks for in New chain: a milestone, what the chain should do, the branch it goes onto. */
+export type ChainAsk = { milestone: { number: number; title: string } | null; request: string; base: string | null }
+
+/** The person's New chain, checked: a milestone, or what the chain should do, or both. */
+export function askOf(value: Record<string, unknown>): ChainAsk {
+  let milestone: ChainAsk['milestone'] = null
+  if (value.milestone !== undefined && value.milestone !== null) {
+    const given = value.milestone as { number?: unknown; title?: unknown }
+    if (typeof given.number !== 'number' || !Number.isInteger(given.number) || given.number < 1) throw new UserError('a milestone is known by its number')
+    milestone = { number: given.number, title: text(given.title, 'the milestone its title', TITLE_LIMIT) }
+  }
+  const request = typeof value.request === 'string' ? value.request.trim() : ''
+  if (request.length > TEXT_LIMIT) throw new UserError(`what the chain should do may have at most ${TEXT_LIMIT} characters`)
+  if (milestone === null && request === '') throw new UserError('choose a milestone, or say what the chain should do')
+  const base = typeof value.base === 'string' && value.base.trim() !== '' ? value.base.trim() : null
+  return { milestone, request, base }
+}
+
+/**
+ * What the workflow that plans a chain is told, typed in as the person's own words: the work, the branch, and to
+ * draft it with chain_plan, changing nothing itself.
+ */
+export function planPrompt(ask: ChainAsk): string {
+  const work = ask.milestone === null ? 'Plan a chain of workflows' : `Plan the milestone "${ask.milestone.title}" (#${ask.milestone.number} on GitHub) as a chain of workflows`
+  const lines = [`${work} onto ${ask.base ?? 'the branch its work belongs on'}.`]
+  if (ask.request !== '') lines.push('', ask.request)
+  lines.push(
+    '',
+    `First learn what the work is: ${ask.milestone === null ? '' : 'the milestone and its issues (gh), '}the schema and the code. ` +
+      `Then cut it into steps that each build on the one before and can be checked on their own, and draft the chain with chain_plan${ask.base === null ? '' : ` (base ${ask.base})`}. ` +
+      "Change nothing yourself: the chain's steps do the work. I check the draft in the project's Workflows and start it there.",
+  )
+  return lines.join('\n')
+}
+
+const newId = (): string => randomBytes(6).toString('base64url').replaceAll(/[-_]/g, 'x')
 
 function clip(text: string, limit: number): string {
   const kept = text.trim()
@@ -231,12 +274,17 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
     })
   }
 
-  /** Starts a draft, pauses or resumes a running chain, or stops it: the step at work goes on as any workflow. */
+  /**
+   * Starts a draft, pauses or resumes a running chain, or stops it: the step at work goes on as any workflow. Or
+   * discards one not started: the workflow it was planned in stays.
+   */
   async act(id: string, action: string): Promise<ChainView> {
+    if (action === 'discard') return this.serial(id, async () => this.discard(id))
     await this.serial(id, async () => {
       const chain = this.find(id)
       const over = chain.state === 'done' || chain.state === 'stopped'
       if (action === 'start') {
+        if (chain.state === 'planning') throw new UserError('Claude is still planning its steps: start it once they are drafted')
         if (chain.state !== 'draft') throw new UserError('this chain has started already')
         await this.checkBase(chain.projectPath, chain.base)
         this.update(id, { state: 'running' })
@@ -262,6 +310,32 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
     return this.view(this.find(id))
   }
 
+  /**
+   * The person's New chain: a workflow of its own, on the branch asked for, told to plan the steps (as the person's
+   * own words); the chain shows as planning until Claude drafts it there.
+   */
+  async plan(projectPath: string, asked: Record<string, unknown>): Promise<ChainView> {
+    const ask = askOf(asked)
+    const base = ask.base === null ? null : await this.checkBase(projectPath, ask.base)
+    if (base === null && (await remoteOf(projectPath)) === null) throw new UserError(NO_REMOTE)
+    const title = ask.milestone?.title ?? clip(ask.request.split('\n')[0] ?? '', NAME_LIMIT)
+    const chat = await this.chats.create({ projectPath, title: `Plan chain: ${title}`, ...(base === null ? {} : { base }) })
+    await this.chats.send(chat.id, planPrompt({ ...ask, base }))
+    const chain: Chain = { id: newId(), projectPath, chatId: chat.id, title, goal: ask.request, base: base ?? '', state: 'planning', reason: null, steps: [], at: Date.now() }
+    this.add(chain)
+    return this.view(chain)
+  }
+
+  /** Takes a chain not started away: a draft, or one still planned. */
+  private discard(id: string): ChainView {
+    const chain = this.find(id)
+    if (chain.state !== 'draft' && chain.state !== 'planning') throw new UserError('only a chain not started is discarded: stop this one instead')
+    this.write(this.all().filter((found) => found.id !== id))
+    const view = this.view(chain)
+    this.emit('chain', view)
+    return view
+  }
+
   /** Whether a chat is the step a running chain is at: nobody attends it, so its turns tell nobody. */
   unattended(chatId: string): boolean {
     return this.stepOf(chatId)?.chain.state === 'running'
@@ -269,17 +343,22 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
 
   // What Claude asks.
 
-  /** Claude's draft of a chain (`chain_plan`), for the person; it takes the place of the draft its workflow made before. */
+  /**
+   * Claude's draft of a chain (`chain_plan`), for the person: the chain the person asked this workflow to plan, or in
+   * place of the draft it made before. Without a branch, the one the person asked for, else the workflow's own.
+   */
   async draft(chatId: string, asked: Record<string, unknown>): Promise<string> {
     const chat = this.chats.get(chatId)
     const title = text(asked.title, 'the chain a title', TITLE_LIMIT)
     const goal = text(asked.goal, 'the goal: what the chain delivers as a whole, which every step reads', TEXT_LIMIT)
     const steps = stepsOf(asked.steps)
-    const base = await this.checkBase(chat.projectPath, typeof asked.base === 'string' && asked.base.trim() !== '' ? asked.base.trim() : chat.base)
-    const replaced = this.all().filter((chain) => chain.chatId === chatId && chain.state === 'draft')
+    const planning = this.all().find((chain) => chain.chatId === chatId && chain.state === 'planning')
+    const base = await this.checkBase(chat.projectPath, typeof asked.base === 'string' && asked.base.trim() !== '' ? asked.base.trim() : planning?.base || chat.base)
+    const replaced = this.all().filter((chain) => chain.chatId === chatId && (chain.state === 'draft' || chain.state === 'planning'))
     this.write(this.all().filter((chain) => !replaced.includes(chain)))
-    for (const chain of replaced) this.emit('chain', this.view(chain))
-    const id = randomBytes(6).toString('base64url').replaceAll(/[-_]/g, 'x')
+    for (const chain of replaced) if (chain !== planning) this.emit('chain', this.view(chain))
+    // The chain planned keeps its place; a draft again is a new one, so changes not saved to the one before stay apart.
+    const id = planning?.id ?? newId()
     this.add({ id, projectPath: chat.projectPath, chatId, title, goal, base, state: 'draft', reason: null, steps, at: Date.now() })
     return (
       `Drafted as a chain of ${steps.length} step${steps.length === 1 ? '' : 's'} onto ${base}. The person finds it in the project's Workflows in schematic, ` +
@@ -291,7 +370,7 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
   /** The branch the steps build on: the one asked, or the remote's default; refused where the remote has none. */
   private async checkBase(projectPath: string, wanted: string | null): Promise<string> {
     const remote = await remoteOf(projectPath)
-    if (remote === null) throw new UserError("the project has no remote: a chain's steps go in as pull requests")
+    if (remote === null) throw new UserError(NO_REMOTE)
     const git = async (args: string[]) => (await exec('git', ['-C', projectPath, ...args], { timeout: 30_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } })).stdout.trim()
     let base = wanted ?? ''
     if (base.startsWith(`${remote}/`)) base = base.slice(remote.length + 1)

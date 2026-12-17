@@ -381,10 +381,11 @@ export type BroughtUp = Exclude<GoingLive, { state: 'building' }> & { started: n
 export type Answer = { allow: boolean; always?: boolean; answers?: string[]; message?: string };
 
 /**
- * A chain of workflows (the hub's `chains.ts`): Claude's draft the person starts, then running its steps one after
- * another onto one branch (`base`), paused (by them, or by itself with a `reason`), done or stopped.
+ * A chain of workflows (the hub's `chains.ts`): asked for in New chain and planned by Claude in its workflow, Claude's
+ * draft the person starts, then running its steps one after another onto one branch (`base`), paused (by them, or by
+ * itself with a `reason`), done or stopped.
  */
-export type ChainState = 'draft' | 'running' | 'paused' | 'done' | 'stopped';
+export type ChainState = 'planning' | 'draft' | 'running' | 'paused' | 'done' | 'stopped';
 /** Where a step stands: not started, at work, waiting for the person, its work presented, accepted, or left out. */
 export type ChainStepState = 'waiting' | 'working' | 'asking' | 'presented' | 'accepted' | 'dropped';
 export type ChainStep = {
@@ -397,16 +398,21 @@ export type ChainStep = {
 export type Chain = {
   id: string;
   projectId: string;
-  /** The workflow Claude drafted it in. */
+  /** The workflow Claude drafts it in. */
   chatId: string;
   title: string;
+  /** What it delivers as a whole; while planning, what the person asked for. */
   goal: string;
+  /** The branch it goes onto; while planning, '' where Claude chooses it. */
   base: string;
   state: ChainState;
   reason: string | null;
   steps: ChainStep[];
   at: number;
 };
+
+/** What the person asks for in New chain: a milestone, what the chain should do, or both; and the branch it goes onto. */
+export type ChainAsk = { milestone: { number: number; title: string } | null; request: string; base: string | null };
 
 /** What shows a project's files on the machine the hub runs on. */
 export type FileManager = 'Finder' | 'Explorer';
@@ -634,7 +640,11 @@ export class Api {
   editChain(id: string, patch: { title?: string; goal?: string; steps?: { title: string; brief: string }[] }) {
     return this.call<Chain>('PATCH', `/api/chains/${id}`, patch);
   }
-  chainAction(id: string, action: 'start' | 'pause' | 'resume' | 'stop') {
+  /** New chain: a workflow of its own plans its steps, on the branch asked for (none: Claude chooses). */
+  planChain(projectId: string, ask: ChainAsk) {
+    return this.call<Chain>('POST', `/api/projects/${projectId}/chains`, ask);
+  }
+  chainAction(id: string, action: 'start' | 'pause' | 'resume' | 'stop' | 'discard') {
     return this.call<Chain>('POST', `/api/chains/${id}/${action}`, {});
   }
   answer(id: string, askId: string, answer: Answer) {

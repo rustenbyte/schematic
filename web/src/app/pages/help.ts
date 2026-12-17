@@ -59,6 +59,13 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
     ],
   },
   {
+    title: 'New chain',
+    rows: [
+      { keys: ['⌘Enter', 'Ctrl+Enter'], what: 'Plan the steps: Claude plans them in a workflow of its own' },
+      { keys: ['Esc'], what: 'Close it' },
+    ],
+  },
+  {
     title: 'In a chat',
     rows: [
       { keys: ['Enter'], what: 'Send, or queue it while Claude works; in an empty box, stop Claude and send what is queued now' },
@@ -245,10 +252,12 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               runs from. A new workflow still builds on the branch its chat calls for.
             </li>
             <li>
-              A <strong>chain</strong> runs a milestone's packages one after another, each in a workflow of its own (a fresh context), onto one
-              branch, a release branch say, without you. Ask Claude in a workflow to plan the work as a chain: its draft shows under
-              <strong>Chains</strong> on the project's Workflows, where you change the title, the goal and the steps (their order too) and
-              <strong>Start chain</strong>. Each step's workflow starts on that branch as it stands, in auto mode, told its brief and what the steps
+              A <strong>chain</strong> does a larger piece of work, a milestone's say, in steps one after another, each in a workflow of its own (a
+              fresh context), onto one branch, a release branch say, without you. <strong>New chain</strong>, beside New workflow on the project's
+              Workflows, asks for one: choose a milestone or say what it should deliver, and the branch it goes onto, or let Claude choose. Claude
+              plans the steps in a workflow of its own while the chain shows under <strong>Chains</strong> as planning, and its draft takes its
+              place there (ask Claude in any workflow to plan work as a chain, and its draft shows there too). Change the title, the goal and the
+              steps (their order too) and <strong>Start chain</strong>, or <strong>Discard</strong> it. Each step's workflow starts on that branch as it stands, in auto mode, told its brief and what the steps
               before it did. Its questions take the option Claude recommends and its plan is approved; its work is accepted once its pull request's
               checks pass, which starts the next step, and failing checks or conflicts go back to it. Anything else it asks waits for you, and a
               step that stops without its work pauses the chain: you are notified, answer in its workflow, and <strong>Resume</strong>.

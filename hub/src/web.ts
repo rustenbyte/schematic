@@ -530,6 +530,8 @@ export class Web {
     const chains = this.chains
     if (chains !== undefined) {
       this.route('GET', '/api/projects/:id/chains', async (context) => chains.list((await this.project(param(context, 0))).path))
+      // New chain: a workflow of its own plans the steps.
+      this.route('POST', '/api/projects/:id/chains', async (context) => chains.plan((await this.project(param(context, 0))).path, await this.body(context)))
       this.route('PATCH', '/api/chains/:id', async (context) => chains.edit(param(context, 0), await this.body(context)))
       this.route('POST', '/api/chains/:id/:action', async (context) => chains.act(param(context, 0), param(context, 1)))
     }
