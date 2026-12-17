@@ -187,6 +187,11 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               it as if you had typed it there.
             </li>
             <li><strong>Overview</strong> shows what needs you, the latest workflows and every project. <strong>Usage</strong> shows your subscription limits and tokens per day.</li>
+            <li>
+              The projects are in your own order once you set one: drag a project's card to another place on the Overview, or choose Move earlier or
+              Move later in its menu (right-click it, or the menu key), there or in the sidebar. The order is the same everywhere and on every device;
+              a project you have not placed comes after the others, the busiest first.
+            </li>
           </ul>
         </section>
 

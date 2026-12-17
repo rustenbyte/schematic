@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { install, inside, slot, STROKE_POINTS, strokeShape, swapWords, thin, workbenchKey } from './markup';
+import { install, inside, readingSlot, slot, STROKE_POINTS, strokeShape, swapWords, thin, workbenchKey } from './markup';
 import { type Mark, type MarkupLoader, type OverlaySelection, start } from './overlay';
 
 afterEach(() => {
@@ -37,6 +37,12 @@ describe('strokes', () => {
     expect(inside({ x: 10, y: 10, width: 50, height: 20 }, { x: 0, y: 0, width: 40, height: 40 })).toBe(false);
     expect(slot([10, 50, 90], 60)).toBe(2);
     expect(slot([10, 50, 90], 0)).toBe(0);
+    // A grid of three columns and two rows, read row by row.
+    const cell = (column: number, row: number) => ({ left: column * 100, width: 90, top: row * 50, bottom: row * 50 + 40 });
+    const cells = [cell(0, 0), cell(1, 0), cell(2, 0), cell(0, 1), cell(1, 1)];
+    expect(readingSlot(cells, { x: 120, y: 20 })).toBe(1);
+    expect(readingSlot(cells, { x: 10, y: 70 })).toBe(3);
+    expect(readingSlot(cells, { x: 120, y: 200 })).toBe(5);
   });
 
   it('rewrite a text, keeping the space around it as the page had it', () => {

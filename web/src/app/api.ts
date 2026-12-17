@@ -66,6 +66,8 @@ export type Project = {
   running: number;
   waiting: number;
   updatedAt: number;
+  /** Where the person put it among the projects (0 first), or null where they have not; a hub before the order has none. */
+  place?: number | null;
 };
 
 /** A branch of a project: one of its folder's own (`remote` null), or a remote's as last fetched. */
@@ -447,6 +449,10 @@ export class Api {
   }
   projects() {
     return this.call<Project[]>('GET', '/api/projects');
+  }
+  /** The order of the projects the person put them in, first to last, kept on the hub for every device. */
+  projectOrder(ids: readonly string[]) {
+    return this.call<{ ids: string[] }>('PUT', '/api/projects/order', { ids });
   }
   project(id: string) {
     return this.call<Project>('GET', `/api/projects/${id}`);

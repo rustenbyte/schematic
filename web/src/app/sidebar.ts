@@ -295,6 +295,8 @@ export class Sidebar {
       'separator',
       { label: this.isOpen(project.id) ? 'Hide workflows' : 'Show workflows', icon: 'chat', run: () => this.toggle(project.id) },
       { label: 'Copy path', icon: 'copy', run: () => void copyText(project.path) },
+      'separator',
+      ...this.workspace.placeMenu(project.id),
     ];
   }
 

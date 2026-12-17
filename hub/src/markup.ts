@@ -298,7 +298,7 @@ export function tellMarkup(sent: Pick<Sent, 'path' | 'frame' | 'marks' | 'pictur
     const same = sent.frame !== null && picture.width === sent.frame.width && picture.height === sent.frame.height
     lines.push(`Picture: ${picture.file} (${same ? 'a pixel for each CSS pixel: the boxes above are where they are in it' : `the frame scaled to ${picture.width}×${picture.height}`})`)
   }
-  lines.push('(app_view with mark: n tells one in full.)')
+  lines.push('(Moves and drawings are by hand: what they mean counts, not their pixels. app_view with mark: n tells one in full.)')
   return lines.join('\n')
 }
 

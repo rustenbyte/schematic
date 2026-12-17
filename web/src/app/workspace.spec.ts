@@ -2,7 +2,7 @@ import { Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Api, type Chat } from './api';
+import { Api, type Chat, type Project } from './api';
 import { draftKey } from './drafts';
 import { Live } from './live';
 import { untouched, workflowOf, Workspace } from './workspace';
@@ -70,9 +70,10 @@ describe('Workspace', () => {
     TestBed.resetTestingModule();
   });
 
-  async function mount(chats: Chat[], discarded = true) {
+  async function mount(chats: Chat[], discarded = true, projects: Project[] = []) {
     const api = {
-      projects: vi.fn(async () => []),
+      projects: vi.fn(async () => projects),
+      projectOrder: vi.fn(async (ids: readonly string[]) => ({ ids: [...ids] })),
       allChats: vi.fn(async () => chats),
       discard: vi.fn(async () => ({ discarded })),
     };
@@ -117,6 +118,55 @@ describe('Workspace', () => {
     workspace.sending('c2');
     await router.navigateByUrl('/p/p1');
     expect(api.discard).not.toHaveBeenCalled();
+  });
+
+  const project = (id: string, changes: Partial<Project> = {}): Project => ({
+    id,
+    name: id,
+    path: `/work/${id}`,
+    branch: 'main',
+    github: null,
+    chats: 0,
+    running: 0,
+    waiting: 0,
+    updatedAt: 0,
+    ...changes,
+  });
+
+  it('lists the projects in the order the person put them in, any not placed after those, the busiest first', async () => {
+    const { workspace } = await mount([], true, [
+      project('quiet', { place: null }),
+      project('busy', { place: null, waiting: 2 }),
+      project('second', { place: 1 }),
+      project('first', { place: 0, waiting: 0 }),
+    ]);
+    expect(workspace.summaries().map((one) => one.id)).toEqual(['first', 'second', 'busy', 'quiet']);
+  });
+
+  it('moves a project at once and keeps the order on the hub; back again where the hub refuses it', async () => {
+    const { api, workspace } = await mount([], true, [project('a'), project('b'), project('c'), project('d'), project('e')]);
+    // As the marks did: two of them after the others.
+    await workspace.moveProject('c', 4);
+    await workspace.moveProject('b', 4);
+    expect(workspace.summaries().map((one) => one.id)).toEqual(['a', 'd', 'e', 'c', 'b']);
+    expect(api.projectOrder).toHaveBeenLastCalledWith(['a', 'd', 'e', 'c', 'b']);
+    // Where it already is, nothing is sent.
+    await workspace.moveProject('a', 0);
+    expect(api.projectOrder).toHaveBeenCalledTimes(2);
+    api.projectOrder.mockRejectedValueOnce(new Error('the hub is away'));
+    await workspace.moveProject('a', 4);
+    expect(workspace.summaries().map((one) => one.id)).toEqual(['a', 'd', 'e', 'c', 'b']);
+    expect(workspace.error()).toContain('the hub is away');
+  });
+
+  it("offers Move earlier and Move later in a project's menu, not past either end", async () => {
+    const { api, workspace } = await mount([], true, [project('a', { place: 0 }), project('b', { place: 1 }), project('c', { place: 2 })]);
+    const [earlier, later] = workspace.placeMenu('a') as { label: string; disabled?: boolean; run: () => void }[];
+    expect([earlier?.label, earlier?.disabled, later?.label, later?.disabled]).toEqual(['Move earlier', true, 'Move later', false]);
+    later?.run();
+    await Promise.resolve();
+    expect(api.projectOrder).toHaveBeenCalledWith(['b', 'a', 'c']);
+    expect((workspace.placeMenu('c')[1] as { disabled?: boolean }).disabled).toBe(true);
   });
 
   it('keeps showing a workflow the hub kept: something was sent in it elsewhere', async () => {
