@@ -346,6 +346,9 @@ export type Shown = { projectPath: string } & (
 
 export class ApiError extends Error {}
 
+/** A file attached to a chat, as the hub keeps it: its name there, its size, and its picture's size if it is one. */
+export type Attached = { name: string; size: number; image: { type: string; width: number; height: number } | null };
+
 /** An answer to a waiting request: `answers` for Claude's questions, `message` with a refusal (a plan sent back). */
 /** A commit of a work, and a file it changed: added and removed lines, null for a binary file. */
 export type WorkCommit = { sha: string; subject: string };
@@ -584,9 +587,28 @@ export class Api {
   screen(id: string) {
     return this.call<{ text: string }>('GET', `/api/chats/${id}/screen`);
   }
-  /** Sends a message, or queues it while Claude works; `spoken` when the person said it in voice mode. */
-  send(id: string, text: string, spoken = false) {
-    return this.call<Chat>('POST', `/api/chats/${id}/send`, spoken ? { text, spoken } : { text });
+  /**
+   * Sends a message, or queues it while Claude works; `spoken` when the person said it in voice mode, `files` the names
+   * of files attached to the chat (`attach`), which the message names for Claude to read.
+   */
+  send(id: string, text: string, spoken = false, files: readonly string[] = []) {
+    return this.call<Chat>('POST', `/api/chats/${id}/send`, { text, ...(spoken ? { spoken } : {}), ...(files.length > 0 ? { files } : {}) });
+  }
+  /** Attaches a file to the chat, for a message to name: the hub keeps it where the chat's Claude may read it. */
+  async attach(id: string, file: Blob, name: string): Promise<Attached> {
+    const response = await fetch(`/api/chats/${id}/attached?name=${encodeURIComponent(name)}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/octet-stream', 'x-ci': '1' },
+      body: file,
+    });
+    const text = await response.text();
+    const parsed = (text ? JSON.parse(text) : null) as (Attached & { error?: string }) | null;
+    if (!response.ok || parsed === null) throw new ApiError(parsed?.error ?? `${response.status} ${response.statusText}`);
+    return parsed;
+  }
+  /** A file attached to the chat: a picture for an `<img>`, anything else to download. */
+  attachedUrl(id: string, name: string): string {
+    return `/api/chats/${encodeURIComponent(id)}/attached?name=${encodeURIComponent(name)}`;
   }
   unqueue(id: string, index: number) {
     return this.call<Chat>('POST', `/api/chats/${id}/unqueue`, { index });

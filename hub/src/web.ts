@@ -4,6 +4,7 @@ import { extname, join, normalize, sep } from 'node:path'
 import type { Acceptance } from './accept.ts'
 import type { AppEvent, Apps } from './apps.ts'
 import { slotOrigins } from './app-proxy.ts'
+import { ATTACHMENT_LIMIT, Attachments, givenName } from './attachments.ts'
 import { access, fromApp, onThisMachine, ownRead } from './auth.ts'
 import { listBranches, switchBranch } from './branches.ts'
 import type { Chains, ChainView } from './chains.ts'
@@ -111,6 +112,8 @@ export class Web {
   private readonly push: Push
   private readonly files = new ProjectFiles()
   private readonly newProjects: NewProjects
+  /** The files the person attaches to a chat's messages (`attachments.ts`). */
+  private readonly attachments: Attachments
   private readonly maps: Maps
   private readonly surfaces: Surfaces
   private readonly github: GitHub
@@ -139,6 +142,11 @@ export class Web {
     this.chains = chains
     this.live = live
     this.newProjects = new NewProjects(config)
+    this.attachments = new Attachments(config.dataDir)
+    // A chat gone: the files attached to it with it.
+    chats.on('hub', (event) => {
+      if (event.kind === 'gone') void this.attachments.forget(event.chatId).catch(() => undefined)
+    })
     this.define()
   }
 
@@ -448,10 +456,41 @@ export class Web {
     })
     this.route('GET', '/api/chats/:id/commands', async (context) => chats.commands(param(context, 0)))
     this.route('GET', '/api/chats/:id/screen', async (context) => ({ text: await chats.screen(param(context, 0)) }))
+    // `files`: the names of files attached to the chat before (`attached`), which the message names for Claude to read.
     this.route('POST', '/api/chats/:id/send', async (context) => {
+      const id = param(context, 0)
+      chats.get(id)
       const body = await this.body(context)
-      await chats.send(param(context, 0), text(body.text, 'text'), body.spoken === true)
-      return chats.get(param(context, 0))
+      const files = await this.attachments.files(id, body.files)
+      await chats.send(id, text(body.text, 'text'), body.spoken === true, files)
+      return chats.get(id)
+    })
+    // A file the person attaches to a message (a screenshot, a log, a photo), its bytes as the body and its own name in
+    // `name`: kept in the chat's folder, which its claude may read, until the message that names it is sent.
+    this.route('POST', '/api/chats/:id/attached', async (context) => {
+      const id = param(context, 0)
+      chats.get(id)
+      const bytes = await readBytes(context.request, ATTACHMENT_LIMIT).catch(() => {
+        throw new UserError(`the file is too large: ${ATTACHMENT_LIMIT / 1024 / 1024} MiB at most`)
+      })
+      return this.attachments.keep(id, context.url.searchParams.get('name') ?? '', bytes)
+    })
+    // A file attached to the chat, by its name: a picture (by its bytes) to show, anything else to download, never to run.
+    this.route('GET', '/api/chats/:id/attached', async (context) => {
+      const id = param(context, 0)
+      chats.get(id)
+      const name = context.url.searchParams.get('name') ?? ''
+      const found = await this.attachments.read(id, name)
+      if (found === null) return json(context.response, 404, { error: 'no such file' })
+      context.response.writeHead(200, {
+        'content-type': found.type ?? 'application/octet-stream',
+        'content-length': found.bytes.length,
+        ...(found.type === null ? { 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(givenName(name))}` } : {}),
+        'cache-control': 'private, max-age=31536000, immutable',
+        'content-security-policy': "default-src 'none'; sandbox",
+        ...SECURITY_HEADERS,
+      })
+      context.response.end(found.bytes)
     })
     // The person's marks on the app, sent: kept (with the picture of a drawing) and typed into the chat as their message.
     this.route('POST', '/api/chats/:id/markup', async (context) => {
@@ -499,8 +538,9 @@ export class Web {
     })
     this.route('POST', '/api/chats/:id/archive', async (context) => {
       await chats.archive(param(context, 0))
-      // The pictures its markup came with go with it.
+      // The pictures its markup came with go with it, and the files attached to it.
       await this.apps.markups?.forget(param(context, 0))
+      await this.attachments.forget(param(context, 0))
       return chats.get(param(context, 0))
     })
     // A new workflow the person left with nothing sent in it goes; one used in any way stays.

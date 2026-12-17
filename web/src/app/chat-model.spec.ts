@@ -24,6 +24,11 @@ describe('ChatModel', () => {
     expect(items.map((item) => item.kind === 'prompt' && item.spoken)).toEqual([false, true]);
   });
 
+  it('shows the files a message names as attached under its words, not as lines of it', () => {
+    const [item] = new ChatModel().apply([event('prompt', { text: 'Why grey?\n\nAttached: /d/shots/c/attached/20261217-101530-123-shot.png', origin: { kind: 'composer' } })]);
+    expect(item?.kind === 'prompt' && { text: item.text, files: item.files }).toEqual({ text: 'Why grey?', files: [{ name: '20261217-101530-123-shot.png', label: 'shot.png', image: true }] });
+  });
+
   it('leaves out Claude Code telling Claude that a background task ended: the person never said it', () => {
     const items = new ChatModel().apply([
       event('prompt', { text: 'install the dependencies', origin: { kind: 'composer' } }),

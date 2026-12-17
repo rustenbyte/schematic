@@ -377,8 +377,12 @@ export class Markups {
     await rm(shotsFolder(this.dataDir, chatId), { recursive: true, force: true })
   }
 
+  /** The newest pictures stay: files only, not the folder of the files the person attached (`attachments.ts`). */
   private async prune(folder: string): Promise<void> {
-    const names = (await readdir(folder)).sort()
+    const names = (await readdir(folder, { withFileTypes: true }))
+      .filter((entry) => entry.isFile())
+      .map((entry) => entry.name)
+      .sort()
     await Promise.all(names.slice(0, Math.max(0, names.length - PICTURES)).map((name) => rm(join(folder, name), { force: true })))
   }
 }

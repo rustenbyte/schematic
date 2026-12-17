@@ -68,7 +68,7 @@ describe('Composer', () => {
     let now = 0;
     const sent: string[] = [];
     fixture.componentInstance.sendNow.subscribe(() => now++);
-    fixture.componentInstance.send.subscribe((text) => sent.push(text));
+    fixture.componentInstance.send.subscribe((message) => sent.push(message.text));
     const area = element.querySelector('textarea') as HTMLTextAreaElement;
     const enter = () => area.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }));
     fixture.componentRef.setInput('queue', ['look at the toolbar instead']);

@@ -17,7 +17,7 @@ async function mount(commands: Command[] = []) {
   const fixture = TestBed.createComponent(Composer);
   fixture.componentRef.setInput('chatId', 'c');
   const sent: string[] = [];
-  fixture.componentInstance.send.subscribe((text) => sent.push(text));
+  fixture.componentInstance.send.subscribe((message) => sent.push(message.text));
   await fixture.whenStable();
   const element = fixture.nativeElement as HTMLElement;
   const area = element.querySelector('textarea') as HTMLTextAreaElement;

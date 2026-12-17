@@ -1,8 +1,9 @@
 import { ChangeDetectionStrategy, Component, computed, effect, ElementRef, inject, input, output, signal, viewChild } from '@angular/core';
-import { Api, type Command } from '../api';
+import { Api, type Attached, type Command } from '../api';
 import { Icon } from '../icon';
 import { Layout } from '../layout';
-import { draftKey } from '../drafts';
+import { attachedKey, draftKey } from '../drafts';
+import { ATTACHMENT_LIMIT, ATTACHMENTS, fileSize, splitAttached } from './attached';
 import { placeText, Speech } from '../speech';
 import { Voice } from '../voice';
 
@@ -56,6 +57,29 @@ type Suggestion = { key: string; label: string; description: string; fill: strin
 /** The model and effort a chat runs on, in words, and whether the chat set them itself or runs on the defaults. */
 export type Engine = { model: string; effort: string | null; own: boolean; title: string };
 
+/** A message to send: its words, and the names on the hub of the files attached to it. */
+export type Outgoing = { text: string; files: string[] };
+
+/** A file attached in the box: on its way to the hub (no name yet), kept there (its name), or refused (why). */
+type Attaching = { key: number; label: string; size: number; name: string | null; image: boolean; error: string | null };
+
+/** A file kept on the hub and not sent yet, as the box keeps it for the chat beside its draft. */
+type KeptFile = { name: string; label: string; size: number; image: boolean };
+
+function keptFiles(chatId: string): KeptFile[] {
+  try {
+    const kept = JSON.parse(localStorage.getItem(attachedKey(chatId)) ?? '[]') as unknown;
+    return Array.isArray(kept) ? kept.filter((file): file is KeptFile => typeof (file as KeptFile | null)?.name === 'string').slice(0, ATTACHMENTS) : [];
+  } catch {
+    return [];
+  }
+}
+
+function keepFiles(chatId: string, files: readonly KeptFile[]): void {
+  if (files.length === 0) localStorage.removeItem(attachedKey(chatId));
+  else localStorage.setItem(attachedKey(chatId), JSON.stringify(files));
+}
+
 /**
  * The message box: Enter sends on a keyboard (in an empty box while Claude works, it sends what is queued now), `/` lists
  * the chat's commands, Esc stops Claude.
@@ -68,10 +92,13 @@ export type Engine = { model: string; effort: string | null; own: boolean; title
     <div class="composer">
       @if (queue().length) {
         <div class="queue" aria-label="Queued messages">
-          @for (queued of queue(); track $index) {
+          @for (queued of queued(); track $index) {
             <div class="queued">
               <span class="tag">Queued</span>
-              <span class="ellipsis grow">{{ queued }}</span>
+              <span class="ellipsis grow">{{ queued.text }}</span>
+              @if (queued.files) {
+                <span class="files-count" [title]="queued.files === 1 ? 'A file attached' : queued.files + ' files attached'"><app-icon name="paperclip" [size]="12" [stroke]="2" />{{ queued.files }}</span>
+              }
               @if ($first && sendable()) {
                 <button class="btn small now" (click)="sendNow.emit()" [title]="nowTitle()">{{ nowLabel() }}</button>
               }
@@ -119,7 +146,31 @@ export type Engine = { model: string; effort: string | null; own: boolean; title
       } @else if (unheard()) {
         <div class="rec" role="status"><span class="grow said">Nothing heard. Try again, a little closer to the microphone.</span></div>
       }
-      <div class="box" [class.busy]="busy()">
+      <div class="box" [class.busy]="busy()" [class.with-files]="attached().length > 0">
+        @if (attached().length) {
+          <ul class="attached" aria-label="Attached files">
+            @for (file of attached(); track file.key) {
+              <li class="file" [class.picture]="file.image && file.name" [class.failed]="file.error" [title]="file.error ?? file.label + ', ' + size(file.size)">
+                @if (file.error) {
+                  <app-icon class="mark" name="alert" [size]="14" />
+                  <span class="name ellipsis">{{ file.label }}</span>
+                  <span class="why ellipsis">{{ file.error }}</span>
+                } @else if (!file.name) {
+                  <span class="spinner" aria-hidden="true"></span>
+                  <span class="name ellipsis">{{ file.label }}</span>
+                  <span class="why">Uploading…</span>
+                } @else if (file.image) {
+                  <img [src]="fileUrl(file.name)" [alt]="file.label" decoding="async" />
+                } @else {
+                  <app-icon class="mark" name="file" [size]="14" />
+                  <span class="name ellipsis">{{ file.label }}</span>
+                  <span class="why">{{ size(file.size) }}</span>
+                }
+                <button type="button" class="remove" (click)="detach(file.key)" [attr.aria-label]="'Remove ' + file.label"><app-icon name="x" [size]="12" [stroke]="2.4" /></button>
+              </li>
+            }
+          </ul>
+        }
         <textarea
           #area
           data-composer
@@ -128,6 +179,7 @@ export type Engine = { model: string; effort: string | null; own: boolean; title
           [placeholder]="placeholder()"
           (input)="onInput()"
           (keydown)="onKey($event)"
+          (paste)="onPaste($event)"
           enterkeyhint="send"
           aria-label="Message"
         ></textarea>
@@ -135,6 +187,10 @@ export type Engine = { model: string; effort: string | null; own: boolean; title
           @if (busy()) {
             <button class="btn small stop" (click)="interrupt.emit()" title="Stop Claude (Esc)"><app-icon name="stop" [size]="10" /> Stop</button>
           }
+          <input #picker type="file" multiple hidden (change)="filesPicked()" />
+          <button type="button" class="attach" (click)="picker.click()" aria-label="Attach files" title="Attach files: or paste a screenshot, or drop files here">
+            <app-icon name="paperclip" [size]="17" [stroke]="2" />
+          </button>
           @if (canDictate()) {
             <button
               class="mic"
@@ -147,7 +203,7 @@ export type Engine = { model: string; effort: string | null; own: boolean; title
               <app-icon [name]="speech.state() === 'recording' ? 'stop' : 'mic'" [size]="speech.state() === 'recording' ? 12 : 17" [stroke]="2" />
             </button>
           }
-          <button class="send" [disabled]="!text().trim()" (click)="submit()" [attr.aria-label]="busy() ? 'Queue' : 'Send'" [title]="busy() ? 'Queue (Enter)' : 'Send (Enter)'">
+          <button class="send" [disabled]="!sendReady()" (click)="submit()" [attr.aria-label]="busy() ? 'Queue' : 'Send'" [title]="uploading() ? 'Sends once the files are uploaded' : busy() ? 'Queue (Enter)' : 'Send (Enter)'">
             <app-icon name="arrow-up" [size]="16" [stroke]="2.4" />
           </button>
         </div>
@@ -220,12 +276,30 @@ export type Engine = { model: string; effort: string | null; own: boolean; title
     .send:active:not(:disabled) { transform: scale(0.94); }
     .send:disabled { background: var(--surface-3); color: var(--faint); }
     .stop { height: 32px; border-radius: 10px; }
-    .mic { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px; border-radius: var(--r); border: 0; background: transparent; color: var(--muted); transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
-    .mic:hover:not(:disabled) { background: var(--surface-2); color: var(--text-strong); }
+    .mic, .attach { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px; border-radius: var(--r); border: 0; background: transparent; color: var(--muted); transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
+    .mic:hover:not(:disabled), .attach:hover { background: var(--surface-2); color: var(--text-strong); }
     .mic.on { background: var(--danger); color: #fff; }
     .mic.on:hover { background: var(--danger); color: #fff; filter: brightness(1.08); }
     .mic:disabled { color: var(--faint); }
-    @media (pointer: coarse) { .mic { width: 40px; height: 40px; } }
+    @media (pointer: coarse) { .mic, .attach { width: 40px; height: 40px; } }
+    /* The files attached, on a line of their own above the words: a picture small, any other file by its name and size. */
+    .box.with-files { flex-wrap: wrap; padding-top: var(--s3); }
+    .attached { order: -1; flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: var(--s2); margin: 0; padding: 0; list-style: none; }
+    .file { position: relative; display: inline-flex; align-items: center; gap: 6px; max-width: 240px; height: 40px; padding: 0 30px 0 10px; border: 1px solid var(--border); border-radius: var(--r); background: var(--surface-2); font-size: var(--fs-sm); color: var(--text); }
+    .file .name { min-width: 0; color: var(--text-strong); }
+    .file .why { flex: none; max-width: 120px; color: var(--muted); }
+    .file .mark { flex: none; color: var(--muted); }
+    .file.failed .mark, .file.failed .why { color: var(--danger); }
+    .file.picture { width: 56px; height: 56px; padding: 0; overflow: hidden; background: repeating-conic-gradient(var(--surface-2) 0 25%, var(--surface) 0 50%) 0 0 / 12px 12px; }
+    .file.picture img { display: block; width: 100%; height: 100%; object-fit: cover; }
+    .file .spinner { flex: none; width: 12px; height: 12px; border: 2px solid var(--border-strong); border-top-color: var(--text-strong); border-radius: 50%; animation: spin 0.8s linear infinite; }
+    .remove { position: absolute; top: 50%; right: 4px; transform: translateY(-50%); display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted); }
+    .remove:hover { background: var(--surface-3); color: var(--text-strong); }
+    .picture .remove { top: 3px; right: 3px; transform: none; background: rgb(0 0 0 / 55%); color: #fff; opacity: 0; transition: opacity var(--t-fast) var(--ease); }
+    .picture:hover .remove, .picture .remove:focus-visible { opacity: 1; }
+    .picture .remove:hover { background: rgb(0 0 0 / 75%); color: #fff; }
+    @media (pointer: coarse) { .picture .remove { opacity: 1; } }
+    .files-count { flex: none; display: inline-flex; align-items: center; gap: 3px; font-size: var(--fs-sm); color: var(--muted); font-variant-numeric: tabular-nums; }
     /* Dictation under way: a red dot, the time, how loud the microphone is, and what to do next. */
     .rec { display: flex; align-items: center; gap: 10px; margin-bottom: var(--s2); padding: 4px var(--s1) 4px var(--s3); border-radius: var(--r); background: var(--surface-2); font-size: var(--fs-ui); animation: rise var(--t) var(--ease-out); }
     .rec .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--danger); animation: pulse 1.2s ease-in-out infinite; }
@@ -240,7 +314,7 @@ export type Engine = { model: string; effort: string | null; own: boolean; title
     .rec .spinner { flex: none; width: 12px; height: 12px; border: 2px solid var(--border-strong); border-top-color: var(--text-strong); border-radius: 50%; animation: spin 0.8s linear infinite; }
     @keyframes pulse { 50% { opacity: 0.35; } }
     @keyframes spin { to { transform: rotate(360deg); } }
-    @media (prefers-reduced-motion: reduce) { .rec .dot, .rec .spinner { animation: none; } }
+    @media (prefers-reduced-motion: reduce) { .rec .dot, .rec .spinner, .file .spinner { animation: none; } }
     @media (pointer: coarse) { .send, .stop { width: 40px; height: 40px; } .stop { width: auto; } }
     /* The mode on its own line under the box, as in the terminal, so the box keeps its place as the mode changes. */
     .foot { display: flex; flex-direction: column; align-items: stretch; gap: var(--s1); padding: var(--s1) var(--s2) 0; }
@@ -298,7 +372,8 @@ export class Composer {
   readonly projectId = input<string | null>(null);
   /** Voice mode on this device: what is said is sent as heard, and the answers are read aloud. */
   readonly voiceMode = input(false);
-  readonly send = output<string>();
+  /** A message to send: its words, and the files attached to it. */
+  readonly send = output<Outgoing>();
   /** A message said in voice mode, sent as it was heard. */
   readonly said = output<string>();
   /** The voice mode line clicked: voice mode off. */
@@ -315,7 +390,22 @@ export class Composer {
   private readonly api = inject(Api);
   protected readonly layout = inject(Layout);
   private readonly area = viewChild.required<ElementRef<HTMLTextAreaElement>>('area');
+  private readonly picker = viewChild.required<ElementRef<HTMLInputElement>>('picker');
   protected readonly text = signal('');
+  /** The files attached in the box, kept for the chat (`attachedKey`) once the hub has them. */
+  protected readonly attached = signal<Attaching[]>([]);
+  private attachKeys = 0;
+  /** Whether a file is still on its way to the hub: the message waits for it. */
+  protected readonly uploading = computed(() => this.attached().some((file) => file.name === null && file.error === null));
+  /** Whether Send sends: words or a file kept, and no file still on its way. */
+  protected readonly sendReady = computed(() => !this.uploading() && (this.text().trim() !== '' || this.attached().some((file) => file.name !== null)));
+  /** The queued messages as the list above the box shows them: their words, and how many files they name. */
+  protected readonly queued = computed(() =>
+    this.queue().map((message) => {
+      const { text, files } = splitAttached(message);
+      return { text, files: files.length };
+    }),
+  );
   private readonly commands = signal<Command[]>([]);
   private commandsFor = '';
   protected readonly picked = signal(0);
@@ -389,6 +479,7 @@ export class Composer {
     effect(() => {
       const id = this.chatId();
       this.text.set(localStorage.getItem(draftKey(id)) ?? '');
+      this.attached.set(keptFiles(id).map((file) => ({ ...file, key: ++this.attachKeys, error: null })));
       this.commands.set([]);
       this.commandsFor = '';
       queueMicrotask(() => {
@@ -597,13 +688,104 @@ export class Composer {
   }
 
   protected submit(): void {
+    if (this.uploading()) return;
     const text = this.text().trim();
-    if (!text) {
+    const files = this.attached().flatMap((file) => (file.name === null ? [] : [file.name]));
+    if (!text && files.length === 0) {
       // Send now, as Ctrl+X Ctrl+S does at the terminal.
       if (this.sendable() > 0) this.sendNow.emit();
       return;
     }
-    this.send.emit(text);
+    if (files.length > 0 && text.startsWith('/')) {
+      this.failed.emit('Files go with a message, not with a command.');
+      return;
+    }
+    this.send.emit({ text, files });
     this.setText('');
+    this.attached.set([]);
+    keepFiles(this.chatId(), []);
+  }
+
+  /**
+   * Attaches files to the message in the box (picked, pasted or dropped): each goes to the hub at once, where the chat's
+   * Claude may read it, and the message names it when it is sent. At most `ATTACHMENTS`, each up to `ATTACHMENT_LIMIT`.
+   */
+  attach(files: Iterable<File>): void {
+    const chat = this.chatId();
+    for (const file of files) {
+      if (this.attached().length >= ATTACHMENTS) {
+        this.failed.emit(`At most ${ATTACHMENTS} files go with one message.`);
+        return;
+      }
+      const label = file.name || 'file';
+      const entry: Attaching = { key: ++this.attachKeys, label, size: file.size, name: null, image: false, error: null };
+      if (file.size === 0) entry.error = 'Empty';
+      else if (file.size > ATTACHMENT_LIMIT) entry.error = `Too large: ${ATTACHMENT_LIMIT / 1024 / 1024} MB at most`;
+      this.attached.update((list) => [...list, entry]);
+      if (entry.error !== null) continue;
+      this.api.attach(chat, file, label).then(
+        (kept) => this.attachedNow(chat, entry, kept),
+        (error: unknown) => this.attachedNow(chat, entry, null, (error as Error).message),
+      );
+    }
+  }
+
+  /** A file the hub kept, or refused: in the box if the chat is still open, else kept for the chat it was attached in. */
+  private attachedNow(chat: string, entry: Attaching, kept: Attached | null, error = 'Not uploaded'): void {
+    if (this.chatId() !== chat) {
+      if (kept !== null) keepFiles(chat, [...keptFiles(chat), { name: kept.name, label: entry.label, size: kept.size, image: kept.image !== null }]);
+      return;
+    }
+    const done: Partial<Attaching> = kept === null ? { error } : { name: kept.name, size: kept.size, image: kept.image !== null };
+    this.attached.update((list) =>
+      list.some((file) => file.key === entry.key)
+        ? list.map((file) => (file.key === entry.key ? { ...file, ...done } : file))
+        : // Attached before the chat was left and opened again: it comes back to the box once kept.
+          kept === null
+          ? list
+          : [...list, { ...entry, ...done }],
+    );
+    this.keepAttached();
+  }
+
+  /** Takes a file out of the box; the hub keeps it a while, unnamed. */
+  protected detach(key: number): void {
+    this.attached.update((list) => list.filter((file) => file.key !== key));
+    this.keepAttached();
+    this.area().nativeElement.focus();
+  }
+
+  private keepAttached(): void {
+    keepFiles(
+      this.chatId(),
+      this.attached().flatMap((file) => (file.name === null ? [] : [{ name: file.name, label: file.label, size: file.size, image: file.image }])),
+    );
+  }
+
+  /** The files picked with the paperclip. */
+  protected filesPicked(): void {
+    const picker = this.picker().nativeElement;
+    this.attach(Array.from(picker.files ?? []));
+    picker.value = '';
+    if (this.layout.desktop()) this.area().nativeElement.focus();
+  }
+
+  /**
+   * A paste of files (a screenshot, files copied in Finder or Explorer) attaches them. A paste with text in it stays
+   * text, as it is: an office program puts a picture of what was copied beside its text.
+   */
+  protected onPaste(event: ClipboardEvent): void {
+    const data = event.clipboardData;
+    if (data === null || data.files.length === 0 || data.types.includes('text/plain')) return;
+    event.preventDefault();
+    this.attach(Array.from(data.files));
+  }
+
+  protected fileUrl(name: string): string {
+    return this.api.attachedUrl(this.chatId(), name);
+  }
+
+  protected size(bytes: number): string {
+    return fileSize(bytes);
   }
 }

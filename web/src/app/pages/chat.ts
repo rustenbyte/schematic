@@ -16,6 +16,7 @@ import {
 import { Router } from '@angular/router';
 import { Api, type Answer, type Chat, type ChatEvent, type Delta } from '../api';
 import { AskCard } from '../chat/ask-card';
+import { AttachedFiles } from '../chat/attached-files';
 import { QuestionCard } from '../chat/question-card';
 import { PlanCard } from '../chat/plan-card';
 import { WorkCard } from '../chat/work-card';
@@ -54,7 +55,7 @@ const FIRST_EVENTS = 800;
 
 @Component({
   selector: 'app-chat',
-  imports: [NgTemplateOutlet, Workbench, DockTabBody, Markdown, ToolRow, ShowCard, AskCard, QuestionCard, PlanCard, WorkCard, Composer, Changes, Console, StepsLine, TerminalWait, Icon],
+  imports: [NgTemplateOutlet, Workbench, DockTabBody, Markdown, ToolRow, ShowCard, AskCard, QuestionCard, PlanCard, WorkCard, Composer, AttachedFiles, Changes, Console, StepsLine, TerminalWait, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'onKey($event)', '(document:keyup)': 'onKeyUp($event)', '[class.embedded]': 'embedded()' },
   providers: [FileOpener],
@@ -108,7 +109,15 @@ const FIRST_EVENTS = 800;
     }
 
     <ng-template #conversation>
-      <section class="conversation">
+      <section
+        class="conversation"
+        (dragover)="dragOver($event)"
+        (dragleave)="dragLeave($event)"
+        (drop)="dropped($event)"
+      >
+        @if (dropping()) {
+          <div class="drop" aria-hidden="true"><app-icon name="paperclip" [size]="18" [stroke]="2" /> Drop to attach to your message</div>
+        }
         <div class="scroller" #scroller (scroll)="onScroll()">
           <div class="items" [attr.aria-busy]="!loaded()">
             @if (partial()) {
@@ -121,8 +130,11 @@ const FIRST_EVENTS = 800;
                 <div class="prompt" [class.command]="item.command" [attr.data-anchor]="item.key">
                   @if (item.command) {
                     <div class="bubble"><app-icon name="terminal" [size]="13" /> {{ item.text }}</div>
-                  } @else {
+                  } @else if (item.text) {
                     <div class="bubble">{{ item.text }}</div>
+                  }
+                  @if (item.files.length) {
+                    <app-attached-files [chatId]="chatId()" [files]="item.files" />
                   }
                   @if (item.spoken) {
                     <span class="origin spoken"><app-icon name="mic" [size]="11" [stroke]="2" /> spoken</span>
@@ -242,7 +254,7 @@ const FIRST_EVENTS = 800;
             [busy]="chat()?.status === 'busy'"
             [queue]="chat()?.queue ?? []"
             [placeholder]="chat()?.status === 'busy' ? 'Queue a message' : 'Message Claude'"
-            (send)="send($event)"
+            (send)="send($event.text, false, $event.files)"
             (said)="send($event, true)"
             [voiceMode]="voiceOn()"
             (voiceOff)="voice.set(chatId(), false)"
@@ -271,7 +283,9 @@ const FIRST_EVENTS = 800;
     .ctx-label { color: var(--faint); }
     .ctx-pct { font-variant-numeric: tabular-nums; min-width: 28px; }
     .cost { font-size: var(--fs-sm); color: var(--muted); font-variant-numeric: tabular-nums; padding: 0 var(--s1); }
-    .conversation { flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+    .conversation { position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+    /* Files dragged over the conversation: a quiet sheet over it says where they go. */
+    .drop { position: absolute; inset: var(--s3); z-index: 6; display: flex; align-items: center; justify-content: center; gap: var(--s2); border: 1.5px dashed var(--border-strong); border-radius: var(--r-xl); background: color-mix(in srgb, var(--surface) 88%, transparent); color: var(--text-strong); font-size: var(--fs-ui); pointer-events: none; animation: rise var(--t) var(--ease-out); }
     .scroller { flex: 1; overflow-y: auto; overscroll-behavior: contain; scroll-padding-bottom: var(--s6); }
     .items { max-width: var(--measure); margin: 0 auto; padding: var(--s6) var(--s5) var(--s4); display: flex; flex-direction: column; gap: var(--s3); font-size: var(--fs-body); line-height: 1.65; }
     @media (max-width: 640px) { .items { padding: var(--s4) var(--s3) var(--s3); } }
@@ -665,10 +679,33 @@ export class ChatPage implements OnDestroy {
     this.composer()?.insert(localStorage.getItem(draftKey(this.chatId())) ?? '');
   }
 
-  protected async send(text: string, spoken = false): Promise<void> {
+  protected async send(text: string, spoken = false, files: readonly string[] = []): Promise<void> {
     this.stick = true;
     this.workspace.sending(this.chatId());
-    await this.act(() => this.api.send(this.chatId(), text, spoken));
+    await this.act(() => this.api.send(this.chatId(), text, spoken, files));
+  }
+
+  /** Files dragged over the conversation: dropped anywhere on it, they are attached to the message in the box. */
+  protected readonly dropping = signal(false);
+
+  protected dragOver(event: DragEvent): void {
+    if (!event.dataTransfer?.types.includes('Files')) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+    this.dropping.set(true);
+  }
+
+  protected dragLeave(event: DragEvent): void {
+    const section = event.currentTarget as HTMLElement;
+    if (!(event.relatedTarget instanceof Node && section.contains(event.relatedTarget))) this.dropping.set(false);
+  }
+
+  protected dropped(event: DragEvent): void {
+    this.dropping.set(false);
+    const files = Array.from(event.dataTransfer?.files ?? []);
+    if (files.length === 0) return;
+    event.preventDefault();
+    this.composer()?.attach(files);
   }
 
   /** In voice mode, reads aloud what the stream brings for the person to hear: an answer, or that Claude waits. */

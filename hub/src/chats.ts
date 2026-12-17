@@ -1,7 +1,8 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
+import { givenName, tellAttached } from './attachments.ts'
 import { type Config, shotsFolder } from './config.ts'
 import { imageOf } from './images.ts'
 import { githubRepo, projectId } from './projects.ts'
@@ -666,9 +667,12 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
    * Queues a message (or a slash command) for the chat, starting its claude if it is stopped. `/model` and `/effort`
    * are the hub's: they apply at once unless claude is busy or messages wait, and then in their turn.
    */
-  async send(id: string, text: string, spoken = false): Promise<void> {
+  async send(id: string, text: string, spoken = false, attached: readonly string[] = []): Promise<void> {
     const chat = this.record(id)
-    const message = text.trim()
+    const words = text.trim()
+    if (attached.length > 0 && words.startsWith('/')) throw new UserError('files go with a message, not with a command')
+    // The files the person attached (`attachments.ts`), named after the words, a line for each.
+    const message = tellAttached(words, attached)
     if (!message) throw new UserError('the message is empty')
     const command = /^\/([\w:-]+)/.exec(message)?.[1]
     if (command !== undefined && REFUSED[command] !== undefined) throw new UserError(REFUSED[command])
@@ -678,7 +682,8 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
       this.notice(id, this.describe(id, asked.key))
       return
     }
-    if (asked === undefined) this.name(id, chat, message)
+    // Named after the words, or the names of the files sent without any.
+    if (asked === undefined) this.name(id, chat, words || attached.map((file) => givenName(basename(file))).join(', '))
     runtime.lastActivity = Date.now()
     const later = runtime.status === 'busy' || runtime.status === 'waiting' || runtime.queue.length > 0 || runtime.typedAt !== undefined
     if (asked !== undefined && !later) {

@@ -121,6 +121,9 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
     reach the hub's API: it forwards to the app's server, lets only the hub frame it, refuses what a page elsewhere
     asks (a WebSocket too), adds the overlay to its pages and keeps its failed requests and console errors.
   - `images.ts`: the images tool results held (screenshots), known by their bytes: PNG, JPEG, GIF, WebP only.
+  - `attachments.ts`: the files the person attaches to a message (a screenshot pasted, a file dropped or picked): kept
+    in the chat's `shots/<chat>/attached` folder, which its claude may read by the same rule as markup's pictures, and
+    named in the message, a line each (`Attached: <file>`). Its newest 50, gone with the chat.
   - `push.ts`: notifications when a turn ends (Web Push: VAPID and aes128gcm with `node:crypto`), and who is using
     which chat.
   - `speech.ts`: speech to text on the Mac: whisper.cpp's server on a socket in the run folder, started when a recording
@@ -133,6 +136,9 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
   Results go to `~/.cache/schematic/`, never into the project.
 - `web/`: an Angular 22 app (zoneless, signals, OnPush, standalone, no NgModules) with Vitest.
   - `chat-model.ts`: turns events into items.
+  - `chat/composer.ts`: the message box. Files are attached there (paste, the paperclip; a drop on the chat reaches it
+    from `pages/chat.ts`), sent to the hub at once and kept for the chat beside its draft; `chat/attached.ts` reads the
+    `Attached:` lines back out of a message, and `chat/attached-files.ts` shows them under it.
   - `chat/work-card.ts`: work to accept: Claude's summary, the PR and its checks, the change on the schema, Claude's
     walk, Accept changes (no key: a stray letter must never merge) and Send back (N).
   - `pages/chains.ts`: the chains in a project's Workflows: one planning (its workflow, Discard), a draft to change
