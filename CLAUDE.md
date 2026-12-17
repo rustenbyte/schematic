@@ -72,7 +72,10 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
     the map as it is now (`schematic/src/schematic/proposals.py`): what it adds, changes and removes, marked as a
     comparison is. In plan mode the plugin's reminder asks Claude to walk its plan on the map before ExitPlanMode.
   - `auth.ts`: who may ask what: Tailscale identity (`access`), changes from the app only (`fromApp`), no reads for a
-    page elsewhere (`ownRead`), and a slot's own pages only (`fromSlotPage`).
+    page elsewhere (`ownRead`), a slot's own pages only (`fromSlotPage`), and a page on the hub's own machine
+    (`onThisMachine`).
+  - `desktop.ts`: a project's file opened in its default app, or a file or folder shown in Finder or Explorer, on the
+    hub's machine, for a page there only (`POST /api/projects/:id/open`); what would run opens as text.
   - `files.ts`: a project's files, read only and never outside it: folders, text, Go to file, search; and the files as a
     surface (the lines Claude shows, the file the person has open).
   - `github.ts`: each project's GitHub, read with `gh api graphql` (`ghBin`): milestones, open and recently closed
@@ -137,6 +140,7 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
   - `pages/chat.ts`: the chat view.
   - `chat/*`: the chat's parts.
   - `files/*` and `pages/files.ts`: the code browser (tree, viewer, ⌘P, search), also the chat's Files panel.
+    `files/desktop.ts`: Open in default app and Show in Finder, offered where `/api/me` names a `fileManager`.
   - `github/*`: the GitHub surface (`github-page.ts`: milestones, the board, issues and PRs; the Item tab in `item.ts`),
     its pure logic in `model.ts`; `links.ts` opens a Markdown link to the project's own GitHub there, not on github.com.
     No avatars or other pictures from GitHub; labels' colours are checked to be colours.

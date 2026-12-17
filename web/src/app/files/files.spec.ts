@@ -1,7 +1,9 @@
 import { TestBed } from '@angular/core/testing';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { Api, type FileText, type Listing } from '../api';
+import { ContextMenu } from '../context-menu';
 import { firstChange } from '../diff';
+import { Desktop } from './desktop';
 import { highlight, languageOf } from './highlight';
 import { ancestors, bytes, inProject, marked, recentFiles, rememberFile } from './paths';
 import { splitLine } from './quick-open';
@@ -99,7 +101,13 @@ describe('highlight', () => {
 });
 
 function fakeApi(listings: Record<string, Listing>, files: Record<string, FileText> = {}) {
+  const opened: { path: string; reveal: boolean }[] = [];
   return {
+    opened,
+    openFile: async (_project: string, path: string, reveal: boolean) => {
+      opened.push({ path, reveal });
+      return { way: reveal ? 'reveal' : 'open' };
+    },
     tree: async (_project: string, path: string) => {
       const listing = listings[path];
       if (listing === undefined) throw new Error(`${path} is not there`);
@@ -118,22 +126,16 @@ describe('FileTree', () => {
     Element.prototype.scrollIntoView ??= () => undefined; // jsdom has none
   });
 
-  async function mount(selected: string | null = null) {
-    TestBed.configureTestingModule({
-      imports: [FileTree],
-      providers: [
-        {
-          provide: Api,
-          useValue: fakeApi({
-            '': { path: '', entries: [{ name: 'src', kind: 'dir' }, { name: 'dist', kind: 'dir', ignored: true }, { name: 'README.md', kind: 'file' }] },
-            src: { path: 'src', entries: [{ name: 'main.ts', kind: 'file' }] },
-          }),
-        },
-      ],
+  async function mount(selected: string | null = null, at: string | null = null) {
+    const api = fakeApi({
+      '': { path: '', entries: [{ name: 'src', kind: 'dir' }, { name: 'dist', kind: 'dir', ignored: true }, { name: 'README.md', kind: 'file' }] },
+      src: { path: 'src', entries: [{ name: 'main.ts', kind: 'file' }] },
     });
+    TestBed.configureTestingModule({ imports: [FileTree], providers: [{ provide: Api, useValue: api }] });
     const fixture = TestBed.createComponent(FileTree);
     fixture.componentRef.setInput('projectId', 'p');
     fixture.componentRef.setInput('selected', selected);
+    fixture.componentRef.setInput('at', at);
     const opened: string[] = [];
     fixture.componentInstance.open.subscribe((path) => opened.push(path));
     await fixture.whenStable();
@@ -148,7 +150,18 @@ describe('FileTree', () => {
       await settle();
       await fixture.whenStable();
     };
-    return { element, names, press, opened };
+    /** The menu a row opens from the keyboard (Shift+F10), by its items' labels. */
+    const menuOf = async (path: string) => {
+      await fixture.whenStable();
+      const row = element.querySelector(`[data-path="${path}"]`) as HTMLElement;
+      row.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true }));
+      await fixture.whenStable();
+      const menu = TestBed.inject(ContextMenu);
+      const items = (menu.shown()?.items ?? []).flatMap((item) => (item === 'separator' ? [] : [item]));
+      menu.close();
+      return items;
+    };
+    return { element, names, press, opened, menuOf, api };
   }
 
   it('lists folders first, opens them with the arrow keys, and opens a file with Enter', async () => {
@@ -165,6 +178,28 @@ describe('FileTree', () => {
     expect(names()).toEqual(['src', 'dist', 'README.md']);
   });
 
+  it('on the hub\'s machine, a row\'s menu opens a file in its default app or shows it in Finder; a folder is only shown', async () => {
+    const { menuOf, api } = await mount('src/main.ts');
+    expect(await menuOf('src/main.ts')).toEqual([]);
+    TestBed.inject(Desktop).manager.set('Finder');
+    const file = await menuOf('src/main.ts');
+    expect(file.map((item) => item.label)).toEqual(['Open in default app', 'Show in Finder']);
+    const folder = await menuOf('src');
+    expect(folder.map((item) => item.label)).toEqual(['Show in Finder']);
+    file[0]!.run();
+    folder[0]!.run();
+    expect(api.opened).toEqual([
+      { path: 'src/main.ts', reveal: false },
+      { path: 'src', reveal: true },
+    ]);
+  });
+
+  it('offers no menu for a branch read at a commit: the folder holds another', async () => {
+    const { menuOf } = await mount(null, 'abc123');
+    TestBed.inject(Desktop).manager.set('Explorer');
+    expect(await menuOf('README.md')).toEqual([]);
+  });
+
   it('opens the folders of the open file, and marks it', async () => {
     const { element, names } = await mount('src/main.ts');
     expect(names()).toEqual(['src', 'main.ts', 'dist', 'README.md']);
@@ -175,8 +210,10 @@ describe('FileTree', () => {
 });
 
 describe('FileView', () => {
-  async function mount(file: FileText, line: number | null = null, end: number | null = null) {
-    TestBed.configureTestingModule({ imports: [FileView], providers: [{ provide: Api, useValue: fakeApi({}, { [file.path]: file }) }] });
+  async function mount(file: FileText, line: number | null = null, end: number | null = null, manager: 'Finder' | 'Explorer' | null = null) {
+    const api = fakeApi({}, { [file.path]: file });
+    TestBed.configureTestingModule({ imports: [FileView], providers: [{ provide: Api, useValue: api }] });
+    TestBed.inject(Desktop).manager.set(manager);
     const fixture = TestBed.createComponent(FileView);
     fixture.componentRef.setInput('projectId', 'p');
     fixture.componentRef.setInput('path', file.path);
@@ -186,8 +223,24 @@ describe('FileView', () => {
       await fixture.whenStable();
       await settle();
     }
+    opened = api.opened;
     return fixture.nativeElement as HTMLElement;
   }
+  let opened: { path: string; reveal: boolean }[] = [];
+
+  it('offers to open the file in its default app and show it in Explorer only on the hub\'s machine', async () => {
+    const file: FileText = { path: 'src/a.ts', size: 3, modifiedAt: 1, kind: 'text', text: 'a\n' };
+    expect((await mount(file)).querySelector('[aria-label="Open in default app"]')).toBeNull();
+    TestBed.resetTestingModule();
+    const element = await mount(file, null, null, 'Explorer');
+    (element.querySelector('[aria-label="Open in default app"]') as HTMLButtonElement).click();
+    (element.querySelector('[aria-label="Show in Explorer"]') as HTMLButtonElement).click();
+    await settle();
+    expect(opened).toEqual([
+      { path: 'src/a.ts', reveal: false },
+      { path: 'src/a.ts', reveal: true },
+    ]);
+  });
 
   it('shows the text with its line numbers, coloured and escaped', async () => {
     const element = await mount({ path: 'src/a.ts', size: 40, modifiedAt: 1, kind: 'text', text: 'const a = "<b>";\nexport { a };\n' }, 2);

@@ -4,11 +4,12 @@ import { extname, join, normalize, sep } from 'node:path'
 import type { Acceptance } from './accept.ts'
 import type { AppEvent, Apps } from './apps.ts'
 import { slotOrigins } from './app-proxy.ts'
-import { access, fromApp, ownRead } from './auth.ts'
+import { access, fromApp, onThisMachine, ownRead } from './auth.ts'
 import { listBranches, switchBranch } from './branches.ts'
 import type { Chains, ChainView } from './chains.ts'
 import { type Chats, type ChatView, type HubEvent, UserError } from './chats.ts'
 import type { Config } from './config.ts'
+import { type DesktopCommand, desktopCommand, fileManager, launch, ownAddresses, runsWhenOpened, type Way } from './desktop.ts'
 import { ProjectFiles } from './files.ts'
 import { type GitHub, type GitHubEvent, readGitHubEdit } from './github.ts'
 import { IMAGE_LIMIT } from './images.ts'
@@ -119,6 +120,8 @@ export class Web {
   private readonly chains: Chains | undefined
   /** schematic going live with its folder (Reload newest); none where the hub runs from no checkout of its own. */
   private readonly live: Live | undefined
+  /** Starts what opens a file on this machine (`desktop.ts`); the tests keep what it is given. */
+  launch: (command: DesktopCommand) => Promise<void> = launch
   /** The app's streams open now: none, and nobody is looking at anything. */
   private streams = 0
 
@@ -179,7 +182,13 @@ export class Web {
   private define(): void {
     const chats = this.chats
     const param = (context: Context, index: number) => context.params[index] as string
-    this.route('GET', '/api/me', async ({ login }) => ({ login, limits: chats.limits(), speech: (await this.speech.unavailable()) === undefined }))
+    // `fileManager`: where the page is on the machine the hub runs on, what shows its files there (Open, Show in Finder).
+    this.route('GET', '/api/me', async ({ login, request }) => ({
+      login,
+      limits: chats.limits(),
+      speech: (await this.speech.unavailable()) === undefined,
+      fileManager: onThisMachine(request.headers, ownAddresses()) ? fileManager() : null,
+    }))
     // Speech to text, on this Mac: a recording in, what was said out. Off, it says why.
     this.route('POST', '/api/speech', async (context) => {
       const reason = await this.speech.unavailable()
@@ -264,6 +273,21 @@ export class Web {
         ...SECURITY_HEADERS,
       })
       context.response.end(image.body)
+    })
+    // A file opened as a double-click would, or a file or folder shown in Finder or Explorer: on the machine the hub
+    // runs on, so only for a page there. Opening never runs anything: what would run opens as text.
+    this.route('POST', '/api/projects/:id/open', async (context) => {
+      if (fileManager() === null || !onThisMachine(context.request.headers, ownAddresses())) {
+        return json(context.response, 403, { error: 'files open on the machine schematic runs on, from the app there' })
+      }
+      const body = await this.body(context)
+      const reveal = body.reveal === true
+      const found = await this.files.resolve(await this.folder(param(context, 0)), text(body.path ?? '', 'a path'))
+      const info = await stat(found)
+      if (!reveal && !info.isFile()) throw new UserError('only a file opens: a folder is shown in its folder')
+      const way: Way = reveal ? 'reveal' : runsWhenOpened(found, info.mode) ? 'text' : 'open'
+      await this.launch(desktopCommand(found, way))
+      return { way }
     })
     this.route('GET', '/api/images/:id', async (context) => {
       const image = this.store.image(param(context, 0))

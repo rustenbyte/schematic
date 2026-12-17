@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { request } from 'node:http'
 import type { Server } from 'node:http'
 import { join } from 'node:path'
@@ -10,14 +10,17 @@ import type { FilesShow } from './files.ts'
 import type { MapShow } from './maps.ts'
 import type { ShowEvent } from './surfaces.ts'
 import { fakeBrowser, fakeGh, fakeSchematic, fakeWhisper, linkOf, png, type Rig, rig, wav } from './testing.ts'
+import type { DesktopCommand } from './desktop.ts'
 import { contentPolicy, Web } from './web.ts'
 
 let r: Rig
+let hub: Web
 let web: Server
 let link: Server
 beforeEach(async () => {
   r = await rig()
-  web = await new Web(r.chats, r.store, r.config, r.push, r.maps, r.surfaces, r.github, r.speech, r.apps, r.acceptance).listen()
+  hub = new Web(r.chats, r.store, r.config, r.push, r.maps, r.surfaces, r.github, r.speech, r.apps, r.acceptance)
+  web = await hub.listen()
   link = await serveLink(r.chats, r.surfaces, r.acceptance)
 })
 afterEach(async () => {
@@ -336,6 +339,49 @@ test("a project's branches are listed, read at their commit without a switch, an
   assert.deepEqual(switched.body, { branch: 'release', created: false, project: { ...(switched.body as { project: object }).project, branch: 'release' } })
   assert.equal(git('symbolic-ref', '--short', 'HEAD'), 'release')
   assert.equal(((await call({ path: '/api/projects' })).body as { branch: string }[])[0]?.branch, 'release')
+})
+
+test('a file opens, or shows in Finder or Explorer, for a page on this machine only, and never runs', { skip: !['darwin', 'win32'].includes(process.platform) && 'no file manager here' }, async () => {
+  const [alpha] = (await call({ path: '/api/projects' })).body as { id: string }[]
+  const root = join(r.dir, 'projects', 'alpha')
+  await mkdir(join(root, 'bin'), { recursive: true })
+  await writeFile(join(root, 'notes.md'), '# Notes\n')
+  await writeFile(join(root, 'bin', 'deploy'), '#!/bin/sh\n')
+  await chmod(join(root, 'bin', 'deploy'), 0o755)
+  const launched: DesktopCommand[] = []
+  hub.launch = async (command) => void launched.push(command)
+  const real = await realpath(root)
+  const tailnet = { 'tailscale-user-login': 'me@example.com', 'x-forwarded-for': '100.64.0.9' }
+  const windows = process.platform === 'win32'
+  // A page here is told what shows the files; one on a phone is not, and cannot have them opened.
+  assert.equal(((await call({ path: '/api/me' })).body as { fileManager: string }).fileManager, windows ? 'Explorer' : 'Finder')
+  assert.equal(((await call({ path: '/api/me', headers: tailnet })).body as { fileManager: string | null }).fileManager, null)
+  const open = (body: unknown, headers: Record<string, string> = {}) => call({ method: 'POST', path: `/api/projects/${alpha!.id}/open`, headers: { ...app, ...headers }, body })
+  assert.equal((await open({ path: 'notes.md' }, tailnet)).status, 403)
+  assert.equal((await call({ method: 'POST', path: `/api/projects/${alpha!.id}/open`, body: { path: 'notes.md' } })).status, 403)
+  assert.deepEqual(launched, [])
+  assert.deepEqual(await open({ path: 'notes.md' }), { status: 200, body: { way: 'open' } })
+  assert.deepEqual(await open({ path: 'bin', reveal: true }), { status: 200, body: { way: 'reveal' } })
+  assert.deepEqual(await open({ path: '', reveal: true }), { status: 200, body: { way: 'reveal' } })
+  // A folder is shown, not opened; nothing outside the project.
+  assert.equal((await open({ path: 'bin' })).status, 400)
+  assert.equal((await open({ path: '../../hub.db', reveal: true })).status, 400)
+  if (windows) {
+    assert.deepEqual(launched, [
+      { bin: 'explorer.exe', args: [`"${join(real, 'notes.md')}"`], verbatim: true },
+      { bin: 'explorer.exe', args: [`/select,"${join(real, 'bin')}"`], verbatim: true },
+      { bin: 'explorer.exe', args: [`/select,"${real}"`], verbatim: true },
+    ])
+  } else {
+    // What Terminal would run opens as text.
+    assert.deepEqual(await open({ path: 'bin/deploy' }), { status: 200, body: { way: 'text' } })
+    assert.deepEqual(launched, [
+      { bin: 'open', args: [join(real, 'notes.md')] },
+      { bin: 'open', args: ['-R', join(real, 'bin')] },
+      { bin: 'open', args: ['-R', real] },
+      { bin: 'open', args: ['-t', join(real, 'bin', 'deploy')] },
+    ])
+  }
 })
 
 test("a chat in its own worktree has its files read from there, by the worktree's id", async () => {

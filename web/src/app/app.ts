@@ -4,6 +4,7 @@ import { NavigationEnd, Router, RouterOutlet } from '@angular/router';
 import { filter, map } from 'rxjs';
 import { Api } from './api';
 import { ContextMenuHost } from './context-menu';
+import { Desktop } from './files/desktop';
 import { isHelpKey, isTyping } from './keys';
 import { Layout } from './layout';
 import { Live } from './live';
@@ -73,6 +74,7 @@ export class App implements OnInit {
   private readonly presence = inject(Presence);
   private readonly router = inject(Router);
   private readonly speech = inject(Speech);
+  private readonly desktop = inject(Desktop);
   protected readonly updates = inject(AppUpdates);
   protected readonly branches = inject(ProjectBranches);
   protected readonly workspace = inject(Workspace);
@@ -95,6 +97,7 @@ export class App implements OnInit {
       (me) => {
         if (me.limits !== null && this.live.limits() === null) this.live.limits.set(me.limits);
         this.speech.offered.set(me.speech === true);
+        this.desktop.manager.set(me.fileManager ?? null);
       },
       () => undefined,
     );

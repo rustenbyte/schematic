@@ -4,6 +4,7 @@ import { ActivatedRoute, Router } from '@angular/router';
 import type { FilesShow } from '../api';
 import { linesOf } from '../chat/show-card';
 import { type FileTarget, FileBrowser, isGoToFile, isSearchFiles } from '../files/browser';
+import { Desktop } from '../files/desktop';
 import { baseName } from '../files/paths';
 import { Icon } from '../icon';
 import { Layout } from '../layout';
@@ -46,6 +47,11 @@ function typing(target: EventTarget | null): boolean {
         <span class="where ellipsis" [title]="viewed() ? 'Read as git has it on ' + viewed()!.name + ': the folder is not switched' : ''"
           >{{ chat() ? 'Its worktree' : viewed() ? 'As committed, not checked out' : 'The main checkout' }}<span class="branch">{{ viewed()?.name ?? branch() }}</span></span
         >
+        @if (desktop.offered(at())) {
+          <button class="btn small" (click)="desktop.reveal(filesId(), '')" [title]="(chat() ? 'The worktree' : 'The project folder') + ', in ' + desktop.manager()">
+            <app-icon name="folder" [size]="14" /> {{ desktop.revealLabel() }}
+          </button>
+        }
         <button class="btn small" (click)="browser().openQuickOpen()">
           <app-icon name="goto" [size]="14" /> Go to file
           @if (layout.desktop()) {
@@ -107,6 +113,8 @@ export class FilesPage {
   private readonly workspace = inject(Workspace);
   private readonly live = inject(Live);
   protected readonly layout = inject(Layout);
+  /** The worktree, or the project's folder, shown in Finder: on the hub's machine. */
+  protected readonly desktop = inject(Desktop);
   protected readonly browser = viewChild.required(FileBrowser);
   private readonly bench = viewChild.required(Workbench);
   private readonly docked = viewChild(DockedChat);

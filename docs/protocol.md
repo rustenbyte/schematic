@@ -278,7 +278,7 @@ All routes live under `/api`. Every request that changes something needs `X-CI: 
 
 | | |
 | --- | --- |
-| `GET /api/me` | `{login, limits}` |
+| `GET /api/me` | `{login, limits, speech, fileManager}`: `fileManager` (`Finder`, `Explorer`) only for a page on the hub's own machine, else null |
 | `GET /api/live`, `POST /api/live` | Reload newest: `{started}`, when the hub that answers started; `POST` (`{}`) first brings what runs up to the hub's folder as accepting schematic's own work does (below), and answers once the web app is built: `{state: 'live', built, head}`, `{state: 'restarting', built}` (the hub stops for launchd to start it again: the app waits for a hub with another `started`, then reloads), `{state: 'manual', built, reason}` or `{state: 'failed', error}`, each with `started`. 400 where the hub runs from no checkout of its own |
 | `GET /api/projects`, `GET /api/projects/:id` | projects with chat counts; in the list each has `place`: where the person put it (0 first), or null |
 | `GET /api/projects/new` | where a new project may go: `{roots: [{path, label}], github}` (`label` with `~` for the home folder; `github` says why GitHub is off, null when it is on) |
@@ -303,6 +303,7 @@ All routes live under `/api`. Every request that changes something needs `X-CI: 
 | `GET /api/projects/:id/tree?path=` | a folder: `{path, entries: [{name, kind: dir\|file, link?, ignored?}], truncated?}` |
 | `GET /api/projects/:id/file?path=` | `{path, size, modifiedAt, kind: text\|binary\|image, text?, truncated?}` (the first MiB) |
 | `GET /api/projects/:id/raw?path=` | an image's bytes, sandboxed by its CSP (SVG too) |
+| `POST /api/projects/:id/open` | `{path, reveal?}`: on the hub's machine, the file opened in its default app (one that would run opens as text), or with `reveal` the file or folder (`''`: the whole folder) shown in Finder or Explorer. 403 for a page on another device. Answers `{way: open\|text\|reveal}` |
 | `GET /api/images/:id` | an image a tool result held, sandboxed, cached for good (its id is its hash). No file extension, so the service worker keeps none |
 | `GET /api/projects/:id/find?q=&limit=` | Go to file: `{files: [{path, positions}], total}`, fuzzy on the path |
 | `GET /api/projects/:id/grep?q=&regex=1&case=1` | `{matches: [{path, line, text}], truncated?}`, at most 500 lines |

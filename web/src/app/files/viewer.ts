@@ -2,6 +2,7 @@ import { afterRenderEffect, ChangeDetectionStrategy, Component, computed, effect
 import { Api, type FileText } from '../api';
 import { Icon } from '../icon';
 import { Markdown } from '../markdown';
+import { Desktop } from './desktop';
 import { highlight, languageOf, MAX_HIGHLIGHT } from './highlight';
 import { ancestors, baseName, bytes } from './paths';
 
@@ -49,6 +50,14 @@ export function markedLabel(line: number, end: number | null): string {
       <button class="icon-btn" [class.on]="copied()" (click)="copyPath()" [title]="copied() ? 'Copied' : 'Copy the path' + (line() ? (markedEnd() ? ' and lines' : ' and line') : '')" [attr.aria-label]="copied() ? 'Copied' : 'Copy the path'">
         <app-icon [name]="copied() ? 'check' : 'copy'" [size]="15" />
       </button>
+      @if (desktop.offered(at())) {
+        <button class="icon-btn" (click)="desktop.open(projectId(), path())" title="Open in default app" aria-label="Open in default app">
+          <app-icon name="open" [size]="15" />
+        </button>
+        <button class="icon-btn" (click)="desktop.reveal(projectId(), path())" [title]="desktop.revealLabel()" [attr.aria-label]="desktop.revealLabel()">
+          <app-icon name="folder" [size]="15" />
+        </button>
+      }
     </header>
     @if (file(); as f) {
       <div class="facts">
@@ -160,6 +169,8 @@ export class FileView {
   readonly visible = output<[number, number] | null>();
 
   private readonly api = inject(Api);
+  /** Open the file in its default app, or show it in Finder: on the hub's machine. */
+  protected readonly desktop = inject(Desktop);
   private readonly body = viewChild<ElementRef<HTMLElement>>('body');
   protected readonly file = signal<FileText | null>(null);
   protected readonly html = signal<string | null>(null);

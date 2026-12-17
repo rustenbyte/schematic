@@ -1,6 +1,7 @@
 import { afterNextRender, ChangeDetectionStrategy, Component, DestroyRef, effect, ElementRef, inject, Injector, input, output, signal, untracked, viewChild } from '@angular/core';
 import { Icon } from '../icon';
 import { Sight } from '../workbench/sight';
+import { Desktop } from './desktop';
 import { rememberFile } from './paths';
 import { type Pick, QuickOpen } from './quick-open';
 import { FileSearch } from './search';
@@ -34,6 +35,9 @@ const NAV_WIDTH_KEY = 'ci.files.nav';
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(keydown.escape)': 'onEscape($event)' },
   template: `
+    @if (desktop.failure(); as failure) {
+      <p class="failure" role="alert">{{ failure }}</p>
+    }
     <div class="browser" [class.split]="split()">
       <section class="nav" [hidden]="!split() && showing() === 'file' && path() !== null" [style.width.px]="split() ? navWidth() : null" aria-label="Files">
         <div class="nav-head">
@@ -84,6 +88,7 @@ const NAV_WIDTH_KEY = 'ci.files.nav';
   styles: `
     :host { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
     .browser { flex: 1; display: flex; min-height: 0; }
+    .failure { flex: none; margin: 0; padding: 6px var(--s3); border-bottom: 1px solid var(--border); background: var(--surface); color: var(--danger); font-size: var(--fs-sm); overflow-wrap: anywhere; }
     [hidden] { display: none !important; }
     .nav { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--sidebar); }
     .split .nav { flex: none; border-right: 1px solid var(--border); }
@@ -131,6 +136,8 @@ export class FileBrowser {
   /** The lines of the open file in sight. */
   protected readonly visible = signal<[number, number] | null>(null);
   private readonly sight = inject(Sight);
+  /** What went wrong opening a file, or showing it in Finder. */
+  protected readonly desktop = inject(Desktop);
 
   constructor() {
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(([entry]) => this.split.set((entry?.contentRect.width ?? 0) >= SPLIT_WIDTH));

@@ -408,6 +408,9 @@ export type Chain = {
   at: number;
 };
 
+/** What shows a project's files on the machine the hub runs on. */
+export type FileManager = 'Finder' | 'Explorer';
+
 /** A commit to read the files at, as the address gives it: none for the folder as it is. */
 function atParam(at: string | null): string {
   return at ? `&at=${encodeURIComponent(at)}` : '';
@@ -432,8 +435,9 @@ export class Api {
     return parsed as T;
   }
 
+  /** Who asks, and what this device has: speech on the Mac, and the hub's own file manager where the page is on its machine. */
   me() {
-    return this.call<{ login: string | null; limits: Limits | null; speech?: boolean }>('GET', '/api/me');
+    return this.call<{ login: string | null; limits: Limits | null; speech?: boolean; fileManager?: FileManager | null }>('GET', '/api/me');
   }
   /** Reload newest: the hub brought up to its folder, its web app built and itself restarted where they changed. */
   bringUp() {
@@ -647,6 +651,10 @@ export class Api {
   }
   file(projectId: string, path: string, at: string | null = null) {
     return this.call<FileText>('GET', `/api/projects/${projectId}/file?path=${encodeURIComponent(path)}${atParam(at)}`);
+  }
+  /** A file opened in its app on the hub's machine, or a file or folder shown in its folder there (`reveal`). */
+  openFile(projectId: string, path: string, reveal: boolean) {
+    return this.call<{ way: 'open' | 'text' | 'reveal' }>('POST', `/api/projects/${projectId}/open`, { path, reveal });
   }
   /** An image of the project, as it is (or `at` a commit), for an `<img>`. */
   rawUrl(projectId: string, path: string, at: string | null = null): string {
