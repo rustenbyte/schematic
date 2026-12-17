@@ -62,6 +62,7 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
     standard library only), which outlives the hub and answers it on a port of 127.0.0.1, to a token.
   - `command.ts`: how a program named in the settings is started, and ended with all it started, on each platform.
     `watchdog-windows.cjs`: what runs an app's commands on Windows, where `apps.ts` has its own for the rest.
+    `node-windows.ts`: on Windows the hub's own Node first on the PATH of all it starts, where an older one may be.
   - `told.ts`: what the hub tells Claude at a session's start on Windows (`--append-system-prompt`), where a plugin of
     the person may not: an organization's Claude plan passes its hooks by. The words are the plugin's, kept the same by
     a test.

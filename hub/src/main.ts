@@ -19,6 +19,8 @@ import { Surfaces } from './surfaces.ts'
 import { Tmux } from './tmux.ts'
 import { Web } from './web.ts'
 
+// On Windows the hub's own Node first on the PATH, for all it starts: an older one may come first there. Loaded there only.
+if (process.platform === 'win32') (await import('./node-windows.ts')).nodeFirst()
 const config = loadConfig()
 await mkdir(join(config.dataDir, 'run'), { recursive: true, mode: 0o700 })
 const store = new Store(join(config.dataDir, 'hub.db'))
