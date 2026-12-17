@@ -189,7 +189,9 @@ surfaces asks there.
 What a workflow builds on: Claude settles the branch its work belongs on with the plugin's `workflow_base {branch,
 why}`, which posts `{branch, why}` here. The plugin offers it to a chat in a worktree of its own (`CI_PROJECT`), and the
 hub allows it with `--allowedTools`; it never asks. A new workflow's worktree starts on the remote's default branch
-(the chat's `base`, with `baseChosen` false), and the plugin tells Claude at the session's start (`CI_CHOOSE_BASE`) to
+(the chat's `base`, with `baseChosen` false) as fetched before, so that the workflow opens without waiting for the
+remote; the hub fetches it then and moves the worktree forward while nothing is sent in the chat and nothing changed in
+it (choosing a base, archiving and discarding wait for that). The plugin tells Claude at the session's start (`CI_CHOOSE_BASE`) to
 choose before it changes anything; once chosen, it tells the branch (`CI_BASE`) and to open the pull request into it.
 
 The hub moves the worktree onto `<remote>/<branch>` as fetched just then, in place: already there with only its own

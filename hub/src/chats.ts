@@ -7,7 +7,7 @@ import { imageOf } from './images.ts'
 import { githubRepo, projectId } from './projects.ts'
 import type { ChatEvent, ChatRecord, Store } from './store.ts'
 import type { Terminal } from './tmux.ts'
-import { canBranch, currentBranch, makeWorktree, moveWorktree, nameBranch, removeWorktree, restoreWorktree } from './worktrees.ts'
+import { canBranch, catchUp, currentBranch, makeWorktree, moveWorktree, nameBranch, removeWorktree, restoreWorktree, type Worktree } from './worktrees.ts'
 
 export type ChatStatus = 'stopped' | 'starting' | 'idle' | 'busy' | 'waiting'
 
@@ -295,6 +295,8 @@ function num(value: unknown): number {
 export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
   private readonly runtimes = new Map<string, Runtime>()
   private readonly timers: NodeJS.Timeout[] = []
+  /** New worktrees catching up with their remote, by chat: what moves or removes one waits for it, and so does closing. */
+  private readonly catching = new Map<string, Promise<unknown>>()
   /** Closed with the hub: a timer left waiting does nothing more. */
   private closed = false
   private readonly store: Store
@@ -326,7 +328,8 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     this.timers.push(setInterval(() => void this.stopIdle().catch(() => undefined), 60_000))
   }
 
-  close(): void {
+  /** Stops the timers and answers what waits; done once git is done with the new worktrees. */
+  async close(): Promise<void> {
     this.closed = true
     for (const timer of this.timers) clearInterval(timer)
     for (const runtime of this.runtimes.values()) {
@@ -334,6 +337,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
       for (const given of runtime.given.values()) clearTimeout(given.timer)
       runtime.poll?.([])
     }
+    await Promise.all(this.catching.values())
   }
 
   private runtime(id: string): Runtime {
@@ -448,11 +452,12 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
       base: null,
       baseChosen: true,
     }
+    let made: Worktree | undefined
     let unmade: string | undefined
     if (this.config.worktrees && (await canBranch(chat.projectPath))) {
       try {
         // On the remote's default branch for a start: its Claude says what the work builds on (`workflow_base`).
-        const made = await makeWorktree(chat.projectPath, chat.id, input.base ?? null)
+        made = await makeWorktree(chat.projectPath, chat.id, input.base ?? null)
         Object.assign(chat, { worktree: made.path, branch: made.branch, base: made.baseName, baseChosen: made.baseName === null || input.base !== undefined })
       } catch (error) {
         unmade = (error as Error).message.trim().split('\n').pop()
@@ -462,6 +467,14 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     if (chat.worktree !== null) this.notice(chat.id, `Works in its own worktree, on branch ${chat.branch}.`)
     if (unmade !== undefined) this.notice(chat.id, `No worktree of its own (${unmade}): it works in the project folder.`, 'error')
     await this.start(chat.id)
+    // Made from the remote's branch as fetched before, so that the workflow opens at once: it catches up meanwhile.
+    if (made !== undefined && input.base === undefined) {
+      const id = chat.id
+      const caught = catchUp(chat.projectPath, made, () => !this.closed && this.store.chat(id) !== undefined && this.nothingSent(this.record(id)))
+        .catch(() => false)
+        .finally(() => this.catching.delete(id))
+      this.catching.set(id, caught)
+    }
     return this.get(chat.id)
   }
 
@@ -569,6 +582,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
 
   async archive(id: string): Promise<void> {
     await this.stop(id)
+    await this.catching.get(id)
     this.store.updateChat(id, { archived: true })
     this.changed(id)
     const chat = this.record(id)
@@ -587,12 +601,14 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
    * waits to, Claude is not at work, and it keeps the name and the settings it was made with.
    */
   private unused(chat: ChatRecord): boolean {
+    return (chat.title === UNTITLED || chat.title === UNTITLED_BEFORE) && chat.model === null && chat.effort === null && this.nothingSent(chat)
+  }
+
+  /** Whether no message reached the chat's claude (from here or at its terminal), none waits to, and Claude is not at work. */
+  private nothingSent(chat: ChatRecord): boolean {
     const runtime = this.runtime(chat.id)
     return (
       !chat.launched &&
-      (chat.title === UNTITLED || chat.title === UNTITLED_BEFORE) &&
-      chat.model === null &&
-      chat.effort === null &&
       runtime.queue.length === 0 &&
       runtime.typedAt === undefined &&
       runtime.status !== 'busy' &&
@@ -609,6 +625,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
   async discard(id: string): Promise<boolean> {
     if (!this.unused(this.record(id))) return false
     await this.stop(id, 'Left with nothing sent.')
+    await this.catching.get(id)
     const chat = this.record(id)
     if (chat.worktree !== null && chat.branch !== null) {
       try {
@@ -714,6 +731,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     const wanted = typeof asked.branch === 'string' ? asked.branch.trim() : ''
     if (wanted === '') throw new UserError('name the branch the work builds on, as the remote has it: `main`, `release/2.0.0`')
     const why = typeof asked.why === 'string' ? asked.why.trim().replaceAll(/\s+/g, ' ').slice(0, BASE_WHY_LIMIT) : ''
+    await this.catching.get(id)
     const result = await moveWorktree(chat.projectPath, chat.worktree, chat.base, wanted)
     if ('refused' in result) throw new UserError(result.refused)
     const { base, ref, how, commits, at, subject } = result.moved

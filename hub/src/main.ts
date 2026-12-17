@@ -63,7 +63,7 @@ console.log(`schematic hub on http://127.0.0.1:${config.port} (plugin link ${cha
 // The chats keep running in tmux when the hub stops; the next hub finds them again.
 const shutdown = () => {
   void chains.close()
-  chats.close()
+  void chats.close()
   maps.close()
   speech.close()
   github.close()

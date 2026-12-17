@@ -91,7 +91,8 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
     project's page, and its folder switched to one (`switchBranch`): never schematic's own (`runsHub`), never under
     changes not committed. A branch looked at is read from git at its commit (`files.ts`, `at=`) and its schema is that
     commit scanned (`scanRevision`): the folder is not touched.
-  - `worktrees.ts`: each chat's own git worktree and branch: made from the remote's default branch for a start, then
+  - `worktrees.ts`: each chat's own git worktree and branch: made from the remote's default branch for a start (as
+    fetched before, so the workflow opens at once, and caught up behind it while nothing is sent: `catchUp`), then
     moved in place onto the branch the work builds on, as the chat's Claude chooses it from the request
     (`workflow_base`; the chat's `base`, which its PR goes into), named after the chat, put away when it is archived
     (if nothing would be lost) and made again when it is opened.
