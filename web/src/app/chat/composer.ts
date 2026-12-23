@@ -32,13 +32,20 @@ const OWN: Record<string, string> = {
   effort: "This chat's effort; Claude restarts with it and the conversation goes on",
 };
 
-/** What `/model` and `/effort` take. */
+/**
+ * What `/model` and `/effort` take. Each family's alias, which Claude Code points at a version of its choosing (often
+ * the one before a release), and that family's newest version in full, to change as new models come out.
+ */
 const VALUES: Record<string, { value: string; description: string }[]> = {
   model: [
-    { value: 'opus', description: 'The latest Opus' },
-    { value: 'sonnet', description: 'The latest Sonnet' },
-    { value: 'haiku', description: 'The latest Haiku' },
-    { value: 'fable', description: 'The latest Fable' },
+    { value: 'opus', description: 'Opus, as Claude Code picks it' },
+    { value: 'claude-opus-5-6', description: 'Opus 5.6' },
+    { value: 'sonnet', description: 'Sonnet, as Claude Code picks it' },
+    { value: 'claude-sonnet-5-6', description: 'Sonnet 5.6' },
+    { value: 'haiku', description: 'Haiku, as Claude Code picks it' },
+    { value: 'claude-haiku-5-5', description: 'Haiku 5.5' },
+    { value: 'fable', description: 'Fable, as Claude Code picks it' },
+    { value: 'claude-fable-5-2', description: 'Fable 5.2' },
     { value: 'default', description: 'Your default model' },
   ],
   effort: [
@@ -426,15 +433,16 @@ export class Composer {
 
   /**
    * While the box holds only `/word`, the commands that start with it, or else hold it; after `/model ` or
-   * `/effort `, the values that start with what follows.
+   * `/effort `, the values that start with what follows, with or without their `claude-` (`op` finds Opus 5.6 too).
    */
   protected readonly suggestions = computed<Suggestion[]>(() => {
     if (this.dismissed()) return [];
     const setting = /^\/(model|effort)\s+(\S*)$/.exec(this.text());
     if (setting !== null) {
       const [, name = '', typed = ''] = setting;
+      const query = typed.toLowerCase();
       return (VALUES[name] ?? [])
-        .filter((option) => option.value.startsWith(typed.toLowerCase()))
+        .filter((option) => option.value.startsWith(query) || option.value.replace(/^claude-/, '').startsWith(query))
         .map((option) => ({ key: option.value, label: option.value, description: option.description, fill: `/${name} ${option.value}` }));
     }
     const match = /^\/(\S*)$/.exec(this.text());
