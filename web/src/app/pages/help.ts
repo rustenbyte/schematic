@@ -298,7 +298,8 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
             <li>
               <strong>Model and effort</strong>: the end of the line under the box shows what the chat runs on, and a click there starts
               <code>/model</code>. <code>/model opus</code> or <code>/effort high</code> changes it for this workflow alone, and <code>default</code> goes
-              back to your defaults. Claude restarts on the new setting and the conversation goes on. <code>/model</code> on its own says what the
+              back to your defaults. <code>opus</code> is the Opus Claude Code picks, which can stay a version behind a new release; the list
+              also has each family's newest version in full, such as <code>claude-opus-5-6</code>. Claude restarts on the new setting and the conversation goes on. <code>/model</code> on its own says what the
               chat runs on.
             </li>
             <li>

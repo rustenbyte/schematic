@@ -34,6 +34,8 @@ async function mount(commands: Command[] = []) {
   return { fixture, element, area, sent, type, press, listed };
 }
 
+const MODELS = ['opus', 'claude-opus-5-6', 'sonnet', 'claude-sonnet-5-6', 'haiku', 'claude-haiku-5-5', 'fable', 'claude-fable-5-2', 'default'];
+
 describe('Composer: /model and /effort', () => {
   it('lists them before claude has said its commands, as this chat’s own', async () => {
     const { type, listed, element } = await mount();
@@ -60,13 +62,23 @@ describe('Composer: /model and /effort', () => {
     await type('/mo');
     await press('Tab');
     expect(area.value).toBe('/model ');
-    expect(listed()).toEqual(['opus', 'sonnet', 'haiku', 'fable', 'default']);
+    expect(listed()).toEqual(MODELS);
     await type('/model so');
     await press('Enter');
     expect(area.value).toBe('/model sonnet');
     expect(sent).toEqual([]);
     await press('Enter');
     expect(sent).toEqual(['/model sonnet']);
+  });
+
+  it('offers each family’s newest version in full, found by its name with or without claude-', async () => {
+    const { type, press, listed, area } = await mount();
+    await type('/model op');
+    expect(listed()).toEqual(['opus', 'claude-opus-5-6']);
+    await type('/model claude-s');
+    expect(listed()).toEqual(['claude-sonnet-5-6']);
+    await press('Enter');
+    expect(area.value).toBe('/model claude-sonnet-5-6');
   });
 
   it('a value typed out in full is sent on the first Enter', async () => {
@@ -114,6 +126,6 @@ describe('Composer: what the chat runs on', () => {
     (element.querySelector('.engine') as HTMLButtonElement).click();
     await fixture.whenStable();
     expect(area.value).toBe('/model ');
-    expect(listed()).toEqual(['opus', 'sonnet', 'haiku', 'fable', 'default']);
+    expect(listed()).toEqual(MODELS);
   });
 });
