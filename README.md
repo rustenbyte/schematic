@@ -156,7 +156,8 @@ hub ─ 127.0.0.1:4410…4419  a port of its own for each chat's running app (it
 
   Each step's workflow starts on the chain's branch with what it builds on merged in, told its brief, what the steps
   before it did and which run beside it, in auto mode: a question takes the option Claude recommends, a plan is approved.
-  Its work is accepted once its pull request's checks pass. The chain merges one step at a time: a step whose branch lacks
+  Its work is accepted once its pull request's checks pass, and the package's issue closes as it is merged. The
+  milestone stays open until you close it, once the branch is released. The chain merges one step at a time: a step whose branch lacks
   what went in beside it merges that in and checks the two together first, so packages that each pass alone do not
   break the branch together. Failing checks and conflicts go back to the step. A step that ends its turn to wait on what
   it runs in the background (a long gate) is woken by it, and the chain waits. A request auto mode leaves, or a step that

@@ -313,6 +313,9 @@ const PULL_FOR_QUERY = `query($owner: String!, $name: String!, $branch: String!)
 const PULL_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) { pullRequest(number: $number) { ${PULL_FIELDS} } }
 }`
+const ISSUE_STATE_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) { issue(number: $number) { state } }
+}`
 const READY_MUTATION = `mutation($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { id } } }`
 
 type RawPull = {
@@ -588,6 +591,16 @@ export class GitHub extends EventEmitter<{ github: [GitHubEvent] }> {
     if (typeof merged.sha !== 'string') throw new UserError('GitHub did not say which commit merged it')
     void this.refresh(projectPath).catch(() => undefined)
     return merged.sha
+  }
+
+  /** Closes an issue as completed. One closed already stays as it was closed, not planned say. */
+  async closeIssue(projectPath: string, number: number): Promise<void> {
+    const [owner, name] = await this.repoOf(projectPath)
+    const { repository } = await this.graphql<{ repository: { issue: { state: string } | null } }>(ISSUE_STATE_QUERY, { owner, name, number })
+    if (repository.issue === null) throw new UserError(`#${number} is not an issue of ${owner}/${name}`)
+    if (repository.issue.state === 'CLOSED') return
+    await this.write(() => this.rest('PATCH', `repos/${owner}/${name}/issues/${number}`, { state: 'closed', state_reason: 'completed' }))
+    void this.refresh(projectPath).catch(() => undefined)
   }
 
   private async repoOf(projectPath: string): Promise<[string, string]> {

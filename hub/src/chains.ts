@@ -28,6 +28,10 @@ import { remoteOf } from './worktrees.ts'
  * pass, which merges it into the branch and starts what waited for it; failing checks and conflicts go back to it, a few
  * times.
  *
+ * A package's issue closes as its work is merged into the chain's branch. GitHub closes an issue itself only for a pull
+ * request into the default branch, and a step cannot: its part ends before the merge. The milestone stays the person's to
+ * close, once the branch is released.
+ *
  * The chain merges one step at a time, and never work that was checked without what went in beside it: a step whose
  * branch lacks another's merge is sent back to merge the chain's branch in, check the two together and present it again.
  * That is what a merge queue does, with the step's own Claude as the one that checks: a project may have no checks on
@@ -106,8 +110,8 @@ export type StepState = 'waiting' | 'working' | 'asking' | 'presented' | 'paused
 export type ChainView = Omit<Chain, 'steps'> & { projectId: string; steps: (ChainStep & { state: StepState })[] }
 
 export type ChainsOptions = {
-  /** Where a milestone's packages are read. */
-  github?: Pick<GitHub, 'milestoneIssues'>
+  /** Where a milestone's packages are read, and closed once merged. */
+  github?: Pick<GitHub, 'milestoneIssues' | 'closeIssue'>
   /** Tells the person's devices: a chain that needs them, paused, or done. */
   notify?: (notice: Notice) => void
   /** Between two looks at a running chain. */
@@ -421,7 +425,7 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
   private readonly store: Store
   private readonly chats: Chats
   private readonly acceptance: Acceptance
-  private readonly github: Pick<GitHub, 'milestoneIssues'> | undefined
+  private readonly github: Pick<GitHub, 'milestoneIssues' | 'closeIssue'> | undefined
   private readonly notify: (notice: Notice) => void
   private readonly everyMs: number
   private readonly quietMs: number
@@ -752,7 +756,10 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
     if (hub.kind !== 'event' || this.closed) return
     const { chatId, type, data } = hub.event
     const found = this.stepOf(chatId)
-    if (found === undefined) return
+    if (found === undefined) {
+      if (type === 'work.accepted') this.acceptedAfterStop(chatId)
+      return
+    }
     const { chain, index, step } = found
     const attended = chain.state !== 'running' || step.reason !== null
     if (type === 'permission.ask' && !attended) return this.answer(chain, index, chatId, data)
@@ -770,6 +777,14 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
     if (type === 'work.ready') this.look(chain.id)
     if (type === 'turn.end' && main && data.reason !== 'aborted') {
       setTimeout(() => this.look(chain.id, chatId), this.settleMs).unref()
+    }
+  }
+
+  /** A chain stopped left its steps at work as workflows of their own: what one of them did is merged all the same. */
+  private acceptedAfterStop(chatId: string): void {
+    for (const chain of this.all()) {
+      const step = chain.state === 'stopped' ? chain.steps.find((found) => found.chatId === chatId && found.accepted === null) : undefined
+      if (step !== undefined) void this.serial(chain.id, () => this.closeIssue(chain, step)).catch(() => undefined)
     }
   }
 
@@ -868,9 +883,21 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
     const chatId = this.find(id).steps[index]?.chatId
     const accepted = chatId ? this.acceptedIn(chatId) : null
     if (!chatId || accepted === null) return
+    // First: a hub that restarts in between takes the step in again, and an issue closed already stays closed.
+    await this.closeIssue(this.find(id), this.find(id).steps[index] as ChainStep)
     const chain = this.updateStep(id, index, { accepted, reason: null })
     // Its claude and its app stop, to be opened again as any workflow.
     await this.chats.stop(chatId, `Its work is in ${chain.base}${chain.state === 'running' ? ': the chain goes on.' : '.'}`).catch(() => undefined)
+  }
+
+  /** Closes the issue of a step whose work is merged. Where GitHub refuses, the person is told, and the chain goes on. */
+  private async closeIssue(chain: Chain, { issue, chatId }: ChainStep): Promise<void> {
+    if (issue === undefined || this.github === undefined) return
+    await this.github.closeIssue(chain.projectPath, issue).catch((error: unknown) => {
+      const text = `Issue #${issue} is still open, though its work is in ${chain.base}: ${said(error)}`
+      if (chatId !== null && this.store.chat(chatId) !== undefined) this.chats.addEvent(chatId, 'notice', { text, level: 'error' })
+      this.notify({ title: chain.title, body: clip(text, 200), tag: `chain-${chain.id}-issue-${issue}`, url: chatId === null ? `/p/${projectId(chain.projectPath)}` : `/c/${chatId}` })
+    })
   }
 
   /**
