@@ -27,8 +27,8 @@ const PLANNING_PACKAGES =
   'each issue a line that says what it comes after: `After: m4-b1, m4-k1` (or `#12`) names the packages whose work it ' +
   'builds on, `After: nothing` says it can start at once, `After: every other package` that it closes the milestone. A ' +
   'package starts once those it names are merged, and packages that do not come after each other run at the same time: ' +
-  'name every package it needs and no other, and put what two of them would both change in a package before them. One ' +
-  'without such a line runs after the one listed before it.'
+  'name every package it needs, however many, and no other, and put what several of them would change in a package ' +
+  'before them. One without such a line runs after the one listed before it.'
 
 function inWorktree(project: string, gate: boolean, base: string, choose: boolean): string {
   const into = base === '' || choose ? 'into the branch it builds on' : `into ${base} (\`gh pr create --base ${base}\`)`

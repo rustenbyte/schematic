@@ -909,12 +909,12 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
     if (status === undefined) return false
     if (status.state === 'closed') return halt(`pull request #${work.pull.number} of step ${index + 1} was closed on GitHub`)
     const open = status.state === 'open'
-    // What went in beside it and is not in its work: the two were never checked together.
+    // What went in beside it and is not in its work: they were never checked together.
     const lacks = open && !(status.moved && !this.resting(chatId)) ? await this.lacking(chain, index, work.head) : []
     const mergeIn = `Merge it in (\`git fetch origin ${chain.base} && git merge origin/${chain.base}\`), resolve what conflicts, check your work with it, push, and present it again with work_ready.`
     if (lacks.some((number) => !step.told.includes(number))) {
       this.updateStep(id, index, { told: [...new Set([...step.told, ...lacks])] })
-      await this.acceptance.sendBack(chatId, work.id, `${stepsNamed(chain, lacks)} of the chain went into ${chain.base} beside yours, and your branch does not have that yet: the two were never checked together. ${mergeIn}`)
+      await this.acceptance.sendBack(chatId, work.id, `${stepsNamed(chain, lacks)} of the chain went into ${chain.base} beside yours, and your branch does not have that yet: they were never checked together. ${mergeIn}`)
       return false
     }
     let back: string | null = null

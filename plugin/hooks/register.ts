@@ -138,8 +138,8 @@ const PLANNING_PACKAGES =
   'each issue a line that says what it comes after: `After: m4-b1, m4-k1` (or `#12`) names the packages whose work it ' +
   'builds on, `After: nothing` says it can start at once, `After: every other package` that it closes the milestone. A ' +
   'package starts once those it names are merged, and packages that do not come after each other run at the same time: ' +
-  'name every package it needs and no other, and put what two of them would both change in a package before them. One ' +
-  'without such a line runs after the one listed before it.'
+  'name every package it needs, however many, and no other, and put what several of them would change in a package ' +
+  'before them. One without such a line runs after the one listed before it.'
 
 /**
  * What the plan-mode reminder gains where the schema is there: walk the plan on it before asking to leave plan mode. The
@@ -238,7 +238,7 @@ const BASE_TOOL = {
 const CHAIN_TOOL = {
   name: 'chain_plan',
   description:
-    "Drafts a chain of workflows for the person to start in the schematic app: steps run onto one branch (a release branch), each in a workflow of its own with a fresh context, unattended. A step starts once the steps it comes after are merged, and steps that do not come after each other run at the same time. Each step's workflow is told its brief and what the steps before it did; its questions take their (Recommended) option, and its work is accepted once its pull request's checks pass and it has merged in what went in beside it. Call it when the person asks to plan work as a chain; a milestone whose issues are its packages needs no draft, as New chain in the app reads them. First learn what the work is (the milestone and its issues with gh, the schema, the code), then cut it into steps that can each be checked on their own, and say of each which steps it builds on. Put side by side only steps that change different parts of the code: what two of them would both change goes in a step before them. The person reads the draft in the project's Workflows, changes it and starts it. Calling it again puts a new draft in the place of the one this workflow made.",
+    "Drafts a chain of workflows for the person to start in the schematic app: steps run onto one branch (a release branch), each in a workflow of its own with a fresh context, unattended. A step starts once the steps it comes after are merged, and steps that do not come after each other run at the same time. Each step's workflow is told its brief and what the steps before it did; its questions take their (Recommended) option, and its work is accepted once its pull request's checks pass and it has merged in what went in beside it. Call it when the person asks to plan work as a chain; a milestone whose issues are its packages needs no draft, as New chain in the app reads them. First learn what the work is (the milestone and its issues with gh, the schema, the code), then cut it into steps that can each be checked on their own, and say of each which steps it builds on. Put side by side only steps that change different parts of the code: what several of them would change goes in a step before them. A step can come after any number of steps, and any number can come after it. The person reads the draft in the project's Workflows, changes it and starts it. Calling it again puts a new draft in the place of the one this workflow made.",
   searchHint: 'chain workflows milestone packages steps plan unattended release automate',
   inputSchema: {
     type: 'object',
