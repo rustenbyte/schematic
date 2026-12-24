@@ -218,8 +218,16 @@ describe('ChatModel', () => {
       ready('w2', 'r2'),
     ]);
     expect(items.map((item) => (item.kind === 'work' ? `${item.workId} ${item.state}` : item.kind))).toEqual(['tool', 'w1 returned', 'w2 open']);
-    expect(items[1]).toMatchObject({ note: 'Rename the button' });
+    expect(items[1]).toMatchObject({ note: 'Rename the button', conflicts: null });
     expect(quiet(items).map((entry) => entry.kind)).toEqual(['steps', 'work', 'work']);
+  });
+
+  it('tells work schematic sent back for its conflicts from work the person did', () => {
+    const items = new ChatModel().apply([
+      event('work.ready', { workId: 'w1', title: 'Passkeys', into: 'main' }),
+      event('work.returned', { workId: 'w1', note: 'pull request #7 conflicts with main', conflicts: ['cart.py'] }),
+    ]);
+    expect(items[0]).toMatchObject({ kind: 'work', state: 'returned', conflicts: ['cart.py'] });
   });
 
   it('ends a turn, ending text that was still streaming', () => {

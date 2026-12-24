@@ -371,7 +371,9 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               project's own folder up to it when it is on that branch with nothing changed. Nothing else is deployed, but schematic's own work: schematic
               rebuilds its web app and restarts its hub as needed, the card says when it runs the work, and the app offers to reload into it.
               Accept has no key, so a stray letter never merges. Send back <kbd>N</kbd> takes a note, which reaches Claude as your message
-              (<kbd>Enter</kbd> sends it). Presented again, the old card says so. Once accepted, the card offers to archive the workflow.
+              (<kbd>Enter</kbd> sends it). Work that conflicts with the branch it goes into needs nothing from you: schematic looks after each accept
+              and every minute, and asks Claude to merge that branch in, resolve the conflicts and present the work again, which the card says.
+              Presented again, the old card says so. Once accepted, the card offers to archive the workflow.
             </li>
             <li>
               The workflows waiting for an answer, or with work to accept, are counted in the sidebar (on the phone, on its Workflows tab), and

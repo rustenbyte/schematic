@@ -18,6 +18,8 @@ import { ShowCard } from './show-card';
 const FOLD_AT = 900;
 /** How many changed sheets the card lists; the schema shows them all. */
 const SHEETS_LISTED = 8;
+/** How many files that conflict a card names. */
+const CONFLICTS_NAMED = 3;
 /** How often the pull request's checks are read again while they run. */
 const CHECKS_EVERY_MS = 30_000;
 
@@ -41,14 +43,14 @@ export function goingLiveOf(live: GoingLive): { text: string; mark: IconName; wa
 const SEEN_LIVE = new Set<string>();
 
 /** How a work stands, in words, with its mark: what the card's head says. */
-export function kickerOf(item: Pick<WorkItem, 'state'>): string {
+export function kickerOf(item: Pick<WorkItem, 'state' | 'conflicts'>): string {
   switch (item.state) {
     case 'open':
       return 'Work to accept';
     case 'accepted':
       return 'Accepted';
     case 'returned':
-      return 'Sent back';
+      return item.conflicts === null ? 'Sent back' : 'Sent back for its conflicts';
     case 'superseded':
       return 'Presented again below';
   }
@@ -77,8 +79,16 @@ export function blockedBy(status: WorkStatus | null, into: string): string {
   if (status.state === 'closed') return 'The pull request was closed on GitHub: reopen it there, or ask Claude to present the work again.';
   if (status.state === 'merged') return '';
   if (status.moved) return 'The branch moved since it was presented: ask Claude to present it again.';
-  if (status.mergeable === 'conflicts') return `It conflicts with ${into}: ask Claude to bring ${into} in and present it again.`;
+  if (status.mergeable === 'conflicts') return `It conflicts with ${into}: schematic has Claude merge ${into} in and present it again, as soon as Claude is at rest.`;
   return '';
+}
+
+/** Why schematic sent a work back to Claude by itself, in words: the files that conflict, the first few by name. */
+export function conflictOf({ into, conflicts }: Pick<WorkItem, 'into' | 'conflicts'>): string {
+  const files = conflicts ?? [];
+  const more = files.length - CONFLICTS_NAMED;
+  const where = files.length === 0 ? '' : ` in ${files.slice(0, CONFLICTS_NAMED).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
+  return `It conflicts with ${into}${where}. schematic asked Claude to merge ${into} in, resolve that and present it again.`;
 }
 
 /** The lines a work's files add and remove, all told; null where a count is unknown (a binary file). */
@@ -105,7 +115,8 @@ const FILE_MARK: Record<WorkFile['status'], string> = { added: 'A', modified: 'M
  * Claude's finished work, put to the person (work_ready): its summary, the pull request with its checks, the commits
  * and files, the change on the schema (the branch it goes into, compared with it), and what Claude showed while
  * finishing it. Once decided, only its head, facts and outcome stay. Accept changes merges the pull request, at the commit presented; Send back takes a note, which reaches
- * Claude as the person's message. Once accepted, the workflow can be archived from here; where the work is schematic's
+ * Claude as the person's message. Work that conflicts with its branch schematic sends back itself, and the card says so.
+ * Once accepted, the workflow can be archived from here; where the work is schematic's
  * own, the card says how far schematic came with it, and the app asks for its new version once schematic runs it.
  *
  * Accept has no letter key: the message box has the keys, and a stray letter must never merge. With `keys`, N opens
@@ -314,6 +325,11 @@ const FILE_MARK: Record<WorkFile['status'], string> = { added: 'A', modified: 'M
             <button type="button" class="btn" (click)="archive()"><app-icon name="archive" [size]="14" /> Archive workflow</button>
           </div>
         }
+      } @else if (w.state === 'returned' && w.conflicts) {
+        <div class="outcome conflict" role="status">
+          <app-icon name="branch" [size]="14" />
+          <span class="said">{{ conflict() }}</span>
+        </div>
       } @else if (w.state === 'returned') {
         <div class="outcome back" role="status">
           <app-icon name="x-circle" [size]="14" />
@@ -385,6 +401,8 @@ const FILE_MARK: Record<WorkFile['status'], string> = { added: 'A', modified: 'M
     .outcome { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; margin-top: var(--s3); font-size: var(--fs-sm); color: var(--muted); }
     .outcome app-icon { color: var(--idle); align-self: center; }
     .outcome.back app-icon { color: var(--danger); }
+    .outcome.conflict { flex-wrap: nowrap; }
+    .outcome.conflict app-icon { color: var(--waiting); flex: none; align-self: flex-start; margin-top: 3px; }
     .outcome.live { margin-top: var(--s1); }
     .outcome.live.failed app-icon { color: var(--danger); }
     .spin { flex: none; align-self: center; width: 12px; height: 12px; border-radius: 50%; border: 2px solid color-mix(in srgb, currentColor 30%, transparent); border-top-color: currentColor; animation: spin 0.7s linear infinite; }
@@ -440,6 +458,7 @@ export class WorkCard {
     return status === null ? null : checksOf(status);
   });
   protected readonly blocked = computed(() => blockedBy(this.status(), this.item().into));
+  protected readonly conflict = computed(() => conflictOf(this.item()));
   protected readonly sheets = computed(() => changedSheets(this.item().map));
   protected readonly mapError = computed(() => {
     const map = this.item().map;

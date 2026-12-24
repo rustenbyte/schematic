@@ -449,6 +449,8 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
     this.quietMs = options.quietMs ?? 90_000
     this.settleMs = options.settleMs ?? 3_000
     this.waitMs = options.waitMs ?? WAIT_MS
+    // The conflicts of a step at work are the chain's to send back, which counts them; of one it paused, the gate's.
+    acceptance.seenTo = (chatId) => this.unattended(chatId)
   }
 
   /** Hears the chats, and looks at the running and paused chains now and every while. */

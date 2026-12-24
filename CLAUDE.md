@@ -86,7 +86,8 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
   - `accept.ts`: the gate a chat's finished work passes (`work_ready`): checked to be whole (committed, pushed, an open
     PR at the same commit, into the branch the workflow builds on), kept with its base and head, compared on the map
     (`compareCommits` scans both commits), and accepted (the PR merged at the commit presented, the project folder
-    fast-forwarded) or sent back as a message.
+    fast-forwarded) or sent back as a message. Conflicts never wait for the person: work that has them is refused, and
+    open work that gets them (`look`, after each accept and every minute) goes back to its Claude to resolve.
   - `live.ts`: schematic going live with its own accepted work: what runs compared with the folder the hub runs from,
     the web app built beside the one served and put in its place, the hub restarted for launchd to start again. On
     Windows `ops\hub.ps1 run` starts it again, and says so in the hub's environment (`kept-windows.ts`).

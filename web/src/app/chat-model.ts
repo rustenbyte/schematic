@@ -143,6 +143,8 @@ export type WorkItem = {
   live: GoingLive | null;
   /** What the person sent it back with. */
   note: string | null;
+  /** Sent back by schematic, not the person, as it conflicts with the branch it goes into: the files, where git named them. */
+  conflicts: readonly string[] | null;
   /** Why accepting it failed, last time: it stays open. */
   error: string;
 };
@@ -269,6 +271,7 @@ export class ChatModel {
       checkout: null,
       live: null,
       note: null,
+      conflicts: null,
       error: '',
     };
     if (at === -1) list.push(item);
@@ -449,7 +452,11 @@ export class ChatModel {
       case 'work.failed':
         return this.update(list, `work:${str(data['workId'])}`, (item) => (item.kind === 'work' ? { ...item, error: str(data['error']) } : item));
       case 'work.returned':
-        return this.update(list, `work:${str(data['workId'])}`, (item) => (item.kind === 'work' ? { ...item, state: 'returned', note: str(data['note']) || null } : item));
+        return this.update(list, `work:${str(data['workId'])}`, (item) =>
+          item.kind === 'work'
+            ? { ...item, state: 'returned', note: str(data['note']) || null, conflicts: Array.isArray(data['conflicts']) ? (data['conflicts'] as unknown[]).map(str) : null }
+            : item,
+        );
       case 'work.superseded':
         return this.update(list, `work:${str(data['workId'])}`, (item) => (item.kind === 'work' && item.state === 'open' ? { ...item, state: 'superseded' } : item));
       case 'cleared':

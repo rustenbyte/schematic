@@ -5,7 +5,7 @@ import { request, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { Acceptance, focusOf, parseNameStatus, parseNumstat } from './accept.ts'
+import { Acceptance, conflictsWith, focusOf, parseNameStatus, parseNumstat } from './accept.ts'
 import type { ChatView } from './chats.ts'
 import { serveLink } from './link.ts'
 import { Live } from './live.ts'
@@ -241,6 +241,109 @@ test('a draft is marked ready, and a project folder on another branch is left as
   assert.equal(git(remote, 'log', '-1', '--format=%s', 'main'), 'Merge pull request #7')
   assert.deepEqual(events('work.accepted')[0]?.data.checkout, { updated: false, reason: 'it is on experiment, not main' })
   assert.match(await readFile(join(dir, 'gh.log'), 'utf8'), /"kind":"ready","id":"PR_7"/)
+})
+
+/** Another's work goes into main on GitHub: the cart as they changed it. */
+async function mainMoves(cart: string): Promise<void> {
+  const other = await mkdtemp(join(dir, 'other-'))
+  git(dir, 'clone', '-q', remote, other)
+  await writeFile(join(other, 'cart.py'), cart)
+  git(other, 'commit', '-q', '-am', 'The cart, by another')
+  git(other, 'push', '-q', 'origin', 'main')
+}
+
+const connect = (id: string) => r.chats.receive(id, [{ type: 'hello', sessionId: r.chats.get(id).sessionId, state: { status: 'idle' } }])
+const conflicting = () => pulls([{ number: 7, branch: chat.branch, into: 'main', title: 'Passkeys', checks: 'SUCCESS', mergeable: 'CONFLICTING' }])
+
+test('git says in which files a commit conflicts with a branch, and nothing where it cannot tell', async () => {
+  const head = git(worktree, 'rev-parse', 'HEAD')
+  assert.deepEqual(await conflictsWith(project, 'origin/main', head), [])
+  await mainMoves('def total():\n    return 2\n')
+  git(project, 'fetch', '-q', 'origin')
+  assert.deepEqual(await conflictsWith(project, 'origin/main', head), ['cart.py'])
+  assert.equal(await conflictsWith(project, 'origin/none', head), null)
+})
+
+test('work that conflicts with main is not put to the person: Claude hears to merge main in first', async () => {
+  await mainMoves('def total():\n    return 2\n')
+  await assert.rejects(present(), /conflicts with main, which moved on \(cart\.py\)\. Merge main in \(`git fetch origin main && git merge origin\/main`\).*without asking the person/)
+  assert.equal(r.chats.get(chat.id).review, null)
+
+  assert.throws(() => git(worktree, 'merge', '-q', 'origin/main'))
+  await writeFile(join(worktree, 'cart.py'), 'def total():\n    return 3\n')
+  git(worktree, 'commit', '-q', '-am', 'Merge main')
+  git(worktree, 'push', '-q', 'origin', chat.branch as string)
+  assert.match(await present(), /pull request #7/)
+})
+
+test('accepting one work sends back another that conflicts with it now, to its Claude, without the person', async () => {
+  connect(chat.id)
+  await present()
+  const workId = r.chats.get(chat.id).review?.workId
+  const other = await r.chats.create({ projectPath: project, title: 'The cart' })
+  const cart = other.worktree as string
+  await writeFile(join(cart, 'cart.py'), 'def total():\n    return 2\n')
+  git(cart, 'commit', '-q', '-am', 'Count the cart')
+  git(cart, 'push', '-q', '-u', 'origin', other.branch as string)
+  await pulls([
+    { number: 7, branch: chat.branch, into: 'main', title: 'Passkeys', mergeable: 'CONFLICTING' },
+    { number: 8, branch: other.branch, into: 'main', title: 'Count the cart' },
+  ])
+  await r.acceptance.present(other.id, { title: 'Count the cart', summary: 'Counts it.' })
+  await r.acceptance.look()
+  assert.equal(r.chats.get(chat.id).review?.workId, workId, 'nothing conflicts before the other goes in')
+
+  await r.acceptance.accept(other.id, r.chats.get(other.id).review?.workId as string)
+  for (let tries = 0; tries < 100 && r.terminal.typed.length === 0; tries++) await new Promise((done) => setTimeout(done, 20))
+  assert.equal(r.chats.get(chat.id).review, null)
+  const [returned] = events('work.returned')
+  assert.equal(returned?.data.workId, workId)
+  assert.deepEqual(returned?.data.conflicts, ['cart.py'])
+  const { name, text } = r.terminal.typed.at(-1) as { name: string; text: string }
+  assert.equal(name, `ci-${chat.id}`)
+  assert.match(text, /^From schematic, not the person, who has not answered yet: pull request #7 conflicts with main, which moved on since you presented it \(cart\.py\)\. Merge main in/)
+  // Once: the next look finds nothing waiting.
+  await r.acceptance.look()
+  assert.equal(events('work.returned').length, 1)
+})
+
+test('work that conflicts stays as it is while its workflow is at work, a chain sees to it, or GitHub says otherwise', async () => {
+  connect(chat.id)
+  await present()
+  await mainMoves('def total():\n    return 2\n')
+  const waits = async (why: string) => {
+    await r.acceptance.look()
+    assert.equal(events('work.returned').length, 0, why)
+    assert.notEqual(r.chats.get(chat.id).review, null, why)
+  }
+  await waits('GitHub can merge it')
+  await pulls([{ number: 7, branch: chat.branch, into: 'main', title: 'Passkeys', state: 'CLOSED', mergeable: 'CONFLICTING' }])
+  await waits('it was closed on GitHub')
+  await conflicting()
+  r.acceptance.seenTo = () => true
+  await waits('a chain sees to it')
+  r.acceptance.seenTo = () => false
+  r.chats.receive(chat.id, [{ type: 'state', status: 'busy' }])
+  assert.equal(r.chats.get(chat.id).status, 'busy')
+  await waits('Claude is at work')
+  r.chats.receive(chat.id, [{ type: 'state', status: 'idle' }])
+  await r.acceptance.look()
+  assert.deepEqual(events('work.returned').map((event) => event.data.conflicts), [['cart.py']])
+})
+
+test('a stopped workflow is started again to resolve its conflicts; an archived one is left', async () => {
+  await present()
+  await conflicting()
+  await mainMoves('def total():\n    return 2\n')
+  await r.chats.archive(chat.id)
+  await r.acceptance.look()
+  assert.equal(events('work.returned').length, 0)
+  r.store.updateChat(chat.id, { archived: false })
+  assert.equal(r.chats.get(chat.id).status, 'stopped')
+  await r.acceptance.look()
+  assert.equal(events('work.returned').length, 1)
+  assert.equal(r.chats.get(chat.id).status, 'starting')
+  assert.match(r.chats.get(chat.id).queue[0] ?? '', /pull request #7 conflicts with main/)
 })
 
 test('sending work back types the note into the chat, as the person’s message', async () => {

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Api, type Chat, type WorkStatus } from '../api';
 import type { WorkItem } from '../chat-model';
 import { AppUpdates } from '../updates';
-import { blockedBy, changedSheets, checksOf, goingLiveOf, kickerOf, lineCounts, sheetChange, WorkCard } from './work-card';
+import { blockedBy, changedSheets, checksOf, conflictOf, goingLiveOf, kickerOf, lineCounts, sheetChange, WorkCard } from './work-card';
 
 const work = (changes: Partial<WorkItem> = {}): WorkItem => ({
   kind: 'work',
@@ -36,6 +36,7 @@ const work = (changes: Partial<WorkItem> = {}): WorkItem => ({
   checkout: null,
   live: null,
   note: null,
+  conflicts: null,
   error: '',
   ...changes,
 });
@@ -44,8 +45,8 @@ const clean: WorkStatus = { state: 'open', checks: 'passing', mergeable: 'yes', 
 
 describe('a work’s words', () => {
   it('says how it stands, and how its checks do', () => {
-    expect(kickerOf({ state: 'open' })).toBe('Work to accept');
-    expect(kickerOf({ state: 'superseded' })).toBe('Presented again below');
+    expect(kickerOf({ state: 'open', conflicts: null })).toBe('Work to accept');
+    expect(kickerOf({ state: 'superseded', conflicts: null })).toBe('Presented again below');
     expect(checksOf({ checks: 'failing' })?.label).toBe('Checks fail');
     expect(checksOf({ checks: 'none' })).toBeNull();
   });
@@ -58,6 +59,12 @@ describe('a work’s words', () => {
     expect(blockedBy({ ...clean, state: 'closed' }, 'main')).toContain('closed on GitHub');
     // Merged on GitHub meanwhile: accepting it records that.
     expect(blockedBy({ ...clean, state: 'merged', moved: true }, 'main')).toBe('');
+  });
+
+  it('names the first files that conflict, and counts the rest', () => {
+    expect(conflictOf({ into: 'main', conflicts: [] })).toBe('It conflicts with main. schematic asked Claude to merge main in, resolve that and present it again.');
+    expect(conflictOf({ into: 'main', conflicts: ['a.ts', 'b.ts'] })).toContain('conflicts with main in a.ts, b.ts. schematic');
+    expect(conflictOf({ into: 'main', conflicts: ['a', 'b', 'c', 'd', 'e'] })).toContain('in a, b, c and 2 more.');
   });
 
   it('counts the lines, and lists the sheets that changed', () => {
@@ -228,6 +235,14 @@ describe('WorkCard', () => {
       mark: 'info',
       failed: false,
     });
+  });
+
+  it('says that schematic sent it back for its conflicts, not the person', async () => {
+    const { element, button } = await mount(work({ state: 'returned', note: 'pull request #7 conflicts with main…', conflicts: ['src/sign-in.ts'] }));
+    expect(element.querySelector('.kicker')?.textContent).toBe('Sent back for its conflicts');
+    expect(element.querySelector('.said')?.textContent).toBe('It conflicts with main in src/sign-in.ts. schematic asked Claude to merge main in, resolve that and present it again.');
+    expect(element.textContent).not.toContain('Sent back:');
+    expect(button('Accept changes')).toBeUndefined();
   });
 
   it('shows a work sent back with its note, and one presented again as only its title', async () => {
