@@ -351,6 +351,18 @@ test('the person moves an item on the board, sets its milestone and closes it: c
   assert.equal(r.github.cached(alpha.path)!.items.find((item) => item.number === 3)!.state, 'open')
 })
 
+test('an issue is closed as completed; one closed already stays as it was closed', async () => {
+  const written = async () => (await calls()).filter((made) => made.kind === 'rest').map(({ kind, ...rest }) => ({ kind, ...rest }))
+  await r.github.closeIssue(alpha.path, 1)
+  const once = [{ kind: 'rest', method: 'PATCH', path: 'repos/acme/shop/issues/1', state: 'closed', state_reason: 'completed' }]
+  assert.deepEqual(await written(), once)
+  await r.github.closeIssue(alpha.path, 1)
+  await r.github.closeIssue(alpha.path, 4)
+  assert.deepEqual(await written(), once)
+  await assert.rejects(r.github.closeIssue(alpha.path, 999), /#999 is not an issue of acme\/shop/)
+  await assert.rejects(r.github.closeIssue(alpha.path, 3), /GitHub refused it: Resource not accessible by integration/)
+})
+
 test('GitHub is read again after a change, and a read that began before it never undoes it', async () => {
   await call({ path: `/api/projects/${alpha.id}/github` })
   const told: GitHubView[] = []

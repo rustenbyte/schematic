@@ -501,7 +501,7 @@ if (args[1] === '-X') {
 const vars = fieldsOf(args.slice(2))
 const query = vars.query
 delete vars.query
-const kind = /updateProjectV2ItemFieldValue/.test(query) ? 'set' : /clearProjectV2ItemFieldValue/.test(query) ? 'clear' : /issueOrPullRequest/.test(query) ? 'detail' : /milestones\\(/.test(query) ? 'repository' : 'items'
+const kind = /updateProjectV2ItemFieldValue/.test(query) ? 'set' : /clearProjectV2ItemFieldValue/.test(query) ? 'clear' : /issueOrPullRequest/.test(query) ? 'detail' : / issue\\(number/.test(query) ? 'issue' : /milestones\\(/.test(query) ? 'repository' : 'items'
 log({ kind, ...vars })
 if (kind === 'set' || kind === 'clear') {
   const names = { o1: 'Todo', o2: 'In progress', o3: 'Done', r1: 'Later' }
@@ -535,6 +535,8 @@ if (/issueOrPullRequest/.test(query)) {
     ? { ...issue(5, 'Pay with a card', { isDraft: true, projectItems: { nodes: [] } }), __typename: 'PullRequest', body: 'Adds **cards**.', createdAt: '2026-12-01T09:00:00Z', author: { login: 'ann' }, headRefName: 'cards', baseRefName: 'main', additions: 40, deletions: 2, changedFiles: 3, reviewDecision: 'APPROVED', comments: { totalCount: 1, nodes: [{ author: { login: 'bob' }, body: 'Looks right.', createdAt: '2026-12-02T09:00:00Z', url: 'https://github.com/acme/shop/pull/5#c1' }] }, closingIssuesReferences: { nodes: [{ number: 1, title: 'Checkout fails', state: 'OPEN', url: 'https://github.com/acme/shop/issues/1' }] } }
     : { ...issue(vars.number, vars.number === 40 ? 'Old receipts' : 'Checkout fails', vars.number === 40 ? { state: 'CLOSED', milestone: { number: 3 }, projectItems: { nodes: [] } } : {}), __typename: 'Issue', body: 'It fails <b>here</b>.', createdAt: '2026-12-01T08:00:00Z', stateReason: null, author: { login: 'ann' }, comments: { totalCount: 0, nodes: [] }, closedByPullRequestsReferences: { nodes: [{ number: 5, title: 'Pay with a card', state: 'OPEN', url: 'https://github.com/acme/shop/pull/5' }] } }
   data = { repository: { issueOrPullRequest: found } }
+} else if (kind === 'issue') {
+  data = { repository: { issue: vars.number === 999 ? null : issue(vars.number, 'Checkout fails', vars.number === 4 ? { state: 'CLOSED' } : {}) } }
 } else if (/milestones\\(/.test(query)) {
   const count = (n) => ({ totalCount: n })
   data = { repository: { nameWithOwner: 'acme/shop', url: 'https://github.com/acme/shop', projectsV2: { nodes: [board] }, milestones: { nodes: [

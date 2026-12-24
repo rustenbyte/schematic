@@ -260,8 +260,10 @@ with nothing waking it, a pull request closed, a failed accept or a step that ca
 `reason`, a notice in its chat and a notification; what does not come after it goes on. A chain whose every step that
 could go on waits so reads as `paused`. The step goes on by itself as its chat does: a main-loop `turn.start` (the person
 answered it, or its background work woke it) or its work presented, with a notice in the chat. Once its work is accepted,
-by the chain or by the person in the app, the step's claude stops and what waited for it starts; after the last the chain
-is done. A chain the person paused starts and accepts nothing, takes in its steps' work accepted in the app, and stays
+by the chain or by the person in the app, the issue the step does is closed on GitHub as completed (one closed already
+stays as it is; a refusal is a notice in its chat and a notification, and holds nothing up), the step's claude stops and
+what waited for it starts; after the last the chain is done. Work accepted of a step that a stopped chain left at work
+closes its issue too. The milestone is never closed. A chain the person paused starts and accepts nothing, takes in its steps' work accepted in the app, and stays
 paused.
 
 ## Hub → claude

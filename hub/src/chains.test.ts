@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { Chains, type ChainView, packageName, packagesOf, recommended, stepPrompt, stepsOf } from './chains.ts'
-import type { ChatView } from './chats.ts'
-import type { MilestoneIssue, MilestoneIssues } from './github.ts'
+import { type ChatView, UserError } from './chats.ts'
+import type { GitHub, MilestoneIssue, MilestoneIssues } from './github.ts'
 import type { Notice } from './push.ts'
 import { fakePullGh, type Rig, rig } from './testing.ts'
 
@@ -40,6 +40,10 @@ const issue = (number: number, title: string, body = '', more: Partial<Milestone
 
 /** The milestone New chain reads: its packages planned already, each saying what it comes after. */
 let milestone: MilestoneIssues
+/** The issues closed on GitHub, in order; and those it refuses to close. */
+let closed: number[]
+let refused: Set<number>
+let github: Pick<GitHub, 'milestoneIssues' | 'closeIssue'>
 
 const STEPS = [
   { title: 'Passkeys', brief: 'Sign in with a passkey: add passkeys.py with sign_in().' },
@@ -80,7 +84,15 @@ beforeEach(async () => {
       issue(13, 'Which passkey provider?', '', { labels: ['question'] }),
     ],
   }
-  const github = { milestoneIssues: async (_path: string, number: number) => (number === milestone.number ? milestone : Promise.reject(new Error(`gh: no milestone ${number}`))) }
+  closed = []
+  refused = new Set()
+  github = {
+    milestoneIssues: async (_path, number) => (number === milestone.number ? milestone : Promise.reject(new Error(`gh: no milestone ${number}`))),
+    closeIssue: async (_path, number) => {
+      if (refused.has(number)) throw new UserError('GitHub refused it: Resource not accessible by integration')
+      closed.push(number)
+    },
+  }
   chains = new Chains(r.store, r.chats, r.acceptance, { github, notify: (notice) => notices.push(notice), everyMs: 60_000, quietMs: 0, settleMs: 10 })
   chains.open()
   planner = await r.chats.create({ projectPath: project, title: 'Plan milestone 1' })
@@ -306,6 +318,74 @@ test("New chain: the milestone's packages chosen run in their order onto the bra
   await assert.rejects(chains.run(project, { milestone: 1, steps: [{ issue: 12 }], base: 'release/1' }), /a chain runs onto release\/1 already: let it finish, or stop it first/)
   await assert.rejects(chains.act(ran.id, 'discard'), /stop this one instead/)
   await chains.act(ran.id, 'stop')
+})
+
+/** A chain of the milestone's two packages, one after the other, with its first step's workflow connected. */
+async function packagesStarted(): Promise<string> {
+  await chains.run(project, { milestone: 1, steps: [{ issue: 11 }, { issue: 12 }], base: 'release/1' })
+  await until('step 1', () => chain().steps[0]?.chatId !== null)
+  connect(stepChat(0))
+  return chain().id
+}
+
+test("a package's issue closes once its work is merged into the chain's branch, before what waits for it starts", async () => {
+  await packagesStarted()
+  assert.deepEqual(closed, [])
+  await finish(stepChat(0), 7, 'passkeys.py', 'SUCCESS')
+  await until('step 2', () => chain().steps[1]?.chatId !== null)
+  assert.deepEqual(closed, [11])
+  connect(stepChat(1))
+  await finish(stepChat(1), 8, 'settings.py', 'SUCCESS')
+  await until('the chain done', () => chain().state === 'done')
+  assert.deepEqual(closed, [11, 12])
+})
+
+test('an issue GitHub refuses to close holds nothing up: the person is told which is still open', async () => {
+  refused.add(11)
+  await packagesStarted()
+  const first = stepChat(0)
+  await finish(first, 7, 'passkeys.py', 'SUCCESS')
+  await until('step 2', () => chain().steps[1]?.chatId !== null)
+  assert.equal(chain().steps[0]?.state, 'accepted')
+  const told = 'Issue #11 is still open, though its work is in release/1: GitHub refused it: Resource not accessible by integration'
+  assert.deepEqual(
+    notices.filter((notice) => notice.body.startsWith('Issue')).map((notice) => [notice.body, notice.url]),
+    [[told, `/c/${first}`]],
+  )
+  assert.ok(events(first, 'notice').some((event) => event.data.text === told && event.data.level === 'error'))
+})
+
+test("a step left at work by a chain that was stopped closes its issue too, once the person accepts its work", async () => {
+  const id = await packagesStarted()
+  const first = stepChat(0)
+  await chains.act(id, 'stop')
+  await finish(first, 7, 'passkeys.py', 'SUCCESS')
+  await new Promise((resolve) => setTimeout(resolve, 40))
+  assert.deepEqual(closed, [], 'presented is not merged')
+  await r.acceptance.accept(first, r.store.openWork(first)?.id as string)
+  await until('the issue closed', () => closed.length > 0)
+  assert.deepEqual(closed, [11])
+  assert.equal(chain().state, 'stopped')
+  assert.equal(chain().steps[1]?.chatId, null)
+})
+
+test('work accepted while the hub was not listening closes its issue as the chain takes it in; a step without an issue closes none', async () => {
+  await packagesStarted()
+  const first = stepChat(0)
+  await chains.close()
+  await finish(first, 7, 'passkeys.py', 'SUCCESS')
+  await r.acceptance.accept(first, r.store.openWork(first)?.id as string)
+  assert.deepEqual(closed, [])
+  chains = new Chains(r.store, r.chats, r.acceptance, { github, everyMs: 60_000, quietMs: 0, settleMs: 10 })
+  chains.open()
+  await until('step 2', () => chain().steps[1]?.chatId !== null)
+  assert.deepEqual(closed, [11])
+  await chains.act(chain().id, 'stop')
+
+  await started()
+  await finish(stepChat(0), 9, 'drafted.py', 'SUCCESS')
+  await until('the drafted step 2', () => chain().steps[1]?.chatId !== null)
+  assert.deepEqual(closed, [11])
 })
 
 test('a draft is discarded and the workflow it was drafted in stays; one kept from when New chain planned is a draft without steps', async () => {
