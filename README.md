@@ -136,18 +136,32 @@ hub ─ 127.0.0.1:4410…4419  a port of its own for each chat's running app (it
   goes live as it is accepted: the hub rebuilds its web app where that changed and restarts where its own code did,
   and the card says when schematic runs it. **Reload newest** (under Version) does the same for whatever is in the
   hub's folder, then reloads the app.
-- **Chains of workflows.** A milestone's packages, planned already and each building on the one before, run one after
-  another without you, each in a workflow of its own so each starts with a clean context. **New chain** in the
-  project's Workflows lists a milestone's open issues on GitHub in the order each says it comes after another
-  (`After: m3.2-b3`, `Depends on #12`, or GitHub's own blocked by), questions left out: take steps in or out, move them,
-  choose the branch (the one named after the milestone, a release branch), and start it. A workflow asked to draft a
-  chain of other work does so with `chain_plan`: change that draft under Chains and start it, or discard it.
-  Each step's workflow starts on that branch with the steps before it merged in, told its brief and what they did, in
-  auto mode: a question takes the option Claude recommends, a plan is approved. Its work is accepted once its pull
-  request's checks pass, and the next step starts; failing checks and conflicts go back to it. A step that ends its
-  turn to wait on what it runs in the background (a long gate) is woken by it, and the chain waits. A request auto
-  mode leaves, or a step that stops without its work, pauses the chain and notifies you; it goes on by itself once the
-  step does: you answer in its workflow, or accept its work there yourself.
+- **Chains of workflows.** A milestone's packages, planned already, run without you, each in a workflow of its own so
+  each starts with a clean context. A package starts once those it builds on are merged, and packages that do not need
+  each other run at the same time: with B and C after A, and D after both, B and C run side by side. **New chain** in the
+  project's Workflows lists a milestone's open issues on GitHub, questions left out, with what each comes after drawn
+  beside them: take steps in or out, change what one comes after, choose how many run at the same time and the branch
+  (the one named after the milestone, a release branch), and start it. A workflow asked to draft a chain of other work
+  does so with `chain_plan`: change that draft under Chains and start it, or discard it.
+
+  An issue says what it comes after on a line of its own:
+
+  | In the issue | Means |
+  | --- | --- |
+  | `After: m4-b1, m4-k1` (or `#12`; `Depends on:`, `Blocked by:` and `Requires:` read the same) | It starts once both are merged. What a sentence there says it goes *before* does not count. |
+  | `After: nothing` | It starts at once. |
+  | `After: every other package` | It comes last. |
+  | GitHub's own "blocked by" | As a line naming that issue. |
+  | None of these | It runs after the step before it in the list, as nobody said it can run beside others. |
+
+  Each step's workflow starts on the chain's branch with what it builds on merged in, told its brief, what the steps
+  before it did and which run beside it, in auto mode: a question takes the option Claude recommends, a plan is approved.
+  Its work is accepted once its pull request's checks pass. The chain merges one step at a time: a step whose branch lacks
+  what went in beside it merges that in and checks the two together first, so packages that each pass alone do not
+  break the branch together. Failing checks and conflicts go back to the step. A step that ends its turn to wait on what
+  it runs in the background (a long gate) is woken by it, and the chain waits. A request auto mode leaves, or a step that
+  stops without its work, waits for you and notifies you, while the steps that do not need it go on; it goes on by itself
+  once you answer in its workflow, or accept its work there yourself.
 - **Stopped workflows** resume with `claude --resume`. Workflows left idle for an hour are stopped to save memory (their
   apps with them), and your next message starts them again.
 - **Menus**: right-click a workflow or a project in the sidebar, or a part of the schema (Shift+F10 or the menu key from

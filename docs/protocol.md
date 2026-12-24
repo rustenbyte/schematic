@@ -230,28 +230,39 @@ that presented it notifies "Work to accept: <title>".
 ### `POST /link/:chat/chain`
 
 A chain of workflows (`hub/src/chains.ts`): Claude drafts one with the plugin's `chain_plan {title, goal, base?, steps:
-[{title, brief}]}`, which posts that here. The plugin offers it beside `work_ready`, and the hub allows it with
-`--allowedTools`; it never asks. The hub refuses (400 `{error}`) a draft without a title, a goal or a step, with more
-than 20 steps, or onto a branch the remote does not have (`git ls-remote`; without `base`, the branch the workflow
-builds on). Otherwise it keeps the draft in place of the draft it made before, and answers 200 `{text}`.
+[{title, brief, after?}]}`, which posts that here. `after` is the steps it comes after, by number (1 is the first), each
+before it in the list, so no two can wait on each other; without it, the step before it. The plugin offers it beside
+`work_ready`, and the hub allows it with `--allowedTools`; it never asks. The hub refuses (400 `{error}`) a draft without
+a title, a goal or a step, with more than 20 steps, with a step after one that is not before it, or onto a branch the
+remote does not have (`git ls-remote`; without `base`, the branch the workflow builds on). Otherwise it keeps the draft in
+place of the draft it made before, and answers 200 `{text}`.
 
-The person starts it in the project's Workflows (below). The hub then runs it, one step at a time, looking again on a
-step's events and every 30 seconds: a step gets a workflow made from `<remote>/<base>` as fetched then (`POST`'s
-`base`, settled), in `--permission-mode auto`, titled as the step, with its prompt typed in: where it stands, that it
-runs unattended, the goal, each step before it with its pull request and Claude's summary, its brief and the steps
-after it. While the chain runs, the step's `AskUserQuestion` is answered with the options marked `(Recommended)`, or
-the first, and its `ExitPlanMode` approved; any other request waits for the person, who is notified, and its turns
-notify nobody. Work it presents is accepted (as `…/works/:work/accept`) once its pull request is open, mergeable and
-its checks pass, or there are none after 90 seconds; failing checks, conflicts, and a branch moved with Claude at rest
-are sent back (as `…/return`), three times at most. A step whose turn ends on what it left running (`turn.end`'s
-`waits`: a gate in the background, say) is woken by it, and the chain waits; the idle stop leaves that step running.
+The person starts it in the project's Workflows (below). The hub then runs it, looking again on a step's events and every
+30 seconds. A step starts once every step it comes after is accepted, the first in the list first, while fewer than
+`atOnce` are at work (one that waits for the person, below, does not count). It gets a workflow made from
+`<remote>/<base>` as fetched then (`POST`'s `base`, settled), in `--permission-mode auto`, titled as the step, with its
+prompt typed in: where it stands, that it runs unattended, the goal, each step accepted so far with its pull request and
+Claude's summary, its brief, the steps that may run beside it (with the word to merge `base` in before its last check) and
+the steps after it. While the chain runs, the step's `AskUserQuestion` is answered with the options marked
+`(Recommended)`, or the first, and its `ExitPlanMode` approved; any other request waits for the person, who is notified,
+and its turns notify nobody.
+
+Work a step presents is accepted (as `…/works/:work/accept`), one step at a time, once its pull request is open, mergeable
+and its checks pass, or there are none after 90 seconds, and its head has the merge commit of every step accepted that it
+does not come after (`git merge-base --is-ancestor`). Lacking one, it is sent back (as `…/return`) to merge `base` in,
+check the two together and present it again: once for each merge, which counts as no failure. Failing checks, conflicts, a
+branch moved with Claude at rest, and a merge it was told of and still lacks are sent back three times at most. A step
+whose turn ends on what it left running (`turn.end`'s `waits`: a gate in the background, say) is woken by it, and the
+chain waits; the idle stop leaves that step running.
+
 A step whose turn ends without its work and with nothing left running, or that waited two hours on what it left running
-with nothing waking it, a pull request closed, a failed accept or a step that cannot start pause the chain with a
-`reason`, a notice in the step's chat and a notification. A chain paused so goes on by itself as its step does: a
-main-loop `turn.start` (the person answered it, or its background work woke it) or its work presented, with a notice
-in the step's chat. Once its work is accepted, by the chain or by the person in the app, the step's claude stops and the
-next starts; after the last the chain is done. A chain the person paused takes in its step's work accepted in the app,
-and stays paused.
+with nothing waking it, a pull request closed, a failed accept or a step that cannot start pause that step with a
+`reason`, a notice in its chat and a notification; what does not come after it goes on. A chain whose every step that
+could go on waits so reads as `paused`. The step goes on by itself as its chat does: a main-loop `turn.start` (the person
+answered it, or its background work woke it) or its work presented, with a notice in the chat. Once its work is accepted,
+by the chain or by the person in the app, the step's claude stops and what waited for it starts; after the last the chain
+is done. A chain the person paused starts and accepts nothing, takes in its steps' work accepted in the app, and stays
+paused.
 
 ## Hub → claude
 
@@ -304,11 +315,11 @@ All routes live under `/api`. Every request that changes something needs `X-CI: 
 | `GET /api/chats/:id/works/:work` | where the work's pull request stands now: `{state: open\|closed\|merged, checks: passing\|failing\|running\|none, mergeable: yes\|conflicts\|unknown, draft, moved}` |
 | `POST /api/chats/:id/works/:work/accept` | `{}`: accepts the open work, answering the chat (below) |
 | `POST /api/chats/:id/works/:work/return` | `{note}` (required): sends it back, typing `Not accepted yet: <note>` into the chat as the person's message |
-| `GET /api/projects/:id/chains` | the project's chains, newest first: `{id, projectId, chatId, title, goal, base, state: draft\|running\|paused\|done\|stopped, reason, steps: [{title, brief, issue?, chatId, accepted: {pull, summary}\|null, returned, state: waiting\|working\|asking\|presented\|accepted\|dropped}], at}` (`chatId`: the workflow that drafted it, null for a milestone's; `issue`: the issue a milestone's step does) |
-| `GET /api/projects/:id/chains/milestones/:number` | New chain: `{milestone: {number, title}, packages: [{number, title, url, labels, after: [{number, name, open}], picked}]}`, the milestone's open issues (of its first 100) in order: each after the issues of the milestone it names on a line `After:`, `Depends on:`, `Blocked by:` or `Requires:` (by `#12` or by the first word of their title where that is a name, as `m3.2-b3`) or GitHub's issue dependencies name; of those ready, the one with the longest line after it first, then the one after the issue before it, then by name. `picked`: offered, where no `question` label and, where the milestone names its issues so, a name |
-| `POST /api/projects/:id/chains` | New chain: `{milestone, issues: [number], base}`: the milestone's issues, read again, each open and of it, at most 20, as the steps in that order (title: the issue's; brief: do issue #N as it says), onto `base` (checked as `chain_plan`'s), running at once; the goal is the milestone's description. Refused while a chain runs or is paused onto that branch in the project. Answers the chain as listed above |
-| `PATCH /api/chains/:id` | `{title?, goal?, steps?: [{title, brief}]}`: a draft's changes, answering the chain |
-| `POST /api/chains/:id/{start,pause,resume,stop,discard}` | `{}`: starts a draft (its first step at once; not one without steps, nor while another chain runs onto its branch), pauses or resumes a running chain (resumed, a step at rest without its work is told to go on; one the chain paused by itself also goes on as its step does, above), stops it: the steps not started are dropped, the one at work stays a workflow as any; or discards a draft, its workflow staying. A chain kept as `planning` (New chain once planned in a workflow) reads as a draft without steps |
+| `GET /api/projects/:id/chains` | the project's chains, newest first: `{id, projectId, chatId, title, goal, base, state: draft\|running\|paused\|done\|stopped, atOnce, steps: [{title, brief, issue?, after: [number], chatId, accepted: {pull, summary, merged}\|null, returned, told, reason, state: waiting\|working\|asking\|presented\|paused\|accepted\|dropped}], at}` (`chatId`: the workflow that drafted it, null for a milestone's; `issue`: the issue a milestone's step does; `after`: the steps it comes after, by number; `atOnce`: how many run at the same time, at most; `reason`: why the step paused by itself; `told`: the steps accepted beside it that it was told to merge in) |
+| `GET /api/projects/:id/chains/milestones/:number` | New chain: `{milestone: {number, title}, packages: [{number, name, title, url, labels, after: [{number, name, open}], says, picked}]}`, the milestone's open issues (of its first 100) in order: each after the issues of the milestone it names on a line `After:`, `Depends on:`, `Blocked by:` or `Requires:` (by `#12` or by their `name`, the first word of their title where that is one, as `m3.2-b3`; not those the line says it goes before, nor its own parts that "wait for" one) or GitHub's issue dependencies name; `After: every other package` is all open ones offered but those after it. `says`: whether it says so at all, `After: nothing` included; one that does not is put after the step before it; of those ready, the one with the longest line after it first, then the one after the issue before it, then by name. `picked`: offered, where no `question` label and, where the milestone names its issues so, a name |
+| `POST /api/projects/:id/chains` | New chain: `{milestone, steps: [{issue, after?: [issue]}], atOnce?, base}`: the milestone's issues, read again, each open and of it, at most 20, as the steps in that order (title: the issue's; brief: do issue #N as it says), each after the issues named, which stand before it (without `after`, the one before it), at most `atOnce` at the same time (1 to 6; 3), onto `base` (checked as `chain_plan`'s), running at once; the goal is the milestone's description. Refused while a chain runs or is paused onto that branch in the project. Answers the chain as listed above |
+| `PATCH /api/chains/:id` | `{title?, goal?, steps?: [{title, brief, after?}], atOnce?}`: a draft's changes; of a chain running or paused, `atOnce` alone. Answers the chain |
+| `POST /api/chains/:id/{start,pause,resume,stop,discard}` | `{}`: starts a draft (its first step at once; not one without steps, nor while another chain runs onto its branch), pauses or resumes a running chain (resumed, a step at rest without its work is told to go on; of a chain still running, the steps that paused by themselves, which also go on as their chats do, above), stops it: the steps not started are dropped, those at work stay workflows as any; or discards a draft, its workflow staying. A chain kept as `planning` (New chain once planned in a workflow) reads as a draft without steps |
 | `GET /api/usage?days=` | `{limits, days: [{day, projectPath, turns, …tokens}]}` |
 | `GET /api/projects/:id/tree?path=` | a folder: `{path, entries: [{name, kind: dir\|file, link?, ignored?}], truncated?}` |
 | `GET /api/projects/:id/file?path=` | `{path, size, modifiedAt, kind: text\|binary\|image, text?, truncated?}` (the first MiB) |
@@ -488,8 +499,8 @@ When a main-loop `turn.end` arrives, the hub sends a notification to every devic
   visible, focused and had a key, click, touch or scroll in the last two minutes. It renews that every 20 s and says
   `null` once that stops being true (with `keepalive`, so it still goes as the page hides). The hub forgets a word
   that is not renewed within 45 s;
-- the chat is the step a running chain is at, which nobody attends. The chain notifies instead: a request its step
-  makes that the chain does not answer, the chain paused by itself, and the chain done.
+- the chat is a step a running chain is at, which nobody attends. The chain notifies instead: a request its step
+  makes that the chain does not answer, a step paused by itself, and the chain done.
 
 A message is a Web Push message: the JSON is encrypted for the device (RFC 8291, `aes128gcm`) and the request is
 signed with the hub's key (VAPID, RFC 8292; `pushSubject` is its `sub`). The hub makes that key at its first start and

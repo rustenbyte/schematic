@@ -31,8 +31,8 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
 - **Made for the Mac, and it runs on Windows.** Code the Mac runs changes for Windows only by a switch on the platform
   (`process.platform === 'win32'`, `sys.platform`), and the Mac's side of the switch stays the code as it is. What only
   Windows uses is a file of its own, loaded there only (`await import`). A test that cannot run on Windows as written
-  changes on its Windows side only. The checks run on both in CI (`.github/workflows/checks.yml`): a change made on one
-  platform is not done until they pass on the other.
+  changes on its Windows side only. The checks run on the machine the work is done on, never on GitHub (no Actions): a
+  change to what differs between the two says in its pull request which platform it was not checked on.
 
 - **Personal subscription only.** Chats are the unmodified interactive `claude` in tmux, connected through our own
   plugin. Don't use the Agent SDK, an API key, or code from other UIs (no ui-feedback, no CloudCLI).
@@ -102,14 +102,17 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
     moved in place onto the branch the work builds on, as the chat's Claude chooses it from the request
     (`workflow_base`; the chat's `base`, which its PR goes into), named after the chat, put away when it is archived
     (if nothing would be lost) and made again when it is opened.
-  - `chains.ts`: chains of workflows: a milestone's packages, planned already, run one after another onto one branch (a
-    release branch), each in a workflow of its own, unattended. New chain makes one of a milestone's open issues, in
-    the order they say they come after each other (`packagesOf`: `After:` lines, GitHub's blocked by), and starts it
-    (`run`); a workflow asked to drafts one of other work (`chain_plan`), which the person starts in the project's
-    Workflows. A step's questions take the recommended option and its plan is approved (it hears `permission.ask` and
-    answers through `Chats.answer`); its work is accepted once its checks pass, failing checks and conflicts go back
-    to it (the gate's `sendBack`); a step that stops without its work, or a request auto mode leaves, waits for the
-    person. Kept in the store's key-value table; each look works out where a step stands, so a restart loses nothing.
+  - `chains.ts`: chains of workflows: a milestone's packages, planned already, run onto one branch (a release branch),
+    each in a workflow of its own, unattended: a step starts once the steps it comes `after` are accepted, at most
+    `atOnce` at the same time. New chain makes one of a milestone's open issues, each after those it says (`packagesOf`:
+    `After:` lines, GitHub's blocked by; one that does not say follows the step before it), and starts it (`run`); a
+    workflow asked to drafts one of other work (`chain_plan`), which the person starts in the project's Workflows. The
+    plugin tells every Claude on GitHub the notation (`PLANNING_PACKAGES`): change the two together. A step's questions
+    take the recommended option and its plan is approved (it hears `permission.ask` and answers through `Chats.answer`);
+    its work is accepted once its checks pass, one step at a time and never without what went in beside it (`lacking`: it
+    goes back to merge that in and check again); failing checks and conflicts go back to it (the gate's `sendBack`). A
+    step that stops without its work, or a request auto mode leaves, waits for the person, and the rest goes on. Kept in
+    the store's key-value table; each look works out where the steps stand, so a restart loses nothing.
   - `markup.ts`: the person's marks on an app, sent (`POST /api/chats/:id/markup`): checked, worded as one message of
     theirs, kept for `app_view` with `mark` to tell one in full, and the picture of a drawing kept in the chat's
     `shots/` folder (its newest 12, gone with the chat; claude may read it by a rule in `--allowedTools`, not `--add-dir`, which asks to trust it at each start).
@@ -142,11 +145,12 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
     `Attached:` lines back out of a message, and `chat/attached-files.ts` shows them under it.
   - `chat/work-card.ts`: work to accept: Claude's summary, the PR and its checks, the change on the schema, Claude's
     walk, Accept changes (no key: a stray letter must never merge) and Send back (N).
-  - `pages/chains.ts`: the chains in a project's Workflows: a draft to change (title, goal, steps) and start or
-    discard, then each step's state in words with one mark and its workflow, with Pause, Resume and Stop (asked
-    first). `pages/new-chain.ts`: New chain, beside New workflow: a milestone, its open issues as the steps in order
-    (in or out, moved), and the branch; Start chain. Nothing of a chain is anywhere else in the app: its steps are
-    workflows as any.
+  - `pages/chains.ts`: the chains in a project's Workflows: a draft to change (title, goal, steps, what each comes
+    after) and start or discard, then each step's state in words with one mark and its workflow, with Pause, Resume and
+    Stop (asked first). `pages/new-chain.ts`: New chain, beside New workflow: a milestone, its open issues as the steps
+    (in or out, moved, after which), how many at the same time, and the branch; Start chain. `pages/chain-order.ts`:
+    the order's pure logic, and the rail that draws it as a git graph; `pages/chain-steps.ts`: that rail and "after …" as
+    the lists show them. Nothing of a chain is anywhere else in the app: its steps are workflows as any.
   - `pages/chat.ts`: the chat view.
   - `chat/*`: the chat's parts.
   - `files/*` and `pages/files.ts`: the code browser (tree, viewer, ⌘P, search), also the chat's Files panel.

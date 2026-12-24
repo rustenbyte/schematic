@@ -304,6 +304,10 @@ test('a worktree chat on GitHub hears to put its finished work to the person, wh
   expect(told).toContain('work_ready')
   expect(told).toContain('Never merge it yourself')
   expect(told).not.toContain('leave merging to the person')
+  // And how a milestone's packages say what they come after, which New chain reads.
+  const planning = (await $.classic.SessionStart({ source: 'startup' } as never)).additionalContext?.[3] ?? ''
+  expect(planning).toContain('`After: nothing`')
+  expect(planning).toContain('run at the same time')
 })
 
 test('work_ready is there for a worktree chat on GitHub only, never asks, and says what the hub said', async ($, on) => {
@@ -376,7 +380,7 @@ test('chain_plan is there beside work_ready, never asks, and says what the hub s
   const w = world(on, { project: '/tmp/project', github: 'acme/shop', permission: { allow: false }, during: async () => void engine++ })
   await $.session.start(start)
   expect(w.registered).toContain('chain_plan')
-  const steps = [{ title: 'Passkeys', brief: 'Add passkeys.' }]
+  const steps = [{ title: 'Passkeys', brief: 'Add passkeys.', after: [] }]
   await $.tool.call({ tool: 'mcp__hub-link__chain_plan', tool_use_id: 'c1', title: 'M1', goal: 'Passkeys.', base: 'release/1', steps } as never)
   await $.tool.call({ tool: 'mcp__hub-link__chain_plan', tool_use_id: 'c2', title: 'M1', goal: 'Passkeys.', steps: [] } as never)
   expect(engine).toBe(0)

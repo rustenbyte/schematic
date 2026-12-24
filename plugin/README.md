@@ -28,7 +28,8 @@ What it does:
 - With `CI_PROJECT`, tells Claude it works in a worktree of its own, never in the project folder, and gives it
   `workflow_base`: a new workflow chooses first the branch its work builds on, and the hub moves the worktree there.
   With `CI_GITHUB` too, finished work is put to the person with `work_ready`, and a chain of workflows is drafted for
-  them with `chain_plan`: steps the hub runs one after another, each in a workflow of its own.
+  them with `chain_plan`: steps the hub runs, each in a workflow of its own once those it comes after are merged. Claude
+  also hears how the packages of a milestone say what they come after (`After: m4-b1`), for the app's New chain.
 - With `CI_SCHEMATIC`, gives Claude schematic's read-only queries as tools, and the project's schema in the app:
   `map_show` shows the person parts of it, `map_view` tells what they have in sight there. The hub answers both.
 
