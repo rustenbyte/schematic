@@ -100,6 +100,8 @@ export class Live {
   /** One work goes live at a time. */
   private queue: Promise<void> = Promise.resolve()
   private stopping = false
+  /** How many wait for what runs to be brought up, or have it brought up now. */
+  private going = 0
 
   constructor(store: Store, chats: Chats, options: LiveOptions) {
     this.store = store
@@ -133,6 +135,11 @@ export class Live {
     return this.running !== null
   }
 
+  /** Whether what runs is being brought up to the folder now, which may restart the hub, or the hub is stopping for it. */
+  get busy(): boolean {
+    return this.going > 0 || this.stopping
+  }
+
   /** Whether a project is the folder this hub runs from. */
   owns(projectPath: string): boolean {
     return this.running !== null && real(projectPath) === this.repo
@@ -154,7 +161,8 @@ export class Live {
 
   /** One at a time: a work and Reload newest at once wait for each other, and the second finds nothing left to do. */
   private bringUp(work: Work | undefined): Promise<LiveState> {
-    const next = this.queue.then(() => this.update(work))
+    this.going++
+    const next = this.queue.then(() => this.update(work)).finally(() => this.going--)
     this.queue = next.then(
       () => undefined,
       () => undefined,

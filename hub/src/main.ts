@@ -46,7 +46,6 @@ const live = new Live(store, chats, { repo: resolve(import.meta.dirname, '../..'
 await live.open()
 // The gate a chat's finished work passes: the person accepts it (the hub merges it) or sends it back.
 const acceptance = new Acceptance(store, chats, github, maps, live)
-acceptance.open()
 const push = new Push(store, config.pushSubject)
 // Chains of workflows, run unattended: a step's turns tell nobody, the chain tells what needs the person.
 const chains = new Chains(store, chats, acceptance, { github, notify: (notice) => void push.notify(notice) })
@@ -60,10 +59,12 @@ const web = await site.listen()
 // GitHub in sight is read again after a turn and every two minutes: only while the app is open somewhere.
 github.follow(chats, (path) => site.watched() && surfaces.open(path, 'github'))
 chains.open()
+acceptance.open()
 console.log(`schematic hub on http://127.0.0.1:${config.port} (plugin link ${chats.socketPath})`)
 
 // The chats keep running in tmux when the hub stops; the next hub finds them again.
 const shutdown = () => {
+  acceptance.close()
   void chains.close()
   void chats.close()
   maps.close()

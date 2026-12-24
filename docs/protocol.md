@@ -50,7 +50,8 @@ plugin's events, the hub stores:
   into, base, head, pull: {number, url, title}, commits: [{sha, subject}], files: [{path, from?, status, added,
   removed}], more: {commits, files}}`, `work.map{workId, base, head, top, focus, sheets}` or `work.map{workId, error}`,
   `work.accepted{workId, merged, deleted, checkout}` (`checkout` is `{updated: true, head}` or `{updated: false,
-  reason}`), `work.failed{workId, error}` (accepting it failed; it stays open), `work.returned{workId, note}` and
+  reason}`), `work.failed{workId, error}` (accepting it failed; it stays open), `work.returned{workId, note, conflicts?}`
+  (`conflicts`, a list of files, where the hub sent it back itself: it conflicts with the branch it goes into) and
   `work.superseded{workId, by}`. A work of schematic itself, accepted into the folder the hub runs from, then records
   how far schematic came with it, each step replacing the last: `work.live{workId, state: 'building'}`,
   `{state: 'restarting', built}`, `{state: 'live', built, head}`, `{state: 'manual', built, reason}` (a hub launchd
@@ -212,7 +213,8 @@ project is on GitHub (`CI_GITHUB`), and the hub allows it with `--allowedTools`;
 The hub refuses (400 `{error}`, said so Claude can act on it) work that is not whole: no worktree, changes not
 committed (`.claude/settings.local.json` aside), a detached head, no remote, the branch not pushed or not at the commit
 checked out, no open pull request for it at that commit, a pull request into another branch than the one the workflow
-builds on (`base`), or nothing beyond the branch it goes into. Otherwise it keeps
+builds on (`base`), nothing beyond the branch it goes into, or conflicts with that branch as fetched now (`git
+merge-tree --write-tree`; the refusal names the files and says to merge the branch in). Otherwise it keeps
 the work in `works` (its `base`, the merge base with the pull request's base branch, and `head`, the commit
 presented), stands the chat's open work before it aside (`work.superseded`), records `work.ready` with up to 50 commits
 and 300 files, and answers 200 `{text}`: what was put to the person, and that Claude ends its turn and never merges.
@@ -223,6 +225,14 @@ It then compares `base` and `head` on the project's map: it scans each commit no
 holds every change). Without a map it records why. The engine counts code changed line by line (git's diff of the
 two states) as well as structure: whatever holds a changed line is changed, its function, its class or module and
 each container above them; a sheet counts the changes inside it, and draws a neighbour holding changed code changed.
+
+After each accept, at its start and every minute, the hub looks whether the open works still merge: it fetches the branch
+each goes into and merges the two in git's store (nothing is checked out). One that conflicts, whose pull request is
+open and GitHub does not call mergeable, it sends back itself: `work.returned` with `conflicts`, and a message typed into
+the chat (`From schematic, not the person, …`; a stopped chat is started for it) to merge the branch in, resolve the
+conflicts, check and present again. It leaves a chat at work, waiting or with messages queued until it rests, an archived
+one, and a step a running chain sees to; and it does not look while schematic goes live, as a hub that restarts forgets
+its queued messages. A git older than 2.38 cannot tell: there GitHub's `mergeable` alone decides, for work already open.
 
 The chat's `review` is `{workId, title, at}` while it has open work: it counts as waiting for the person, and the turn
 that presented it notifies "Work to accept: <title>".

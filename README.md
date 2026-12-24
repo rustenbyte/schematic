@@ -132,7 +132,9 @@ hub ─ 127.0.0.1:4410…4419  a port of its own for each chat's running app (it
   holds Claude's summary, the commits and files, the pull request's checks, the change on the schema (the default
   branch and the work's branch scanned and compared) and what Claude showed you while finishing, the app included.
   **Accept changes** merges the pull request at the commit you were shown and brings the project's folder up to date;
-  **Send back** (N) tells Claude what to change, as your own message. Claude never merges. Work on schematic itself
+  **Send back** (N) tells Claude what to change, as your own message. Claude never merges. Conflicts resolve themselves:
+  work that conflicts with the branch it goes into is not put to you, and where that branch moves on while a card waits,
+  schematic has Claude merge it in, resolve the conflicts and present the work again. Work on schematic itself
   goes live as it is accepted: the hub rebuilds its web app where that changed and restarts where its own code did,
   and the card says when schematic runs it. **Reload newest** (under Version) does the same for whatever is in the
   hub's folder, then reloads the app.
