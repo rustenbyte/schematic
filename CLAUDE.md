@@ -31,8 +31,8 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
 - **Made for the Mac, and it runs on Windows.** Code the Mac runs changes for Windows only by a switch on the platform
   (`process.platform === 'win32'`, `sys.platform`), and the Mac's side of the switch stays the code as it is. What only
   Windows uses is a file of its own, loaded there only (`await import`). A test that cannot run on Windows as written
-  changes on its Windows side only. The checks run on both in CI (`.github/workflows/checks.yml`): a change made on one
-  platform is not done until they pass on the other.
+  changes on its Windows side only. The checks run on the machine the work is done on, never on GitHub (no Actions): a
+  change to what differs between the two says in its pull request which platform it was not checked on.
 
 - **Personal subscription only.** Chats are the unmodified interactive `claude` in tmux, connected through our own
   plugin. Don't use the Agent SDK, an API key, or code from other UIs (no ui-feedback, no CloudCLI).
