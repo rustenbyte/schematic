@@ -11,38 +11,52 @@ import type { Store } from './store.ts'
 import { remoteOf } from './worktrees.ts'
 
 /**
- * Chains of workflows: a milestone's packages, planned already, run one after another onto one branch (a release
- * branch), each in a workflow of its own with a fresh context, unattended.
+ * Chains of workflows: a milestone's packages, planned already, run in the order they need each other onto one branch (a
+ * release branch), each in a workflow of its own with a fresh context, unattended. Those that do not need each other run
+ * at the same time.
  *
  * The person makes one with New chain in the project's Workflows: a milestone on GitHub, whose open issues are its
- * packages, in the order they say they come after each other (`After: m3.2-b3`, `Depends on #12`, or GitHub's own
- * "blocked by"); they choose which, in what order, and the branch, and it starts. Claude drafts one in a workflow asked
- * to, too (`chain_plan`): the person changes that draft in the project's Workflows and starts it. Each step then gets
- * a workflow made on the chain's branch as it stands, in auto permission mode, with its brief typed in (a package's:
- * its issue), and what the steps before it did. While the chain runs, a step's questions take the option
- * Claude marked (Recommended), or the first, and its plan is approved; any other request waits for the person, who is
- * told. Its work, presented as any (`work_ready`), is accepted once its pull request's checks pass, which merges it
- * into the branch and starts the next step; failing checks and conflicts go back to it, a few times. A step whose turn
- * ends on work it left running (a gate in the background, say) is woken by that work, and the chain waits for it. A step
- * that ends its turn without presenting its work, and with nothing left running, pauses the chain: the person answers
- * in its workflow, and the chain goes on as its step does. Its work accepted in the app counts as the chain's own.
+ * packages, each saying which it comes after (`After: m3.2-b3, m3.2-b4`, `Depends on #12`, or GitHub's own "blocked
+ * by"); they choose which, what each comes after, how many at once, and the branch, and it starts. Claude drafts one in
+ * a workflow asked to, too (`chain_plan`): the person changes that draft in the project's Workflows and starts it.
  *
- * Chains are kept in the hub's key-value store. Each look at a running or paused chain works out from its step's
- * workflow where it stands, so it goes on after the hub restarts (schematic's own accepted work restarts it).
+ * A step starts once the steps it comes after are accepted, as many at once as the chain allows, the first in the list
+ * first. It gets a workflow made on the chain's branch as it stands, in auto permission mode, with its brief typed in (a
+ * package's: its issue), what the steps before it did, and which steps run beside it. While the chain runs, a step's
+ * questions take the option Claude marked (Recommended), or the first, and its plan is approved; any other request waits
+ * for the person, who is told. Its work, presented as any (`work_ready`), is accepted once its pull request's checks
+ * pass, which merges it into the branch and starts what waited for it; failing checks and conflicts go back to it, a few
+ * times.
+ *
+ * The chain merges one step at a time, and never work that was checked without what went in beside it: a step whose
+ * branch lacks another's merge is sent back to merge the chain's branch in, check the two together and present it again.
+ * That is what a merge queue does, with the step's own Claude as the one that checks: a project may have no checks on
+ * GitHub.
+ *
+ * A step whose turn ends on work it left running (a gate in the background, say) is woken by that work, and the chain
+ * waits for it. A step that ends its turn without presenting its work, and with nothing left running, pauses for the
+ * person, and what comes after it waits; the rest of the chain goes on. The person answers in its workflow, and it goes
+ * on as they do. Its work accepted in the app counts as the chain's own.
+ *
+ * Chains are kept in the hub's key-value store. Each look at a running or paused chain works out from its steps'
+ * workflows where they stand, so it goes on after the hub restarts (schematic's own accepted work restarts it).
  */
 
 const exec = promisify(execFile)
 
 const KEY = 'chains'
 const STEPS_LIMIT = 20
+/** How many steps run at the same time unless the person says, and at most: each is a claude and its checks on this machine. */
+const AT_ONCE = 3
+const AT_ONCE_LIMIT = 6
 const TITLE_LIMIT = 200
 const TEXT_LIMIT = 20_000
 /** How much of each step's summary the steps after it are told. */
 const SUMMARY_TOLD = 1_200
-/** How often a step's work goes back to it (failing checks, conflicts) before the chain pauses instead. */
+/** How often a step's work goes back to it (failing checks, conflicts) before it pauses instead. */
 const RETURNS = 3
 const RECOMMENDED = /\(recommended\)/i
-/** How long a step at rest waits on what it left running, which never woke it, before the chain pauses for the person. */
+/** How long a step at rest waits on what it left running, which never woke it, before it pauses for the person. */
 const WAIT_MS = 2 * 60 * 60_000
 /** How much of a milestone's description every step reads, as the chain's goal. */
 const GOAL_LIMIT = 4_000
@@ -55,12 +69,18 @@ export type ChainStep = {
   brief: string
   /** The issue it does, for a package of a milestone. */
   issue?: number
+  /** The steps it comes after, by number (1 is the first), each before it in the list: it starts once all are accepted. */
+  after: number[]
   /** The step's workflow, once it started. */
   chatId: string | null
-  /** Its pull request and Claude's summary of it, once accepted. */
-  accepted: { pull: number; summary: string } | null
+  /** Its pull request, Claude's summary of it and the commit that merged it, once accepted. */
+  accepted: { pull: number; summary: string; merged: string | null } | null
   /** How often its work went back to it. */
   returned: number
+  /** The steps accepted while it was at work that it was told to merge in, by number. */
+  told: number[]
+  /** Why it paused by itself: it waits for the person, and the rest of the chain goes on. */
+  reason: string | null
 }
 
 export type Chain = {
@@ -73,15 +93,16 @@ export type Chain = {
   goal: string
   /** The branch every step builds on and goes into. */
   base: string
+  /** `paused` by the person; one whose every step waits for them reads as paused too (`view`). */
   state: ChainState
-  /** Why it paused by itself. */
-  reason: string | null
   steps: ChainStep[]
+  /** How many of its steps run at the same time, at most. */
+  atOnce: number
   at: number
 }
 
 /** Where a step stands, as the app shows it. */
-export type StepState = 'waiting' | 'working' | 'asking' | 'presented' | 'accepted' | 'dropped'
+export type StepState = 'waiting' | 'working' | 'asking' | 'presented' | 'paused' | 'accepted' | 'dropped'
 export type ChainView = Omit<Chain, 'steps'> & { projectId: string; steps: (ChainStep & { state: StepState })[] }
 
 export type ChainsOptions = {
@@ -95,7 +116,7 @@ export type ChainsOptions = {
   quietMs?: number
   /** After a step's turn ends, before the chain looks whether it presented its work. */
   settleMs?: number
-  /** How long a step at rest waits on what its turn left running before the chain pauses. */
+  /** How long a step at rest waits on what its turn left running before it pauses. */
   waitMs?: number
 }
 
@@ -122,16 +143,20 @@ export function recommended(input: unknown): string[] | undefined {
 /** An open issue of a milestone, offered as a step of its chain, where it comes in the order the issues give. */
 export type ChainPackage = {
   number: number
+  /** What the packages after it name it by: `m3.2-b3`, else `#12`. */
+  name: string
   title: string
   url: string
   labels: string[]
   /** The issues of the milestone it comes after, as it says or GitHub does; `open`: not done yet. */
   after: { number: number; name: string; open: boolean }[]
+  /** Whether it says what it comes after, if only `After: nothing`; one that does not follows the step before it. */
+  says: boolean
   /** Offered as work: named as a package (`m3.2-b3 …`), where its milestone names them so, and no question. */
   picked: boolean
 }
 
-/** What a milestone's chain is made of: the milestone, and its open issues as packages, in order. */
+/** What a milestone's chain is made of: the milestone, and its open issues as packages, each after those it needs. */
 export type ChainPackages = { milestone: { number: number; title: string }; packages: ChainPackage[] }
 
 /** The name a package goes by: the first word of its title where it is one (`m3.2-b3`, `WP-12`, `B1`), else `#12`. */
@@ -143,13 +168,29 @@ export function packageName(issue: Pick<MilestoneIssue, 'number' | 'title'>): st
 
 /** A line that says what an issue comes after: `After: m3.2-o2`, `**Depends on:** #12`, `Blocked by #12`. */
 const AFTER_LINE = /^[\s>*+-]*(?:\*\*|__)?(?:after|depends on|blocked by|requires)(?:\*\*|__)?(?:\s*:|(?=\s+#\d))(.*)$/gim
+/** What such a line says comes later, up to the end of its sentence: "It merges before m4-u4, which adds to it." */
+const BEFORE_OTHERS = /\bbefore\b.*?(?=\.\s|$)/gi
+/** Parts of the package itself that wait: "#569, #522 and #525 wait for m4-d2" comes after m4-d2 alone. */
+const OWN_PARTS = /(?:#\d+(?:\s*,\s*|\s+and\s+)?)+\s*waits?\s+for\b/gi
+/** The last package, which names no other: `After: every other package`. */
+const EVERY_OTHER = /\b(?:every|all)\s+(?:the\s+)?(?:others?\b|(?:other\s+)?(?:work\s+)?(?:packages?|issues?|steps?)\b)/i
+/** One that can start right away: `After: nothing`. */
+const NOTHING = /^[\s*_]*(?:(?:nothing|none)\b|[-–—]\s*$)/i
 
 const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-/** The issues of the milestone one says it comes after, and those GitHub says block it. */
-function afterOf(issue: MilestoneIssue, all: readonly MilestoneIssue[]): number[] {
+/** What an issue says it comes after: issues of the milestone, every other package, or nothing; or it does not say. */
+type Said = { after: number[]; every: boolean; says: boolean }
+
+/** What one issue of the milestone says it comes after, and what GitHub says blocks it. */
+function saidOf(issue: MilestoneIssue, all: readonly MilestoneIssue[]): Said {
   const found = new Set(issue.blockedBy)
-  for (const [, said = ''] of issue.body.matchAll(AFTER_LINE)) {
+  let every = false
+  let nothing = false
+  for (const [, line = ''] of issue.body.matchAll(AFTER_LINE)) {
+    const said = line.replaceAll(BEFORE_OTHERS, '').replaceAll(OWN_PARTS, '')
+    if (EVERY_OTHER.test(said)) every = true
+    if (NOTHING.test(said.replace(/^\s*(?:\*\*|__)/, ''))) nothing = true
     for (const [, number] of said.matchAll(/#(\d+)\b/g)) found.add(Number(number))
     for (const other of all) {
       const name = packageName(other)
@@ -157,7 +198,31 @@ function afterOf(issue: MilestoneIssue, all: readonly MilestoneIssue[]): number[
     }
   }
   found.delete(issue.number)
-  return [...found].filter((number) => all.some((other) => other.number === number))
+  const after = [...found].filter((number) => all.some((other) => other.number === number))
+  return { after, every, says: after.length > 0 || every || nothing }
+}
+
+/** Whether an issue is offered as work: named as a package, where its milestone names them so, and no question. */
+function offered(issue: MilestoneIssue, named: boolean): boolean {
+  return (!named || !packageName(issue).startsWith('#')) && !issue.labels.some((label) => /question/i.test(label))
+}
+
+/** What each issue of the milestone comes after: those it says; one after every other package, those open it can. */
+function aftersOf(issues: readonly MilestoneIssue[], named: boolean): Map<number, Said> {
+  const said = new Map(issues.map((issue) => [issue.number, saidOf(issue, issues)]))
+  const leadsTo = (from: number, to: number, seen = new Set<number>()): boolean => {
+    if (from === to) return true
+    if (seen.has(from)) return false
+    seen.add(from)
+    return (said.get(from)?.after ?? []).some((number) => leadsTo(number, to, seen))
+  }
+  for (const [number, one] of said) {
+    if (!one.every) continue
+    // Not one that comes after it, nor another that comes after every other: they would wait on each other.
+    const others = issues.filter((other) => other.state === 'open' && offered(other, named) && said.get(other.number)?.every !== true && !leadsTo(other.number, number))
+    one.after = [...new Set([...one.after, ...others.map((other) => other.number)])]
+  }
+  return said
 }
 
 /**
@@ -169,8 +234,9 @@ function afterOf(issue: MilestoneIssue, all: readonly MilestoneIssue[]): number[
 export function packagesOf(issues: readonly MilestoneIssue[]): ChainPackage[] {
   const open = issues.filter((issue) => issue.state === 'open')
   const isOpen = new Set(open.map((issue) => issue.number))
-  const after = new Map(issues.map((issue) => [issue.number, afterOf(issue, issues)]))
-  const waits = new Map(open.map((issue) => [issue.number, (after.get(issue.number) ?? []).filter((number) => isOpen.has(number))]))
+  const named = open.some((issue) => !packageName(issue).startsWith('#'))
+  const said = aftersOf(issues, named)
+  const waits = new Map(open.map((issue) => [issue.number, (said.get(issue.number)?.after ?? []).filter((number) => isOpen.has(number))]))
   // How long the line of open packages after each is: those first keep the chain moving.
   const depth = new Map<number, number>()
   const depthOf = (number: number, seen: Set<number>): number => {
@@ -198,17 +264,18 @@ export function packagesOf(issues: readonly MilestoneIssue[]): ChainPackage[] {
     ordered.push(next)
     left = left.filter((issue) => issue !== next)
   }
-  const named = open.some((issue) => !packageName(issue).startsWith('#'))
   const packages = ordered.map((issue) => ({
     number: issue.number,
+    name: packageName(issue),
     title: issue.title,
     url: issue.url,
     labels: issue.labels,
-    after: (after.get(issue.number) ?? []).map((number) => {
+    after: (said.get(issue.number)?.after ?? []).map((number) => {
       const other = issues.find((found) => found.number === number) as MilestoneIssue
       return { number, name: packageName(other), open: other.state === 'open' }
     }),
-    picked: (!named || !packageName(issue).startsWith('#')) && !issue.labels.some((label) => /question/i.test(label)),
+    says: said.get(issue.number)?.says === true,
+    picked: offered(issue, named),
   }))
   // Those not offered after the packages: they are no step of the chain unless the person says so.
   return [...packages.filter((found) => found.picked), ...packages.filter((found) => !found.picked)]
@@ -226,9 +293,18 @@ function clip(text: string, limit: number): string {
   return kept.length > limit ? `${kept.slice(0, limit - 1).trimEnd()}…` : kept
 }
 
+/** The steps that come after one, by number: those that name it, and those after them. */
+function comingAfter(steps: readonly Pick<ChainStep, 'after'>[], number: number): Set<number> {
+  const found = new Set<number>()
+  steps.forEach((step, at) => {
+    if (step.after.some((before) => before === number || found.has(before))) found.add(at + 1)
+  })
+  return found
+}
+
 /**
- * What a step's workflow is told first: where it stands in the chain and that it runs unattended, the chain's goal,
- * what the steps before it did, its brief, and the steps still to come.
+ * What a step's workflow is told first: where it stands in the chain and that it runs unattended, the chain's goal, what
+ * the steps before it did, its brief, the steps that may run beside it, and those still to come.
  */
 export function stepPrompt(chain: Pick<Chain, 'title' | 'goal' | 'base' | 'steps'>, index: number): string {
   const step = chain.steps[index]
@@ -239,23 +315,35 @@ export function stepPrompt(chain: Pick<Chain, 'title' | 'goal' | 'base' | 'steps
     'The chain as a whole:',
     chain.goal,
   ]
-  const before = chain.steps.slice(0, index)
+  const all = chain.steps.map((one, at) => ({ ...one, number: at + 1 }))
+  const before = all.filter((one) => one.accepted !== null)
   if (before.length > 0) {
     lines.push('', `Done before this step, and merged into ${chain.base}, which your worktree starts from:`)
-    before.forEach((done, at) => {
-      lines.push(`${at + 1}. ${done.title}${done.accepted === null ? '' : ` (pull request #${done.accepted.pull})`}`)
+    for (const done of before) {
+      lines.push(`${done.number}. ${done.title} (pull request #${done.accepted?.pull})`)
       if (done.accepted?.summary) lines.push(clip(done.accepted.summary, SUMMARY_TOLD))
-    })
+    }
   }
   lines.push('', `This step: ${step.title}`, step.brief)
-  const after = chain.steps.slice(index + 1)
-  if (after.length > 0) {
+  const later = comingAfter(chain.steps, index + 1)
+  const beside = all.filter((one) => one.number !== index + 1 && one.accepted === null && !later.has(one.number))
+  if (beside.length > 0) {
+    lines.push('', `Beside this step, each in a workflow of its own that may run at the same time and goes into ${chain.base} when it is done: leave their work to them.`)
+    for (const one of beside) lines.push(`${one.number}. ${one.title}`)
+  }
+  if (later.size > 0) {
     lines.push('', 'Still to come, each a step of its own: leave their work to them.')
-    after.forEach((later, at) => lines.push(`${index + at + 2}. ${later.title}`))
+    for (const one of all) if (later.has(one.number)) lines.push(`${one.number}. ${one.title}`)
   }
   lines.push(
     '',
-    `When the step is done and checked, open its pull request into ${chain.base} (\`gh pr create --base ${chain.base}\`) and present it with work_ready: the chain accepts it once its checks pass. To wait on something long, a gate say, run it in the background: its end wakes you, and the chain waits for it. If it cannot be done without the person, say why and end your turn with nothing left running: the chain pauses for them.`,
+    ...(beside.length > 0
+      ? [
+          `${chain.base} may move on while you work. Before your last check, merge it in (\`git fetch origin ${chain.base} && git merge origin/${chain.base}\`), so that what you check and present is your work together with theirs: the chain accepts no work that lacks what went in beside it.`,
+          '',
+        ]
+      : []),
+    `When the step is done and checked, open its pull request into ${chain.base} (\`gh pr create --base ${chain.base}\`) and present it with work_ready: the chain accepts it once its checks pass. To wait on something long, a gate say, run it in the background: its end wakes you, and the chain waits for it. If it cannot be done without the person, say why and end your turn with nothing left running: the step pauses for them.`,
   )
   return lines.join('\n')
 }
@@ -266,14 +354,53 @@ function text(value: unknown, what: string, limit: number): string {
   return value.trim()
 }
 
-/** The steps as drafted or changed, each a title and a brief, ready to run. */
+/** A step not started yet. */
+const newStep = (step: Pick<ChainStep, 'title' | 'brief' | 'after' | 'issue'>): ChainStep => ({ ...step, chatId: null, accepted: null, returned: 0, told: [], reason: null })
+
+/**
+ * The steps as drafted or changed, each a title and a brief, ready to run. Each comes after the steps it names by number,
+ * which stand before it in the list, so none can wait on each other; one that does not say, after the step before it.
+ */
 export function stepsOf(value: unknown): ChainStep[] {
   if (!Array.isArray(value) || value.length === 0) throw new UserError('give the chain its steps, in order')
   if (value.length > STEPS_LIMIT) throw new UserError(`a chain has at most ${STEPS_LIMIT} steps: cut the work into fewer, or plan two chains`)
   return value.map((item: unknown, at) => {
-    const step = (item ?? {}) as { title?: unknown; brief?: unknown }
-    return { title: text(step.title, `step ${at + 1} a title`, TITLE_LIMIT), brief: text(step.brief, `step ${at + 1} a brief`, TEXT_LIMIT), chatId: null, accepted: null, returned: 0 }
+    const step = (item ?? {}) as { title?: unknown; brief?: unknown; after?: unknown }
+    return newStep({ title: text(step.title, `step ${at + 1} a title`, TITLE_LIMIT), brief: text(step.brief, `step ${at + 1} a brief`, TEXT_LIMIT), after: afterFrom(step.after, at) })
   })
+}
+
+/** What the step at a place comes after, as asked: numbers of steps before it; without, the step before it. */
+function afterFrom(value: unknown, at: number): number[] {
+  if (value === undefined || value === null) return at === 0 ? [] : [at]
+  if (!Array.isArray(value)) throw new UserError(`say what step ${at + 1} comes after as a list of step numbers: [] for nothing`)
+  for (const number of value as unknown[]) {
+    if (typeof number !== 'number' || !Number.isInteger(number) || number < 1 || number > at) {
+      throw new UserError(at === 0 ? 'step 1 comes first: it can come after no other' : `step ${at + 1} can come after the steps before it only (1${at > 1 ? ` to ${at}` : ''}), not ${JSON.stringify(number)}`)
+    }
+  }
+  return [...new Set(value as number[])].sort((a, b) => a - b)
+}
+
+/** How many steps run at the same time, as asked. */
+function atOnceFrom(value: unknown): number {
+  if (value === undefined) return AT_ONCE
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > AT_ONCE_LIMIT) throw new UserError(`a chain runs 1 to ${AT_ONCE_LIMIT} steps at the same time`)
+  return value
+}
+
+/** A chain as an older schematic kept it, whose steps ran one after another and which paused as a whole. */
+function upgraded(kept: Chain & { reason?: string | null }): Chain {
+  const { reason = null, ...chain } = kept
+  const current = chain.steps.findIndex((step) => step.accepted === null)
+  const halted = chain.state === 'paused' && reason !== null
+  return {
+    ...chain,
+    // Kept while its steps were planned in a workflow, as New chain once did: a draft without them.
+    state: (chain.state as string) === 'planning' ? 'draft' : halted ? 'running' : chain.state,
+    atOnce: chain.atOnce ?? AT_ONCE,
+    steps: chain.steps.map((step, at) => ({ ...step, after: step.after ?? (at === 0 ? [] : [at]), told: step.told ?? [], reason: step.reason ?? (halted && at === current ? reason : null) })),
+  }
 }
 
 function said(error: unknown): string {
@@ -283,8 +410,12 @@ function said(error: unknown): string {
   return told.trim().split('\n').at(-1)?.replace(/^(fatal|error): /, '') ?? ''
 }
 
-/** The step a chain is at: the first not accepted; -1 when all are. */
-const currentOf = (chain: Chain): number => chain.steps.findIndex((step) => step.accepted === null)
+const runs = (chain: Chain): boolean => chain.state === 'running' || chain.state === 'paused'
+/** "step 2 (#8)", "steps 2 (#8) and 4 (#9)". */
+function stepsNamed(chain: Chain, numbers: readonly number[]): string {
+  const named = numbers.map((number) => `${number} (#${chain.steps[number - 1]?.accepted?.pull})`)
+  return `${named.length === 1 ? 'step' : 'steps'} ${named.length === 1 ? named[0] : `${named.slice(0, -1).join(', ')} and ${named.at(-1)}`}`
+}
 
 export class Chains extends EventEmitter<{ chain: [ChainView] }> {
   private readonly store: Store
@@ -340,29 +471,33 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
       .map((chain) => this.view(chain))
   }
 
-  /** Changes a draft: its title, goal and steps, in their order. */
-  edit(id: string, patch: { title?: unknown; goal?: unknown; steps?: unknown }): Promise<ChainView> {
-    return this.serial(id, async () => {
-      if (this.find(id).state !== 'draft') throw new UserError('only a draft changes: stop the chain, and ask Claude for a new one')
-      return this.view(
-        this.update(id, {
-          ...(patch.title === undefined ? {} : { title: text(patch.title, 'the chain a title', TITLE_LIMIT) }),
-          ...(patch.goal === undefined ? {} : { goal: text(patch.goal, 'the goal', TEXT_LIMIT) }),
-          ...(patch.steps === undefined ? {} : { steps: stepsOf(patch.steps) }),
-        }),
-      )
+  /** Changes a draft: its title, goal and steps; and of any chain not over, how many steps run at the same time. */
+  async edit(id: string, patch: { title?: unknown; goal?: unknown; steps?: unknown; atOnce?: unknown }): Promise<ChainView> {
+    const changed = await this.serial(id, async () => {
+      const chain = this.find(id)
+      if (chain.state !== 'draft' && (patch.title !== undefined || patch.goal !== undefined || patch.steps !== undefined)) {
+        throw new UserError('only a draft changes: stop the chain, and ask Claude for a new one')
+      }
+      if (chain.state !== 'draft' && !runs(chain)) throw new UserError('this chain is over already')
+      return this.update(id, {
+        ...(patch.title === undefined ? {} : { title: text(patch.title, 'the chain a title', TITLE_LIMIT) }),
+        ...(patch.goal === undefined ? {} : { goal: text(patch.goal, 'the goal', TEXT_LIMIT) }),
+        ...(patch.steps === undefined ? {} : { steps: stepsOf(patch.steps) }),
+        ...(patch.atOnce === undefined ? {} : { atOnce: atOnceFrom(patch.atOnce) }),
+      })
     })
+    if (changed.state === 'running') this.look(id)
+    return this.view(changed)
   }
 
   /**
-   * Starts a draft, pauses or resumes a running chain, or stops it: the step at work goes on as any workflow. Or
-   * discards a draft: the workflow it was drafted in stays.
+   * Starts a draft, pauses or resumes a running chain, or stops it: the steps at work go on as any workflow. Or
+   * discards a draft: the workflow it was drafted in stays. Resuming takes on the steps that paused by themselves too.
    */
   async act(id: string, action: string): Promise<ChainView> {
     if (action === 'discard') return this.serial(id, async () => this.discard(id))
     await this.serial(id, async () => {
       const chain = this.find(id)
-      const over = chain.state === 'done' || chain.state === 'stopped'
       if (action === 'start') {
         if (chain.state !== 'draft') throw new UserError('this chain has started already')
         if (chain.steps.length === 0) throw new UserError('this chain has no steps: give it some, or discard it')
@@ -370,16 +505,21 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
         this.update(id, { state: 'running' })
       } else if (action === 'pause') {
         if (chain.state !== 'running') throw new UserError('this chain is not running')
-        this.update(id, { state: 'paused', reason: null })
+        this.update(id, { state: 'paused' })
       } else if (action === 'resume') {
-        if (chain.state !== 'paused') throw new UserError('this chain is not paused')
-        this.resumed(chain)
-        const chatId = chain.steps[currentOf(chain)]?.chatId
-        if (chatId && this.resting(chatId) && this.store.openWork(chatId) === undefined) {
-          await this.chats.send(chatId, 'The person resumed the chain: go on with your step, and present it with work_ready when it is done and checked.')
+        const held = chain.steps.flatMap((step, at) => (step.accepted === null && step.reason !== null ? [at] : []))
+        if (chain.state !== 'paused' && (chain.state !== 'running' || held.length === 0)) throw new UserError('this chain is not paused')
+        // One the person paused goes on as a whole; of a running one, the steps that paused by themselves.
+        const again = chain.state === 'paused' ? this.atWork(chain) : this.atWork(chain).filter((at) => held.includes(at))
+        this.update(id, { state: 'running', steps: chain.steps.map((step, at) => (held.includes(at) || again.includes(at) ? { ...step, reason: null, returned: 0 } : step)) })
+        for (const at of again) {
+          const chatId = chain.steps[at]?.chatId as string
+          if (this.resting(chatId) && this.store.openWork(chatId) === undefined && !this.store.hasEvent(chatId, 'work.accepted')) {
+            await this.chats.send(chatId, 'The person resumed the chain: go on with your step, and present it with work_ready when it is done and checked.')
+          }
         }
       } else if (action === 'stop') {
-        if (over) throw new UserError('this chain is over already')
+        if (chain.state === 'done' || chain.state === 'stopped') throw new UserError('this chain is over already')
         this.update(id, { state: 'stopped' })
       } else {
         throw new UserError(`a chain cannot ${action}`)
@@ -396,31 +536,42 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
   }
 
   /**
-   * New chain: the milestone's packages the person chose, in their order, run onto the branch they chose, starting
-   * now. Each step is told its issue; the issues are read again here, so each is one of the milestone's, still open.
+   * New chain: the milestone's packages the person chose, each after those they left it after, run onto the branch they
+   * chose, starting now. Each step is told its issue; the issues are read again here, so each is one of the milestone's,
+   * still open.
    */
   async run(projectPath: string, asked: Record<string, unknown>): Promise<ChainView> {
     const number = asked.milestone
     if (typeof number !== 'number' || !Number.isInteger(number) || number < 1) throw new UserError('a milestone is known by its number')
-    const chosen = asked.issues
-    if (!Array.isArray(chosen) || chosen.length === 0) throw new UserError("choose the milestone's issues the chain does, in order")
+    if (!Array.isArray(asked.steps) || asked.steps.length === 0) throw new UserError("choose the milestone's issues the chain does, in order")
+    const chosen = asked.steps.map((step: unknown) => (step ?? {}) as { issue?: unknown; after?: unknown })
     if (chosen.length > STEPS_LIMIT) throw new UserError(`a chain has at most ${STEPS_LIMIT} steps: run the rest in a chain after it`)
-    if (new Set(chosen).size !== chosen.length) throw new UserError('each issue is one step: choose it once')
+    const places = new Map(chosen.map((step, at) => [step.issue, at + 1]))
+    if (places.size !== chosen.length) throw new UserError('each issue is one step: choose it once')
     if (typeof asked.base !== 'string' || asked.base.trim() === '') throw new UserError('choose the branch every step builds on and goes into')
+    const atOnce = atOnceFrom(asked.atOnce)
     const base = await this.checkBase(projectPath, asked.base.trim())
     this.alone(projectPath, base)
     const read = await this.milestone(projectPath, number)
-    const steps = chosen.map((wanted: unknown): ChainStep => {
-      const issue = read.issues.find((found) => found.number === wanted)
-      if (issue === undefined) throw new UserError(`#${String(wanted)} is not an issue of the milestone ${read.title}`)
+    const steps = chosen.map((wanted, at): ChainStep => {
+      const issue = read.issues.find((found) => found.number === wanted.issue)
+      if (issue === undefined) throw new UserError(`#${String(wanted.issue)} is not an issue of the milestone ${read.title}`)
       if (issue.state !== 'open') throw new UserError(`#${issue.number} is closed: it is done already`)
-      return { title: clip(issue.title, TITLE_LIMIT), brief: packageBrief(issue), issue: issue.number, chatId: null, accepted: null, returned: 0 }
+      // By their issues, as the app knows them; by their numbers in the chain from here on.
+      const before = Array.isArray(wanted.after)
+        ? wanted.after.map((other: unknown) => {
+            const place = places.get(other)
+            if (place === undefined || place > at) throw new UserError(`#${issue.number} comes after #${String(other)}, which is not before it in the chain`)
+            return place
+          })
+        : wanted.after
+      return newStep({ title: clip(issue.title, TITLE_LIMIT), brief: packageBrief(issue), after: afterFrom(before, at), issue: issue.number })
     })
     const goal =
       read.description.trim() === ''
-        ? `The milestone ${read.title} on GitHub: its packages, planned already, one after another.`
+        ? `The milestone ${read.title} on GitHub: its packages, planned already, each after those it needs.`
         : `The milestone ${read.title} on GitHub:\n${clip(read.description, GOAL_LIMIT)}`
-    const chain: Chain = { id: newId(), projectPath, chatId: null, title: read.title, goal, base, state: 'running', reason: null, steps, at: Date.now() }
+    const chain: Chain = { id: newId(), projectPath, chatId: null, title: read.title, goal, base, state: 'running', steps, atOnce, at: Date.now() }
     this.add(chain)
     this.look(chain.id)
     return this.view(chain)
@@ -433,7 +584,7 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
 
   /** Refuses a second chain onto a branch one runs onto: their steps would build on each other's work half done. */
   private alone(projectPath: string, base: string): void {
-    if (this.all().some((chain) => chain.projectPath === projectPath && chain.base === base && (chain.state === 'running' || chain.state === 'paused'))) {
+    if (this.all().some((chain) => chain.projectPath === projectPath && chain.base === base && runs(chain))) {
       throw new UserError(`a chain runs onto ${base} already: let it finish, or stop it first`)
     }
   }
@@ -448,9 +599,10 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
     return view
   }
 
-  /** Whether a chat is the step a running chain is at: nobody attends it, so its turns tell nobody. */
+  /** Whether a chat is a step a running chain is at: nobody attends it, so its turns tell nobody. */
   unattended(chatId: string): boolean {
-    return this.stepOf(chatId)?.chain.state === 'running'
+    const found = this.stepOf(chatId)
+    return found !== undefined && found.chain.state === 'running' && found.step.reason === null
   }
 
   // What Claude asks.
@@ -469,7 +621,7 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
     this.write(this.all().filter((chain) => !replaced.includes(chain)))
     for (const chain of replaced) this.emit('chain', this.view(chain))
     // A new one, so changes not saved to the one before stay apart.
-    this.add({ id: newId(), projectPath: chat.projectPath, chatId, title, goal, base, state: 'draft', reason: null, steps, at: Date.now() })
+    this.add({ id: newId(), projectPath: chat.projectPath, chatId, title, goal, base, state: 'draft', steps, atOnce: AT_ONCE, at: Date.now() })
     return (
       `Drafted as a chain of ${steps.length} step${steps.length === 1 ? '' : 's'} onto ${base}. The person finds it in the project's Workflows in schematic, ` +
       'changes what they want and starts it, or asks you to change it: call chain_plan again then, and the new draft takes the place of this one. ' +
@@ -496,8 +648,7 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
   // Kept.
 
   private all(): Chain[] {
-    // A chain kept while its steps were planned in a workflow, as New chain once did, is a draft without them.
-    this.kept ??= (JSON.parse(this.store.get(KEY) ?? '[]') as Chain[]).map((chain) => ((chain.state as string) === 'planning' ? { ...chain, state: 'draft' } : chain))
+    this.kept ??= (JSON.parse(this.store.get(KEY) ?? '[]') as Chain[]).map(upgraded)
     return this.kept
   }
 
@@ -530,27 +681,46 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
   }
 
   view(chain: Chain): ChainView {
-    const index = currentOf(chain)
-    const steps = chain.steps.map((step, at) => ({ ...step, state: this.stateOf(chain, step, at === index) }))
-    return { ...chain, projectId: projectId(chain.projectPath), steps }
+    const steps = chain.steps.map((step) => ({ ...step, state: this.stateOf(chain, step) }))
+    return { ...chain, state: chain.state === 'running' && this.stuck(chain) ? 'paused' : chain.state, projectId: projectId(chain.projectPath), steps }
   }
 
-  private stateOf(chain: Chain, step: ChainStep, current: boolean): StepState {
+  private stateOf(chain: Chain, step: ChainStep): StepState {
     if (step.accepted !== null) return 'accepted'
+    if (step.reason !== null && chain.state !== 'stopped') return 'paused'
     if (step.chatId === null || this.store.chat(step.chatId) === undefined) return chain.state === 'stopped' ? 'dropped' : 'waiting'
-    if (!current) return 'working'
+    if (!runs(chain)) return 'working'
     if (this.store.openWork(step.chatId) !== undefined) return 'presented'
     return this.chats.get(step.chatId).asks.length > 0 ? 'asking' : 'working'
   }
 
-  /** The chain whose current step a chat is, running or paused. */
-  private stepOf(chatId: string): { chain: Chain; index: number } | undefined {
+  /** The step of a running or paused chain that a chat does now: started, and its work not accepted yet. */
+  private stepOf(chatId: string): { chain: Chain; index: number; step: ChainStep } | undefined {
     for (const chain of this.all()) {
-      if (chain.state !== 'running' && chain.state !== 'paused') continue
-      const index = currentOf(chain)
-      if (chain.steps[index]?.chatId === chatId) return { chain, index }
+      if (!runs(chain)) continue
+      const index = chain.steps.findIndex((step) => step.chatId === chatId && step.accepted === null)
+      const step = chain.steps[index]
+      if (step !== undefined) return { chain, index, step }
     }
     return undefined
+  }
+
+  /** The steps started and not accepted yet, those that paused by themselves too, by their place. */
+  private atWork(chain: Chain): number[] {
+    return chain.steps.flatMap((step, at) => (step.accepted === null && step.chatId !== null && this.store.chat(step.chatId) !== undefined ? [at] : []))
+  }
+
+  /** The steps that can start: not started, and all they come after accepted, by their place. */
+  private ready(chain: Chain): number[] {
+    const started = this.atWork(chain)
+    return chain.steps.flatMap((step, at) =>
+      step.accepted === null && step.reason === null && !started.includes(at) && step.after.every((number) => (chain.steps[number - 1]?.accepted ?? null) !== null) ? [at] : [],
+    )
+  }
+
+  /** Whether every step that could go on waits for the person: nothing of the chain moves without them. */
+  private stuck(chain: Chain): boolean {
+    return chain.steps.some((step) => step.accepted === null && step.reason !== null) && this.ready(chain).length === 0 && this.atWork(chain).every((at) => chain.steps[at]?.reason !== null)
   }
 
   // The chain at work.
@@ -566,58 +736,54 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
   }
 
   private lookAll(): void {
-    // A paused one too: its step's work may have been accepted in the app meanwhile.
-    for (const chain of this.all()) if (chain.state === 'running' || chain.state === 'paused') this.look(chain.id)
+    // A paused one too: its steps' work may have been accepted in the app meanwhile.
+    for (const chain of this.all()) if (runs(chain)) this.look(chain.id)
   }
 
-  /** Looks at a chain, after what it does now; `turnEnded`: its step's turn just ended. What goes wrong pauses it. */
-  private look(id: string, turnEnded = false): void {
-    void this.serial(id, () => this.step(id, turnEnded)).catch((error: unknown) => {
-      if (!this.closed && this.all().find((chain) => chain.id === id)?.state === 'running') this.halt(id, `the chain met an error: ${said(error)}`)
+  /** Looks at a chain, after what it does now; `ended`: the step whose turn just ended. */
+  private look(id: string, ended: string | null = null): void {
+    void this.serial(id, () => this.step(id, ended)).catch((error: unknown) => {
+      if (!this.closed) console.error(`chain ${id}: ${said(error)}`)
     })
   }
 
-  /** What the chats say that a running chain's step hears: a request, its work presented or accepted, its turn's end. */
+  /** What the chats say that a chain's step hears: a request, its work presented or accepted, its turn's end. */
   private heard(hub: HubEvent): void {
     if (hub.kind !== 'event' || this.closed) return
     const { chatId, type, data } = hub.event
     const found = this.stepOf(chatId)
     if (found === undefined) return
-    const { chain, index } = found
-    if (type === 'permission.ask' && chain.state === 'running') return this.answer(chain, index, chatId, data)
+    const { chain, index, step } = found
+    const attended = chain.state !== 'running' || step.reason !== null
+    if (type === 'permission.ask' && !attended) return this.answer(chain, index, chatId, data)
     if (type.startsWith('permission.')) this.emit('chain', this.view(chain))
+    // Its work accepted counts however the step or the chain was paused.
+    if (type === 'work.accepted') return this.look(chain.id)
+    if (chain.state !== 'running') return
     const main = data.agentId === undefined
-    if (chain.state === 'paused') {
-      // Paused by itself for its step, it goes on as the step does: a turn of its own (the person answered it, or what
-      // it left running woke it), or its work presented. Its work accepted counts however the chain was paused.
-      if (chain.reason !== null && ((type === 'turn.start' && main) || type === 'work.ready')) this.goOn(chain.id)
-      else if (type === 'work.accepted') this.look(chain.id)
+    if (step.reason !== null) {
+      // Paused by itself, it goes on as it does: a turn of its own (the person answered it, or what it left running woke
+      // it), or its work presented.
+      if ((type === 'turn.start' && main) || type === 'work.ready') this.goOn(chain.id, chatId)
       return
     }
-    if (type === 'work.ready' || type === 'work.accepted') this.look(chain.id)
+    if (type === 'work.ready') this.look(chain.id)
     if (type === 'turn.end' && main && data.reason !== 'aborted') {
-      setTimeout(() => this.look(chain.id, true), this.settleMs).unref()
+      setTimeout(() => this.look(chain.id, chatId), this.settleMs).unref()
     }
   }
 
-  /** A chain paused by itself goes on, as its step did. */
-  private goOn(id: string): void {
+  /** A step paused by itself goes on, as its workflow did. */
+  private goOn(id: string, chatId: string): void {
     void this.serial(id, async () => {
-      const chain = this.find(id)
-      if (chain.state !== 'paused' || chain.reason === null) return
-      this.resumed(chain)
-      const chatId = chain.steps[currentOf(chain)]?.chatId ?? null
-      if (chatId !== null && this.store.chat(chatId) !== undefined) this.chats.addEvent(chatId, 'notice', { text: 'The chain goes on with this step.', level: 'info' })
+      const found = this.stepOf(chatId)
+      if (found === undefined || found.chain.state !== 'running' || found.step.reason === null) return
+      this.updateStep(id, found.index, { reason: null, returned: 0 })
+      this.chats.addEvent(chatId, 'notice', { text: 'The chain goes on with this step.', level: 'info' })
     }).then(
       () => this.look(id),
       () => undefined,
     )
-  }
-
-  /** Runs a paused chain again, its step's work sent back counted afresh. */
-  private resumed(chain: Chain): Chain {
-    const index = currentOf(chain)
-    return this.update(chain.id, { state: 'running', reason: null, steps: chain.steps.map((step, at) => (at === index ? { ...step, returned: 0 } : step)) })
   }
 
   /** A running step's request: its questions take the recommended options, its plan is approved, the rest wait. */
@@ -626,7 +792,7 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
     const answers = tool === 'AskUserQuestion' ? recommended(data.input) : undefined
     const answer: PermissionAnswer | undefined = tool === 'ExitPlanMode' ? { allow: true } : answers === undefined ? undefined : { allow: true, answers }
     if (answer === undefined) {
-      this.notify({ title: chain.title, body: `Step ${index + 1} needs you: Claude Code asks to use ${tool}.`, tag: `chain-${chain.id}`, url: `/c/${chatId}` })
+      this.notify({ title: chain.title, body: `Step ${index + 1} needs you: Claude Code asks to use ${tool}.`, tag: `chain-${chain.id}-${index + 1}`, url: `/c/${chatId}` })
       this.emit('chain', this.view(chain))
       return
     }
@@ -640,12 +806,22 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
     })
   }
 
-  /** Pauses a running chain by itself, for the person: in the step's workflow, and on their devices. */
-  private halt(id: string, reason: string): void {
-    const chain = this.update(id, { state: 'paused', reason })
-    const chatId = chain.steps[currentOf(chain)]?.chatId ?? null
-    if (chatId !== null && this.store.chat(chatId) !== undefined) this.chats.addEvent(chatId, 'notice', { text: `The chain paused here for you: ${reason}`, level: 'error' })
-    this.notify({ title: chain.title, body: `Paused: ${clip(reason, 160)}`, tag: `chain-${id}`, url: chatId === null ? `/p/${projectId(chain.projectPath)}` : `/c/${chatId}` })
+  /**
+   * Pauses a step by itself, for the person: in its workflow, and on their devices. What does not come after it goes on;
+   * where nothing else can, the chain is paused as a whole.
+   */
+  private halt(id: string, index: number, reason: string): void {
+    const chain = this.updateStep(id, index, { reason })
+    const chatId = chain.steps[index]?.chatId ?? null
+    const stuck = this.stuck(chain)
+    const workflow = chatId !== null && this.store.chat(chatId) !== undefined ? chatId : null
+    if (workflow !== null) this.chats.addEvent(workflow, 'notice', { text: `${stuck ? 'The chain paused here for you' : 'This step paused for you, and the rest of the chain goes on'}: ${reason}`, level: 'error' })
+    this.notify({
+      title: chain.title,
+      body: stuck ? `Paused: ${clip(reason, 160)}` : `${clip(`${reason[0]?.toUpperCase()}${reason.slice(1)}`, 160)}; the rest goes on.`,
+      tag: `chain-${id}-${index + 1}`,
+      url: workflow === null ? `/p/${projectId(chain.projectPath)}` : `/c/${workflow}`,
+    })
   }
 
   /** Whether a workflow is at rest: not at work, nothing queued, nothing asked. */
@@ -655,88 +831,145 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
   }
 
   /**
-   * Moves a running chain on: starts its step, accepts the step's work once its checks pass, or ends it. Of a paused
-   * one, takes in its step's work accepted in the app: one that paused by itself goes on with the next step.
+   * Moves a chain on: takes in what was accepted, accepts the work of a step at work once its checks pass, starts the
+   * steps nothing holds back any more, or ends it. A chain the person paused only takes in what they accepted in the app.
    */
-  private async step(id: string, turnEnded: boolean): Promise<void> {
+  private async step(id: string, ended: string | null): Promise<void> {
+    if (!runs(this.find(id))) return
+    for (const index of this.atWork(this.find(id))) await this.takeIn(id, index)
     const chain = this.find(id)
-    if (chain.state !== 'running' && chain.state !== 'paused') return
-    const index = currentOf(chain)
-    const step = chain.steps[index]
-    if (step === undefined) {
-      this.update(id, { state: 'done', reason: null })
+    if (chain.steps.every((step) => step.accepted !== null)) {
+      this.update(id, { state: 'done' })
       this.notify({ title: chain.title, body: `Done: its ${chain.steps.length} steps are merged into ${chain.base}.`, tag: `chain-${id}`, url: `/p/${projectId(chain.projectPath)}` })
       return
     }
-    const chatId = step.chatId !== null && this.store.chat(step.chatId) !== undefined ? step.chatId : null
-    const accepted = chatId === null ? null : this.acceptedIn(chatId)
-    if (chatId !== null && accepted !== null) {
-      this.updateStep(id, index, { accepted })
-      // The person paused it: it stays so. Paused by itself, for this step, it goes on.
-      const goes = chain.state === 'running' || chain.reason !== null
-      if (chain.state === 'paused' && goes) this.resumed(this.find(id))
-      // Its part is done: its claude and its app stop, to be opened again as any workflow.
-      await this.chats.stop(chatId, `Its work is in ${chain.base}${goes ? ': the chain goes on.' : '.'}`).catch(() => undefined)
-      return this.step(id, false)
-    }
     if (chain.state !== 'running') return
-    if (chatId === null) return this.begin(chain, index)
+    for (const index of this.atWork(chain)) {
+      const { chatId, reason } = this.find(id).steps[index] as ChainStep
+      if (chatId === null || reason !== null) continue
+      const merged = await this.attend(id, index, chatId, ended === chatId).catch((error: unknown) => {
+        if (!this.closed) this.halt(id, index, `step ${index + 1} met an error: ${said(error)}`)
+        return false
+      })
+      // One merge at a time: what is presented beside it lacks this one now, which the next look sees.
+      if (merged) return this.look(id, ended)
+    }
+    for (;;) {
+      const now = this.find(id)
+      const busy = this.atWork(now).filter((at) => now.steps[at]?.reason === null).length
+      const [next] = this.ready(now)
+      if (next === undefined || busy >= now.atOnce) return
+      await this.begin(now, next)
+    }
+  }
+
+  /** Takes in a step's work once it is accepted, by the chain or in the app: its part is done. */
+  private async takeIn(id: string, index: number): Promise<void> {
+    const chatId = this.find(id).steps[index]?.chatId
+    const accepted = chatId ? this.acceptedIn(chatId) : null
+    if (!chatId || accepted === null) return
+    const chain = this.updateStep(id, index, { accepted, reason: null })
+    // Its claude and its app stop, to be opened again as any workflow.
+    await this.chats.stop(chatId, `Its work is in ${chain.base}${chain.state === 'running' ? ': the chain goes on.' : '.'}`).catch(() => undefined)
+  }
+
+  /**
+   * Sees to a step at work: accepts its work once its checks pass and it has what went in beside it, sends it back where
+   * it cannot go in as it is, or pauses the step where it stopped. Says whether its work was merged now.
+   */
+  private async attend(id: string, index: number, chatId: string, turnEnded: boolean): Promise<boolean> {
+    const chain = this.find(id)
+    const step = chain.steps[index] as ChainStep
     const work = this.store.openWork(chatId)
+    const halt = (reason: string): false => {
+      this.halt(id, index, reason)
+      return false
+    }
     if (work === undefined) {
       if (this.resting(chatId)) {
         const waits = this.chats.waiting(chatId)
         // Its turn ended on work it left running (a gate in the background, say), which wakes it: the chain waits, unless
         // nothing did for long.
         if (waits !== undefined && Date.now() - waits.since > this.waitMs) {
-          return this.halt(id, `step ${index + 1} waited ${Math.round((Date.now() - waits.since) / 60_000)} minutes on what it left running (${clip(waits.on.join('; '), 300)}), and nothing woke it`)
+          return halt(`step ${index + 1} waited ${Math.round((Date.now() - waits.since) / 60_000)} minutes on what it left running (${clip(waits.on.join('; '), 300)}), and nothing woke it`)
         }
         if (waits === undefined && turnEnded) {
           const last = clip(this.chats.get(chatId).lastText, 300)
-          return this.halt(id, `step ${index + 1} ended its turn without presenting its work${last === '' ? '' : `: “${last}”`}`)
+          return halt(`step ${index + 1} ended its turn without presenting its work${last === '' ? '' : `: “${last}”`}`)
         }
       }
       // Made just before the hub stopped, its brief may not have reached it.
       if (!this.store.hasEvent(chatId, 'prompt') && this.resting(chatId) && Date.now() - this.chats.get(chatId).createdAt > 2 * this.everyMs) {
         await this.chats.send(chatId, stepPrompt(chain, index))
       }
-      return
+      return false
     }
     const status = await this.acceptance.status(chatId, work.id).catch(() => undefined)
     // GitHub did not answer: the next look asks again.
-    if (status === undefined) return
-    if (status.state === 'closed') return this.halt(id, `pull request #${work.pull.number} of step ${index + 1} was closed on GitHub`)
+    if (status === undefined) return false
+    if (status.state === 'closed') return halt(`pull request #${work.pull.number} of step ${index + 1} was closed on GitHub`)
     const open = status.state === 'open'
-    const back =
-      open && status.checks === 'failing'
-        ? `its checks fail on GitHub. Read why (\`gh pr checks ${work.pull.number}\`, and \`gh run view <run id> --log-failed\`), fix it, check it, push, and present it again with work_ready.`
-        : open && status.mergeable === 'conflicts'
-          ? `it conflicts with ${chain.base}, which moved on. Merge it in (\`git fetch origin ${chain.base} && git merge origin/${chain.base}\`), resolve the conflicts, check it again, push, and present it again with work_ready.`
-          : open && status.moved && this.resting(chatId)
-            ? 'its branch moved after you presented it. Push what is left, check it, and present it again with work_ready.'
-            : null
-    if (back !== null) {
-      if (step.returned >= RETURNS) return this.halt(id, `the work of step ${index + 1} went back ${RETURNS} times, and still ${back.split('.')[0]}`)
-      this.updateStep(id, index, { returned: step.returned + 1 })
-      return this.acceptance.sendBack(chatId, work.id, back)
+    // What went in beside it and is not in its work: the two were never checked together.
+    const lacks = open && !(status.moved && !this.resting(chatId)) ? await this.lacking(chain, index, work.head) : []
+    const mergeIn = `Merge it in (\`git fetch origin ${chain.base} && git merge origin/${chain.base}\`), resolve what conflicts, check your work with it, push, and present it again with work_ready.`
+    if (lacks.some((number) => !step.told.includes(number))) {
+      this.updateStep(id, index, { told: [...new Set([...step.told, ...lacks])] })
+      await this.acceptance.sendBack(chatId, work.id, `${stepsNamed(chain, lacks)} of the chain went into ${chain.base} beside yours, and your branch does not have that yet: the two were never checked together. ${mergeIn}`)
+      return false
     }
-    if (open && (status.moved || status.checks === 'running' || status.mergeable === 'unknown' || (status.checks === 'none' && Date.now() - work.at < this.quietMs))) return
-    await this.acceptance.accept(chatId, work.id).catch((error: unknown) => this.halt(id, `the work of step ${index + 1} could not be accepted: ${said(error)}`))
+    let back: string | null = null
+    if (lacks.length > 0) back = `it lacks what ${stepsNamed(chain, lacks)} of the chain merged into ${chain.base}, as you were told. ${mergeIn}`
+    else if (open && status.checks === 'failing') {
+      back = `its checks fail on GitHub. Read why (\`gh pr checks ${work.pull.number}\`, and \`gh run view <run id> --log-failed\`), fix it, check it, push, and present it again with work_ready.`
+    } else if (open && status.mergeable === 'conflicts') back = `it conflicts with ${chain.base}, which moved on. ${mergeIn}`
+    else if (open && status.moved && this.resting(chatId)) back = 'its branch moved after you presented it. Push what is left, check it, and present it again with work_ready.'
+    if (back !== null) {
+      if (step.returned >= RETURNS) return halt(`the work of step ${index + 1} went back ${RETURNS} times, and still ${back.split('. ')[0]}`)
+      this.updateStep(id, index, { returned: step.returned + 1 })
+      await this.acceptance.sendBack(chatId, work.id, back)
+      return false
+    }
+    if (open && (status.moved || status.checks === 'running' || status.mergeable === 'unknown' || (status.checks === 'none' && Date.now() - work.at < this.quietMs))) return false
+    return this.acceptance.accept(chatId, work.id).then(
+      () => true,
+      (error: unknown) => halt(`the work of step ${index + 1} could not be accepted: ${said(error)}`),
+    )
+  }
+
+  /**
+   * The steps accepted that did not come before this one and whose merge its work does not have, by number: they went in
+   * while it was at work.
+   */
+  private async lacking(chain: Chain, index: number, head: string): Promise<number[]> {
+    const found: number[] = []
+    for (const [at, other] of chain.steps.entries()) {
+      const merged = other.accepted?.merged
+      if (!merged || at === index || comingAfter(chain.steps, at + 1).has(index + 1)) continue
+      const has = await exec('git', ['-C', chain.projectPath, 'merge-base', '--is-ancestor', merged, head], { timeout: 30_000 }).then(
+        () => true,
+        // 1: it is not in there; 128: this clone does not even have that commit yet.
+        (error: { code?: unknown }) => (error.code === 1 || error.code === 128 ? false : Promise.reject(error as Error)),
+      )
+      if (!has) found.push(at + 1)
+    }
+    return found
   }
 
   /** Starts a step: its workflow on the chain's branch, in auto mode, told its brief. */
   private async begin(chain: Chain, index: number): Promise<void> {
     const step = chain.steps[index] as ChainStep
     const chat = await this.chats.create({ projectPath: chain.projectPath, title: step.title, permissionMode: 'auto', base: chain.base }).catch((error: unknown) => {
-      this.halt(chain.id, `step ${index + 1} could not start: ${said(error)}`)
+      this.halt(chain.id, index, `step ${index + 1} could not start: ${said(error)}`)
       return undefined
     })
     if (chat === undefined) return
     if (chat.worktree === null || chat.base !== chain.base) {
       // It would work in the project's own folder, or on another branch: not unattended.
-      await this.chats.stop(chat.id, `No worktree of its own on ${chain.base}: the chain paused.`)
-      return this.halt(chain.id, `step ${index + 1} got no worktree of its own on ${chain.base}`)
+      await this.chats.stop(chat.id, `No worktree of its own on ${chain.base}: the step paused.`)
+      return this.halt(chain.id, index, `step ${index + 1} got no worktree of its own on ${chain.base}`)
     }
-    await this.chats.send(chat.id, stepPrompt(this.updateStep(chain.id, index, { chatId: chat.id }), index))
+    const begun = this.updateStep(chain.id, index, { chatId: chat.id })
+    await this.chats.send(chat.id, stepPrompt(begun, index)).catch((error: unknown) => this.halt(chain.id, index, `step ${index + 1} could not be told its brief: ${said(error)}`))
   }
 
   /** A workflow's accepted work: its pull request, and Claude's summary as it presented it. */
@@ -746,6 +979,7 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
     const workId = events.findLast((event) => event.type === 'work.accepted')?.data.workId
     const ready = events.findLast((event) => event.type === 'work.ready' && event.data.workId === workId)
     const summary = ready?.data.summary
-    return { pull: this.store.work(String(workId))?.pull.number ?? 0, summary: typeof summary === 'string' ? summary : '' }
+    const work = this.store.work(String(workId))
+    return { pull: work?.pull.number ?? 0, summary: typeof summary === 'string' ? summary : '', merged: work?.merged || null }
   }
 }

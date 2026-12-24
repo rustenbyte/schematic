@@ -1,8 +1,10 @@
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { Api, type Chain } from '../api';
-import { Chains, progressOf, stepStatus } from './chains';
+import { Api, type Chain, type ChainStep } from '../api';
+import { Chains, headOf, progressOf, stepStatus } from './chains';
+
+const step = (changes: Partial<ChainStep> = {}): ChainStep => ({ title: '', brief: 'Do it.', after: [], chatId: null, accepted: null, reason: null, state: 'waiting', ...changes });
 
 const chain = (changes: Partial<Chain> = {}): Chain => ({
   id: 'k1',
@@ -12,11 +14,8 @@ const chain = (changes: Partial<Chain> = {}): Chain => ({
   goal: 'Passkeys for the shop.',
   base: 'release/1',
   state: 'draft',
-  reason: null,
-  steps: [
-    { title: 'Passkeys', brief: 'Add passkeys.', chatId: null, accepted: null, state: 'waiting' },
-    { title: 'Settings', brief: 'Name them.', chatId: null, accepted: null, state: 'waiting' },
-  ],
+  steps: [step({ title: 'Passkeys', brief: 'Add passkeys.' }), step({ title: 'Settings', brief: 'Name them.', after: [1] })],
+  atOnce: 3,
   at: 1,
   ...changes,
 });
@@ -26,11 +25,17 @@ describe('a chain’s words', () => {
     expect(stepStatus({ state: 'accepted', accepted: { pull: 7, summary: '' } }).label).toBe('Accepted #7');
     expect(stepStatus({ state: 'asking', accepted: null })).toEqual({ label: 'Needs you', dot: 'waiting' });
     expect(stepStatus({ state: 'presented', accepted: null }).label).toBe('Waiting on its checks');
-    expect(stepStatus({ state: 'working', accepted: null }, 'paused')).toEqual({ label: 'Paused here', dot: 'waiting' });
+    expect(stepStatus({ state: 'working', accepted: null }, 'paused')).toEqual({ label: 'Paused', dot: 'waiting' });
+    expect(stepStatus({ state: 'paused', accepted: null })).toEqual({ label: 'Paused here', dot: 'waiting' });
+    expect(stepStatus({ state: 'waiting', accepted: null }, 'running', [2, 3]).label).toBe('After 2 and 3');
+    expect(stepStatus({ state: 'waiting', accepted: null }, 'running').label).toBe('Next');
     expect(stepStatus({ state: 'working', accepted: null }, 'stopped').label).toBe('Left to its workflow');
     const running = chain({ state: 'running' });
     running.steps[0] = { ...running.steps[0]!, state: 'accepted', accepted: { pull: 7, summary: '' } };
     expect(progressOf(running)).toBe('1 of 2');
+    running.steps[1] = { ...running.steps[1]!, state: 'paused' };
+    expect(headOf(running)).toBe('1 of 2 · 1 needs you');
+    expect(headOf({ ...running, state: 'paused' })).toBe('1 of 2');
   });
 });
 
@@ -93,7 +98,7 @@ describe('the chains in a project’s Workflows', () => {
     expect((element.querySelector('input[aria-label="Step 2 title"]') as HTMLInputElement).value).toBe('Passkeys first');
     await click('Start chain');
     expect(calls).toEqual([
-      ['edit', 'k1', { title: 'Milestone 1', goal: 'Passkeys for the shop.', steps: [{ title: 'Settings', brief: 'Name them.' }, { title: 'Passkeys first', brief: 'Add passkeys.' }] }],
+      ['edit', 'k1', { title: 'Milestone 1', goal: 'Passkeys for the shop.', steps: [{ title: 'Settings', brief: 'Name them.', after: [] }, { title: 'Passkeys first', brief: 'Add passkeys.', after: [1] }], atOnce: 3 }],
       ['start', 'k1'],
     ]);
   });
@@ -111,7 +116,8 @@ describe('the chains in a project’s Workflows', () => {
   });
 
   it('asks before it stops a chain, and says why it paused by itself', async () => {
-    listed = [chain({ state: 'paused', reason: 'step 1 ended its turn without presenting its work' })];
+    listed = [chain({ state: 'paused' })];
+    listed[0]!.steps[0] = step({ title: 'Passkeys', chatId: 's1', state: 'paused', reason: 'step 1 ended its turn without presenting its work' });
     const { element, click } = await mount();
     expect(element.textContent).toContain('step 1 ended its turn without presenting its work');
     await click('Stop');
@@ -119,6 +125,49 @@ describe('the chains in a project’s Workflows', () => {
     expect(calls).toEqual([]);
     await click('Stop chain');
     expect(calls).toEqual([['stop', 'k1']]);
+  });
+
+  it('draws steps side by side, says what waits for what, and keeps both Pause and Resume where one step paused', async () => {
+    const running = chain({ state: 'running' });
+    running.steps = [
+      step({ title: 'A', chatId: 's1', state: 'accepted', accepted: { pull: 1, summary: '' } }),
+      step({ title: 'B', after: [1], chatId: 's2', state: 'paused', reason: 'step 2 ended its turn without presenting its work' }),
+      step({ title: 'C', after: [1], chatId: 's3', state: 'working' }),
+      step({ title: 'D', after: [1, 2, 3] }),
+    ];
+    listed = [running];
+    const { element, button, click } = await mount();
+    expect([...element.querySelectorAll('.steps .side')].map((side) => side.textContent?.trim())).toEqual(['Accepted #1', 'Paused here', 'Working', 'After 2 and 3']);
+    expect([...element.querySelectorAll('app-chain-rail .dot')].map((dot) => dot.className)).toEqual(['dot idle', 'dot waiting', 'dot busy', 'dot none']);
+    expect(element.querySelector('.head .side')?.textContent?.trim()).toBe('Running · 1 of 4 · 1 needs you');
+    expect(element.textContent).toContain('step 2 ended its turn without presenting its work');
+    expect(button('Pause')).toBeDefined();
+    const once = element.querySelector('.once select') as HTMLSelectElement;
+    expect(once.value).toBe('3');
+    once.value = '1';
+    once.dispatchEvent(new Event('change'));
+    await click('Resume paused steps');
+    expect(calls).toEqual([['edit', 'k1', { atOnce: 1 }], ['resume', 'k1']]);
+  });
+
+  it('lets the person say what a draft’s step comes after, and then how many run at the same time', async () => {
+    listed = [chain()];
+    listed[0]!.steps.push(step({ title: 'Docs', after: [2] }));
+    const { fixture, element, click } = await mount();
+    expect(element.querySelector('.once')).toBeNull();
+    const docs = element.querySelectorAll('.steps li')[2] as HTMLElement;
+    const press = async (selector: string) => {
+      (docs.querySelector(selector) as HTMLButtonElement).click();
+      await fixture.whenStable();
+    };
+    await press('button.said');
+    await press('.choices button:nth-child(2)');
+    expect(docs.querySelector('.said')?.textContent).toContain('starts at once');
+    await press('.choices button:nth-child(1)');
+    expect(docs.querySelector('.said')?.textContent).toContain('after 1');
+    expect(element.querySelector('.once')).not.toBeNull();
+    await click('Save');
+    expect((calls[0]?.[2] as Chain).steps.map((found) => found.after)).toEqual([[], [1], [1]]);
   });
 
   it('shows a chain of a milestone’s packages running, with no workflow it was drafted in', async () => {

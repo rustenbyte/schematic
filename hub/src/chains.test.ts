@@ -98,6 +98,11 @@ const pulls = (list: unknown[]) => writeFile(join(dir, 'pulls.json'), JSON.strin
 const events = (chatId: string, type: string) => r.store.events(chatId).filter((event) => event.type === type)
 const chain = (): ChainView => chains.list(project)[0] as ChainView
 const stepChat = (index: number): string => chain().steps[index]?.chatId as string
+/** What a step's work came to, but for the commit that merged it. */
+const accepted = (index: number) => {
+  const { pull, summary } = chain().steps[index]?.accepted ?? {}
+  return { pull, summary }
+}
 const draft = (more: Record<string, unknown> = {}) => chains.draft(planner.id, { title: 'Milestone 1', goal: 'Passkeys for the shop.', base: 'release/1', steps: STEPS, ...more })
 /** What was typed into a chat's terminal, in order. */
 const typed = (chatId: string) => r.terminal.typed.filter((found) => found.name === `ci-${chatId}`).map((found) => found.text)
@@ -153,7 +158,7 @@ test("the chain's answers: the option Claude marked, or the first; every marked 
 
 test('a step is told it runs unattended, the goal, what the steps before it did, its brief, and what is left to the steps after it', () => {
   const [one, two, three] = stepsOf([...STEPS, { title: 'Docs', brief: 'Write it up.' }])
-  const done = { ...one!, accepted: { pull: 7, summary: `Adds passkeys.${' Long.'.repeat(400)}` } }
+  const done = { ...one!, accepted: { pull: 7, summary: `Adds passkeys.${' Long.'.repeat(400)}`, merged: null } }
   const told = stepPrompt({ title: 'Milestone 1', goal: 'Passkeys for the shop.', base: 'release/1', steps: [done, two!, three!] }, 1)
   assert.match(told, /^Step 2 of 3 of the chain "Milestone 1", onto release\/1\. It runs unattended/)
   assert.match(told, /The chain as a whole:\nPasskeys for the shop\./)
@@ -266,16 +271,16 @@ test("New chain: the milestone's packages chosen run in their order onto the bra
       [13, false],
     ],
   )
-  await assert.rejects(chains.run(project, { milestone: 0, issues: [11], base: 'release/1' }), /a milestone is known by its number/)
-  await assert.rejects(chains.run(project, { milestone: 1, issues: [], base: 'release/1' }), /choose the milestone's issues/)
-  await assert.rejects(chains.run(project, { milestone: 1, issues: [11, 11], base: 'release/1' }), /choose it once/)
-  await assert.rejects(chains.run(project, { milestone: 1, issues: [11] }), /choose the branch/)
-  await assert.rejects(chains.run(project, { milestone: 1, issues: [11], base: 'release/9' }), /origin has no branch release\/9/)
-  await assert.rejects(chains.run(project, { milestone: 1, issues: [99], base: 'release/1' }), /#99 is not an issue of the milestone Milestone 1/)
-  await assert.rejects(chains.run(project, { milestone: 1, issues: [10, 11], base: 'release/1' }), /#10 is closed: it is done already/)
+  await assert.rejects(chains.run(project, { milestone: 0, steps: [{ issue: 11 }], base: 'release/1' }), /a milestone is known by its number/)
+  await assert.rejects(chains.run(project, { milestone: 1, steps: [], base: 'release/1' }), /choose the milestone's issues/)
+  await assert.rejects(chains.run(project, { milestone: 1, steps: [{ issue: 11 }, { issue: 11 }], base: 'release/1' }), /choose it once/)
+  await assert.rejects(chains.run(project, { milestone: 1, steps: [{ issue: 11 }] }), /choose the branch/)
+  await assert.rejects(chains.run(project, { milestone: 1, steps: [{ issue: 11 }], base: 'release/9' }), /origin has no branch release\/9/)
+  await assert.rejects(chains.run(project, { milestone: 1, steps: [{ issue: 99 }], base: 'release/1' }), /#99 is not an issue of the milestone Milestone 1/)
+  await assert.rejects(chains.run(project, { milestone: 1, steps: [{ issue: 10 }, { issue: 11 }], base: 'release/1' }), /#10 is closed: it is done already/)
   assert.deepEqual(chains.list(project), [])
 
-  const ran = await chains.run(project, { milestone: 1, issues: [11, 12], base: 'origin/release/1' })
+  const ran = await chains.run(project, { milestone: 1, steps: [{ issue: 11 }, { issue: 12, after: [11] }], base: 'origin/release/1' })
   assert.equal(ran.state, 'running')
   assert.equal(ran.chatId, null)
   assert.equal(ran.title, 'Milestone 1')
@@ -298,7 +303,7 @@ test("New chain: the milestone's packages chosen run in their order onto the bra
     typed(first)[0] ?? '',
     /^Step 1 of 2 of the chain "Milestone 1", onto release\/1\.[\s\S]*Passkeys for the shop\.[\s\S]*This step: m1-b1 Passkeys\nDo issue #11 on GitHub\. It is planned already and is this step's brief: read it \(`gh issue view 11`\)[\s\S]*2\. m1-b2 Passkey settings/,
   )
-  await assert.rejects(chains.run(project, { milestone: 1, issues: [12], base: 'release/1' }), /a chain runs onto release\/1 already: let it finish, or stop it first/)
+  await assert.rejects(chains.run(project, { milestone: 1, steps: [{ issue: 12 }], base: 'release/1' }), /a chain runs onto release\/1 already: let it finish, or stop it first/)
   await assert.rejects(chains.act(ran.id, 'discard'), /stop this one instead/)
   await chains.act(ran.id, 'stop')
 })
@@ -361,7 +366,7 @@ test("a step's work is accepted into the chain's branch once its checks pass, an
   const first = stepChat(0)
   await finish(first, 7, 'passkeys.py', 'SUCCESS')
   await until('step 2', () => chain().steps[1]?.chatId !== null)
-  assert.deepEqual(chain().steps[0]?.accepted, { pull: 7, summary: 'Adds **passkeys.py**.' })
+  assert.deepEqual(accepted(0), { pull: 7, summary: 'Adds **passkeys.py**.' })
   assert.equal(chain().steps[0]?.state, 'accepted')
   assert.match(git(project, 'show', 'origin/release/1:passkeys.py'), /passkeys\.py/)
   assert.equal(r.chats.get(first).status, 'stopped')
@@ -387,7 +392,7 @@ test('failing checks go back to the step a few times; then the chain pauses for 
   }
   await finish(stepId, 7, 'try4.py', 'FAILURE')
   await until('the pause', () => chain().state === 'paused')
-  assert.match(chain().reason ?? '', /step 1 went back 3 times, and still its checks fail on GitHub/)
+  assert.match(chain().steps[0]?.reason ?? '', /step 1 went back 3 times, and still its checks fail on GitHub/)
   assert.match(events(stepId, 'notice').at(-1)?.data.text as string, /The chain paused here for you/)
   assert.match(notices.at(-1)?.body ?? '', /^Paused: /)
 })
@@ -414,7 +419,7 @@ test('a step that ends its turn without its work pauses the chain; resumed, it i
   assert.equal(chain().state, 'running', 'a turn the person interrupted is theirs')
   turn()
   await until('the pause', () => chain().state === 'paused')
-  assert.match(chain().reason ?? '', /step 1 ended its turn without presenting its work: “Which colour do you want\?”/)
+  assert.match(chain().steps[0]?.reason ?? '', /step 1 ended its turn without presenting its work: “Which colour do you want\?”/)
   assert.equal(chains.unattended(stepId), false)
 
   await chains.act(id, 'resume')
@@ -441,7 +446,7 @@ test('a chain the hub was running goes on after it restarts: work accepted meanw
   chains = new Chains(r.store, r.chats, r.acceptance, { everyMs: 60_000, quietMs: 0, settleMs: 10 })
   chains.open()
   await until('step 2', () => chain().steps[1]?.chatId !== null)
-  assert.deepEqual(chain().steps[0]?.accepted, { pull: 7, summary: 'Adds **passkeys.py**.' })
+  assert.deepEqual(accepted(0), { pull: 7, summary: 'Adds **passkeys.py**.' })
 })
 
 test('a step whose turn ends on work it left running is woken by it: the chain waits, and pauses when nothing woke it for long', async () => {
@@ -473,7 +478,7 @@ test('a step whose turn ends on work it left running is woken by it: the chain w
   chains = new Chains(r.store, r.chats, r.acceptance, { everyMs: 20, quietMs: 0, settleMs: 10, waitMs: 40 })
   chains.open()
   await until('the pause', () => chain().state === 'paused')
-  assert.match(chain().reason ?? '', /^step 1 waited \d+ minutes on what it left running \(shell: Run the quick gate\), and nothing woke it$/)
+  assert.match(chain().steps[0]?.reason ?? '', /^step 1 waited \d+ minutes on what it left running \(shell: Run the quick gate\), and nothing woke it$/)
   assert.equal(chain().id, id)
 })
 
@@ -494,7 +499,7 @@ test('a chain paused by itself goes on as its step does: answered in its workflo
     { type: 'turn.start', turnId: 't2' },
   ])
   await until('it goes on', () => chain().state === 'running')
-  assert.equal(chain().reason, null)
+  assert.equal(chain().steps[0]?.reason, null)
   assert.equal(events(stepId, 'notice').at(-1)?.data.text, 'The chain goes on with this step.')
 
   // It pauses again, and its work presented takes it on: accepted once its checks pass.
@@ -503,7 +508,7 @@ test('a chain paused by itself goes on as its step does: answered in its workflo
   await finish(stepId, 7, 'passkeys.py', 'SUCCESS')
   await until('step 2', () => chain().steps[1]?.chatId !== null)
   assert.equal(chain().state, 'running')
-  assert.deepEqual(chain().steps[0]?.accepted, { pull: 7, summary: 'Adds **passkeys.py**.' })
+  assert.deepEqual(accepted(0), { pull: 7, summary: 'Adds **passkeys.py**.' })
 })
 
 test('work accepted in the app counts while the chain is paused: paused by the person, it stays so', async () => {
@@ -515,7 +520,7 @@ test('work accepted in the app counts while the chain is paused: paused by the p
   assert.equal(chain().state, 'paused', 'paused by the person, its work presented waits for them')
   await r.acceptance.accept(stepId, r.store.openWork(stepId)?.id as string)
   await until('step 1 accepted', () => chain().steps[0]?.state === 'accepted')
-  assert.deepEqual(chain().steps[0]?.accepted, { pull: 7, summary: 'Adds **passkeys.py**.' })
+  assert.deepEqual(accepted(0), { pull: 7, summary: 'Adds **passkeys.py**.' })
   assert.equal(chain().state, 'paused')
   assert.equal(chain().steps[1]?.chatId, null)
   await until('its claude stopped', () => r.chats.get(stepId).status === 'stopped')
@@ -539,6 +544,215 @@ test('a chain paused by itself whose work was accepted in the app before the hub
   chains.open()
   await until('step 2', () => chain().steps[1]?.chatId !== null)
   assert.equal(chain().state, 'running')
-  assert.equal(chain().reason, null)
-  assert.deepEqual(chain().steps[0]?.accepted, { pull: 7, summary: 'Adds **passkeys.py**.' })
+  assert.equal(chain().steps[0]?.reason, null)
+  assert.deepEqual(accepted(0), { pull: 7, summary: 'Adds **passkeys.py**.' })
+})
+
+// Steps side by side.
+
+/** B and C both build on A; D on B and C. */
+const DIAMOND = [
+  { title: 'A', brief: 'The store.', after: [] },
+  { title: 'B', brief: 'The page, on the store.', after: [1] },
+  { title: 'C', brief: 'The export, on the store.', after: [1] },
+  { title: 'D', brief: 'The page offers the export.', after: [2, 3] },
+]
+const states = () => chain().steps.map((step) => step.state)
+
+/** The diamond with A merged, and B and C at work, connected. */
+async function sideBySide(more: { atOnce?: number } = {}): Promise<{ id: string; b: string; c: string }> {
+  await draft({ steps: DIAMOND })
+  if (more.atOnce !== undefined) await chains.edit(chain().id, more)
+  await chains.act(chain().id, 'start')
+  await until('A', () => chain().steps[0]?.chatId !== null)
+  await finish(stepChat(0), 1, 'a.py', 'SUCCESS')
+  await until('B', () => chain().steps[1]?.chatId !== null)
+  if (more.atOnce !== 1) await until('C', () => chain().steps[2]?.chatId !== null)
+  for (const index of [1, 2]) if (chain().steps[index]?.chatId) connect(stepChat(index))
+  return { id: chain().id, b: stepChat(1), c: stepChat(2) }
+}
+
+/** Claude's side of a send-back: the chain's branch merged into its own, pushed, and presented again. */
+async function mergeIn(chatId: string, file: string): Promise<void> {
+  const step = r.chats.get(chatId)
+  git(step.worktree as string, 'fetch', '-q', 'origin', 'release/1')
+  git(step.worktree as string, 'merge', '-q', '--no-edit', 'origin/release/1')
+  git(step.worktree as string, 'push', '-q', 'origin', step.branch as string)
+  await r.acceptance.present(chatId, { title: `Add ${file}`, summary: `Adds **${file}**.` })
+}
+
+test('what a package comes after: not what it goes before, every other package, nothing, or it does not say', () => {
+  const said = (issues: MilestoneIssue[]) => Object.fromEntries(packagesOf(issues).map((found) => [packageName(found), { after: found.after.map((before) => before.name), says: found.says }]))
+  assert.deepEqual(
+    said([
+      issue(1, 'm4-v1 Toolchain proof', '- **After:** nothing. It starts now, beside 0.3.1.'),
+      issue(2, 'm4-g1 Gates', '- **After:** m4-v1 answered; `release/0.4.0` exists. It merges before m4-c1.'),
+      issue(3, 'm4-c1 Contracts', '- **After:** m4-g1.'),
+      issue(4, 'm4-x3 Library', '- **After:** m4-g1; #7 and #6 wait for m4-g1. It merges before m4-u4, which adds to the same catalogue.'),
+      issue(5, 'm4-u4 Components', '- **After:** m4-c1, m4-x3.'),
+      issue(6, 'm4-x1 Review', '- **After:** `release/0.4.0` exists.'),
+      issue(7, 'm4-x4 Leftovers', 'No order here.'),
+      issue(8, 'm4-a1 Acceptance', '- **After:** every other package of 0.4.0; the milestone has no other open issue.'),
+      issue(9, 'm4-z1 The tag', '**After**: m4-a1'),
+      issue(10, 'm4-d1 Design', '- **After:** nothing.', { state: 'closed' }),
+      issue(11, 'Which viewer?', '', { labels: ['question'] }),
+    ]),
+    {
+      'm4-v1': { after: [], says: true },
+      'm4-g1': { after: ['m4-v1'], says: true },
+      'm4-c1': { after: ['m4-g1'], says: true },
+      'm4-x3': { after: ['m4-g1'], says: true },
+      'm4-u4': { after: ['m4-c1', 'm4-x3'], says: true },
+      'm4-x1': { after: [], says: false },
+      'm4-x4': { after: [], says: false },
+      'm4-a1': { after: ['m4-v1', 'm4-g1', 'm4-c1', 'm4-x3', 'm4-u4', 'm4-x1', 'm4-x4'], says: true },
+      'm4-z1': { after: ['m4-a1'], says: true },
+      '#11': { after: [], says: false },
+    },
+    'the last one waits for all but those after it, those done and the questions',
+  )
+})
+
+test('a step comes after the steps it names, all before it; one that does not say, after the one before it', () => {
+  assert.deepEqual(
+    stepsOf([...STEPS, { title: 'Docs', brief: 'Write it up.' }]).map((step) => step.after),
+    [[], [1], [2]],
+  )
+  assert.deepEqual(
+    stepsOf([...DIAMOND.slice(0, 3), { ...DIAMOND[3], after: [3, 2, 3] }]).map((step) => step.after),
+    [[], [1], [1], [2, 3]],
+  )
+  assert.throws(() => stepsOf([{ ...DIAMOND[0], after: [1] }]), /step 1 comes first/)
+  assert.throws(() => stepsOf([DIAMOND[0], { ...DIAMOND[1], after: [2] }]), /step 2 can come after the steps before it only \(1\), not 2/)
+  assert.throws(() => stepsOf([DIAMOND[0], DIAMOND[1], { ...DIAMOND[2], after: ['A'] }]), /\(1 to 2\), not "A"/)
+  assert.throws(() => stepsOf([DIAMOND[0], { ...DIAMOND[1], after: 1 }]), /as a list of step numbers/)
+})
+
+test('a step is told which steps may run beside it, and to merge in what they did before it checks its own', () => {
+  const steps = stepsOf(DIAMOND)
+  steps[0] = { ...steps[0]!, accepted: { pull: 1, summary: 'Adds the store.', merged: null } }
+  const told = stepPrompt({ title: 'M1', goal: 'The shop.', base: 'release/1', steps }, 1)
+  assert.match(told, /^Step 2 of 4 [\s\S]*starts from:\n1\. A \(pull request #1\)\nAdds the store\.\n\nThis step: B\n/)
+  assert.match(told, /Beside this step.*leave their work to them\.\n3\. C\n\nStill to come.*\n4\. D\n/)
+  assert.match(told, /Before your last check, merge it in \(`git fetch origin release\/1 && git merge origin\/release\/1`\)/)
+  assert.doesNotMatch(stepPrompt({ title: 'M1', goal: 'The shop.', base: 'release/1', steps }, 0), /Beside this step/, 'all come after the first')
+})
+
+test('steps that do not need each other run at the same time; the second to finish merges the first in before it is accepted, and what needs both starts then', async () => {
+  const { b, c } = await sideBySide()
+  assert.deepEqual(states(), ['accepted', 'working', 'working', 'waiting'])
+  assert.equal(chains.unattended(b) && chains.unattended(c), true)
+  assert.notEqual(r.chats.get(b).worktree, r.chats.get(c).worktree)
+
+  // C, the later one in the list, is done first.
+  await finish(c, 3, 'c.py', 'SUCCESS')
+  await until('C accepted', () => states()[2] === 'accepted')
+  assert.deepEqual(states(), ['accepted', 'working', 'accepted', 'waiting'], 'D waits for B too')
+
+  // B was made before C went in: checked without it, it goes back, and that is no failure of its own.
+  await finish(b, 2, 'b.py', 'SUCCESS')
+  await until('B sent back', () => events(b, 'work.returned').length === 1)
+  assert.match(events(b, 'work.returned')[0]?.data.note as string, /^step 3 \(#3\) of the chain went into release\/1 beside yours.*never checked together\. Merge it in/)
+  assert.equal(chain().steps[1]?.returned, 0)
+  assert.equal(chain().steps[3]?.chatId, null)
+
+  await mergeIn(b, 'b.py')
+  await until('D', () => chain().steps[3]?.chatId !== null)
+  const d = stepChat(3)
+  for (const file of ['a.py', 'b.py', 'c.py']) assert.equal(await readFile(join(r.chats.get(d).worktree as string, file), 'utf8'), `${file}\n`)
+  connect(d)
+  await until('its brief', () => typed(d).length === 1)
+  assert.match(typed(d)[0] ?? '', /1\. A \(pull request #1\)[\s\S]*2\. B \(pull request #2\)[\s\S]*3\. C \(pull request #3\)[\s\S]*This step: D/)
+  await finish(d, 4, 'd.py', 'SUCCESS')
+  await until('the chain done', () => chain().state === 'done')
+})
+
+test('work presented again without what went in beside it goes back a few times, then the step pauses', async () => {
+  const { b, c } = await sideBySide()
+  await finish(c, 3, 'c.py', 'SUCCESS')
+  await until('C accepted', () => states()[2] === 'accepted')
+  for (const round of [1, 2, 3, 4]) {
+    await finish(b, 2, `b${round}.py`, 'SUCCESS')
+    await until(`send-back ${round}`, () => events(b, 'work.returned').length === round)
+  }
+  assert.match(events(b, 'work.returned').at(-1)?.data.note as string, /^it lacks what step 3 \(#3\) of the chain merged into release\/1, as you were told/)
+  await finish(b, 2, 'b5.py', 'SUCCESS')
+  await until('the pause', () => states()[1] === 'paused')
+  assert.match(chain().steps[1]?.reason ?? '', /step 2 went back 3 times, and still it lacks what step 3/)
+})
+
+test('a step that stops waits for the person alone: the rest goes on, and the chain is paused once nothing else can', async () => {
+  const { id, b, c } = await sideBySide()
+  r.chats.receive(b, [{ type: 'turn.end', turnId: 't1', reason: 'answer', answer: 'Which colour do you want?' }])
+  await until('B paused', () => states()[1] === 'paused')
+  assert.equal(chain().state, 'running')
+  assert.equal(chains.unattended(b), false)
+  assert.equal(chains.unattended(c), true)
+  assert.match(events(b, 'notice').at(-1)?.data.text as string, /^This step paused for you, and the rest of the chain goes on: step 2 ended its turn/)
+  assert.match(notices.at(-1)?.body ?? '', /^Step 2 ended its turn.*; the rest goes on\.$/)
+
+  await finish(c, 3, 'c.py', 'SUCCESS')
+  await until('C accepted', () => states()[2] === 'accepted')
+  assert.equal(chain().state, 'paused', 'only D is left, which needs B')
+
+  // Resumed, only the step that stopped is told to go on.
+  await chains.act(id, 'resume')
+  assert.equal(chain().state, 'running')
+  await until('told to go on', () => typed(b).some((text) => /^The person resumed the chain/.test(text)))
+  await assert.rejects(chains.act(id, 'resume'), /not paused/)
+})
+
+test('as many steps run at the same time as the person says, the first in the list first; changed while it runs', async () => {
+  const { id } = await sideBySide({ atOnce: 1 })
+  assert.deepEqual(states(), ['accepted', 'working', 'waiting', 'waiting'])
+  await assert.rejects(chains.edit(id, { atOnce: 0 }), /1 to 6 steps at the same time/)
+  await assert.rejects(chains.edit(id, { atOnce: 2, title: 'M2' }), /only a draft changes/)
+  await chains.edit(id, { atOnce: 2 })
+  await until('C', () => chain().steps[2]?.chatId !== null)
+  assert.deepEqual(states(), ['accepted', 'working', 'working', 'waiting'])
+  await chains.act(id, 'stop')
+  assert.deepEqual(states(), ['accepted', 'working', 'working', 'dropped'])
+  await assert.rejects(chains.edit(id, { atOnce: 3 }), /over already/)
+})
+
+test("New chain: packages come after those the person left them after, by their issues, and never after one that is not before them", async () => {
+  milestone.issues.push(issue(14, 'm1-b3 Export', '- **After:** m1-b1.'))
+  const run = (steps: unknown) => chains.run(project, { milestone: 1, steps, base: 'release/1', atOnce: 2 })
+  await assert.rejects(run([{ issue: 12, after: [11] }, { issue: 11 }]), /#12 comes after #11, which is not before it in the chain/)
+  await assert.rejects(run([{ issue: 11 }, { issue: 12, after: [14] }]), /#12 comes after #14, which is not before it/)
+  const ran = await run([{ issue: 11, after: [] }, { issue: 12, after: [11] }, { issue: 14, after: [11] }])
+  assert.deepEqual(
+    ran.steps.map((step) => [step.issue, step.after]),
+    [
+      [11, []],
+      [12, [1]],
+      [14, [1]],
+    ],
+  )
+  assert.equal(ran.atOnce, 2)
+  await chains.act(ran.id, 'stop')
+})
+
+test('a chain an older schematic kept, paused by itself, reads as one step after another with that step waiting for the person', async () => {
+  const id = await started()
+  await chains.act(id, 'pause')
+  await chains.close()
+  const kept = JSON.parse(r.store.get('chains') as string) as Record<string, unknown>[]
+  const old = kept.map(({ atOnce: _, ...found }) => ({
+    ...found,
+    reason: 'step 1 ended its turn without presenting its work',
+    steps: (found.steps as Record<string, unknown>[]).map(({ title, brief, chatId, accepted: done, returned }) => ({ title, brief, chatId, accepted: done, returned })),
+  }))
+  r.store.set('chains', JSON.stringify(old))
+  chains = new Chains(r.store, r.chats, r.acceptance, { everyMs: 60_000, quietMs: 0, settleMs: 10 })
+  chains.open()
+  assert.equal(chain().state, 'paused')
+  assert.deepEqual(states(), ['paused', 'waiting'])
+  assert.deepEqual(
+    chain().steps.map((step) => step.after),
+    [[], [1]],
+  )
+  await finish(stepChat(0), 7, 'passkeys.py', 'SUCCESS')
+  await until('step 2', () => chain().steps[1]?.chatId !== null)
+  assert.equal(chain().state, 'running')
 })

@@ -130,6 +130,18 @@ const WEIGHING_OPTIONS =
   'each option the same "+ " and "- " lines there, rather than naming only the one you would pick.'
 
 /**
+ * What Claude learns at each session start where its work goes in on GitHub: how a milestone's packages say what they
+ * come after, which New chain in the app reads to run at the same time what can.
+ */
+const PLANNING_PACKAGES =
+  'When you plan work as issues for a chain (a milestone\'s packages, each done later by a workflow of its own), give ' +
+  'each issue a line that says what it comes after: `After: m4-b1, m4-k1` (or `#12`) names the packages whose work it ' +
+  'builds on, `After: nothing` says it can start at once, `After: every other package` that it closes the milestone. A ' +
+  'package starts once those it names are merged, and packages that do not come after each other run at the same time: ' +
+  'name every package it needs and no other, and put what two of them would both change in a package before them. One ' +
+  'without such a line runs after the one listed before it.'
+
+/**
  * What the plan-mode reminder gains where the schema is there: walk the plan on it before asking to leave plan mode. The
  * whole of it where the engine gives its whole workflow (`full`), a line where it reminds (`sparse`).
  */
@@ -226,7 +238,7 @@ const BASE_TOOL = {
 const CHAIN_TOOL = {
   name: 'chain_plan',
   description:
-    "Drafts a chain of workflows for the person to start in the schematic app: a milestone's design packages run one after another onto one branch (a release branch), each in a workflow of its own with a fresh context, unattended. Each step's workflow is told its brief and what the steps before it did; its questions take their (Recommended) option, and its work is accepted once its pull request's checks pass, which starts the next step. Call it when the person asks to plan work as a chain. First learn what the work is (the milestone and its issues with gh, the schema, the code), then cut it into steps that each build on the one before and can be checked on their own. The person reads the draft in the project's Workflows, changes it and starts it. Calling it again puts a new draft in the place of the one this workflow made.",
+    "Drafts a chain of workflows for the person to start in the schematic app: steps run onto one branch (a release branch), each in a workflow of its own with a fresh context, unattended. A step starts once the steps it comes after are merged, and steps that do not come after each other run at the same time. Each step's workflow is told its brief and what the steps before it did; its questions take their (Recommended) option, and its work is accepted once its pull request's checks pass and it has merged in what went in beside it. Call it when the person asks to plan work as a chain; a milestone whose issues are its packages needs no draft, as New chain in the app reads them. First learn what the work is (the milestone and its issues with gh, the schema, the code), then cut it into steps that can each be checked on their own, and say of each which steps it builds on. Put side by side only steps that change different parts of the code: what two of them would both change goes in a step before them. The person reads the draft in the project's Workflows, changes it and starts it. Calling it again puts a new draft in the place of the one this workflow made.",
   searchHint: 'chain workflows milestone packages steps plan unattended release automate',
   inputSchema: {
     type: 'object',
@@ -239,7 +251,7 @@ const CHAIN_TOOL = {
       },
       steps: {
         type: 'array',
-        description: 'The steps, in order: at most 20.',
+        description: 'The steps, each after those it builds on: at most 20.',
         items: {
           type: 'object',
           properties: {
@@ -247,6 +259,12 @@ const CHAIN_TOOL = {
             brief: {
               type: 'string',
               description: 'All a fresh workflow needs, in Markdown: what the step does, the issue it closes, and how it is checked.',
+            },
+            after: {
+              type: 'array',
+              description:
+                'The steps whose work it builds on, by number (1 is the first), each before it in the list: it starts once they are merged. [2, 3] for both, [] to start at once. Without it, the step before it.',
+              items: { type: 'integer', minimum: 1 },
             },
           },
           required: ['title', 'brief'],
@@ -1179,7 +1197,7 @@ export const register: Register = (on) => {
     const base = settled ?? (await $.env.get('CI_BASE')) ?? ''
     const choose = settled === undefined && Boolean(await $.env.get('CI_CHOOSE_BASE'))
     const gate = Boolean(await $.env.get('CI_GITHUB'))
-    const told = [SHOWING_IMAGES, WEIGHING_OPTIONS, ...(project ? [inWorktree(project, gate, base, choose)] : [])]
+    const told = [SHOWING_IMAGES, WEIGHING_OPTIONS, ...(project ? [inWorktree(project, gate, base, choose)] : []), ...(project && gate ? [PLANNING_PACKAGES] : [])]
     return { ...result, additionalContext: [...(result.additionalContext ?? []), ...told] }
   }).catch(($, e, next) => next(e))
 

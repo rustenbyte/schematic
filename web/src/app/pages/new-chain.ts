@@ -1,6 +1,8 @@
 import { afterNextRender, ChangeDetectionStrategy, Component, computed, DestroyRef, ElementRef, inject, input, output, signal, viewChild } from '@angular/core';
 import { Api, type Branch, type Chain, type ChainPackage, type GitHubMilestone } from '../api';
 import { Icon } from '../icon';
+import { allBefore, directly, inWords, railOf, sideBySide } from './chain-order';
+import { AT_ONCE, type Before, ChainRail, ComesAfter } from './chain-steps';
 
 /**
  * The branches a chain can go onto: the remotes' (a chain's steps go in as pull requests), each name once, without
@@ -24,15 +26,42 @@ export function waitsOn(packages: readonly ChainPackage[], steps: readonly numbe
   return (found?.after ?? []).filter((before) => before.open && !(steps.includes(before.number) && steps.indexOf(before.number) < at)).map((before) => before.name);
 }
 
+/** A step of the chain as chosen: its issue, and the issues of the chain it comes after. */
+export type Chosen = { issue: number; after: number[] };
+
+/**
+ * The packages chosen as the chain's steps, in the order they are listed, each after the ones it says, or the person
+ * said (`changed`); one that does not say follows the step before it. A package left out passes on what it comes after
+ * itself, and only what stands before a step in the list counts: the rest is said beside it (`waitsOn`).
+ */
+export function stepsChosen(packages: readonly ChainPackage[], picked: ReadonlySet<number>, changed: ReadonlyMap<number, readonly number[]> = new Map()): Chosen[] {
+  const listed = packages.filter((one) => picked.has(one.number));
+  return listed.map((one, at) => {
+    const earlier = new Set(listed.slice(0, at).map((before) => before.number));
+    const line = listed[at - 1];
+    const wanted = changed.get(one.number) ?? (one.says ? one.after.map((before) => before.number) : line === undefined ? [] : [line.number]);
+    const after = new Set<number>();
+    const seen = new Set<number>();
+    const add = (number: number) => {
+      if (seen.has(number)) return;
+      seen.add(number);
+      if (earlier.has(number)) after.add(number);
+      else if (!picked.has(number)) packages.find((found) => found.number === number)?.after.forEach((before) => add(before.number));
+    };
+    wanted.forEach(add);
+    return { issue: one.number, after: listed.filter((before) => after.has(before.number)).map((before) => before.number) };
+  });
+}
+
 /**
  * New chain, over the whole app, from the project's Workflows: a milestone on GitHub, whose open issues are its
- * packages, planned already, in the order they say they come after each other. The person chooses which, in what
- * order, and the branch, and it starts: each package a workflow of its own, one after another, its work accepted once
- * its checks pass.
+ * packages, planned already, each after those it says it comes after. The person chooses which, what each comes after,
+ * how many at the same time, and the branch, and it starts: each package a workflow of its own, once those it comes
+ * after are merged, its work accepted once its checks pass.
  */
 @Component({
   selector: 'app-new-chain',
-  imports: [Icon],
+  imports: [Icon, ChainRail, ComesAfter],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="backdrop" (click)="close()">
@@ -54,8 +83,8 @@ export function waitsOn(packages: readonly ChainPackage[], steps: readonly numbe
 
         <form class="form" id="new-chain-form" (submit)="$event.preventDefault(); start()">
           <p class="lead">
-            A chain does a milestone's packages one after another onto one branch, each in a workflow of its own, without you. Each package's work is
-            accepted once its checks pass, and the next one starts.
+            A chain does a milestone's packages onto one branch, each in a workflow of its own, without you. A package starts once those it comes after
+            are merged, and those that do not need each other run at the same time. Its work is accepted once its checks pass.
           </p>
           @if (github() === 'off') {
             <p class="note">New chain runs the open issues of a milestone on GitHub, and this project has no open milestone there.</p>
@@ -89,7 +118,7 @@ export function waitsOn(packages: readonly ChainPackage[], steps: readonly numbe
             </div>
             <div class="field">
               <div class="label-row">
-                <span id="new-chain-steps">Steps, in order</span>
+                <span id="new-chain-steps">Steps</span>
                 @if (packages().length) {
                   <span class="count">{{ steps().length }} of {{ packages().length }}</span>
                 }
@@ -102,21 +131,26 @@ export function waitsOn(packages: readonly ChainPackage[], steps: readonly numbe
                 <ol class="packages" aria-labelledby="new-chain-steps">
                   @for (one of packages(); track one.number; let at = $index, last = $last) {
                     @let place = steps().indexOf(one.number);
+                    @let row = rail().rows[at];
                     @let waits = waiting(one.number);
                     <li [class.off]="place < 0">
                       <input type="checkbox" [id]="'new-chain-' + one.number" [checked]="place >= 0" (change)="toggle(one.number)" (keydown)="onRowKey($event, at)" />
+                      @if (row) {
+                        <app-chain-rail [row]="row" [lanes]="rail().lanes" />
+                      }
                       <span class="at" aria-hidden="true">{{ place >= 0 ? place + 1 : '' }}</span>
-                      <label class="grow" [for]="'new-chain-' + one.number">
-                        <span class="title">{{ one.title }}</span>
+                      <span class="grow">
+                        <label class="title" [for]="'new-chain-' + one.number">{{ one.title }}</label>
                         <span class="sub">
-                          #{{ one.number }}
-                          @if (place >= 0 && waits.length) {
-                            <span class="waits"><app-icon name="alert" [size]="12" /> after {{ waits.join(', ') }}: not done, and not before it</span>
-                          } @else if (one.after.length) {
-                            · after {{ afterWords(one) }}
+                          <span class="number">#{{ one.number }}</span>
+                          @if (place >= 0) {
+                            <app-comes-after [name]="'#' + one.number" [words]="afterWords(one, place)" [steps]="before(place)" (toggled)="toggleAfter(place, $event)" />
                           }
                         </span>
-                      </label>
+                        @if (place >= 0 && waits.length) {
+                          <span class="waits"><app-icon name="alert" [size]="12" /> after {{ waits.join(', ') }}: not done, and not before it</span>
+                        }
+                      </span>
                       <span class="tools">
                         <button type="button" class="btn ghost small up" [disabled]="at === 0" [attr.aria-label]="'Move #' + one.number + ' up'" (click)="move(at, -1)">
                           <app-icon name="chevron-down" [size]="14" />
@@ -128,9 +162,23 @@ export function waitsOn(packages: readonly ChainPackage[], steps: readonly numbe
                     </li>
                   }
                 </ol>
-                <span class="hint">In the order each says it comes after another. Each step is told to do its issue as it says.</span>
+                <span class="hint">
+                  Each comes after the packages its issue names (<code>After: m4-b1, m4-k1</code>, or GitHub's blocked by); one that names none, after the step before it.
+                  Click what a step comes after to change it for this chain.
+                </span>
               }
             </div>
+            @if (parallel()) {
+              <div class="field">
+                <label for="new-chain-once">At the same time, up to</label>
+                <select id="new-chain-once" (change)="many.set(+$any($event.target).value)" aria-describedby="new-chain-once-hint">
+                  @for (one of atOnce; track one) {
+                    <option [value]="one" [selected]="one === many()">{{ one === 1 ? '1 step: one after another' : one + ' steps' }}</option>
+                  }
+                </select>
+                <span class="hint" id="new-chain-once-hint">Each is a Claude of its own, and its checks, on this machine. A step merges in what went in beside it, and checks again, before it is accepted.</span>
+              </div>
+            }
           }
         </form>
 
@@ -139,7 +187,7 @@ export function waitsOn(packages: readonly ChainPackage[], steps: readonly numbe
             @if (error()) {
               <span class="error"><app-icon name="x-circle" [size]="13" /> {{ error() }}</span>
             } @else if (busy()) {
-              <span>Starting its first step…</span>
+              <span>Starting…</span>
             } @else if (milestone()) {
               <span class="keys"><kbd>⌘↵</kbd> start · <kbd>⌥↑</kbd><kbd>⌥↓</kbd> move a step</span>
             }
@@ -175,11 +223,13 @@ export function waitsOn(packages: readonly ChainPackage[], steps: readonly numbe
     .packages li + li { border-top: 1px solid var(--border); }
     .packages input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--accent); }
     .at { flex: none; width: 16px; padding-top: 1px; color: var(--faint); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; text-align: right; }
-    .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; cursor: pointer; }
-    .title { font-size: var(--fs-ui); line-height: 1.4; color: var(--text); overflow-wrap: anywhere; }
-    .off .title { color: var(--muted); }
-    .sub { font: var(--fs-xs) var(--mono); color: var(--faint); }
-    .waits { margin-left: 4px; font-family: var(--sans); color: var(--waiting); }
+    .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+    .field .title { font-size: var(--fs-ui); font-weight: 400; line-height: 1.4; color: var(--text); overflow-wrap: anywhere; cursor: pointer; }
+    .field .off .title { color: var(--muted); }
+    .sub { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--s2); min-width: 0; }
+    .number { flex: none; font: var(--fs-xs) var(--mono); color: var(--faint); }
+    .waits { font-size: var(--fs-sm); color: var(--waiting); }
+    .hint code { font-size: var(--fs-xs); }
     .waits app-icon { margin-right: 2px; vertical-align: -2px; }
     .tools { display: flex; gap: 2px; flex: none; }
     .up app-icon { transform: rotate(180deg); }
@@ -212,8 +262,20 @@ export class NewChain {
   protected readonly base = signal('');
   protected readonly busy = signal(false);
   protected readonly error = signal('');
-  /** The issues the chain does, in order. */
-  protected readonly steps = computed(() => this.packages().filter((one) => this.picked().has(one.number)).map((one) => one.number));
+  /** What the person said a step comes after, by its issue, in place of what the issue says. */
+  private readonly changed = signal<ReadonlyMap<number, readonly number[]>>(new Map());
+  /** The steps of the chain, each after issues of others. */
+  private readonly chosen = computed(() => stepsChosen(this.packages(), this.picked(), this.changed()));
+  /** The issues the chain does, in the order listed. */
+  protected readonly steps = computed(() => this.chosen().map((step) => step.issue));
+  /** The same with the steps they come after by number, as the order is drawn and worded. */
+  private readonly numbered = computed(() => this.chosen().map((step) => ({ after: step.after.map((issue) => this.steps().indexOf(issue) + 1) })));
+  protected readonly parallel = computed(() => sideBySide(this.numbered()));
+  /** The rail beside the list, past the packages left out. */
+  protected readonly rail = computed(() => railOf(this.packages().map((one) => this.numbered()[this.steps().indexOf(one.number)] ?? null)));
+  protected readonly atOnce = AT_ONCE;
+  /** How many steps run at the same time, at most. */
+  protected readonly many = signal(3);
   protected readonly canStart = computed(() => !this.busy() && !this.reading() && this.milestone() !== null && this.steps().length > 0 && this.base() !== '');
   /** Whether the person chose the branch: then a milestone chosen after does not change it. */
   private baseChosen = false;
@@ -256,6 +318,7 @@ export class NewChain {
     this.milestone.set(milestone);
     this.packages.set([]);
     this.picked.set(new Set());
+    this.changed.set(new Map());
     this.error.set('');
     if (milestone === null) return;
     this.suggestBase();
@@ -283,12 +346,42 @@ export class NewChain {
     this.base.set(name);
   }
 
+  /** The packages it says it comes after that will not be done before it; none once the person said what it comes after. */
   protected waiting(number: number): string[] {
-    return waitsOn(this.packages(), this.steps(), number);
+    return this.changed().has(number) ? [] : waitsOn(this.packages(), this.steps(), number);
   }
 
-  protected afterWords(one: ChainPackage): string {
-    return one.after.map((before) => (before.open ? before.name : `${before.name} (done)`)).join(', ');
+  /** The package that is a step of the chain, by its number there. */
+  private packageAt(number: number): ChainPackage {
+    return this.packages().find((one) => one.number === this.steps()[number - 1]) as ChainPackage;
+  }
+
+  /** What a step comes after, in words: the steps of the chain, and what it names that is done. */
+  protected afterWords(one: ChainPackage, place: number): string {
+    const names = directly(this.numbered(), place + 1).map((number) => this.packageAt(number).name);
+    if (this.changed().has(one.number)) return names.length ? `after ${inWords(names)}` : 'starts at once';
+    if (!one.says && names.length) return `after ${names[0]}, the step before it: it names none`;
+    const done = one.after.filter((before) => !before.open).map((before) => `${before.name} (done)`);
+    return names.length + done.length ? `after ${inWords([...names, ...done])}` : 'starts at once';
+  }
+
+  /** The steps one can come after: those before it, with what is chosen. */
+  protected before(place: number): Before[] {
+    const direct = directly(this.numbered(), place + 1);
+    const all = allBefore(this.numbered(), place + 1);
+    return this.steps().slice(0, place).map((_, at) => {
+      const number = at + 1;
+      const { name, title } = this.packageAt(number);
+      return { number, label: name.startsWith('#') ? `${name} ${title}` : name, title, chosen: direct.includes(number), through: all.has(number) && !direct.includes(number) };
+    });
+  }
+
+  protected toggleAfter(place: number, number: number): void {
+    const step = this.chosen()[place];
+    const issue = this.steps()[number - 1];
+    if (step === undefined || issue === undefined) return;
+    const after = step.after.includes(issue) ? step.after.filter((one) => one !== issue) : [...step.after, issue];
+    this.changed.update((changed) => new Map(changed).set(step.issue, after));
   }
 
   protected toggle(number: number): void {
@@ -329,7 +422,7 @@ export class NewChain {
     this.busy.set(true);
     this.error.set('');
     try {
-      const chain = await this.api.runChain(this.projectId(), { milestone: milestone.number, issues: this.steps(), base: this.base() });
+      const chain = await this.api.runChain(this.projectId(), { milestone: milestone.number, steps: this.chosen(), atOnce: this.many(), base: this.base() });
       this.started.emit(chain);
       this.closed.emit();
     } catch (error) {

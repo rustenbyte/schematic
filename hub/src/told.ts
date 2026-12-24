@@ -22,6 +22,14 @@ const WEIGHING_OPTIONS =
   'least work; where none clearly is, recommend none. When you set out a choice for them in your reply instead, give ' +
   'each option the same "+ " and "- " lines there, rather than naming only the one you would pick.'
 
+const PLANNING_PACKAGES =
+  'When you plan work as issues for a chain (a milestone\'s packages, each done later by a workflow of its own), give ' +
+  'each issue a line that says what it comes after: `After: m4-b1, m4-k1` (or `#12`) names the packages whose work it ' +
+  'builds on, `After: nothing` says it can start at once, `After: every other package` that it closes the milestone. A ' +
+  'package starts once those it names are merged, and packages that do not come after each other run at the same time: ' +
+  'name every package it needs and no other, and put what two of them would both change in a package before them. One ' +
+  'without such a line runs after the one listed before it.'
+
 function inWorktree(project: string, gate: boolean, base: string, choose: boolean): string {
   const into = base === '' || choose ? 'into the branch it builds on' : `into ${base} (\`gh pr create --base ${base}\`)`
   const first = choose ? chooseBase(project, base) : base === '' ? '' : `It builds on ${base}. `
@@ -62,9 +70,9 @@ function chooseBase(project: string, base: string): string {
 /**
  * What a chat's claude is told as it starts: how the person sees images, how to put a choice to them, and, for a chat
  * in a worktree of its own (`project` is the project's own folder), to work there, on the branch its work builds on
- * (`base`) or first to choose it (`choose`), and how its work goes in (`gate`: on GitHub, through the app). In the
- * plugin's order.
+ * (`base`) or first to choose it (`choose`), and how its work goes in (`gate`: on GitHub, through the app), where it
+ * also hears how the packages of a milestone say what they come after. In the plugin's order.
  */
 export function toldAtStart(project: string | null, gate: boolean, base = '', choose = false): string[] {
-  return [SHOWING_IMAGES, WEIGHING_OPTIONS, ...(project === null ? [] : [inWorktree(project, gate, base, choose)])]
+  return [SHOWING_IMAGES, WEIGHING_OPTIONS, ...(project === null ? [] : [inWorktree(project, gate, base, choose)]), ...(project !== null && gate ? [PLANNING_PACKAGES] : [])]
 }

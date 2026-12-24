@@ -54,7 +54,7 @@ import { NewChain } from './new-chain';
                   </p>
                 </div>
                 <div class="starts">
-                  <button class="btn" (click)="addingChain.set(true)" title="A milestone's packages one after another, each a workflow of its own, accepted without you">
+                  <button class="btn" (click)="addingChain.set(true)" title="A milestone's packages, side by side where they can, each a workflow of its own, accepted without you">
                     <app-icon name="chain" [size]="15" /> New chain
                   </button>
                   <button class="btn primary" [disabled]="starting()" (click)="newChat()">

@@ -386,19 +386,23 @@ export type Answer = { allow: boolean; always?: boolean; answers?: string[]; mes
 
 /**
  * A chain of workflows (the hub's `chains.ts`): a milestone's packages, made and started in New chain, or Claude's draft
- * the person starts; then running its steps one after another onto one branch (`base`), paused (by them, or by itself
- * with a `reason`), done or stopped.
+ * the person starts; then running its steps onto one branch (`base`), each once those it comes after are accepted and at
+ * most `atOnce` at the same time; paused (by them, or as every step that could go on waits for them), done or stopped.
  */
 export type ChainState = 'draft' | 'running' | 'paused' | 'done' | 'stopped';
-/** Where a step stands: not started, at work, waiting for the person, its work presented, accepted, or left out. */
-export type ChainStepState = 'waiting' | 'working' | 'asking' | 'presented' | 'accepted' | 'dropped';
+/** Where a step stands: not started, at work, asking the person, its work presented, paused by itself, accepted, or left out. */
+export type ChainStepState = 'waiting' | 'working' | 'asking' | 'presented' | 'paused' | 'accepted' | 'dropped';
 export type ChainStep = {
   title: string;
   brief: string;
   /** The issue it does, for a package of a milestone. */
   issue?: number;
+  /** The steps it comes after, by number (1 is the first): it starts once they are accepted. */
+  after: number[];
   chatId: string | null;
   accepted: { pull: number; summary: string } | null;
+  /** Why it paused by itself; the rest of the chain goes on. */
+  reason: string | null;
   state: ChainStepState;
 };
 export type Chain = {
@@ -412,25 +416,30 @@ export type Chain = {
   /** The branch every step builds on and goes into. */
   base: string;
   state: ChainState;
-  reason: string | null;
   steps: ChainStep[];
+  /** How many of its steps run at the same time, at most. */
+  atOnce: number;
   at: number;
 };
 
 /** An open issue of a milestone, offered in New chain as a step, where it comes in the order the issues give. */
 export type ChainPackage = {
   number: number;
+  /** What the packages after it name it by: `m3.2-b3`, else `#12`. */
+  name: string;
   title: string;
   url: string;
   labels: string[];
   /** The issues of the milestone it comes after; `open`: not done yet. */
   after: { number: number; name: string; open: boolean }[];
+  /** Whether it says what it comes after; one that does not follows the step before it. */
+  says: boolean;
   /** Offered as work: a package, no question. */
   picked: boolean;
 };
 export type ChainPackages = { milestone: { number: number; title: string }; packages: ChainPackage[] };
-/** What New chain starts: the milestone's issues chosen, in order, onto a branch. */
-export type ChainRun = { milestone: number; issues: number[]; base: string };
+/** What New chain starts: the milestone's issues chosen, each after others of them, onto a branch. */
+export type ChainRun = { milestone: number; steps: { issue: number; after: number[] }[]; atOnce: number; base: string };
 
 /** What shows a project's files on the machine the hub runs on. */
 export type FileManager = 'Finder' | 'Explorer';
@@ -674,14 +683,14 @@ export class Api {
     return this.call<Chain[]>('GET', `/api/projects/${projectId}/chains`);
   }
   /** Changes a draft: its title, goal and steps, in their order. */
-  editChain(id: string, patch: { title?: string; goal?: string; steps?: { title: string; brief: string }[] }) {
+  editChain(id: string, patch: { title?: string; goal?: string; steps?: { title: string; brief: string; after: number[] }[]; atOnce?: number }) {
     return this.call<Chain>('PATCH', `/api/chains/${id}`, patch);
   }
   /** New chain: a milestone's open issues as packages, in the order they come after each other. */
   chainPackages(projectId: string, milestone: number) {
     return this.call<ChainPackages>('GET', `/api/projects/${projectId}/chains/milestones/${milestone}`);
   }
-  /** New chain: the packages chosen run in their order onto the branch, starting now. */
+  /** New chain: the packages chosen run onto the branch, each after those it needs, starting now. */
   runChain(projectId: string, run: ChainRun) {
     return this.call<Chain>('POST', `/api/projects/${projectId}/chains`, run);
   }

@@ -255,20 +255,34 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               runs from. A new workflow still builds on the branch its chat calls for.
             </li>
             <li>
-              A <strong>chain</strong> does a milestone's packages, planned already, one after another, each in a workflow of its own (a fresh
-              context), onto one branch, a release branch say, without you. <strong>New chain</strong>, beside New workflow on the project's
-              Workflows, makes one: choose a milestone on GitHub, and its open issues are listed as the steps, in the order each says it comes
-              after another (<code>After: m3.2-b3</code>, <code>Depends on #12</code>, or GitHub's own blocked by). Questions are left out. Take
-              steps in or out, move them, choose the branch (the one named after the milestone, else main) and <strong>Start chain</strong>: it
-              shows under <strong>Chains</strong>. A step marked <em>not done, and not before it</em> comes after a package left out or later. Ask
-              Claude in a workflow to draft a chain of other work, and its draft shows there too: change its title, goal and steps, and
-              <strong>Start chain</strong> or <strong>Discard</strong> it. Each step's workflow starts on that branch as it stands, in auto mode,
-              told its brief (a package: do its issue as it says) and what the steps before it did. Its questions take the option Claude recommends and its plan is approved; its work is accepted once its pull request's
-              checks pass, which starts the next step, and failing checks or conflicts go back to it. A step that waits on what it runs in the
-              background, a long gate say, is woken by it, and the chain waits. Anything else it asks waits for you, and a step that stops without
-              its work pauses the chain: you are notified, and the chain goes on by itself once the step does, as you answer in its workflow or
-              accept its work there yourself. <strong>Pause</strong> keeps it paused until you <strong>Resume</strong> it, whatever its step
-              does, though work you accept still counts; <strong>Stop</strong> leaves the step at work as a workflow of its own.
+              A <strong>chain</strong> does a milestone's packages, planned already, each in a workflow of its own (a fresh context), onto one
+              branch, a release branch say, without you. A package starts once those it comes after are merged, and packages that do not need each
+              other run at the same time. <strong>New chain</strong>, beside New workflow on the project's Workflows, makes one: choose a milestone on
+              GitHub, and its open issues are listed as the steps, questions left out, with lines drawn from each to what comes after it. Take steps
+              in or out, move them, click what a step comes after to change it, choose how many run <strong>at the same time</strong> and the branch
+              (the one named after the milestone, else main), and <strong>Start chain</strong>: it shows under <strong>Chains</strong>. A step marked
+              <em>not done, and not before it</em> comes after a package left out or later.
+            </li>
+            <li>
+              A package says <strong>what it comes after</strong> on a line of its issue: <code>After: m4-b1, m4-k1</code> (or <code>#12</code>)
+              names the packages it builds on, <code>After: nothing</code> starts it at once, and <code>After: every other package</code> puts it
+              last. GitHub's own blocked by counts too. One that says nothing runs after the step before it. Claude knows this when it plans a
+              milestone's packages: ask it which can run side by side.
+            </li>
+            <li>
+              Each step of a chain starts on its branch as it stands, in auto mode, told its brief (a package: do its issue as it says), what the steps
+              before it did and which run beside it. Its questions take the option Claude recommends and its plan is approved; its work is accepted
+              once its pull request's checks pass, one step at a time. A step whose branch lacks what went in beside it merges that in and checks
+              again first; failing checks or conflicts go back to it. A step that waits on what it runs in the background, a long gate say, is woken
+              by it, and the chain waits.
+            </li>
+            <li>
+              Anything else a step asks waits for you, and a step that stops without its work pauses: you are notified, the steps that do not need it
+              go on, and it goes on by itself as you answer in its workflow or accept its work there yourself. <strong>Resume paused steps</strong>
+              tells it to go on as it is. <strong>Pause</strong> keeps the whole chain paused until you <strong>Resume</strong> it, whatever its
+              steps do, though work you accept still counts; <strong>Stop</strong> leaves the steps at work as workflows of their own. Ask Claude in
+              a workflow to draft a chain of other work, and its draft shows under Chains too: change its title, goal, steps and their order, and
+              <strong>Start chain</strong> or <strong>Discard</strong> it.
             </li>
             <li>
               <strong>Rename</strong> a workflow by clicking its title in the top bar, or from its menu. <strong>Archive</strong> stops its Claude

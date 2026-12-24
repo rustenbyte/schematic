@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import { toldAtStart } from './told.ts'
 
 /** The list the plugin's `classic.SessionStart` hook tells Claude, as its source makes it: told.ts follows any change. */
-const LIST = 'SHOWING_IMAGES, WEIGHING_OPTIONS, ...(project ? [inWorktree(project, gate, base, choose)] : [])'
+const LIST = 'SHOWING_IMAGES, WEIGHING_OPTIONS, ...(project ? [inWorktree(project, gate, base, choose)] : []), ...(project && gate ? [PLANNING_PACKAGES] : [])'
 
 type Words = (project: string | null, gate: boolean, base: string, choose: boolean) => string[]
 
@@ -32,8 +32,8 @@ async function pluginsWords(): Promise<Words> {
   }
   const chooseBase = words('chooseBase')
   const inWorktree = words('inWorktree', ['chooseBase', chooseBase])
-  const [images, options] = [text('SHOWING_IMAGES'), text('WEIGHING_OPTIONS')]
-  return (project, gate, base, choose) => [images, options, ...(project ? [inWorktree(project, gate, base, choose)] : [])]
+  const [images, options, packages] = [text('SHOWING_IMAGES'), text('WEIGHING_OPTIONS'), text('PLANNING_PACKAGES')]
+  return (project, gate, base, choose) => [images, options, ...(project ? [inWorktree(project, gate, base, choose)] : []), ...(project && gate ? [packages] : [])]
 }
 
 test('what the hub tells Claude at the start on Windows is word for word what the plugin tells it elsewhere', async () => {
@@ -51,7 +51,9 @@ test('a chat in a worktree hears where the project folder is, and on GitHub that
   assert.equal(toldAtStart(null, true).length, 2)
   const apart = toldAtStart('/dev/shop', false).at(-1) ?? ''
   assert.match(apart, /never in \/dev\/shop\. Commit to this branch; when the work is ready/)
-  assert.match(toldAtStart('/dev/shop', true).at(-1) ?? '', /work_ready/)
-  assert.match(toldAtStart('/dev/shop', true, 'release/2.0.0').at(-1) ?? '', /It builds on release\/2\.0\.0\. .*--base release\/2\.0\.0/)
-  assert.match(toldAtStart('/dev/shop', true, 'main', true).at(-1) ?? '', /workflow_base/)
+  assert.doesNotMatch(toldAtStart('/dev/shop', false).join('\n'), /After: nothing/)
+  assert.match(toldAtStart('/dev/shop', true)[2] ?? '', /work_ready/)
+  assert.match(toldAtStart('/dev/shop', true)[3] ?? '', /`After: nothing`.*run at the same time/)
+  assert.match(toldAtStart('/dev/shop', true, 'release/2.0.0')[2] ?? '', /It builds on release\/2\.0\.0\. .*--base release\/2\.0\.0/)
+  assert.match(toldAtStart('/dev/shop', true, 'main', true)[2] ?? '', /workflow_base/)
 })
