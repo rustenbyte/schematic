@@ -176,6 +176,50 @@ describe('Mark up', () => {
     expect(pressed).toHaveBeenCalledTimes(1);
   });
 
+  it('asks who a note is for where several workflows can take it: the usual one unless another is chosen', async () => {
+    const app = await page('<button class="pay">Pay now</button>');
+    const button = app.doc.querySelector('button') as HTMLButtonElement;
+    // Told before Mark up is loaded, as the workbench does when the page opens.
+    const recipients = [{ id: 'c1', label: 'Cart' }, { id: 'c2', label: 'Checkout' }, { id: 'new:1', label: 'A new workflow' }];
+    app.send({ kind: 'marks', drafts: [], sent: [], claude: [], selected: null, recipients, recipient: 'c2' });
+    app.send({ kind: 'markup', on: true, tool: 'note' });
+    await app.settle();
+    app.click(button);
+    const box = () => app.root().querySelector('.note textarea') as HTMLTextAreaElement;
+    const choice = () => app.root().querySelector('.note select') as HTMLSelectElement;
+    expect([...choice().options].map((option) => option.textContent)).toEqual(['Cart', 'Checkout', 'A new workflow']);
+    expect(choice().value).toBe('c2');
+    // What is chosen stays while the workbench tells of the marks again.
+    choice().value = 'c1';
+    app.send({ kind: 'marks', drafts: [], sent: [], claude: [], selected: null, recipients: recipients.slice(0, 2), recipient: 'c2' });
+    expect(choice().value).toBe('c1');
+    box().value = 'rounder';
+    app.key(box(), 'Enter');
+    const made = app.last('mark')?.['mark'] as Mark;
+    expect([made.note, made.to]).toEqual(['rounder', 'c1']);
+
+    // Its note box opened again gives it to another.
+    app.send({ kind: 'marks', drafts: [made], sent: [], claude: [], selected: null, recipients, recipient: 'c2' });
+    app.click(button);
+    expect(choice().value).toBe('c1');
+    choice().value = 'new:1';
+    app.key(box(), 'Enter');
+    expect(app.last('to')).toMatchObject({ id: made.id, to: 'new:1' });
+    expect(app.last('note')).toBeUndefined();
+  });
+
+  it('asks nothing of the kind on a workflow’s own app', async () => {
+    const app = await page('<button class="pay">Pay now</button>');
+    app.send({ kind: 'markup', on: true, tool: 'note' });
+    await app.settle();
+    app.click(app.doc.querySelector('button') as HTMLButtonElement);
+    expect((app.root().querySelector('.note .to') as HTMLElement).style.display).toBe('none');
+    const box = app.root().querySelector('.note textarea') as HTMLTextAreaElement;
+    box.value = 'calmer';
+    app.key(box, 'Enter');
+    expect(app.last('mark')?.['mark']).not.toHaveProperty('to');
+  });
+
   it('sends all with ⌘Enter in the note, and passes the workbench its keys from the page', async () => {
     const app = await page('<button class="pay">Pay now</button>');
     const button = app.doc.querySelector('button') as HTMLButtonElement;

@@ -39,7 +39,13 @@ export class Shows {
 
   /** The show asked for on this workflow's app, once. */
   takeApp(chatId: string): AppShow | null {
-    return once(this.askedApp, chatId);
+    return this.askedApp()?.shared ? null : once(this.askedApp, chatId);
+  }
+
+  /** The show asked for on a project's own app, once: one a workflow of the project's (`own`) showed there. */
+  takeSharedApp(own: (chatId: string) => boolean): AppShow | null {
+    const show = this.askedApp();
+    return show?.shared && own(show.chatId) ? once(this.askedApp, show.chatId) : null;
   }
 
   /** Asks the workflow's schema to compare two commits: a work's card. */

@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, ElementRef, inject, input, output, signal } from '@angular/core';
-import type { ClaudeMark } from '../../overlay/overlay';
+import type { ClaudeMark, Mark, Recipient } from '../../overlay/overlay';
 import { Icon } from '../icon';
 import { changeWords, imageIn, type Markup, markWhat, SCREENSHOT_TYPES } from './marks';
 
@@ -29,7 +29,7 @@ const COPY_KEYS = /Mac/.test(navigator.userAgent) ? '⌃⇧⌘4 copies a part of
     @if (drafts.length || sent.length || claude.length) {
       @if (drafts.length) {
         <div class="bar">
-          <span class="count">{{ drafts.length === 1 ? '1 mark' : drafts.length + ' marks' }} to send</span>
+          <span class="count">{{ drafts.length === 1 ? '1 mark' : drafts.length + ' marks' }} to send{{ groups() > 1 ? ', to ' + groups() + ' workflows' : '' }}</span>
           @if (canPicture()) {
             <button
               type="button"
@@ -45,7 +45,7 @@ const COPY_KEYS = /Mac/.test(navigator.userAgent) ? '⌃⇧⌘4 copies a part of
             </button>
           }
           <button type="button" class="btn small ghost" (click)="markup().clear()" title="Remove the marks not sent (⌘Z brings them back)">Clear</button>
-          <button type="button" class="btn small primary" [disabled]="markup().sending()" (click)="send.emit()" title="Send them to the workflow's chat as your message">
+          <button type="button" class="btn small primary" [disabled]="markup().sending()" (click)="send.emit()" [title]="recipients().length ? 'Send each to its workflow’s chat, as your message' : 'Send them to the workflow’s chat as your message'">
             <app-icon name="send" [size]="13" /> {{ markup().sending() ? 'Sending…' : 'Send' }}
             @if (!touch()) {
               <kbd>⌘↵</kbd>
@@ -116,6 +116,16 @@ const COPY_KEYS = /Mac/.test(navigator.userAgent) ? '⌃⇧⌘4 copies a part of
               <button type="button" class="icon-btn" (click)="markup().remove(mark.id)" [attr.aria-label]="'Remove mark ' + mark.n" title="Remove it (Backspace)">
                 <app-icon name="x" [size]="13" />
               </button>
+              @if (recipients().length) {
+                <label class="for">
+                  For
+                  <select class="input" (change)="markup().give(mark.id, $any($event.target).value)" [attr.aria-label]="'Who mark ' + mark.n + ' is for'">
+                    @for (one of recipients(); track one.id) {
+                      <option [value]="one.id" [selected]="one.id === who()(mark)">{{ one.label }}</option>
+                    }
+                  </select>
+                </label>
+              }
             </li>
           }
         </ol>
@@ -153,6 +163,9 @@ const COPY_KEYS = /Mac/.test(navigator.userAgent) ? '⌃⇧⌘4 copies a part of
                   @if (mark.note) {
                     <span class="note">{{ mark.note }}</span>
                   }
+                  @if (nameOf(mark.to); as name) {
+                    <span class="faint">To “{{ name }}”</span>
+                  }
                 </span>
               </button>
             </li>
@@ -185,7 +198,7 @@ const COPY_KEYS = /Mac/.test(navigator.userAgent) ? '⌃⇧⌘4 copies a part of
     .sent-bar { margin: var(--s2) 0 0; }
     .sent-bar h3 { margin: 0; }
     .marks { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
-    .marks li { display: flex; align-items: flex-start; gap: 2px; border-radius: var(--r-sm); }
+    .marks li { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 2px; border-radius: var(--r-sm); }
     .marks li.on { background: var(--surface-2); }
     .row { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: var(--s2); padding: 6px; border: 0; border-radius: var(--r-sm); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
     .row.static { cursor: default; }
@@ -202,6 +215,8 @@ const COPY_KEYS = /Mac/.test(navigator.userAgent) ? '⌃⇧⌘4 copies a part of
     .change { font-family: var(--mono, ui-monospace, monospace); font-size: var(--fs-xs); color: var(--text); overflow-wrap: anywhere; }
     .faint { color: var(--faint); font-size: var(--fs-sm); }
     .marks li > .icon-btn { margin-top: 4px; }
+    .for { flex: 1 0 100%; display: flex; align-items: center; gap: 6px; padding: 0 6px 6px 34px; color: var(--muted); font-size: var(--fs-sm); }
+    .for .input { flex: 1; min-width: 0; max-width: 18rem; height: 28px; padding: 0 6px; font-size: var(--fs-sm); }
     .shot-drop { margin: 0 0 var(--s2); padding: var(--s2); border: 1px dashed var(--border-strong); border-radius: var(--r-sm); }
     .shot-drop.over { background: var(--surface-2); }
     .shot-words { display: flex; align-items: flex-start; gap: 6px; margin: 0; color: var(--muted); font-size: var(--fs-sm); }
@@ -224,12 +239,17 @@ export class MarksList {
   readonly touch = input(false);
   /** Whether this browser can take a picture of the page (Chrome or Edge on a computer). */
   readonly canPicture = input(false);
+  /** Who a mark can be for, on an app of several workflows, and who one is for now; none on a workflow's own. */
+  readonly recipients = input<readonly Recipient[]>([]);
+  readonly who = input<(mark: Mark) => string>(() => '');
   readonly send = output<void>();
   /** A mark chosen: brought into sight on the page. */
   readonly choose = output<string>();
 
   /** A drawing or an arrow goes with a picture where one can be taken. */
   protected readonly drawn = computed(() => this.markup().drafts().some((mark) => mark.kind === 'draw' || mark.kind === 'arrow'));
+  /** How many workflows the marks go to. */
+  protected readonly groups = computed(() => new Set(this.markup().drafts().map(this.who())).size);
   protected readonly what = markWhat;
   protected readonly changes = changeWords;
   protected readonly types = SCREENSHOT_TYPES.join(',');
@@ -290,6 +310,11 @@ export class MarksList {
     const file = input.files?.[0];
     input.value = '';
     if (file !== undefined) void this.markup().giveScreenshot(file);
+  }
+
+  /** The workflow a mark was sent to, by its title; none on a workflow's own app. */
+  protected nameOf(to: string | undefined): string | null {
+    return this.recipients().find((one) => one.id === to)?.label ?? null;
   }
 
   protected letter(index: number): string {

@@ -3,7 +3,7 @@ import { IDLE_MS, using } from './presence';
 
 describe('using', () => {
   const now = 1_000_000;
-  const front = { path: '/c/abc-1', visible: true, focused: true, lastInput: now - 1000, now };
+  const front = { path: '/c/abc-1', beside: null, visible: true, focused: true, lastInput: now - 1000, now };
 
   it('is the chat a window shows while someone works in it', () => {
     expect(using(front)).toBe('abc-1');
@@ -15,6 +15,11 @@ describe('using', () => {
     expect(using({ ...front, path: '/c/abc-1/app?x=1' })).toBe('abc-1');
     expect(using({ ...front, path: '/p/proj/schema' })).toBeNull();
     expect(using({ ...front, path: '/c/abc-1/files', focused: false })).toBeNull();
+  });
+
+  it("is the workflow whose chat is open beside a project's own app", () => {
+    expect(using({ ...front, path: '/p/proj/app', beside: 'abc-2' })).toBe('abc-2');
+    expect(using({ ...front, path: '/p/proj/app', beside: 'abc-2', focused: false })).toBeNull();
   });
 
   it('is nothing on a page that is not a chat', () => {

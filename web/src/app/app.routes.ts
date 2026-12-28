@@ -4,7 +4,6 @@ export const routes: Routes = [
   { path: '', loadComponent: () => import('./pages/overview').then((m) => m.OverviewPage), title: 'schematic' },
   { path: 'projects', loadComponent: () => import('./pages/projects').then((m) => m.ProjectsPage), title: 'Projects' },
   { path: 'p/:projectId/map', redirectTo: 'p/:projectId/schema' },
-  { path: 'p/:projectId/app', redirectTo: 'p/:projectId' },
   { path: 'p/:projectId', loadComponent: () => import('./pages/project').then((m) => m.ProjectPage) },
   { path: 'p/:projectId/:view', loadComponent: () => import('./pages/project').then((m) => m.ProjectPage) },
   { path: 'c/:chatId', loadComponent: () => import('./workbench/workflow-page').then((m) => m.WorkflowPage) },

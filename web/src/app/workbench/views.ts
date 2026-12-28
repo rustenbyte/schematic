@@ -9,7 +9,8 @@ import { ProjectBranches } from './branches';
 
 /**
  * What the middle of the workbench can show. A workflow (a chat with its own worktree, branch and app) has its chat,
- * its app, the schema, its files and GitHub; a project has its workflows, and its own schema, files and GitHub.
+ * its app, the schema, its files and GitHub; a project has its workflows, its own app (several workflows' changes
+ * together), schema, files and GitHub.
  */
 export type ViewId = 'chat' | 'app' | 'map' | 'files' | 'github' | 'workflows';
 
@@ -20,7 +21,7 @@ const SEGMENT: Record<ViewId, string> = { chat: '', workflows: '', app: 'app', m
 
 /** The views of a workflow, or of a project when `chatId` is null, in their order: ⌥1 and on take them by place. */
 export function views(projectId: string, chatId: string | null, github: boolean): View[] {
-  const ids: ViewId[] = chatId === null ? ['workflows', 'map', 'files', 'github'] : ['chat', 'app', 'map', 'files', 'github'];
+  const ids: ViewId[] = chatId === null ? ['workflows', 'app', 'map', 'files', 'github'] : ['chat', 'app', 'map', 'files', 'github'];
   const base = chatId === null ? ['/p', projectId] : ['/c', chatId];
   return ids
     .filter((id) => id !== 'github' || github)
@@ -169,7 +170,7 @@ export class TitleEdit {
       }
     } @else if (project(); as p) {
       <span class="name ellipsis">{{ p.name }}</span>
-      @if (p.branch || viewed()) {
+      @if (branch() && (p.branch || viewed())) {
         <span class="sub">
           <button
             type="button"
@@ -210,6 +211,8 @@ export class ScopeTitle {
   protected readonly edit = inject(TitleEdit);
   readonly projectId = input.required<string>();
   readonly chatId = input<string | null>(null);
+  /** Whether the project's branch is said, and chosen, here: not on its App, which is on a branch of its own. */
+  readonly branch = input(true);
 
   protected readonly chat = computed(() => {
     const id = this.chatId();

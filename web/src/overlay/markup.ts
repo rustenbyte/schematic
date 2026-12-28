@@ -11,7 +11,7 @@
  * Light by design: nothing runs while nothing is marked; a moving pointer is handled once a frame, its boxes read
  * before anything is written; marks are a few plain elements in the overlay's layer and one SVG.
  */
-import type { Box, ClaudeMark, Mark, MarkChanges, Markup, MarkupHost, MarkupKey, Shape, Swatch, Tool } from './overlay';
+import type { Box, ClaudeMark, Mark, MarkChanges, Markup, MarkupHost, MarkupKey, Recipient, Shape, Swatch, Tool } from './overlay';
 
 type Point = { x: number; y: number };
 
@@ -51,6 +51,10 @@ const STYLE = `
   .note textarea { display: block; width: 100%; min-height: 34px; max-height: 120px; box-sizing: border-box; resize: none; margin: 0; padding: 6px 7px;
     border: 1px solid #3a4b57; border-radius: 5px; background: #0f1b23; color: inherit; font: inherit; outline: none; }
   .note textarea:focus { border-color: ${ACCENT}; }
+  .note .to { display: none; align-items: center; gap: 6px; margin: 6px 0 0; color: #a9b8c3; font-size: 11px; }
+  .note select { flex: 1; min-width: 0; height: 24px; margin: 0; padding: 0 4px; border: 1px solid #3a4b57; border-radius: 5px; background: #0f1b23; color: #f7faf9;
+    font: 12px/1.45 -apple-system, BlinkMacSystemFont, system-ui, sans-serif; outline: none; }
+  .note select:focus-visible { border-color: ${ACCENT}; }
   .note .hint { margin: 5px 0 0; color: #a9b8c3; font-size: 11px; }
 `;
 
@@ -282,7 +286,11 @@ export function install(host: MarkupHost): Markup {
   noteText.rows = 2;
   noteText.placeholder = 'What should change?';
   noteHint.textContent = 'Enter keeps · ⌘Enter sends all · Esc';
-  noteBox.append(noteWhat, noteText, noteHint);
+  // Who the note is for, where the app runs several workflows' changes.
+  const noteTo = element('label', 'to');
+  const noteFor = element('select', '');
+  noteTo.append('For', noteFor);
+  noteBox.append(noteWhat, noteText, noteTo, noteHint);
   layer.append(marksLayer, frame, ...handles, landingLine, rubber, noteBox);
   root.append(style, ink, layer);
   // The page's cursor says the tool: one rule of ours in its head while Mark up is on.
@@ -302,6 +310,8 @@ export function install(host: MarkupHost): Markup {
   let below: Element[] = [];
   let gesture: Gesture | null = null;
   let note: { mark: Mark; fresh: boolean } | null = null;
+  let recipients: readonly Recipient[] = [];
+  let recipient = '';
   let editing: { span: HTMLElement; node: Text; before: string } | null = null;
   let drawn: Drawn[] = [];
   let claudeDrawn: ClaudeDrawn[] = [];
@@ -788,12 +798,26 @@ export function install(host: MarkupHost): Markup {
     noteText.style.height = 'auto';
     noteText.style.height = `${Math.min(120, noteText.scrollHeight + 2)}px`;
   };
+  /** The note box's choice of who it is for, with `to` chosen. */
+  const offerFor = (to: string) => {
+    noteTo.style.display = recipients.length > 0 ? 'flex' : 'none';
+    noteFor.replaceChildren(
+      ...recipients.map((one) => {
+        const option = element('option', '');
+        option.value = one.id;
+        option.textContent = one.label;
+        option.selected = one.id === to;
+        return option;
+      }),
+    );
+  };
   const openNote = (mark: Mark, fresh: boolean) => {
     if (note !== null) keepNote();
     note = { mark, fresh };
     if (fresh) pending = mark;
     noteWhat.textContent = what(mark);
     noteText.value = mark.note;
+    offerFor(mark.to ?? recipient);
     render();
     growNote();
     noteText.focus();
@@ -809,17 +833,19 @@ export function install(host: MarkupHost): Markup {
     if (note === null) return;
     const { mark, fresh } = note;
     const words = noteText.value.trim().slice(0, 2000);
+    const to = recipients.length > 0 ? noteFor.value : '';
     closeNote();
     if (fresh) {
       pending = null;
       if (words !== '' || hasChanges(mark)) {
-        const kept = { ...mark, note: words };
+        const kept = { ...mark, note: words, ...(to === '' ? {} : { to }) };
         drafts = [...drafts, kept];
         host.post({ kind: 'mark', mark: kept });
       }
       render();
-    } else if (words !== mark.note) {
-      host.post({ kind: 'note', id: mark.id, note: words });
+    } else {
+      if (words !== mark.note) host.post({ kind: 'note', id: mark.id, note: words });
+      if (to !== '' && to !== (mark.to ?? recipient)) host.post({ kind: 'to', id: mark.id, to });
     }
     if (andSend) host.post({ kind: 'key', key: { key: 'Enter', meta: true, shift: false, alt: false } });
   };
@@ -1373,6 +1399,15 @@ export function install(host: MarkupHost): Markup {
     }
   };
 
+  const offer = (all: readonly Recipient[], usual: string) => {
+    const same = JSON.stringify(all) === JSON.stringify(recipients);
+    const was = noteFor.value;
+    recipients = all;
+    recipient = usual;
+    // While a note is written, what is chosen in it stays.
+    if (!same && note !== null) offerFor(all.some((one) => one.id === was) ? was : usual);
+  };
+
   const measure = () => {
     quiet = true;
     host.hover(null);
@@ -1402,5 +1437,5 @@ export function install(host: MarkupHost): Markup {
     render();
   };
 
-  return { set, marks, key: local, measure, focus, intercept };
+  return { set, marks, recipients: offer, key: local, measure, focus, intercept };
 }

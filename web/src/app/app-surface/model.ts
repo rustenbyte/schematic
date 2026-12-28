@@ -122,6 +122,7 @@ export function readMark(value: unknown): Mark | null {
     box: readBox(given['box']),
     shape: shape === 'circle' || shape === 'underline' || shape === 'line' || shape === 'scribble' ? shape : null,
     path: text(given['path'], 1000),
+    ...(text(given['to'], 64) === '' ? {} : { to: text(given['to'], 64) }),
   };
 }
 
@@ -151,6 +152,10 @@ export function readOverlayMessage(data: unknown): FromOverlay | null {
     case 'note': {
       const id = text(given['id'], 40);
       return id === '' ? null : { source: 'schematic', kind: 'note', id, note: text(given['note'], 2000) };
+    }
+    case 'to': {
+      const [id, to] = [text(given['id'], 40), text(given['to'], 64)];
+      return id === '' || to === '' ? null : { source: 'schematic', kind: 'to', id, to };
     }
     case 'change': {
       const targets = readTargets(given['targets']);

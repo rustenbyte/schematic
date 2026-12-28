@@ -108,7 +108,7 @@ export class DockTabBody {
         @if (!layout.wide() && back(); as link) {
           <a class="icon-btn" [routerLink]="link" aria-label="Back"><app-icon name="chevron-left" [size]="20" /></a>
         }
-        <app-scope-title [projectId]="projectId()" [chatId]="chatId()" />
+        <app-scope-title [projectId]="projectId()" [chatId]="chatId()" [branch]="surface() !== 'app'" />
       </div>
       @if (layout.wide()) {
         <app-views [projectId]="projectId()" [chatId]="chatId()" [current]="surface()" />

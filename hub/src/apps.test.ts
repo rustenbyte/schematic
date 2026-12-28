@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { request, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -102,12 +103,15 @@ test('a folder with a lockfile and nothing installed gets its install first', as
     await writeFile(join(dir, 'package-lock.json'), '{}')
     await writeFile(join(dir, 'uv.lock'), '')
     assert.deepEqual(await installSteps(dir), [
-      { command: 'npm', args: ['ci'] },
-      { command: 'uv', args: ['sync', '--locked'] },
+      { lock: 'package-lock.json', command: 'npm', args: ['ci'] },
+      { lock: 'uv.lock', command: 'uv', args: ['sync', '--locked'] },
     ])
     await mkdir(join(dir, 'node_modules'))
     await mkdir(join(dir, '.venv'))
     assert.deepEqual(await installSteps(dir), [])
+    // Told what each lockfile was when it was installed last, one that changed since is installed again.
+    const print = (text: string) => createHash('sha256').update(text).digest('base64url')
+    assert.deepEqual(await installSteps(dir, { 'package-lock.json': print('{}'), 'uv.lock': print('older') }), [{ lock: 'uv.lock', command: 'uv', args: ['sync', '--locked'] }])
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
@@ -392,6 +396,7 @@ test('the web app reads, starts and stops a chat’s app', async () => {
   assert.equal(started.unconfirmed, null)
   const stopped = (await call('POST', `/api/projects/${alpha!.id}/app/stop`, { chat: chatId })).body as AppView
   assert.equal(stopped.run, null)
-  assert.deepEqual(await call('GET', `/api/projects/${alpha!.id}/app`), { status: 400, body: { error: 'chat must be text' } })
+  // Without a chat it is the project's own app (project-app.test.ts), which a folder that is no repository cannot have.
+  assert.match(((await call('GET', `/api/projects/${alpha!.id}/app`)).body as AppView).error ?? '', /not a git repository of its own/)
   assert.deepEqual(await call('GET', `/api/projects/${alpha!.id}/app?chat=nope`), { status: 400, body: { error: 'no chat nope' } })
 })

@@ -127,10 +127,10 @@ describe('what Claude showed on the app', () => {
     const draft = vi.spyOn(page as unknown as { draft: (text: string) => void }, 'draft').mockImplementation(() => undefined);
     await rightClick(card());
     await choose('Comment…');
-    expect(draft).toHaveBeenLastCalledWith('About what you showed on the app (“The button moves”, button.pay):');
+    expect(draft).toHaveBeenLastCalledWith('About what you showed on the app (“The button moves”, button.pay):', 'c1');
     await rightClick(option(1));
     await choose('Comment on option B…');
-    expect(draft).toHaveBeenLastCalledWith('About option B (“Wide”) of what you showed on the app:');
+    expect(draft).toHaveBeenLastCalledWith('About option B (“Wide”) of what you showed on the app:', 'c1');
     expect(api.send).not.toHaveBeenCalled();
   });
 });
@@ -162,6 +162,19 @@ const mark: Mark = {
   shape: null,
   path: '/',
 };
+
+describe('the page in the frame', () => {
+  it('is greeted again when it loads by itself, as after a change: what was on it is put on it again', async () => {
+    const { page } = await mount();
+    const inner = page as unknown as { greet: () => void; post: (message: { kind: string }) => void; ready: { (): boolean; set: (on: boolean) => void } };
+    const post = vi.spyOn(inner, 'post').mockImplementation(() => undefined);
+    inner.ready.set(true);
+    inner.greet();
+    expect(inner.ready()).toBe(false);
+    expect(post).toHaveBeenLastCalledWith({ source: 'schematic', kind: 'hello' });
+    page.ngOnDestroy();
+  });
+});
 
 describe('Mark up on the app', () => {
   /** The workbench's frame is not drawn here: what the page asks of it is taken by a stand-in. */

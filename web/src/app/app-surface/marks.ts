@@ -40,7 +40,7 @@ function dataUrl(file: Blob): Promise<string> {
   });
 }
 
-/** Where a workflow's marks are kept for the tab: a reload of the workbench keeps them, another tab has its own. */
+/** Where an app's marks are kept for the tab (a workflow's, or a project's own): a reload of the workbench keeps them, another tab has its own. */
 const KEPT = 'schematic.markup.';
 /** The most marks one message has (the hub's `MARKS`). */
 export const MARKS = 20;
@@ -161,10 +161,14 @@ export function briefMark(mark: Mark): Mark {
 }
 
 /**
- * Mark up on a workflow's app: the tool, the person's marks not sent yet (undone and redone as a whole), those sent,
- * Claude's, and what Select has picked with how it is drawn. The App view keeps one, for the workflow open.
+ * Mark up on an app: the tool, the person's marks not sent yet (undone and redone as a whole), those sent, Claude's,
+ * and what Select has picked with how it is drawn. The App view keeps one, for the app open. On a project's own app,
+ * `usual` is who a new mark is for: it stays with that one, whichever chat is open when it is sent.
  */
 export class Markup {
+  constructor(private readonly usual: () => string | null = () => null) {}
+
+
   readonly on = signal(false);
   readonly tool = signal<Tool>('select');
   readonly drafts = signal<readonly Mark[]>([]);
@@ -192,19 +196,20 @@ export class Markup {
     return selectors.length === 0 ? null : (this.drafts().find((mark) => mark.kind === 'element' && sameSet(mark.targets.map((target) => target.selector), selectors)) ?? null);
   });
 
-  private chatId: string | null = null;
+  /** Whose marks these are: a workflow's id, or a name for a project's own app. */
+  private owner: string | null = null;
   private undos: (readonly Mark[])[] = [];
   private redos: (readonly Mark[])[] = [];
   /** A run of changes that undo as one (a scrub of a number): its key, while it lasts. */
   private run: string | null = null;
 
-  /** The workflow's marks, as kept for this tab; nothing picked, nothing to undo. */
-  load(chatId: string): void {
-    if (chatId === this.chatId) return;
-    this.chatId = chatId;
+  /** The app's marks, as kept for this tab; nothing picked, nothing to undo. */
+  load(owner: string): void {
+    if (owner === this.owner) return;
+    this.owner = owner;
     let kept: { drafts?: unknown; sent?: unknown } = {};
     try {
-      kept = JSON.parse(sessionStorage.getItem(KEPT + chatId) ?? '{}') as typeof kept;
+      kept = JSON.parse(sessionStorage.getItem(KEPT + owner) ?? '{}') as typeof kept;
     } catch {
       kept = {};
     }
@@ -224,10 +229,10 @@ export class Markup {
   }
 
   private save(): void {
-    if (this.chatId === null) return;
+    if (this.owner === null) return;
     try {
-      if (this.drafts().length === 0 && this.sent().length === 0) sessionStorage.removeItem(KEPT + this.chatId);
-      else sessionStorage.setItem(KEPT + this.chatId, JSON.stringify({ drafts: this.drafts(), sent: this.sent() }));
+      if (this.drafts().length === 0 && this.sent().length === 0) sessionStorage.removeItem(KEPT + this.owner);
+      else sessionStorage.setItem(KEPT + this.owner, JSON.stringify({ drafts: this.drafts(), sent: this.sent() }));
     } catch {
       // Storage full or refused: the marks live as long as the page.
     }
@@ -264,9 +269,20 @@ export class Markup {
       return;
     }
     const others = [...this.drafts(), ...this.sent()].filter((found) => found.id !== mark.id);
-    const kept = { ...mark, n: numberFor(others, mark.n) };
+    const kept = this.addressed({ ...mark, n: numberFor(others, mark.n) });
     const at = this.drafts().findIndex((found) => found.id === mark.id);
     this.commit(at === -1 ? [...this.drafts(), kept] : this.drafts().map((found) => (found.id === mark.id ? kept : found)));
+  }
+
+  /** A new mark with who it is for: as chosen in its note box, else the usual one. */
+  private addressed(mark: Mark): Mark {
+    const usual = this.usual();
+    return mark.to !== undefined || usual === null ? mark : { ...mark, to: usual };
+  }
+
+  /** Gives a mark to another workflow. */
+  give(id: string, to: string): void {
+    this.commit(this.drafts().map((mark) => (mark.id === id ? { ...mark, to } : mark)));
   }
 
   note(id: string, note: string): void {
@@ -289,7 +305,7 @@ export class Markup {
       );
       return;
     }
-    const made: Mark = {
+    const made: Mark = this.addressed({
       id: `m${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
       n: numberFor([...this.drafts(), ...this.sent()], 0),
       kind: 'element',
@@ -301,7 +317,7 @@ export class Markup {
       box: null,
       shape: null,
       path,
-    };
+    });
     if (!hasChanges(made)) return;
     this.commit([...this.drafts(), made], run);
   }
@@ -343,7 +359,7 @@ export class Markup {
       this.fault.set('That screenshot is over 8 MB.');
       return;
     }
-    const chatId = this.chatId;
+    const owner = this.owner;
     let url: string;
     try {
       url = await dataUrl(file);
@@ -351,7 +367,7 @@ export class Markup {
       this.fault.set(error instanceof Error ? error.message : String(error));
       return;
     }
-    if (this.chatId !== chatId) return;
+    if (this.owner !== owner) return;
     this.fault.set('');
     this.screenshot.set({ name: file.name, url });
   }
@@ -381,15 +397,20 @@ export class Markup {
     this.save();
   }
 
-  /** The marks sent: dimmed on the page until cleared, their previews off it; nothing to undo. */
+  /**
+   * The marks sent: dimmed on the page until cleared, their previews off it; nothing to undo. Those not among them, whose
+   * workflow could not be reached, stay to send, with the picture asked for.
+   */
   markSent(marks: readonly Mark[]): void {
     this.sent.set(marks);
-    this.drafts.set([]);
+    this.drafts.update((drafts) => drafts.filter((draft) => !marks.some((mark) => mark.id === draft.id)));
     this.undos = [];
     this.redos = [];
     this.run = null;
-    this.camera.set(false);
-    this.screenshot.set(null);
+    if (this.drafts().length === 0) {
+      this.camera.set(false);
+      this.screenshot.set(null);
+    }
     this.fault.set('');
     this.flags();
     this.save();

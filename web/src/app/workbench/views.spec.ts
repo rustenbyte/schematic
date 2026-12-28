@@ -24,9 +24,15 @@ describe('views', () => {
     ]);
   });
 
-  it('of a project: its workflows, and its own schema, files and GitHub; no GitHub without a remote', () => {
-    expect(views('p1', null, true).map((view) => view.link.join('/'))).toEqual(['/p/p1', '/p/p1/schema', '/p/p1/files', '/p/p1/github']);
-    expect(views('p1', null, false).map((view) => view.label)).toEqual(['Workflows', 'Schema', 'Files']);
+  it('of a project: its workflows, and its own app, schema, files and GitHub, the app at ⌥2 as in a workflow; no GitHub without a remote', () => {
+    expect(views('p1', null, true).map((view) => [view.link.join('/'), view.key])).toEqual([
+      ['/p/p1', 1],
+      ['/p/p1/app', 2],
+      ['/p/p1/schema', 3],
+      ['/p/p1/files', 4],
+      ['/p/p1/github', 5],
+    ]);
+    expect(views('p1', null, false).map((view) => view.label)).toEqual(['Workflows', 'App', 'Schema', 'Files']);
     expect(views('p1', 'c1', false).map((view) => view.label)).not.toContain('GitHub');
   });
 });
@@ -97,9 +103,9 @@ describe('the views bar', () => {
 });
 
 describe('old addresses', () => {
-  it('lead to the schema, and the project’s App to its workflows (an app is a workflow’s)', () => {
+  it('lead to the schema; the project’s App is a view of its own', () => {
     const redirect = (path: string) => routes.find((route) => route.path === path)?.redirectTo;
     expect(redirect('p/:projectId/map')).toBe('p/:projectId/schema');
-    expect(redirect('p/:projectId/app')).toBe('p/:projectId');
+    expect(redirect('p/:projectId/app')).toBeUndefined();
   });
 });

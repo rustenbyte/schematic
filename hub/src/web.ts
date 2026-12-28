@@ -363,8 +363,12 @@ export class Web {
     this.route('POST', '/api/projects/:id/chats', async (context) => {
       const project = await this.project(param(context, 0))
       const body = await this.body(context)
+      // On a branch of the project's own app: the workflow starts from it, settled, and its changes can be in that app.
+      const base = typeof body.base === 'string' ? body.base : undefined
+      if (base !== undefined && (await this.apps.together?.look(project.path))?.bases.includes(base) !== true) throw new UserError(`the project's app cannot be on ${base}`)
       return chats.create({
         projectPath: project.path,
+        base,
         title: typeof body.title === 'string' ? body.title : undefined,
         model: typeof body.model === 'string' ? body.model : undefined,
         effort: typeof body.effort === 'string' ? body.effort : undefined,
@@ -408,16 +412,30 @@ export class Web {
       const project = await this.project(param(context, 0))
       return this.github.edit(project.path, number, readGitHubEdit(await this.body(context)))
     })
-    // A chat's app: what its launch file names and how its servers are doing; started, stopped, another server shown.
+    // A chat's app, or without `chat` the project's own, which runs its workflows' changes together: what its launch file
+    // names and how its servers are doing; started, stopped, another server shown.
     // `print` names the launch commands the page showed the person, where they start ones they have not started before.
+    const ownOr = (chat: unknown) => (chat === undefined || chat === null ? null : text(chat, 'chat'))
     const chatOf = async (context: Context) => {
       const project = await this.project(param(context, 0))
       const body = context.request.method === 'GET' ? { chat: context.url.searchParams.get('chat') } : await this.body(context)
-      return { project, chat: text(body.chat, 'chat'), print: 'print' in body && typeof body.print === 'string' ? body.print : undefined }
+      return { project, chat: ownOr(body.chat), print: 'print' in body && typeof body.print === 'string' ? body.print : undefined }
     }
     this.route('GET', '/api/projects/:id/app', async (context) => {
       const { project, chat } = await chatOf(context)
-      return this.apps.view(project.path, chat)
+      return chat === null ? this.apps.open(project.path) : this.apps.view(project.path, chat)
+    })
+    // The workflows whose changes the project's own app runs, in their order, and the branch it is on.
+    this.route('PUT', '/api/projects/:id/app/workflows', async (context) => {
+      const project = await this.project(param(context, 0))
+      const body = await this.body(context)
+      if (body.workflows !== undefined && !Array.isArray(body.workflows)) throw new UserError('workflows must be a list')
+      if (this.apps.together === null) throw new UserError('this hub runs no app of a project')
+      await this.apps.together.choose(project.path, {
+        ...(body.base === undefined ? {} : { base: text(body.base, 'base') }),
+        ...(body.workflows === undefined ? {} : { chats: body.workflows.map((id: unknown) => text(id, 'a workflow')) }),
+      })
+      return this.apps.view(project.path, null)
     })
     this.route('POST', '/api/projects/:id/app/start', async (context) => {
       const { project, chat, print } = await chatOf(context)
@@ -430,13 +448,13 @@ export class Web {
     this.route('POST', '/api/projects/:id/app/stop', async (context) => {
       const { project, chat } = await chatOf(context)
       await this.apps.view(project.path, chat)
-      this.apps.stop(chat)
+      this.apps.stop(chat, project.path)
       return this.apps.view(project.path, chat)
     })
     this.route('POST', '/api/projects/:id/app/server', async (context) => {
       const project = await this.project(param(context, 0))
       const body = await this.body(context)
-      return this.apps.choose(project.path, text(body.chat, 'chat'), text(body.server, 'server'))
+      return this.apps.choose(project.path, ownOr(body.chat), text(body.server, 'server'))
     })
     // What the person has in sight on a surface (the map, the files), for Claude to ask about; none once they leave it.
     // A workflow's files are seen by its worktree's id: the sight is its project's.
@@ -521,7 +539,8 @@ export class Web {
       const image = picture ?? screenshot
       if (image !== null && image.length > IMAGE_LIMIT) throw new UserError(`the ${picture === null ? 'screenshot' : 'picture'} is too large`)
       const sent = await markups.keep(id, markup, image, Date.now(), screenshot !== null)
-      await chats.send(id, tellMarkup(sent))
+      // Marked on the project's own app: Claude hears whose changes ran in it beside its own.
+      await chats.send(id, tellMarkup(sent, given.shared === true ? this.apps.others(chats.get(id).projectPath, id) : null))
       return chats.get(id)
     })
     this.route('POST', '/api/chats/:id/unqueue', async (context) => {

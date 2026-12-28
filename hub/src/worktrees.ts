@@ -15,11 +15,11 @@ import { promisify } from 'node:util'
 const run = promisify(execFile)
 
 /** How long a new chat waits for the remote's default branch to be fetched before it starts from what is known. */
-const FETCH_MS = 10_000
+export const FETCH_MS = 10_000
 /** At most this many files of `.worktreeinclude` are copied into a new worktree. */
 const INCLUDE_LIMIT = 2000
 /** Read in a chat's worktree from the project's own folder, so that every chat keeps what "always allow" adds. */
-const SHARED = '.claude/settings.local.json'
+export const SHARED = '.claude/settings.local.json'
 
 async function git(cwd: string, args: readonly string[], timeout = 30_000): Promise<string> {
   const { stdout } = await run('git', ['-C', cwd, ...args], {
@@ -37,7 +37,7 @@ const succeeds = (promise: Promise<unknown>): Promise<boolean> =>
     () => false,
   )
 
-const exists = (path: string): Promise<boolean> => succeeds(lstat(path))
+export const exists = (path: string): Promise<boolean> => succeeds(lstat(path))
 
 /** Where a chat's worktree goes. */
 export function worktreePath(project: string, chatId: string): string {
@@ -83,7 +83,7 @@ export async function remoteOf(cwd: string): Promise<string | null> {
  * that it starts from what was merged last, unless `fetch` is false (as fetched before). Without a remote, the commit
  * checked out in the project's folder. `name` is the branch as the remote has it, null for that commit.
  */
-async function baseFor(project: string, base: string | null = null, fetch = true): Promise<{ ref: string; name: string | null }> {
+export async function baseFor(project: string, base: string | null = null, fetch = true): Promise<{ ref: string; name: string | null }> {
   const remote = await remoteOf(project)
   if (remote === null) return { ref: 'HEAD', name: null }
   let head = base === null ? '' : `${remote}/${base}`
@@ -102,7 +102,7 @@ async function baseFor(project: string, base: string | null = null, fetch = true
 const baseOf = async (project: string, base: string | null = null): Promise<string> => (await baseFor(project, base)).ref
 
 /** Keeps the worktrees out of the project's own `git status` (in the repository's info/exclude, not its .gitignore). */
-async function exclude(project: string): Promise<void> {
+export async function exclude(project: string): Promise<void> {
   if (await succeeds(git(project, ['check-ignore', '-q', '.claude/worktrees/x']))) return
   const common = await git(project, ['rev-parse', '--git-common-dir'])
   const file = join(isAbsolute(common) ? common : join(project, common), 'info', 'exclude')
@@ -115,7 +115,7 @@ async function exclude(project: string): Promise<void> {
  * What a new worktree needs of the project's folder that git does not carry: the local Claude settings (shared, by
  * a link), and the files `.worktreeinclude` names that git ignores, such as `.env` (copied, as `claude --worktree` does).
  */
-async function furnish(project: string, path: string): Promise<void> {
+export async function furnish(project: string, path: string): Promise<void> {
   if ((await exists(join(project, SHARED))) && !(await exists(join(path, SHARED)))) {
     await mkdir(dirname(join(path, SHARED)), { recursive: true })
     await symlink(join(project, SHARED), join(path, SHARED)).catch(async (error: NodeJS.ErrnoException) => {
