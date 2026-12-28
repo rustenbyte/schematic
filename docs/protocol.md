@@ -93,9 +93,11 @@ A long poll. It answers within 25 s with `[]` or a list of messages:
 - `{type:'branch', ask, row|place, here?, note?}`: the conversation goes back to where it was at `row` (`turn.end`'s),
   or, for a turn whose row was never told (from before side chats), at `place: {answer, said?, later}`: the row of that
   answer with the message `said` after it, past `later` of the same nearer the end; without an answer, the row before
-  that message. Both must be there, so it is never a guess. The plugin reads the rows up to there (`$.session.messages`) and loads them (`$.session.load`), with `here` in the same
-  session (a side chat just forked, before anything is typed), else in a new one, which the claude goes on in while the
-  old one stays whole. `note` is added at its end for Claude: files that what was moved out had changed.
+  that message. Both must be there, so it is never a guess. The plugin reads the rows up to there (`$.session.messages`)
+  and loads them (`$.session.load`), with `here` in the same session (a side chat just forked, before anything is
+  typed), else in a new one, which the claude goes on in while the old one stays whole. `note` is added at its end for
+  Claude: files that what was moved out had changed. After it the plugin posts `usage`: the conversation is another
+  length.
 - `{type:'conclude', ask, prompt, exchange}`: the side chat's conclusion, drafted beside the conversation
   (`$.model.fork`, which leaves it as it is and reads it from the prompt cache). Where the session made no request yet,
   there is nothing to fork, and `exchange` (what was said, as the hub kept it) is concluded from instead

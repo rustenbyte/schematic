@@ -601,6 +601,12 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     return chat
   }
 
+  /** How full a chat's context window is, where another chat's claude said it: of the session it took over. */
+  setContext(id: string, context: Usage['context']): void {
+    const runtime = this.runtime(id)
+    runtime.usage = { ...runtime.usage, context }
+  }
+
   /** Starts the chat's claude in its terminal: a new session the first time, or a side chat's fork; a resume after that. */
   async start(id: string): Promise<void> {
     const workflow = this.workflowOf(id)

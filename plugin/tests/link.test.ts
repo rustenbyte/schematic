@@ -815,6 +815,9 @@ test('the conversation goes back to where a turn ended: in place for a side chat
   })
   await $.session.start(start)
   await w.clock.advance(1)
+  // Its length is told again after each: a fork's was the main chat's.
+  const told = w.posted.map((event) => event['type'])
+  expect(told.lastIndexOf('usage')).toBeGreaterThan(told.lastIndexOf('answered'))
   // Already there: nothing is loaded.
   expect(answered(w.posted, 'there')).toEqual({ type: 'answered', ask: 'there', sessionId: 'session-1' })
   // What the engine refuses, the hub hears with why.

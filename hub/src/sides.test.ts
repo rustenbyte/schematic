@@ -223,7 +223,11 @@ test('a detour moves out: the main chat goes on in a new session before it, the 
   turn(main.id, 'and Postgres?', 'Postgres it is.', [edited('db/schema.sql')])
   turn(main.id, 'prefixes?', 'No prefixes.')
   const late = await r.sides.branchOff(main.id)
+  const context = { tokens: 60_000, window: 200_000, percent: 30 }
+  r.chats.receive(main.id, [{ type: 'usage', usage: { context, cost: { usd: 1 } } }])
   const side = await r.sides.moveOut(main.id, first)
+  // The session it took over is as full as it was.
+  assert.deepEqual(side.usage, { context })
 
   assert.deepEqual(asked.map(({ row, here }) => ({ row, here })), [{ row: 'row-one', here: undefined }])
   // Only the files it changed are told: the main chat's Claude would not know of them.

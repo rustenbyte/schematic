@@ -366,8 +366,8 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               message, any other file by its name. A workflow keeps its newest 50 files, and they go when it is archived.
             </li>
             <li>
-              <strong>Context and cost</strong>: the meter in the top bar is how much of the context window the chat has used. The amount beside it is
-              what the session would cost on the API; your subscription covers it.
+              <strong>Context and cost</strong>: the meter in the top bar is how much of the context window the chat has used; a side chat has its own,
+              beside its title. The amount beside it is what the session would cost on the API; your subscription covers it.
             </li>
           </ul>
         </section>

@@ -4,9 +4,11 @@ import { provideRouter } from '@angular/router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Api, type Chat, type Side } from '../api';
 import { Icon } from '../icon';
+import { Live } from '../live';
 import '../pages/chat';
 import { SideChats } from '../side-chats';
 import { ConclusionCard } from './conclusion-card';
+import { ContextMeter } from './context-meter';
 import { SideChatsPanel, SideChatView } from './side-chats';
 
 @Component({ selector: 'app-chat', template: '{{ chatId() }}' })
@@ -42,7 +44,7 @@ const api = {
 beforeEach(() => {
   for (const call of Object.values(api)) call.mockReset();
   TestBed.configureTestingModule({ providers: [provideRouter([]), { provide: Api, useValue: api }] });
-  TestBed.overrideComponent(SideChatView, { set: { imports: [FakeChat, ConclusionCard, Icon] } });
+  TestBed.overrideComponent(SideChatView, { set: { imports: [FakeChat, ConclusionCard, ContextMeter, Icon] } });
 });
 
 async function panel(chat: Chat) {
@@ -76,6 +78,25 @@ describe('the side chats beside a main chat', () => {
     expect(TestBed.inject(SideChats).openBeside(workflow(side('b')))?.id).toBe('b');
     element.querySelector<HTMLElement>('[aria-label="All side chats"]')!.click();
     expect(TestBed.inject(SideChats).openBeside(workflow(side('b')))).toBeNull();
+  });
+
+  it('says how much of its own context window each has used, once its Claude did', async () => {
+    const live = TestBed.inject(Live);
+    const used = (id: string, percent: number) => ({ id, usage: { context: { tokens: percent * 2000, window: 200_000, percent } } }) as unknown as Chat;
+    live.chats.set(new Map([['c1', used('c1', 71)], ['s1', used('s1', 12.4)], ['s2', { id: 's2' } as Chat]]));
+    const { fixture, element, texts } = await panel(workflow(side('s1'), side('s2')));
+    const sides = TestBed.inject(SideChats);
+    sides.show('c1', 's1');
+    await fixture.whenStable();
+    expect(texts('.head [role=meter]')).toEqual(['12%']);
+    expect(element.querySelector('.head [role=meter]')?.getAttribute('title')).toBe('Context: 24.8k of 200.0k tokens');
+    live.chats.update((chats) => new Map(chats).set('s1', used('s1', 84)));
+    await fixture.whenStable();
+    expect(texts('.head [role=meter]')).toEqual(['84%']);
+    expect(element.querySelector('.head .meter.hot')).not.toBeNull();
+    sides.show('c1', 's2');
+    await fixture.whenStable();
+    expect(texts('.head [role=meter]')).toEqual([]);
   });
 
   it('has no tabs for a single one, and offers to branch off where there is none', async () => {

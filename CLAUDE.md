@@ -158,8 +158,9 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
   - `side-chats.ts`: the side chats in this window: which is open beside each main chat, and `holder`, the chat the keys
     are for where two are in sight (the one touched last): a chat's own keys ask it first. `chat/side-chats.ts`: the
     dock's Side chats (the list, tabs between those open, one whole), also docked in the main chat's place;
-    `chat/conclusion-card.ts` closes one; `chat/side-note.ts` reads a conclusion back out of a message, by the hub's
-    words (`tellConclusion`: change the two together, and the plugin's `CONCLUSION`).
+    `chat/conclusion-card.ts` closes one; `chat/context-meter.ts` is how full a chat's context window is, the main
+    chat's in the top bar and a side chat's in its head; `chat/side-note.ts` reads a conclusion back out of a message,
+    by the hub's words (`tellConclusion`: change the two together, and the plugin's `CONCLUSION`).
   - `chat/work-card.ts`: work to accept: Claude's summary, the PR and its checks, the change on the schema, Claude's
     walk, Accept changes (no key: a stray letter must never merge) and Send back (N).
   - `pages/chains.ts`: the chains in a project's Workflows: a draft to change (title, goal, steps, what each comes

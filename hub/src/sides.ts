@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { isAbsolute, relative, sep } from 'node:path'
-import { type Chats, type ChatView, keepPoint, newChatId, type Place, type Point, TimedOut, titleFrom, unpasted, UserError } from './chats.ts'
+import { type Chats, type ChatView, keepPoint, newChatId, type Place, type Point, TimedOut, titleFrom, unpasted, type Usage, UserError } from './chats.ts'
 import type { ChatEvent, ChatRecord, Store } from './store.ts'
 
 /** What waits to be moved out of a main chat, kept until its claude is in its new session: a hub restart loses nothing. */
@@ -11,6 +11,8 @@ type Move = {
   session: string
   /** The turn's end the main chat goes on from, by its event. */
   turn: number
+  /** How full that session's context window was. */
+  context?: Usage['context']
 }
 
 /** The conclusion Claude drafts for a side chat, for the person to change, and the files it changed. */
@@ -229,7 +231,7 @@ export class Sides {
     try {
       await this.chats.readyToGoBack(id)
       this.free(id)
-      const move: Move = { side: newChatId(), session: main.sessionId, turn: turn.seq }
+      const move: Move = { side: newChatId(), session: main.sessionId, turn: turn.seq, context: this.chats.get(id).usage?.context }
       const files = changedFiles(after, main.worktree ?? main.projectPath)
       this.store.set(moveKey(id), JSON.stringify(move))
       let answer: Record<string, unknown>
@@ -286,6 +288,7 @@ export class Sides {
       this.store.moveEvents(id, move.side, move.turn)
       this.store.updateChat(id, { sessionId: session, lastText: answer(stays) })
     })
+    if (move.context !== undefined) this.chats.setContext(move.side, move.context)
     this.chats.addEvent(move.side, 'notice', { text: 'Moved out of the main chat, which goes on from before this. Your next message goes on here.', level: 'info' })
     this.chats.addEvent(id, 'side', { side: move.side, turn: move.turn, how: 'moved', turns: ends.length })
     this.chats.nameMoved(move.side, unpasted(str(moved.find(said)?.data.text)))

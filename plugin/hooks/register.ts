@@ -765,6 +765,8 @@ async function answer($: EngineInterface, message: Record<string, unknown>): Pro
     }
     case 'branch':
       await post($, { type: 'answered', ask: message.ask, ...(await branch($, message)) })
+      // The conversation is another length now.
+      await usage($)
       return
     case 'conclude':
       await post($, { type: 'answered', ask: message.ask, ...(await conclude($, message)) })

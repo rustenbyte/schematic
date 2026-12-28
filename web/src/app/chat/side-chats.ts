@@ -10,6 +10,7 @@ import { ChatPage } from '../pages/chat';
 import { SideChats } from '../side-chats';
 import type { DockIntro } from '../workbench/docked-chat';
 import { ConclusionCard } from './conclusion-card';
+import { ContextMeter } from './context-meter';
 
 /**
  * The side chats open at the same time, as tabs to go between them: each says when it needs the person. Docked beside a
@@ -76,7 +77,7 @@ export class SideTabs {
 /** One side chat, whole: its head, which closes it with a conclusion for the main chat, and its conversation. */
 @Component({
   selector: 'app-side-chat',
-  imports: [forwardRef(() => ChatPage), ConclusionCard, Icon],
+  imports: [forwardRef(() => ChatPage), ConclusionCard, ContextMeter, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="head">
@@ -88,6 +89,7 @@ export class SideTabs {
       } @else {
         <span class="title ellipsis" [title]="side().title" (dblclick)="renaming.set(true)">{{ side().title }}</span>
       }
+      <app-context-meter [usage]="usage()" />
       @if (side().closed) {
         <span class="state">Closed</span>
         <button type="button" class="btn small" (click)="reopen()">Open again</button>
@@ -110,6 +112,10 @@ export class SideTabs {
     :host { flex: 1; display: flex; flex-direction: column; min-height: 0; font-size: var(--fs-md); line-height: 1.5; }
     .head { flex: none; display: flex; align-items: center; gap: var(--s2); min-height: 44px; padding: 0 var(--s2) 0 var(--s3); border-bottom: 1px solid var(--border); }
     .head:has(> .icon-btn:first-child) { padding-left: var(--s1); }
+    app-context-meter { --meter-width: 36px; }
+    /* Narrow, as on a phone: the title needs the room, and the percentage says it. */
+    .head { container-type: inline-size; }
+    @container (max-width: 420px) { app-context-meter { --meter-display: none; --percent-width: 0; } }
     .title { flex: 1; min-width: 0; font-size: var(--fs-ui); font-weight: 600; color: var(--text-strong); }
     .name { flex: 1; min-width: 0; height: 30px; padding: 0 var(--s2); border: 1px solid var(--accent); border-radius: var(--r-sm); background: var(--surface); color: var(--text); font: inherit; font-size: var(--fs-ui); }
     .state { flex: none; font-size: var(--fs-sm); color: var(--muted); }
@@ -142,6 +148,8 @@ export class SideChatView {
   protected readonly concluding = computed(() => this.concludes() === this.side().id && !this.side().closed);
   protected readonly renaming = signal(false);
   protected readonly error = signal('');
+  /** Its own context window's, not the main chat's. */
+  protected readonly usage = computed(() => this.live.chats().get(this.side().id)?.usage);
 
   constructor() {
     // Another side chat in its place: what went wrong in the one before is not said over it.

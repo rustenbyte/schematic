@@ -31,6 +31,7 @@ import { TerminalWait } from '../chat/terminal-wait';
 import { Icon } from '../icon';
 import { ToolRow } from '../chat/tool-row';
 import { ShowCard } from '../chat/show-card';
+import { ContextMeter } from '../chat/context-meter';
 import { SideChatsPanel } from '../chat/side-chats';
 import { SideNoteCard } from '../chat/side-note-card';
 import { branchAt, ChatModel, isShow, quiet, type Entry, type Item } from '../chat-model';
@@ -59,7 +60,7 @@ const FIRST_EVENTS = 800;
 
 @Component({
   selector: 'app-chat',
-  imports: [NgTemplateOutlet, Workbench, DockTabBody, Markdown, ToolRow, ShowCard, AskCard, QuestionCard, PlanCard, WorkCard, Composer, AttachedFiles, SideNoteCard, SideChatsPanel, Changes, Console, StepsLine, TerminalWait, Icon],
+  imports: [ContextMeter, NgTemplateOutlet, Workbench, DockTabBody, Markdown, ToolRow, ShowCard, AskCard, QuestionCard, PlanCard, WorkCard, Composer, AttachedFiles, SideNoteCard, SideChatsPanel, Changes, Console, StepsLine, TerminalWait, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
     '(document:keydown)': 'onKey($event)',
@@ -75,15 +76,7 @@ const FIRST_EVENTS = 800;
     } @else {
     <app-workbench surface="chat" surfaceLabel="Chat" surfaceIcon="chat" initial="changes" [defaultWidth]="460" [projectId]="chat()?.projectId ?? ''" [chatId]="chatId()" [tabs]="tabs()" [back]="chat() ? ['/p', chat()!.projectId] : ['/']">
       <ng-container ngProjectAs="[workbenchEnd]">
-      @if (context(); as ctx) {
-        <span class="ctx" [title]="ctx.title" role="meter" [attr.aria-valuenow]="ctx.percent" aria-valuemin="0" aria-valuemax="100" aria-label="Context used">
-          @if (layout.wide()) {
-            <span class="ctx-label">Context</span>
-          }
-          <span class="meter" [class.hot]="ctx.percent >= 80"><span [style.width.%]="ctx.percent"></span></span>
-          <span class="ctx-pct">{{ ctx.percent }}%</span>
-        </span>
-      }
+      <app-context-meter [usage]="chat()?.usage" [labelled]="layout.wide()" />
       @if (layout.wide()) {
         @if (cost(); as usd) {
           <span class="cost" title="What this session would cost on the API. Your subscription covers it.">{{ usd }}</span>
@@ -319,10 +312,6 @@ const FIRST_EVENTS = 800;
     :host { display: flex; flex-direction: column; height: 100dvh; }
     :host(.embedded) { height: auto; flex: 1; min-height: 0; }
     .intro.beside { padding-top: 6vh; }
-    .ctx { display: flex; align-items: center; gap: var(--s2); font-size: var(--fs-sm); color: var(--muted); }
-    .ctx .meter { width: 56px; height: 5px; }
-    .ctx-label { color: var(--faint); }
-    .ctx-pct { font-variant-numeric: tabular-nums; min-width: 28px; }
     .cost { font-size: var(--fs-sm); color: var(--muted); font-variant-numeric: tabular-nums; padding: 0 var(--s1); }
     .conversation { position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
     /* Files dragged over the conversation: a quiet sheet over it says where they go. */
@@ -497,12 +486,6 @@ export class ChatPage implements OnDestroy {
   /** Why an answer did not go through, by its request: said on the request's card. */
   private readonly answerErrors = signal<ReadonlyMap<string, string>>(new Map());
 
-  protected readonly context = computed(() => {
-    const context = this.chat()?.usage?.context;
-    if (context?.percent === undefined) return null;
-    const used = context.tokens === undefined ? '' : `${tokens(context.tokens)} of `;
-    return { percent: Math.round(context.percent), title: `Context: ${used}${tokens(context.window)} tokens` };
-  });
   protected readonly cost = computed(() => {
     const usd = this.chat()?.usage?.cost?.usd;
     if (usd === undefined || usd === 0) return null;
