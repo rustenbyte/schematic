@@ -365,7 +365,7 @@ export class Web {
       const body = await this.body(context)
       // On a branch of the project's own app: the workflow starts from it, settled, and its changes can be in that app.
       const base = typeof body.base === 'string' ? body.base : undefined
-      if (base !== undefined && (await this.apps.together?.look(project.path))?.bases.includes(base) !== true) throw new UserError(`the project's app cannot be on ${base}`)
+      if (base !== undefined && (await this.apps.together?.has(project.path, base)) !== true) throw new UserError(`the project's app cannot be on ${base}`)
       return chats.create({
         projectPath: project.path,
         base,

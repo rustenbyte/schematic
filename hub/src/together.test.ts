@@ -66,7 +66,7 @@ afterEach(async () => {
 test("with no workflow in it, a project's app is its branch, with what a worktree needs beside git", async () => {
   await workflow('one')
   const view = await together.look(project)
-  assert.deepEqual(view, { base: 'main', bases: ['main'], members: [{ chatId: 'one', state: 'out', chosen: false, base: 'main', files: [], with: null }] })
+  assert.deepEqual(view, { base: 'main', remote: 'origin', members: [{ chatId: 'one', state: 'out', chosen: false, base: 'main', files: [], with: null }] })
   assert.equal(await read('cart.ts'), cart())
   assert.equal(await read('.env'), 'SECRET=1\n')
   assert.equal(git(project, 'status', '--porcelain', '--untracked-files=no'), '')
@@ -183,12 +183,26 @@ test('the app is on one branch: a workflow on another is told apart, and the app
   await writeFile(join(two, 'cart.ts'), cart({ 1: 'released' }))
   const view = await together.choose(project, { chats: ['two'] })
   assert.deepEqual(states(view), { one: 'out', two: 'elsewhere', old: 'folder' })
-  assert.deepEqual(view.bases, ['main', 'release/2.0.0'])
   assert.equal(await read('cart.ts'), cart())
   assert.deepEqual(states(await together.choose(project, { base: 'release/2.0.0' })), { one: 'elsewhere', two: 'in', old: 'folder' })
   assert.equal(await read('cart.ts'), cart({ 1: 'released' }))
-  await assert.rejects(together.choose(project, { base: 'nope' }), /no workflow of the project builds on nope/)
+  for (const base of ['nope', 'HEAD', '-q', 'main~1', '../../heads/main']) await assert.rejects(together.choose(project, { base }), /the project's remote has no branch/)
   await assert.rejects(together.choose(project, { chats: ['nope'] }), /has no workflow nope/)
+})
+
+test('the app can be on any branch of the remote, one no workflow builds on too, and it is kept', async () => {
+  git(project, 'checkout', '-q', '-b', 'release/3.0.0')
+  await writeFile(join(project, 'cart.ts'), cart({ 2: 'three' }))
+  git(project, 'commit', '-q', '-am', 'three')
+  // The folder's own until it is pushed: a workflow could not build on it.
+  await assert.rejects(together.choose(project, { base: 'release/3.0.0' }), /the project's remote has no branch release\/3.0.0/)
+  git(project, 'push', '-q', 'origin', 'release/3.0.0')
+  git(project, 'checkout', '-q', 'main')
+  await workflow('one')
+  const view = await together.choose(project, { base: 'release/3.0.0', chats: ['one'] })
+  assert.deepEqual([view.base, view.remote, states(view)], ['release/3.0.0', 'origin', { one: 'elsewhere' }])
+  assert.equal(await read('cart.ts'), cart({ 2: 'three' }))
+  assert.equal((await together.look(project)).base, 'release/3.0.0')
 })
 
 test('an archived workflow goes from the app, and one whose worktree is put away has nothing in it', async () => {
@@ -208,7 +222,7 @@ test("a project without a remote is on its folder's own commit; a folder that is
   const one = await workflow('one')
   await writeFile(join(one, 'new.ts'), 'new\n')
   const view = await together.choose(project, { chats: ['one'] })
-  assert.deepEqual([view.base, view.bases, states(view)], [null, [], { one: 'in' }])
+  assert.deepEqual([view.base, view.remote, states(view)], [null, null, { one: 'in' }])
   assert.equal(await read('new.ts'), 'new\n')
   await assert.rejects(together.look(dir), /not a git repository of its own/)
 })

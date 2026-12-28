@@ -604,8 +604,8 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
             </li>
             <li>
               Two workflows that change the same lines cannot both be in it: the later one is left out, and All says with which it conflicts and in
-              which file. <strong>Show this one instead</strong> swaps them. The app is on one branch, named above it: workflows that build on
-              another are in it once you choose that branch there.
+              which file. <strong>Show this one instead</strong> swaps them. The app is on one branch, named above it (in its ⋯ on a phone):
+              click it to put the app on any other of the remote's. Workflows that build on another branch are left out until the app is on theirs.
             </li>
             <li>
               On it, each <strong>mark</strong> says who it is for: the workflow whose chat was open as you made it, unless you choose another, or a
@@ -618,7 +618,9 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
             </li>
             <li>
               The hub runs what the project's <code>.claude/launch.json</code> names, the file Claude Code's desktop app reads: each server on a free
-              port of its own, given as <code>PORT</code> (and each other server's as <code>PORT_&lt;NAME&gt;</code>). A worktree without its
+              port of its own, whatever port the file names, given as <code>PORT</code> (and each other server's as
+              <code>PORT_&lt;NAME&gt;</code>), so apps never get in each other's way. A server with <code>"autoPort": false</code> keeps its port in a
+              workflow's app; a project's own app gives it a free one too. The Log tab says which port each runs on. A worktree without its
               dependencies gets them first (<code>npm ci</code>, <code>uv sync</code>). Without the file, Ask Claude to write it.
             </li>
             <li>

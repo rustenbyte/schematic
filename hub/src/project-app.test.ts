@@ -118,6 +118,25 @@ test("the project's own app runs its workflows' changes together, and takes each
   assert.deepEqual(told.at(-1)?.app.together?.members.map((member) => member.chatId), [checkout.id])
 })
 
+test("a server its launch file keeps on a port runs on a free one in the project's own app, beside a workflow's on that port", async () => {
+  const port = await freePort()
+  await writeFile(join(cart.workdir, 'page.txt'), page({ 1: 'cart' }))
+  await writeFile(join(cart.workdir, '.claude', 'launch.json'), JSON.stringify({ configurations: [{ name: 'web', program: 'server.js', args: ['--port', String(port)], port, autoPort: false }] }))
+  await writeFile(join(checkout.workdir, 'page.txt'), page({ 9: 'checkout' }))
+  await r.together.choose(path, { chats: [cart.id, checkout.id] })
+  assert.deepEqual((await r.apps.open(path)).unconfirmed, ['node server.js --port <a free port>'])
+  assert.deepEqual((await r.apps.view(path, cart.id)).unconfirmed, [`node server.js --port ${port}`])
+  const answer = await started()
+  await r.apps.start(path, cart.id, (await r.apps.view(path, cart.id)).print ?? undefined)
+  await until(() => r.apps.running(cart.id)?.servers[0]?.state === 'running', "the workflow's app to run")
+  assert.equal(r.apps.running(cart.id)!.servers[0]!.port, port)
+  const own = r.apps.running(null, path)!.servers[0]!
+  assert.notEqual(own.port, port)
+  assert.match(own.output[0] ?? '', new RegExp(`keeps web on port ${port} .* runs it on ${own.port}`))
+  assert.equal(await answer(), page({ 1: 'cart', 9: 'checkout' }))
+  assert.equal(await (await fetch(`http://127.0.0.1:${port}/`)).text(), page({ 1: 'cart' }))
+})
+
 test('a launch file that changed is started again only with commands the person knows; the app runs on till then', async () => {
   await r.together.choose(path, { chats: [cart.id] })
   await started()

@@ -263,10 +263,23 @@ function word(text: string): string {
   return JSON.stringify(text).replaceAll(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, (char) => `\\u{${char.codePointAt(0)!.toString(16)}}`)
 }
 
-/** A server's command as one line, whole: what the person reads before they start it. */
-export function commandLine(server: LaunchServer): string {
+/** What stands for the port in a command shown before it runs: the hub finds one as it starts. */
+const FREE_PORT = '<a free port>'
+
+/** Whether a server keeps the port its launch file names: never in a project's own app (`own`), beside its workflows'. */
+function keepsPort(server: LaunchServer, own: boolean): boolean {
+  return !server.autoPort && !own
+}
+
+/**
+ * A server's command as one line, whole: what the person reads before they start it. The port it names is not the one
+ * it runs on, unless it keeps it: a free one is said there instead.
+ */
+export function commandLine(server: LaunchServer, own = false): string {
   const env = Object.entries(server.env).map(([key, value]) => `${word(key)}=${word(value)}`)
-  return `${[...env, word(runs(server)), ...server.args.map(word)].join(' ')}${server.cwd === '' ? '' : `  (in ${server.cwd})`}`
+  const run = keepsPort(server, own) ? server.args : withPort(server.args, FREE_PORT)
+  const args = server.args.map((arg, index) => (run[index] === arg ? word(arg) : run[index]))
+  return `${[...env, word(runs(server)), ...args].join(' ')}${server.cwd === '' ? '' : `  (in ${server.cwd})`}`
 }
 
 /** A configuration's folder, inside the working folder. */
@@ -291,7 +304,7 @@ export function appEnvironment(env: NodeJS.ProcessEnv = process.env): NodeJS.Pro
 }
 
 /** The arguments with the port they name (`--port 4200`, `--port=4200`, `-p 4200`) made `port`. */
-export function withPort(args: readonly string[], port: number): string[] {
+export function withPort(args: readonly string[], port: number | string): string[] {
   const out = [...args]
   for (let index = 0; index < out.length; index++) {
     const arg = out[index] as string
@@ -505,7 +518,7 @@ export class Apps extends EventEmitter<{ app: [AppEvent] }> {
       const specs = await readLaunch(chat)
       const print = launchPrint(specs)
       const known = this.known(chat.projectPath).includes(print)
-      this.launches.set(chat.id, { print, unconfirmed: known ? null : specs.map(commandLine) })
+      this.launches.set(chat.id, { print, unconfirmed: known ? null : specs.map((spec) => commandLine(spec, chat.chatId === null)) })
       this.servers.set(chat.id, specs.map((server) => server.name))
       return { specs, print, known }
     } catch (error) {
@@ -641,9 +654,18 @@ export class Apps extends EventEmitter<{ app: [AppEvent] }> {
     const running = this.runs.get(id)
     if (running !== undefined) this.end(running)
     const servers: Server[] = []
+    // A server that still installs does not listen yet, so the system may give its port again: those given are passed over.
+    const held = new Set([...this.runs.values()].flatMap((run) => run.servers.map((server) => server.port)))
     for (const spec of specs) {
-      const port = spec.autoPort ? await freePort() : (spec.port ?? 3000)
-      servers.push({ spec, port, state: 'starting', code: null, output: [] })
+      const fixed = spec.port ?? 3000
+      let port = fixed
+      if (!keepsPort(spec, chatId === null)) {
+        do port = await freePort()
+        while (held.has(port))
+      }
+      held.add(port)
+      const output = spec.autoPort || port === fixed ? [] : [`The launch file keeps ${spec.name} on port ${fixed} (autoPort is false). The project's own app runs it on ${port}, so that it never takes the port of a workflow's app.`]
+      servers.push({ spec, port, state: 'starting', code: null, output })
     }
     const taken = new Set([...this.runs.values()].map((run) => run.slot))
     const run: Run = {

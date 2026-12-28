@@ -9,6 +9,7 @@ import { Icon } from '../icon';
 import { Layout } from '../layout';
 import { Live } from '../live';
 import { Shows } from '../map/shows';
+import { ProjectBranches } from '../workbench/branches';
 import { DockedChat } from '../workbench/docked-chat';
 import { Sight } from '../workbench/sight';
 import { Workspace } from '../workspace';
@@ -104,7 +105,7 @@ const chat = (id: string, title: string, given: Partial<Chat> = {}): Chat => ({ 
 /** A hub with one project's app: what is chosen is in it, as the real one answers. */
 function world(members: InApp[], chats: Chat[], sendMarkup: (chatId: string) => Promise<unknown> = () => Promise.resolve({})) {
   drafted.length = 0;
-  let together: TogetherView = { base: 'main', bases: ['main', 'release/2.0'], members };
+  let together: TogetherView = { base: 'main', remote: 'origin', members };
   const known = signal(new Map(chats.map((one) => [one.id, one])));
   const app = (): AppView => ({ chatId: null, workdir: '/w/project-app', servers: [], error: 'No launch file', print: null, unconfirmed: null, run: null, together });
   let made = 0;
@@ -266,6 +267,24 @@ describe("the project's own app", () => {
     expect(together.beside('p1')).toBe('c2');
     expect(page.offers().size).toBe(0);
     expect(bench.showSurface).toHaveBeenCalled();
+  });
+
+  it('goes to another branch from its toolbar, where the picker says how many workflows build on each', async () => {
+    const { fixture, api } = await mount([member('c1'), member('c2', { state: 'elsewhere', base: 'release/2.0' }), member('c3', { state: 'folder', chosen: false })], two);
+    const button = (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('.on-branch')!;
+    expect(button.textContent?.trim()).toBe('main');
+    button.click();
+    const picking = TestBed.inject(ProjectBranches).picking()!;
+    expect([picking.projectId, picking.app?.remote, picking.app?.base, [...picking.app!.workflows]]).toEqual(['p1', 'origin', 'main', [['main', 1], ['release/2.0', 1]]]);
+    picking.app!.choose('release/3.0');
+    fixture.detectChanges();
+    expect(button.getAttribute('aria-busy')).toBe('true');
+    await vi.waitFor(async () => {
+      await fixture.whenStable();
+      expect(button.getAttribute('aria-busy')).toBe('false');
+    });
+    expect(button.textContent?.trim()).toBe('release/3.0');
+    expect(api.setAppWorkflows).toHaveBeenCalledExactlyOnceWith('p1', { base: 'release/3.0' });
   });
 
   it("shows again what a card in a workflow's chat asks for, with that chat beside it", async () => {

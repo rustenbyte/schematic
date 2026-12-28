@@ -124,7 +124,8 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
     started in the project before (`launchPrint`) start only by their Start, where they are shown: never by the page
     opening or by `app_show`, which does not ask.
     A project has one of its own too (`chatId` null everywhere), which runs several workflows' changes together: it
-    installs again and restarts itself where a lockfile or the launch file changed, and stops once nobody uses it.
+    installs again and restarts itself where a lockfile or the launch file changed, takes free ports only (`autoPort`
+    false too), and stops once nobody uses it.
   - `together.ts`: those changes, combined: each workflow's worktree taken as a commit through a copy of its index (so it
     is only read), merged in order onto the branch with `git merge-tree`, and put in `.claude/worktrees/project-app`,
     where nobody works. One that conflicts stays out and says with which. Never write in a workflow's worktree here.

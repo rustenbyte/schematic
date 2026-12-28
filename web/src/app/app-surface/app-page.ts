@@ -21,6 +21,7 @@ import { Icon } from '../icon';
 import { Layout } from '../layout';
 import { Live } from '../live';
 import { Shows } from '../map/shows';
+import { ProjectBranches } from '../workbench/branches';
 import { DockedChat, type DockIntro } from '../workbench/docked-chat';
 import { DockTabBody, Workbench, type DockTab } from '../workbench/frame';
 import { Sight } from '../workbench/sight';
@@ -80,19 +81,24 @@ export const WRITE_LAUNCH =
     <app-workbench surface="app" surfaceLabel="App" surfaceIcon="monitor" initial="chat" [projectId]="projectId()" [chatId]="chatId()" [tabs]="tabs()" [back]="['/p', projectId()]">
       <ng-container ngProjectAs="[surfaceBar]">
         @if (view(); as v) {
-          @if (layout.wide() && v.together?.base; as base) {
-            @if (v.together!.bases.length > 1) {
-              <span class="on-branch">
+          @if (layout.wide() && v.together?.remote) {
+            <button
+              type="button"
+              class="on-branch"
+              aria-haspopup="dialog"
+              [attr.aria-busy]="moving() !== null"
+              [attr.aria-label]="'The app is on ' + branchName() + '. Choose another branch'"
+              title="The branch the app is on: the workflows that build on it can be in it"
+              (click)="pickBranch()"
+            >
+              @if (moving() !== null) {
+                <span class="spin" aria-hidden="true"></span>
+              } @else {
                 <app-icon name="branch" [size]="12" />
-                <select class="input" (change)="onBranch($any($event.target).value)" aria-label="The branch the app is on" title="The branch the app is on: the workflows that build on it can be in it">
-                  @for (name of v.together!.bases; track name) {
-                    <option [value]="name" [selected]="name === base">{{ name }}</option>
-                  }
-                </select>
-              </span>
-            } @else {
-              <span class="on-branch" title="The branch the app is on"><app-icon name="branch" [size]="12" /> <span class="ellipsis">{{ base }}</span></span>
-            }
+              }
+              <span class="ellipsis">{{ branchName() }}</span>
+              <app-icon name="chevron-down" [size]="12" />
+            </button>
           }
           @if (layout.wide() && v.servers.length > 1 && v.run) {
             <select class="input server" [value]="v.run.shown" (change)="showServer($any($event.target).value)" aria-label="The server shown" title="The server shown">
@@ -160,7 +166,7 @@ export const WRITE_LAUNCH =
             } @else if (v.servers.length) {
               <button type="button" class="btn small" (click)="start()" [title]="own() ? 'Run the app' : 'Run the app from the chat’s worktree'"><app-icon name="play" [size]="14" /> Start</button>
             }
-          } @else if (v.servers.length || (v.together?.bases ?? []).length > 1) {
+          } @else if (v.servers.length || v.together?.remote) {
             <button
               #more
               type="button"
@@ -355,8 +361,10 @@ export const WRITE_LAUNCH =
     .server { width: auto; max-width: 9rem; padding-block: 3px; }
     .address { flex: 1; min-width: 3rem; max-width: 26rem; }
     .address .input { width: 100%; padding-block: 3px; font-family: var(--mono, ui-monospace, monospace); font-size: var(--fs-sm); }
-    .on-branch { flex: none; display: inline-flex; align-items: center; gap: 4px; max-width: 14rem; color: var(--muted); font-size: var(--fs-sm); font-family: var(--mono); }
-    .on-branch .input { width: auto; max-width: 12rem; padding-block: 3px; font-family: inherit; font-size: var(--fs-xs); }
+    .on-branch { flex: none; display: inline-flex; align-items: center; gap: 4px; max-width: 14rem; height: 26px; padding: 0 6px; border: 0; border-radius: var(--r-sm); background: none; color: var(--muted); font-size: var(--fs-sm); font-family: var(--mono); cursor: pointer; }
+    .on-branch:hover { background: var(--surface-2); color: var(--text); }
+    .on-branch:focus-visible { outline: none; box-shadow: 0 0 0 1px var(--accent); }
+    .on-branch .spin { flex: none; width: 12px; height: 12px; border-radius: 50%; border: 2px solid color-mix(in srgb, currentColor 30%, transparent); border-top-color: currentColor; animation: spin 0.7s linear infinite; }
     .on-branch .ellipsis { font-size: var(--fs-xs); }
     .changed { display: flex; align-items: center; gap: var(--s2); flex: none; padding: 6px var(--s2) 6px var(--s3); border-bottom: 1px solid var(--border); background: var(--surface); color: var(--muted); font-size: var(--fs-sm); }
     .changed span { flex: 1; min-width: 0; }
@@ -415,6 +423,7 @@ export class AppPage implements OnDestroy {
   /** The chat docked beside the app, of the workflow or of the one open among several. */
   protected readonly docked = computed(() => this.beside()?.docked() ?? this.dockedChat());
   private readonly together = inject(Together);
+  private readonly branches = inject(ProjectBranches);
   protected readonly own = computed(() => this.chatId() === null);
   /** The workflow whose chat is beside the app; null where the project's own has none in it. */
   private readonly talking = computed(() => this.chatId() ?? this.together.beside(this.projectId()));
@@ -454,6 +463,9 @@ export class AppPage implements OnDestroy {
   /** The project cannot have an app of its own: its workflows' changes cannot be put together. */
   protected readonly apart = computed(() => this.own() && this.view() !== null && this.view()?.together === undefined);
   protected readonly failure = signal('');
+  /** The branch the project's own app is being put on; null while it is on one. */
+  protected readonly moving = signal<string | null>(null);
+  protected readonly branchName = computed(() => this.moving() ?? this.view()?.together?.base ?? "the folder's commit");
   /** A start or a restart was held back: its commands are new to this project, and wait for the person. */
   protected readonly confirming = signal(false);
   /** The launch commands to read before they run, where there are such. */
@@ -778,7 +790,17 @@ export class AppPage implements OnDestroy {
 
   /** Puts the project's own app on another branch: the workflows that build on it can be in it. */
   protected onBranch(base: string): void {
-    void this.act((projectId) => this.api.setAppWorkflows(projectId, { base }));
+    this.moving.set(base);
+    void this.act((projectId) => this.api.setAppWorkflows(projectId, { base })).finally(() => this.moving.set(null));
+  }
+
+  /** Opens the project's branches, for the one its own app is on. */
+  protected pickBranch(): void {
+    const together = this.view()?.together;
+    if (!together?.remote) return;
+    const workflows = new Map<string, number>();
+    for (const { base, state } of together.members) if (base !== null && state !== 'folder') workflows.set(base, (workflows.get(base) ?? 0) + 1);
+    this.branches.picking.set({ projectId: this.projectId(), app: { remote: together.remote, base: together.base, workflows, choose: (name) => this.onBranch(name) } });
   }
 
   protected showServer(name: string): void {
@@ -792,9 +814,8 @@ export class AppPage implements OnDestroy {
     if (view === null) return;
     const shown = view.run?.shown ?? null;
     const items: MenuEntry[] = [];
-    const bases = view.together?.bases ?? [];
-    if (bases.length > 1 && !this.layout.wide()) {
-      for (const name of bases) items.push({ label: `On ${name}`, icon: 'branch', checked: name === view.together?.base, run: () => this.onBranch(name) });
+    if (view.together?.remote && !this.layout.wide()) {
+      items.push({ label: `On ${this.branchName()}: choose another`, icon: 'branch', run: () => this.pickBranch() });
       if (view.servers.length > 0) items.push('separator');
     }
     if (view.run !== null && view.servers.length > 1) {

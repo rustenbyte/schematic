@@ -396,35 +396,36 @@ too: no card hears it, and the next hub has no work to tell.
 
 | | |
 | --- | --- |
-| `GET /api/projects/:id/app?chat=` | `{chatId, workdir, servers, error, print, unconfirmed, run, together?}`: the chat's app, or without `chat` the project's own (`chatId` null, below). `servers` are the names its launch file gives, `error` why it gives none; `print` names the launch file's commands as they are now, and `unconfirmed` lists them, a line each, while the person has not started them in this project before (else null); `run` is null when it is not running, else `{servers: [{name, cwd, port, state, code, output}], shown, slot, problems: [{at, kind, text}], startedAt}` |
+| `GET /api/projects/:id/app?chat=` | `{chatId, workdir, servers, error, print, unconfirmed, run, together?}`: the chat's app, or without `chat` the project's own (`chatId` null, below). `servers` are the names its launch file gives, `error` why it gives none; `print` names the launch file's commands as they are now, and `unconfirmed` lists them, a line each (`<a free port>` where the hub puts one), while the person has not started them in this project before (else null); `run` is null when it is not running, else `{servers: [{name, cwd, port, state, code, output}], shown, slot, problems: [{at, kind, text}], startedAt}` |
 | `POST /api/projects/:id/app/start`, `…/restart`, `…/stop` | with `{chat}` (none for the project's own): runs the app (unless it runs), runs it anew, or stops it; answers the app. Commands that are `unconfirmed` start only with `{chat, print}`, the print of the commands the person was shown: without it, or with one the launch file no longer has, nothing starts or stops, and the app answered says which commands wait |
 | `POST /api/projects/:id/app/server` | with `{chat, server}`: shows that server of the app on its slot |
-| `PUT /api/projects/:id/app/workflows` | `{base?, workflows?}`: the branch the project's own app is on (one of its `bases`), and the chats whose changes it runs, in their order; answers the app |
+| `PUT /api/projects/:id/app/workflows` | `{base?, workflows?}`: the branch the project's own app is on (any of its `remote`'s, by its name there), and the chats whose changes it runs, in their order; answers the app |
 | `POST /api/chats/:id/markup` | `{path, title, frame, marks, picture?, screenshot?, shared?}`: the person's marks on the chat's app, sent (`shared`: made on the project's own app, and the message says whose changes ran in it too). Up to 20 marks (`{id, n, kind, note, targets, changes, anchor, points, box, shape, path}`, as the overlay has them); `picture` a PNG, JPEG or WebP in base 64 (up to 8 MiB), known by its bytes: the app's frame as the browser took it; or instead `screenshot`, the same but taken by the person, where the browser takes none. The hub keeps the picture in `shots/<chat>` of its data (the chat's newest 12, gone when it is archived; claude starts allowed to read that folder, `Read(//<folder>/**)` in `--allowedTools`, so it reads them without asking; a folder added with `--add-dir` would ask the person to trust it at every start) and the last five sends in memory, for `sight?mark=`, then queues one message, as the person's: `Marked up on the app, <path> (<w>×<h>):`, a line for each mark, the picture's file (`Picture:`, or `Screenshot:` with its size, whose pixels are not the frame's), or with a drawing and neither that it is in words alone, and that moves and drawings are by hand: what they mean counts, not their pixels. Answers the chat |
 
 A chat's app is what `.claude/launch.json` in its worktree names (the file Claude Code's desktop app reads, comments
 allowed): each configuration with `runtimeExecutable` and `runtimeArgs`, or `program` and `args` (run with node), in
 `cwd` (a folder of the project). `url`-only configurations are left out. Each server gets a free port in `PORT`, also
-put in place of a `--port` or `-p` in its arguments unless `autoPort` is false, and each other server's port in
-`PORT_<NAME>` (its name upper-cased, other characters `_`), with its `env` on top. A folder with `package-lock.json`
-and no `node_modules` gets `npm ci` first, one with `uv.lock` and no `.venv` `uv sync --locked`. A server is
-`installing`, `starting`, `running` once its port answers (within 120 s) or `exited` with its `code`; `output` is its
-last 200 lines. Each runs under a watchdog in a process group of its own, which ends the group when the hub goes. The
-app stops when its chat stops or is archived.
+put in place of a `--port` or `-p` in its arguments, unless `autoPort` is false (then it keeps its `port`, but not in a
+project's own app, which runs beside the chats' and takes free ones only), and each other server's port in `PORT_<NAME>`
+(its name upper-cased, other characters `_`), with its `env` on top. A folder with `package-lock.json` and no
+`node_modules` gets `npm ci` first, one with `uv.lock` and no `.venv` `uv sync --locked`. A server is `installing`,
+`starting`, `running` once its port answers (within 120 s) or `exited` with its `code`; `output` is its last 200 lines.
+Each runs under a watchdog in a process group of its own, which ends the group when the hub goes. The app stops when its
+chat stops or is archived.
 
 A project's **own app** runs the changes of several chats together (`together.ts`), in a detached worktree nobody works
-in, `.claude/worktrees/project-app`. `together` is `{base, bases, members}`: the branch it is on (null: the folder's own
-commit, where there is no remote), those it can be on, and each chat of the project as `{chatId, state, chosen, base,
-files, with, several?}`. `state` is `in`; `out` (not chosen); `conflicts` (left out, over `files`, with the chat `with`,
-or null: the branch itself, or with `several` the others only together); `elsewhere` (it builds on another branch);
-`away` (its worktree is put away); or `folder` (it has none). Each chat's changes, committed or not, are taken as a
-commit in git's own store through a copy of its index, so its worktree is only read, and merged one after another onto
-the branch with `git merge-tree`; the worktree is then set to the result, and git writes only the files that differ.
-That is done after a tool of a chat in it ran and at its turn's end, every 5 s while the app is in sight, and before a
-show, while the app runs. In the middle of a merge or a rebase a chat stays in it as it was. A lockfile that changed is
-installed again and the servers started again, and so is a changed launch file, whose commands wait for the person as
-any. The app stops once its chats have stopped and nobody had it in sight for ten minutes. A project that is no git
-repository of its own has none: `error` says so, and there is no `together`.
+in, `.claude/worktrees/project-app`. `together` is `{base, remote, members}`: the branch it is on (null: the folder's
+own commit, where there is no remote), the remote any of whose branches it can be on, and each chat of the project as
+`{chatId, state, chosen, base, files, with, several?}`. `state` is `in`; `out` (not chosen); `conflicts` (left out, over
+`files`, with the chat `with`, or null: the branch itself, or with `several` the others only together); `elsewhere` (it
+builds on another branch); `away` (its worktree is put away); or `folder` (it has none). Each chat's changes, committed
+or not, are taken as a commit in git's own store through a copy of its index, so its worktree is only read, and merged
+one after another onto the branch with `git merge-tree`; the worktree is then set to the result, and git writes only the
+files that differ. That is done after a tool of a chat in it ran and at its turn's end, every 5 s while the app is in
+sight, and before a show, while the app runs. In the middle of a merge or a rebase a chat stays in it as it was. A
+lockfile that changed is installed again and the servers started again, and so is a changed launch file, whose commands
+wait for the person as any. The app stops once its chats have stopped and nobody had it in sight for ten minutes. A
+project that is no git repository of its own has none: `error` says so, and there is no `together`.
 
 A running app is shown on a **slot**, a port of the hub's own (`appPorts`, by default 4410–4419), so it has an origin
 of its own and nothing in it can reach the hub's API. A slot checks the person as the hub does, forwards to the shown

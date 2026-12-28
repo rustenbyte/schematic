@@ -32,6 +32,29 @@ export function branchNote(branch: Branch, list: Pick<BranchList, 'current'> | u
   return [ahead, behind].filter(Boolean).join(', ');
 }
 
+/**
+ * The branch a project's own app is on, being chosen: one of `remote`'s, `base` now. `workflows` counts those that
+ * build on each, which can be in the app once it is there.
+ */
+export type AppBranch = {
+  readonly remote: string;
+  readonly base: string | null;
+  readonly workflows: ReadonlyMap<string, number>;
+  readonly choose: (name: string) => void;
+};
+
+/** The branches a project's own app can be on, by the name workflows build on them by: those with workflows first. */
+export function appBranches(branches: readonly Branch[], app: Pick<AppBranch, 'remote' | 'workflows'>): Branch[] {
+  const all = branches.filter((branch) => branch.remote === app.remote).map((branch) => ({ ...branch, name: localName(branch) }));
+  return [...all.filter((branch) => app.workflows.has(branch.name)), ...all.filter((branch) => !app.workflows.has(branch.name))];
+}
+
+/** What such a branch's row says beside its name: how many workflows build on it, and whether the folder is on it. */
+export function appBranchNote(branch: Pick<Branch, 'name'>, app: Pick<AppBranch, 'workflows'>, list: Pick<BranchList, 'current'> | undefined): string {
+  const count = app.workflows.get(branch.name) ?? 0;
+  return [count === 0 ? '' : count === 1 ? '1 workflow' : `${count} workflows`, list?.current === branch.name ? "the folder's" : ''].filter(Boolean).join(', ');
+}
+
 /** Each commit's branch name, for the schema's states: the one looked at first, then the folder's own, then a remote's. */
 export function namesOf(branches: readonly Branch[], viewed: Viewed | null): Map<string, string> {
   const names = new Map<string, string>();
@@ -71,8 +94,11 @@ export class ProjectBranches {
   private readonly workspace = inject(Workspace);
   /** Each project's branches, as last read. */
   readonly lists = signal<ReadonlyMap<string, BranchList>>(new Map());
-  /** The project whose branch picker is open, over the whole app (a top bar would hold it in). */
-  readonly picking = signal<string | null>(null);
+  /**
+   * The project whose branch picker is open, over the whole app (a top bar would hold it in): for the branch its page
+   * looks at, or with `app` the one its own app is on.
+   */
+  readonly picking = signal<{ readonly projectId: string; readonly app?: AppBranch } | null>(null);
   private readonly chosen = signal<ReadonlyMap<string, Viewed>>(stored());
 
   /** The branch a project's page looks at; null for its folder as it is. */

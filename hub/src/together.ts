@@ -83,8 +83,8 @@ export type Member = {
 export type TogetherView = {
   /** The branch the app is on, as the remote names it; null for the folder's own commit, where there is no remote. */
   base: string | null
-  /** The branches it can be on: the project folder's, and those its workflows build on. */
-  bases: string[]
+  /** The remote whose branches it can be on; null without one. */
+  remote: string | null
   members: Member[]
 }
 
@@ -226,7 +226,7 @@ export class Together extends EventEmitter<{ moved: [{ projectPath: string; file
       kept.chats = [...new Set(asked.chats)]
     }
     if (asked.base !== undefined) {
-      if (!(await this.basesOf(projectPath, own)).includes(asked.base)) throw new UserError(`no workflow of the project builds on ${asked.base}`)
+      if (!(await this.has(projectPath, asked.base))) throw new UserError(`the project's remote has no branch ${asked.base}`)
       kept.base = asked.base
     }
     this.store.set(`together:${projectPath}`, JSON.stringify(kept))
@@ -322,21 +322,22 @@ export class Together extends EventEmitter<{ moved: [{ projectPath: string; file
   private async baseOf(projectPath: string): Promise<string | null> {
     const remote = await remoteOf(projectPath)
     if (remote === null) return null
-    const has = (name: string) =>
-      git(projectPath, ['rev-parse', '--verify', '-q', `refs/remotes/${remote}/${name}`]).then(
-        () => true,
-        () => false,
-      )
     const { base } = this.kept(projectPath)
-    if (base !== null && (await has(base))) return base
+    if (base !== null && (await this.has(projectPath, base))) return base
     const folder = await currentBranch(projectPath)
-    if (folder !== null && (await has(folder))) return folder
+    if (folder !== null && (await this.has(projectPath, folder))) return folder
     return (await baseFor(projectPath, null, false)).name
   }
 
-  private async basesOf(projectPath: string, own: readonly ChatView[]): Promise<string[]> {
-    const names = [await this.baseOf(projectPath), ...own.filter((chat) => chat.worktree !== null).map((chat) => chat.base)]
-    return [...new Set(names.filter((name): name is string => name !== null))]
+  /** Whether a project's app can be on a branch: any its remote has, as fetched last, by the name it has there. */
+  async has(projectPath: string, base: string): Promise<boolean> {
+    const remote = await remoteOf(projectPath)
+    // HEAD only names another, and git takes a name with a dash in front for an option.
+    if (remote === null || base === 'HEAD' || base.startsWith('-')) return false
+    return git(projectPath, ['show-ref', '--verify', '-q', `refs/remotes/${remote}/${base}`]).then(
+      () => true,
+      () => false,
+    )
   }
 
   private async gather(projectPath: string): Promise<TogetherView> {
@@ -376,7 +377,7 @@ export class Together extends EventEmitter<{ moved: [{ projectPath: string; file
     const files = await this.move(projectPath, commit)
     const view: TogetherView = {
       base,
-      bases: await this.basesOf(projectPath, own),
+      remote: await remoteOf(projectPath),
       members: [...[...found.values()], ...own.filter((chat) => !found.has(chat.id)).map((chat) => memberOf(chat, base, standard, false))],
     }
     const was = JSON.stringify(this.views.get(projectPath) ?? null)

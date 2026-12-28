@@ -311,7 +311,7 @@ export type InApp = {
   several?: true;
 };
 /** A project's own app as its workflows make it: the branch it is on, those it could be on, and each workflow, the chosen first. */
-export type TogetherView = { base: string | null; bases: string[]; members: InApp[] };
+export type TogetherView = { base: string | null; remote: string | null; members: InApp[] };
 /**
  * A chat's app, or with `chatId` null the project's own, which runs its workflows' changes together (`together`; none
  * where the project cannot have one): the servers its `.claude/launch.json` names (or why it names none), and its run. `unconfirmed` lists

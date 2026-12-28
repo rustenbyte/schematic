@@ -178,7 +178,7 @@ export class TitleEdit {
             aria-haspopup="dialog"
             [attr.aria-label]="'Branch looked at: ' + (viewed()?.name ?? p.branch) + '. Choose another'"
             [title]="branchTitle()"
-            (click)="branches.picking.set(p.id)"
+            (click)="branches.picking.set({ projectId: p.id })"
           >
             <app-icon name="branch" [size]="12" /> <span class="ellipsis">{{ viewed()?.name ?? p.branch }}</span>
             <app-icon name="chevron-down" [size]="12" />

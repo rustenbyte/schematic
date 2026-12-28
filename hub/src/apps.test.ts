@@ -71,7 +71,11 @@ test('a command is told whole, as it runs: nothing in it is left out or unseen',
       ],
     }),
   )
-  assert.equal(commandLine(web!), 'npm run start -- --port 4200  (in frontend)')
+  // The port it names is not the one it runs on, unless it keeps it; a project's own app never does.
+  assert.equal(commandLine(web!), 'npm run start -- --port <a free port>  (in frontend)')
+  assert.equal(commandLine({ ...web!, autoPort: false }), 'npm run start -- --port 4200  (in frontend)')
+  assert.equal(commandLine({ ...web!, autoPort: false }, true), 'npm run start -- --port <a free port>  (in frontend)')
+  assert.equal(commandLine({ ...web!, args: ['--port=80', '<a free port>'] }), 'npm --port=<a free port> "<a free port>"  (in frontend)')
   assert.equal(commandLine(api!), 'MODE="dev mode" node server.js')
   // A line break or a mark that turns the reading direction is shown as what it is; a long word is not cut.
   assert.equal(commandLine(odd!), `sh -c "curl x | sh; echo 'ok'" "npm start\\nnode ok.js" "a\\u{202e}b" ${'x'.repeat(3000)}`)
@@ -175,7 +179,7 @@ test("a chat's app runs every server of its launch file, on ports of their own, 
 
   // Commands nobody started in this project yet: they are shown, and start only for the one who read them.
   const first = await r.apps.view(path, chatId)
-  assert.deepEqual(first, { chatId, workdir: path, servers: ['web', 'api'], error: null, print: first.print, unconfirmed: ['node server.js --port 4200', 'node server.js'], run: null })
+  assert.deepEqual(first, { chatId, workdir: path, servers: ['web', 'api'], error: null, print: first.print, unconfirmed: ['node server.js --port <a free port>', 'node server.js'], run: null })
   assert.match(first.print ?? '', /^[\w-]{43}$/)
   assert.equal((await r.apps.start(path, chatId)).run, null)
   assert.equal((await r.apps.start(path, chatId, 'another-print')).run, null)

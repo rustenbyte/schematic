@@ -96,8 +96,9 @@ hub ─ 127.0.0.1:4410…4419  a port of its own for each chat's running app (it
 - **Several workflows in one app**: a project's own App view runs the changes of the workflows you put in it together,
   committed or not, with their chats beside it (`J` and `K` go through them). Each mark goes to the workflow you choose,
   or starts a new one, and one Send gives each its own. Two that change the same lines cannot both be in it: the later
-  one is left out, says with which it conflicts, and can be shown instead. It runs in a worktree of its own, so no
-  workflow's files are touched.
+  one is left out, says with which it conflicts, and can be shown instead. The branch in its toolbar puts it on any
+  other of the remote's. It runs in a worktree of its own and on free ports only, so no workflow's files or app are
+  touched.
 - **The app**: the project's own app, running from the workflow's worktree, with its chat beside it. The hub runs what
   the project's `.claude/launch.json` names (the file Claude Code's desktop app reads) in that worktree, so Claude's changes
   show as it makes them: each server on a free port (`PORT`, and `PORT_<NAME>` for the others), dependencies installed
