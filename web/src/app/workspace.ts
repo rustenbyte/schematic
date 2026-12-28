@@ -1,5 +1,5 @@
 import type { MenuEntry } from './context-menu';
-import { computed, effect, Injectable, inject, signal } from '@angular/core';
+import { computed, effect, Injectable, inject, signal, untracked } from '@angular/core';
 import { NavigationEnd, Router } from '@angular/router';
 import { Api, type Chat, type Project } from './api';
 import { Live } from './live';
@@ -134,11 +134,13 @@ export class Workspace {
     // A chat the stream tells of that is not loaded yet (made elsewhere) brings a refresh a moment later.
     effect(() => {
       const known = this.loaded();
-      const unknown = [...this.live.chats().keys()].some((id) => !known.has(id));
-      if (unknown) {
-        clearTimeout(this.timer);
-        this.timer = setTimeout(() => void this.refresh(), 800);
-      }
+      const unknown = [...this.live.chats().values()].some((chat) => !chat.archived && !known.has(chat.id));
+      clearTimeout(this.timer);
+      if (unknown) this.timer = setTimeout(() => void this.refresh(), 800);
+    });
+    // The stream came back after it was lost: a chat archived or a project added meanwhile, it does not tell again.
+    effect(() => {
+      if (this.live.resumed() > 0) untracked(() => void this.refresh());
     });
   }
 

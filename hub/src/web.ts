@@ -44,6 +44,9 @@ const TYPES: Record<string, string> = {
   '.txt': 'text/plain; charset=utf-8',
 }
 
+/** How often the stream says it is there; the web app's `live.ts` takes a longer silence for a lost connection. */
+const PING_MS = 20_000
+
 const SECURITY_HEADERS = {
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'no-referrer',
@@ -721,7 +724,10 @@ export class Web {
     return this.streams > 0
   }
 
-  /** Server-sent events: every chat's changes and the account's limits, and one chat's events when `chat` names it. */
+  /**
+   * Server-sent events: every chat's changes and the account's limits, and one chat's events when `chat` names it.
+   * Each stream opens with where everything stands: what changed while a page had lost its stream is not told again.
+   */
   private stream(request: IncomingMessage, response: ServerResponse, url: URL): void {
     const chatId = url.searchParams.get('chat')
     const lastId = request.headers['last-event-id']
@@ -764,6 +770,18 @@ export class Web {
     this.chains?.on('chain', chained)
     // The apps running already: the sidebar marks their workflows.
     for (const running of this.apps.runningEvents()) app(running)
+    const limits = this.chats.limits()
+    if (limits !== null) write('limits', limits)
+    const chats = this.chats.list()
+    if (chatId !== null) {
+      try {
+        const open = this.chats.get(chatId)
+        if (open.archived) chats.push(open)
+      } catch {
+        // No such chat: its events below say so.
+      }
+    }
+    write('chats', { chats })
     if (chatId !== null) {
       try {
         for (const event of this.chats.events(chatId, sent)) deliver({ kind: 'event', event })
@@ -774,7 +792,8 @@ export class Web {
     caughtUp = true
     for (const hub of held.splice(0)) deliver(hub)
     write('ready', { chat: chatId, after: sent })
-    const ping = setInterval(() => response.write(': ping\n\n'), 20_000)
+    // An event, not a comment: the page hears it, and takes a long silence for a connection lost without a word.
+    const ping = setInterval(() => write('ping', {}), PING_MS)
     this.streams++
     request.on('close', () => {
       this.streams--

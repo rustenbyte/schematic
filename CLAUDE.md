@@ -142,6 +142,9 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
   Results go to `~/.cache/schematic/`, never into the project.
 - `web/`: an Angular 22 app (zoneless, signals, OnPush, standalone, no NgModules) with Vitest.
   - `chat-model.ts`: turns events into items.
+  - `live.ts`: the hub's stream, one EventSource for the whole app, opened again where the browser would not (refused
+    while the hub restarts, lost silently while a phone slept). It must stay past the service worker (`ngsw-bypass`):
+    Firefox stops an idle one after 30 s, and the stream with it.
   - `chat/composer.ts`: the message box. Files are attached there (paste, the paperclip; a drop on the chat reaches it
     from `pages/chat.ts`), sent to the hub at once and kept for the chat beside its draft; `chat/attached.ts` reads the
     `Attached:` lines back out of a message, and `chat/attached-files.ts` shows them under it.

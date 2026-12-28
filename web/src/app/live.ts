@@ -1,11 +1,21 @@
-import { Injectable, signal } from '@angular/core';
+import { DestroyRef, inject, Injectable, signal } from '@angular/core';
 import type { AppView, Chain, Chat, ChatEvent, Delta, GitHubView, Limits, MapView, Shown } from './api';
 
 type Listener = { onEvent: (event: ChatEvent) => void; onDelta: (delta: Delta) => void };
 
+/** The hub says something every 20 s (its `ping`): silence for this long is a connection lost without a word. */
+export const QUIET_MS = 50_000;
+/** On coming back to the app (a phone woken, a tab returned to), one ping missed is enough to open it again. */
+export const BACK_QUIET_MS = 25_000;
+/** How long a stream that was refused waits before it is asked for again: as the hub's own `retry` has the browser do. */
+export const RETRY_MS = 2_000;
+const LOOK_MS = 10_000;
+
 /**
  * The hub's live stream: one EventSource, for every chat's changes and the account's limits, and for one chat's
- * events and streaming text while a chat is open. The browser reconnects by itself and says the last event it had.
+ * events and streaming text while a chat is open. The browser reconnects by itself where a connection breaks, but gives
+ * up for good on an answer that is an error (a proxy's while the hub restarts), and hears nothing of one that is lost
+ * silently (a phone asleep, another network). Those are opened again here, after the last event heard.
  */
 @Injectable({ providedIn: 'root' })
 export class Live {
@@ -27,26 +37,63 @@ export class Live {
   /** The chain the stream told of last: as it stands now, or a draft another took the place of. */
   readonly chain = signal<Chain | null>(null);
   readonly connected = signal(false);
+  /** How often the stream came back after it was lost: what it does not tell again is worth asking for then. */
+  readonly resumed = signal(0);
 
+  private readonly destroyed = inject(DestroyRef);
   private source: EventSource | null = null;
   private chatId: string | null = null;
   private listener: Listener | null = null;
+  /** The last of the open chat's events heard: a stream opened again goes on after it. */
+  private after = 0;
+  private heardAt = 0;
+  private lost = false;
+  private watching = false;
+  private retry: ReturnType<typeof setTimeout> | undefined;
 
   /** Streams everything, and `chatId`'s events after `after` to `listener`. */
   open(chatId: string | null = null, after = 0, listener: Listener | null = null): void {
     if (this.source !== null && this.chatId === chatId && this.listener === listener) return;
-    this.source?.close();
     this.chatId = chatId;
     this.listener = listener;
-    const query = new URLSearchParams();
-    if (chatId !== null) {
-      query.set('chat', chatId);
-      query.set('after', String(after));
+    this.after = after;
+    this.connect();
+    this.watch();
+  }
+
+  /** Opens the stream, in the place of the one there is. */
+  private connect(): void {
+    clearTimeout(this.retry);
+    this.source?.close();
+    // Past Angular's service worker. Firefox stops a worker left idle for 30 s, and a stream that came through it ends
+    // with it; and the worker answers 504 while the hub is away. After either the browser never tries again.
+    const query = new URLSearchParams({ 'ngsw-bypass': '1' });
+    if (this.chatId !== null) {
+      query.set('chat', this.chatId);
+      query.set('after', String(this.after));
     }
     const source = new EventSource(`/api/stream?${query}`);
     this.source = source;
+    this.heardAt = Date.now();
+    const heard = () => (this.heardAt = Date.now());
+    for (const name of ['open', 'ping', 'ready', 'chats', 'chat', 'event', 'delta']) source.addEventListener(name, heard);
     source.addEventListener('open', () => this.connected.set(true));
-    source.addEventListener('error', () => this.connected.set(false));
+    source.addEventListener('error', () => {
+      if (this.source !== source) return;
+      this.connected.set(false);
+      this.lost = true;
+      if (source.readyState !== EventSource.CLOSED) return; // the browser tries again
+      clearTimeout(this.retry);
+      this.retry = setTimeout(() => this.connect(), RETRY_MS);
+    });
+    source.addEventListener('ready', () => {
+      if (!this.lost) return;
+      this.lost = false;
+      this.resumed.update((times) => times + 1);
+    });
+    source.addEventListener('chats', (message) => {
+      this.stand((JSON.parse((message as MessageEvent).data) as { chats: Chat[] }).chats);
+    });
     source.addEventListener('chat', (message) => {
       this.remember((JSON.parse((message as MessageEvent).data) as { chat: Chat }).chat);
     });
@@ -79,11 +126,44 @@ export class Live {
       this.lastShows.update((last) => new Map(last).set(`${show.chatId} ${surface}`, Date.now()));
     });
     source.addEventListener('event', (message) => {
-      if (this.source === source) this.listener?.onEvent(JSON.parse((message as MessageEvent).data) as ChatEvent);
+      if (this.source !== source) return;
+      const event = JSON.parse((message as MessageEvent).data) as ChatEvent;
+      this.after = Math.max(this.after, event.seq);
+      this.listener?.onEvent(event);
     });
     source.addEventListener('delta', (message) => {
       if (this.source === source) this.listener?.onDelta(JSON.parse((message as MessageEvent).data) as Delta);
     });
+  }
+
+  /** Looks after the stream from its first opening on: silent for too long, or back at the app, it is opened again. */
+  private watch(): void {
+    if (this.watching) return;
+    this.watching = true;
+    const back = () => document.visibilityState === 'visible' && this.check(BACK_QUIET_MS);
+    const online = () => this.reopen();
+    const timer = setInterval(() => this.check(QUIET_MS), LOOK_MS);
+    document.addEventListener('visibilitychange', back);
+    window.addEventListener('pageshow', back);
+    window.addEventListener('online', online);
+    this.destroyed.onDestroy(() => {
+      clearInterval(timer);
+      clearTimeout(this.retry);
+      document.removeEventListener('visibilitychange', back);
+      window.removeEventListener('pageshow', back);
+      window.removeEventListener('online', online);
+      this.source?.close();
+    });
+  }
+
+  private check(quiet: number): void {
+    if (this.source?.readyState === EventSource.CLOSED || Date.now() - this.heardAt > quiet) this.reopen();
+  }
+
+  private reopen(): void {
+    this.connected.set(false);
+    this.lost = true;
+    this.connect();
   }
 
   /** Stops streaming a chat's events, keeping the rest. */
@@ -94,6 +174,16 @@ export class Live {
   remember(chat: Chat): void {
     if (this.gone().has(chat.id)) return;
     this.chats.update((chats) => new Map(chats).set(chat.id, chat));
+  }
+
+  /** Every current chat as it stands, which each stream opens with: what was heard before gives way to it. */
+  private stand(current: readonly Chat[]): void {
+    const gone = this.gone();
+    this.chats.update((held) => {
+      const chats = new Map([...held].filter(([, chat]) => chat.archived));
+      for (const chat of current) if (!gone.has(chat.id)) chats.set(chat.id, chat);
+      return chats;
+    });
   }
 
   /** A chat taken away: no list shows it any more. */

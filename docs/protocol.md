@@ -480,6 +480,9 @@ the requests that carry the token it was started with (`x-engine-token`, from `S
 
 The stream sends:
 
+- `chats` (`{chats}`) as it opens: every current chat as it stands, and the one `chat=` names if it is archived. What
+  changed while a page had lost its stream is not told again, so this takes the place of what the page held. The
+  latest `limits` come with it;
 - `chat` (`{chat}`) and `limits` (`{rateLimits, at}`), for every chat; `gone` (`{chatId}`) when a chat was discarded;
 - `map` (`{projectPath, map}`) when a project's map changes: a scan starts, writes or ends, or its packages change;
 - `github` (`{projectPath, github}`) when the hub starts reading a project's GitHub (`refreshing`) and when it has read
@@ -493,7 +496,13 @@ The stream sends:
   chain is looked at, or a draft is put in another's place (the one replaced);
 - with `chat=`, that chat's `event` messages (each with `id: seq`, so `Last-Event-ID` resumes) and its `delta`
   messages;
-- `ready` once it has caught up, and a ping every 20 s.
+- `ready` once it has caught up, and `ping` (`{}`) every 20 s.
+
+The app asks for the stream with `ngsw-bypass`, past Angular's service worker. Firefox stops a worker left idle for 30 s
+(nobody clicking), and a stream that came through it ends with it; and the worker answers 504 while the hub is away.
+After either the browser never tries the EventSource again. The app opens the stream again itself (`live.ts`), with
+`after=` the last event it had: 2 s after an error the browser gives up on, after 50 s without a word, on coming back to
+the app after 25 s without one, and when the device is online again.
 
 ## Notifications
 
