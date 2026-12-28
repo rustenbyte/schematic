@@ -67,12 +67,23 @@ function chooseBase(project: string, base: string): string {
   )
 }
 
+/** A side chat's Claude hears what it is, and what stays the main chat's: its fork holds what the main chat was told. */
+const SIDE_CHAT =
+  'This is a side chat. The person branched it off the main chat of this workflow, to work something out beside it: ' +
+  'you know what was said there up to that point, and nothing the main chat does after it. Both work in the same ' +
+  "folder, so the main chat's Claude may change files meanwhile: read a file again before you edit it, and keep your " +
+  'changes to what the person asks here. When it is settled the person closes this side chat, and its conclusion goes ' +
+  "back to the main chat. Whatever you were told before about finishing the work is the main chat's to do: here you " +
+  'do not push, open a pull request, call work_ready, choose the branch (workflow_base) or draft a chain (chain_plan).'
+
 /**
  * What a chat's claude is told as it starts: how the person sees images, how to put a choice to them, and, for a chat
  * in a worktree of its own (`project` is the project's own folder), to work there, on the branch its work builds on
  * (`base`) or first to choose it (`choose`), and how its work goes in (`gate`: on GitHub, through the app), where it
- * also hears how the packages of a milestone say what they come after. In the plugin's order.
+ * also hears how the packages of a milestone say what they come after. A side chat (`side`) hears what it is in place of
+ * how the work goes in. In the plugin's order.
  */
-export function toldAtStart(project: string | null, gate: boolean, base = '', choose = false): string[] {
+export function toldAtStart(project: string | null, gate: boolean, base = '', choose = false, side = false): string[] {
+  if (side) return [SHOWING_IMAGES, WEIGHING_OPTIONS, SIDE_CHAT]
   return [SHOWING_IMAGES, WEIGHING_OPTIONS, ...(project === null ? [] : [inWorktree(project, gate, base, choose)]), ...(project !== null && gate ? [PLANNING_PACKAGES] : [])]
 }

@@ -9,6 +9,9 @@ import type { EngineInterface, Register } from 'claude-code'
  *   turn's end and usage) to the hub over the Unix socket;
  * - long-polls the hub for requests (usage, commands, a sync after the hub restarts, a few words to name a new
  *   workflow by, from a small model through the session's own client);
+ * - for a side chat (`CI_SIDE`), a second conversation of the workflow: takes the conversation back to the row a turn
+ *   ended at, in place (a fork, to where it branched off) or in a new session (the main chat, once what followed is
+ *   moved out), tells Claude what a side chat is, and drafts its conclusion as the person closes it;
  * - puts permission requests, Claude's questions (AskUserQuestion) and its plan (ExitPlanMode, whole) to the chat,
  *   while the terminal dialog stays open: whichever answers first wins; its own tools never ask;
  * - with `CI_PROJECT` set, tells Claude it works in a worktree of its own, apart from that project folder, on the
@@ -140,6 +143,15 @@ const PLANNING_PACKAGES =
   'package starts once those it names are merged, and packages that do not come after each other run at the same time: ' +
   'name every package it needs, however many, and no other, and put what several of them would change in a package ' +
   'before them. One without such a line runs after the one listed before it.'
+
+/** What Claude learns at each session start of a side chat: what it is, and what stays the main chat's to do. */
+const SIDE_CHAT =
+  'This is a side chat. The person branched it off the main chat of this workflow, to work something out beside it: ' +
+  'you know what was said there up to that point, and nothing the main chat does after it. Both work in the same ' +
+  "folder, so the main chat's Claude may change files meanwhile: read a file again before you edit it, and keep your " +
+  'changes to what the person asks here. When it is settled the person closes this side chat, and its conclusion goes ' +
+  "back to the main chat. Whatever you were told before about finishing the work is the main chat's to do: here you " +
+  'do not push, open a pull request, call work_ready, choose the branch (workflow_base) or draft a chain (chain_plan).'
 
 /**
  * What the plan-mode reminder gains where the schema is there: walk the plan on it before asking to leave plan mode. The
@@ -283,6 +295,16 @@ const SPOKEN =
   '(a word heard wrong, a code word spelled out, missing punctuation), so read it for what they meant. Your answer is ' +
   'read aloud to them: begin with the gist in a few plain spoken sentences, in the language they spoke, and keep code, ' +
   'tables, lists and paths for after that, where they read them in the app.'
+
+/** The first line of a side chat's conclusion in the main chat, as the hub words it (`tellConclusion` in hub/src/sides.ts). */
+const CONCLUSION = /^Conclusion of the side chat “.*” \([\w-]+\):$/m
+/** What the main chat's Claude learns with it: what such a message is, and that it is no order to start work. */
+const CONCLUDED =
+  'This message brings back the conclusion of a side chat: the person worked something out there with another Claude, ' +
+  'in this same worktree, and closed it with these words. Take it as known here from now on. Say in a sentence or two ' +
+  'what it changes for what this chat was about, and go on from there. What it calls open is for the person to take ' +
+  'up: start no work on it and check nothing over again unless the message asks for it. A file it names has changed ' +
+  'since you last read it.'
 
 const SCHEMATIC_LIMIT = 60_000
 
@@ -598,6 +620,8 @@ async function hello($: EngineInterface): Promise<void> {
     type: 'hello',
     sessionId: await $.session.id(),
     state: info.state ?? { status: 'idle' },
+    // It answers `branch`: an older one, still running in a chat from before, does not.
+    goesBack: true,
     mode: await mode($),
     model: ran.model ?? (await model($)),
     effort: ran.effort,
@@ -630,6 +654,103 @@ async function shortTitle($: EngineInterface, text: string): Promise<string | nu
     return reply.isAnswered && reply.text.trim() !== '' ? reply.text.trim() : null
   } catch {
     return null
+  }
+}
+
+/** What went wrong, as the hub is told it. */
+function failure(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+/** The row the conversation ends at now, as `branch` finds it again; undefined where the engine does not say. */
+async function lastRow($: EngineInterface): Promise<string | undefined> {
+  try {
+    const rows = await $.session.messages({ last: 1 })
+    if (!Array.isArray(rows)) return undefined
+    const row = rows.at(-1)
+    const id: unknown = row?.uuid ?? row?.handle
+    return typeof id === 'string' ? id : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Words as the hub compares them (`words` in hub/src/sides.ts), without the marks of a paste. */
+function words(text: unknown): string {
+  return String(text ?? '')
+    .replace(/<\/?pasted_content id="[\w-]+">/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 300)
+}
+
+/**
+ * The row a turn ended at, for one whose row the hub was never told: the row of its answer, with the message that
+ * followed after it (`said`), past `later` of the same nearer the end. Without an answer (a turn that was stopped), the
+ * row before that message. -1 where the conversation does not hold it.
+ */
+function placed(rows: readonly { role: string; text: string }[], place: Record<string, unknown>): number {
+  const answer = words(place.answer)
+  const said = place.said === undefined ? undefined : words(place.said)
+  const command = said?.startsWith('/') ? `<command-name>${said.split(' ')[0]}</command-name>` : undefined
+  const isSaid = (row: { role: string; text: string }) => row.role === 'user' && (words(row.text) === said || (command !== undefined && row.text.includes(command)))
+  let later = Number(place.later) || 0
+  for (let at = rows.length - 1; at >= 0; at--) {
+    if (answer === '') {
+      if (said === undefined || !isSaid(rows[at]!)) continue
+      if (later-- === 0) return at - 1
+      continue
+    }
+    if (rows[at]!.role !== 'assistant' || words(rows[at]!.text) !== answer) continue
+    if (said !== undefined) {
+      const next = rows.findIndex((row, index) => index > at && row.role === 'assistant')
+      if (!rows.slice(at + 1, next === -1 ? undefined : next).some(isSaid)) continue
+    }
+    if (later-- === 0) return at
+  }
+  return -1
+}
+
+/**
+ * Takes the conversation back to the row a turn ended at: in this session (`here`: a side chat's fork, before its first
+ * turn), or in a new one, which leaves this session whole for the side chat that gets it. `note` is told to Claude after
+ * it. Answers the session it is in then, or why it stayed as it was.
+ */
+async function branch($: EngineInterface, message: Record<string, unknown>): Promise<{ sessionId: string } | { error: string }> {
+  try {
+    const id = await $.session.id()
+    const rows = await $.session.messages({ id })
+    if (!Array.isArray(rows)) return { error: rows.deny }
+    const place = message.place as Record<string, unknown> | undefined
+    let at = place === undefined ? rows.findLastIndex((row) => row.handle === message.row || row.uuid === message.row) : placed(rows, place)
+    if (at === -1) return { error: 'Claude does not have that turn as it was any more: the conversation was summarized since, or cleared' }
+    // A stopped turn ends with a row that says so, which may come after its end was told: it goes with the turn.
+    while (rows[at + 1]?.role === 'user' && rows[at + 1]!.text.startsWith('[Request interrupted by user')) at++
+    const note = typeof message.note === 'string' ? [{ role: 'user' as const, text: message.note, toolUses: [] }] : []
+    if (message.here === true && at === rows.length - 1) return { sessionId: id }
+    const loaded = await $.session.load({ ...(message.here === true ? { id } : {}), messages: [...rows.slice(0, at + 1), ...note] })
+    return loaded.id === undefined ? { error: loaded.skip } : { sessionId: loaded.id }
+  } catch (error) {
+    return { error: failure(error) }
+  }
+}
+
+/** What a model that was not in a side chat is told of it, to conclude from its exchange. */
+const CONCLUDING = 'You read what a person and Claude said in a side chat of a software project, and write its conclusion as you are asked to.'
+
+/**
+ * Drafts a side chat's conclusion: asked of the conversation itself, beside it (nothing is added to it, and it is read from
+ * its cache), or, where it made no request in this process yet, of a model that reads the exchange the hub sends.
+ */
+async function conclude($: EngineInterface, message: Record<string, unknown>): Promise<{ text: string } | { error: string }> {
+  const prompt = String(message.prompt)
+  try {
+    const own = await $.model.fork({ prompt, effort: 'low' }).catch(() => undefined)
+    if (own?.isAnswered && own.text.trim() !== '') return { text: own.text.trim() }
+    const read = await $.model.complete({ model: 'sonnet', system: CONCLUDING, prompt: `${String(message.exchange)}\n\n${prompt}`, maxTokens: 2000, timeoutMs: 120_000 })
+    return read.isAnswered && read.text.trim() !== '' ? { text: read.text.trim() } : { error: 'no answer came' }
+  } catch (error) {
+    return { error: failure(error) }
   }
 }
 
@@ -690,9 +811,19 @@ async function answer($: EngineInterface, message: Record<string, unknown>): Pro
   switch (message.type) {
     case 'title': {
       const text = typeof message.text === 'string' ? message.text : ''
-      await post($, { type: 'title', provisional: message.provisional, title: text === '' ? null : await shortTitle($, text) })
+      // `for`: a side chat moved out of this one, which it is to name.
+      const side = typeof message.for === 'string' ? { for: message.for } : {}
+      await post($, { type: 'title', provisional: message.provisional, title: text === '' ? null : await shortTitle($, text), ...side })
       return
     }
+    case 'branch':
+      await post($, { type: 'answered', ask: message.ask, ...(await branch($, message)) })
+      // The conversation is another length now.
+      await usage($)
+      return
+    case 'conclude':
+      await post($, { type: 'answered', ask: message.ask, ...(await conclude($, message)) })
+      return
     case 'sync':
       await hello($)
       await usage($)
@@ -1143,8 +1274,23 @@ export const register: Register = (on) => {
         await usage($)
       })
     }
+    // This claude goes on in another session (part of the chat moved out, /resume, /branch), with no session.start
+    // either: it says hello again, from there.
+    if (e.reason === 'resume') {
+      $.clock.after(300, async () => {
+        await hello($)
+        await usage($)
+      })
+    }
     return next(e)
   })
+
+  // The conversation goes on from a summary: what came before it cannot be branched off any more.
+  on('session.compact', async ($, e, next) => {
+    const result = await next(e)
+    if (e.agentId === undefined && e.trigger !== 'precompute' && result.messages !== undefined) await post($, { type: 'compacted' })
+    return result
+  }).catch(($, e, next) => next(e))
 
   on('prompt.submit', async ($, e, next) => {
     await post($, { type: 'prompt', text: trim(e.text, 20_000), origin: e.origin })
@@ -1253,15 +1399,18 @@ export const register: Register = (on) => {
     const base = settled ?? (await $.env.get('CI_BASE')) ?? ''
     const choose = settled === undefined && Boolean(await $.env.get('CI_CHOOSE_BASE'))
     const gate = Boolean(await $.env.get('CI_GITHUB'))
-    const told = [SHOWING_IMAGES, WEIGHING_OPTIONS, ...(project ? [inWorktree(project, gate, base, choose)] : []), ...(project && gate ? [PLANNING_PACKAGES] : [])]
+    const side = Boolean(await $.env.get('CI_SIDE'))
+    const told = side ? [SHOWING_IMAGES, WEIGHING_OPTIONS, SIDE_CHAT] : [SHOWING_IMAGES, WEIGHING_OPTIONS, ...(project ? [inWorktree(project, gate, base, choose)] : []), ...(project && gate ? [PLANNING_PACKAGES] : [])]
     return { ...result, additionalContext: [...(result.additionalContext ?? []), ...told] }
   }).catch(($, e, next) => next(e))
 
-  // A message the person spoke: Claude learns it was heard, not typed, and that its answer will be read aloud.
+  // A message the person spoke: Claude learns it was heard, not typed, and that its answer will be read aloud. And one
+  // that brings a side chat's conclusion: what that is.
   on('classic.UserPromptSubmit', async ($, e, next) => {
     const result = await next(e)
-    if (!linked() || !(await spokenPrompt($, e.prompt))) return result
-    return { ...result, additionalContext: [...(result.additionalContext ?? []), SPOKEN] }
+    if (!linked()) return result
+    const more = [...((await spokenPrompt($, e.prompt)) ? [SPOKEN] : []), ...(CONCLUSION.test(e.prompt) ? [CONCLUDED] : [])]
+    return more.length === 0 ? result : { ...result, additionalContext: [...(result.additionalContext ?? []), ...more] }
   }).catch(($, e, next) => next(e))
 
   // The terminal's dialog stays open meanwhile: whichever is answered first wins. Claude's questions come here too
@@ -1307,6 +1456,8 @@ export const register: Register = (on) => {
     const main = e.agentId === undefined
     const left = main ? waits : []
     if (main) waits = []
+    // Where the conversation stands: a side chat may branch off here later.
+    const row = main && linked() ? await lastRow($) : undefined
     await post($, {
       type: 'turn.end',
       turnId: e.turnId,
@@ -1316,6 +1467,7 @@ export const register: Register = (on) => {
       answer: trim(e.answer, 20_000),
       usage: result.usage ?? null,
       ...(left.length > 0 ? { waits: left } : {}),
+      ...(row === undefined ? {} : { row }),
     })
     if (e.agentId === undefined) await usage($)
     return result

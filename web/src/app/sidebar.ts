@@ -6,7 +6,7 @@ import { Api, type Chat } from './api';
 import { ChatActions } from './chat-actions';
 import { copyText } from './clipboard';
 import { MenuTrigger, type MenuEntry } from './context-menu';
-import { ago, asksYou, needsYou } from './format';
+import { ago, asksYou, needsYou, openSides } from './format';
 import { Icon } from './icon';
 import { Layout } from './layout';
 import { Limits } from './limits';
@@ -107,6 +107,9 @@ const OPEN_KEY = 'ci.sidebar.open';
                   >
                     <span class="dot" [class]="chat.status" [class.waiting]="asksYou(chat)"></span>
                     <span class="chat-title ellipsis">{{ chat.title }}</span>
+                    @if (openSides(chat).length; as open) {
+                      <span class="sides" [title]="open === 1 ? '1 side chat open' : open + ' side chats open'"><app-icon name="branch" [size]="12" />{{ open }}</span>
+                    }
                     @if (live.apps().get(chat.id)?.run) {
                       <app-icon class="app-mark" name="monitor" [size]="12" title="Its app is running" />
                     }
@@ -197,6 +200,7 @@ const OPEN_KEY = 'ci.sidebar.open';
     .when { flex: none; color: var(--faint); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
     .chat-row.quiet { color: var(--faint); gap: 6px; }
     .app-mark { flex: none; color: var(--faint); }
+    .sides { flex: none; display: inline-flex; align-items: center; gap: 2px; color: var(--faint); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
     button.chat-row { width: 100%; border: 0; background: none; text-align: left; }
     .chat-row.quiet:hover { color: var(--text); }
     .none { margin: var(--s2) var(--s3); color: var(--faint); font-size: var(--fs-ui); }
@@ -236,6 +240,7 @@ export class Sidebar {
   protected readonly query = signal('');
   protected readonly ago = ago;
   protected readonly asksYou = asksYou;
+  protected readonly openSides = openSides;
   protected readonly connLabel = computed(() => (this.live.connected() ? 'Connected to the hub' : 'Reconnecting to the hub…'));
   protected readonly waitingCount = computed(() => this.workspace.chats().filter(needsYou).length);
   private readonly opened = signal<ReadonlySet<string>>(new Set(JSON.parse(localStorage.getItem(OPEN_KEY) ?? '[]') as string[]));

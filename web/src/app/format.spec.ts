@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { modelName, needsYou, waitsFor } from './format';
+import { asksYou, modelName, needsYou, waitsFor } from './format';
 
 describe('modelName', () => {
   it('names a model as people say it', () => {
@@ -34,5 +34,13 @@ describe('waitsFor', () => {
     expect(needsYou({ status: 'idle', asks: ['a1'], review: null })).toBe(true);
     expect(needsYou({ status: 'waiting', asks: [] })).toBe(true);
     expect(needsYou({ status: 'idle', asks: [], review: null })).toBe(false);
+  });
+
+  it('counts a workflow as waiting while a side chat of it is, and says where', () => {
+    const side = { id: 's', title: 'S', status: 'waiting', closed: false, waiting: true, asking: { tool: 'Bash', questions: 0 }, lastText: '', createdAt: 0, updatedAt: 0 } as const;
+    expect([needsYou({ status: 'idle', asks: [], sides: [side] }), asksYou({ asks: [], sides: [side] })]).toEqual([true, true]);
+    expect(waitsFor({ status: 'idle', asks: [], sides: [side] })).toBe('In a side chat: Wants to use Bash');
+    expect(waitsFor({ status: 'idle', asks: [], sides: [{ ...side, asking: null, waitingFor: 'Trust this folder?' }] })).toBe('In a side chat: Trust this folder?');
+    expect(needsYou({ status: 'idle', asks: [], sides: [{ ...side, closed: true, waiting: false }] })).toBe(false);
   });
 });

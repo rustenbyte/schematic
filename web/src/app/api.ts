@@ -53,7 +53,30 @@ export type Chat = {
   workdirId: string;
   /** Work its Claude put to the person to accept, while it waits for them. */
   review?: { workId: string; title: string; at: number } | null;
+  /** The workflow's main chat, where this is a side chat of it; null for a workflow. */
+  parent?: string | null;
+  /** A workflow's side chats, open and closed, in the order they were branched off. */
+  sides?: Side[];
 };
+
+/** A side chat as its workflow lists it: a second conversation beside the main chat, in the same worktree. */
+export type Side = {
+  id: string;
+  title: string;
+  status: ChatStatus;
+  /** Closed, so archived: it stays to be read, and a message or a start opens it again. */
+  closed: boolean;
+  /** It waits for the person: a request to answer, or its terminal. */
+  waiting: boolean;
+  waitingFor?: string;
+  asking: { tool: string; questions: number } | null;
+  lastText: string;
+  createdAt: number;
+  updatedAt: number;
+};
+
+/** The conclusion Claude drafts of a side chat, for the person to change, and the files the side chat changed. */
+export type Conclusion = { text: string; files: string[] };
 
 export type Project = {
   id: string;
@@ -668,9 +691,9 @@ export class Api {
   stopApp(projectId: string, chatId: string | null) {
     return this.call<AppView>('POST', `/api/projects/${projectId}/app/stop`, { chat: chatId });
   }
-  /** Sends the person's marks on the app to the workflow's chat, as their message (the hub words it). */
-  sendMarkup(chatId: string, markup: MarkupSend) {
-    return this.call<Chat>('POST', `/api/chats/${chatId}/markup`, markup);
+  /** Sends the person's marks on the app to the workflow's chat, or a side chat of it, as their message (the hub words it). */
+  sendMarkup(chatId: string, markup: MarkupSend, to = chatId) {
+    return this.call<Chat>('POST', `/api/chats/${chatId}/markup`, to === chatId ? markup : { ...markup, to });
   }
   /** Shows another of the app's servers. */
   showServer(projectId: string, chatId: string | null, server: string) {
@@ -787,6 +810,21 @@ export class Api {
   /** Archives many at once, answered once they are out of the lists: those that could not be are told with why. */
   archiveMany(ids: readonly string[]) {
     return this.call<{ archived: Chat[]; failed: { id: string; error: string }[] }>('POST', '/api/chats/archive', { ids });
+  }
+  /**
+   * Branches a side chat off a workflow's main chat: at the end of a turn (`turn`, its event), or from now. With `move`,
+   * what followed that turn leaves the main chat and is the side chat's.
+   */
+  branchOff(id: string, options: { turn?: number; move?: boolean } = {}) {
+    return this.call<Chat>('POST', `/api/chats/${id}/sides`, options);
+  }
+  /** Has a side chat's Claude draft its conclusion for the main chat. */
+  conclusion(id: string) {
+    return this.call<Conclusion>('POST', `/api/chats/${id}/conclusion`, {});
+  }
+  /** Closes a side chat, its conclusion going to the main chat as a message where there is one: its workflow, after. */
+  closeSide(id: string, conclusion = '') {
+    return this.call<Chat>('POST', `/api/chats/${id}/close`, conclusion === '' ? {} : { conclusion });
   }
   /** Takes away a new workflow left with nothing sent in it; the hub keeps one used in any way, and says which. */
   discard(id: string) {

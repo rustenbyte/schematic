@@ -169,8 +169,10 @@ export class Together extends EventEmitter<{ moved: [{ projectPath: string; file
     chats.on('hub', (event) => {
       if (event.kind === 'event') {
         if (event.event.type !== 'tool.result' && event.event.type !== 'turn.end') return
-        const path = this.projectOf(event.event.chatId)
-        if (path !== null && running(path) && this.chosen(path).includes(event.event.chatId)) this.settle(path)
+        // A side chat changes its workflow's worktree.
+        const workflow = chats.workflowOf(event.event.chatId)
+        const path = this.projectOf(workflow)
+        if (path !== null && running(path) && this.chosen(path).includes(workflow)) this.settle(path)
       } else if (event.kind === 'chat') {
         // Told at every change of a chat: only where its work is, and what it builds on, matter here.
         const { id, projectPath, archived, worktree, branch, base } = event.chat

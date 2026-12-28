@@ -14,6 +14,7 @@ import { Maps, mapSurface } from './maps.ts'
 import { Surfaces } from './surfaces.ts'
 import { Together } from './together.ts'
 import { Push } from './push.ts'
+import { Sides } from './sides.ts'
 import { Speech } from './speech.ts'
 import { Store } from './store.ts'
 import type { Terminal } from './tmux.ts'
@@ -85,6 +86,7 @@ export type Rig = {
   store: Store
   terminal: FakeTerminal
   chats: Chats
+  sides: Sides
   push: Push
   pushService: FakePushService
   maps: Maps
@@ -135,6 +137,7 @@ export async function rig(overrides: Partial<Config> = {}): Promise<Rig> {
   const store = new Store(join(dir, 'hub.db'))
   const terminal = new FakeTerminal()
   const chats = new Chats(store, terminal, config)
+  const sides = new Sides(store, chats)
   const pushService = new FakePushService()
   const push = new Push(store, config.pushSubject, pushService.send)
   const maps = new Maps(store, config)
@@ -157,6 +160,7 @@ export async function rig(overrides: Partial<Config> = {}): Promise<Rig> {
     store,
     terminal,
     chats,
+    sides,
     push,
     pushService,
     maps,

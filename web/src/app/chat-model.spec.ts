@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatEvent } from './api';
-import { ChatModel, isShow, quiet, summarize, toolSummary, type Entry, type Item } from './chat-model';
+import { branchAt, ChatModel, isShow, quiet, summarize, toolSummary, type Entry, type Item } from './chat-model';
 
 let seq = 0;
 const event = (type: string, data: Record<string, unknown>): ChatEvent => ({ seq: ++seq, chatId: 'c', at: 0, type, data });
@@ -27,6 +27,45 @@ describe('ChatModel', () => {
   it('shows the files a message names as attached under its words, not as lines of it', () => {
     const [item] = new ChatModel().apply([event('prompt', { text: 'Why grey?\n\nAttached: /d/shots/c/attached/20261217-101530-123-shot.png', origin: { kind: 'composer' } })]);
     expect(item?.kind === 'prompt' && { text: item.text, files: item.files }).toEqual({ text: 'Why grey?', files: [{ name: '20261217-101530-123-shot.png', label: 'shot.png', image: true }] });
+  });
+
+  it('marks the turns a side chat can branch off, those it did, and what was moved out', () => {
+    const model = new ChatModel();
+    model.apply([event('prompt', { text: 'a', origin: { kind: 'composer' } }), event('turn.end', { turnId: 't0', reason: 'end_turn' })]);
+    const first = event('turn.end', { turnId: 't1', reason: 'end_turn', row: 'r1' });
+    const items = model.apply([first, event('side', { side: 's1', turn: first.seq, how: 'branched' }), event('side', { side: 's2', turn: first.seq, how: 'moved', turns: 3 })]);
+    expect(items.flatMap((item) => (item.kind === 'end' ? [{ holds: item.holds, sides: item.sides }] : []))).toEqual([
+      { holds: true, sides: [] },
+      { holds: true, sides: [{ id: 's1', how: 'branched', turns: 0 }, { id: 's2', how: 'moved', turns: 3 }] },
+    ]);
+    // Summarized, Claude has none of it as it was.
+    const after = model.apply([event('compacted', {}), event('turn.end', { turnId: 't2', reason: 'end_turn', row: 'r2' })]);
+    expect(after.filter((item) => item.kind === 'cleared')).toMatchObject([{ summary: true }]);
+    expect(after.flatMap((item) => (item.kind === 'end' ? [item.holds] : []))).toEqual([false, false, true]);
+  });
+
+  it('knows where a side chat branches off for what is pointed at: before a message, after an answer', () => {
+    const says = (text: string) => event('prompt', { text, origin: { kind: 'composer' } });
+    const answers = (id: string) => [event('text', { turnId: id, step: 0, index: 0, text: id }), event('turn.end', { turnId: id, reason: 'end_turn' })];
+    const model = new ChatModel();
+    const items = model.apply([says('one'), ...answers('t1'), says('two'), says('sent meanwhile'), ...answers('t2'), says('three'), event('text', { turnId: 't3', step: 0, index: 0, text: 'at it' })]);
+    const [one, first, end1, two, meanwhile, second, end2, three, running] = items.map((item) => item.key) as [string, string, string, string, string, string, string, string, string];
+    const at = (key: string) => {
+      const found = branchAt(items, key);
+      return found && [found.end.key, found.before];
+    };
+    expect([one, first, end1].map(at)).toEqual([[end1, false], [end1, false], [end1, false]]);
+    expect([two, meanwhile, second].map(at)).toEqual([[end1, true], [end2, false], [end2, false]]);
+    expect([three, running, 'nothing'].map(at)).toEqual([[end2, true], null, null]);
+    const summarized = model.apply([event('compacted', {})]);
+    expect([one, first, two, three].map((key) => branchAt(summarized, key))).toEqual([null, null, null, null]);
+  });
+
+  it('shows a longer message as the person wrote it, not as Claude Code marks a paste', () => {
+    const pasted = '\n\n<pasted_content id="a952">\nConclusion of the side chat “A” (s1):\n\nWe take it.\n</pasted_content id="a952">\n';
+    const [item, other] = new ChatModel().apply([event('prompt', { text: pasted, origin: { kind: 'composer' } }), event('prompt', { text: 'Look: <pasted_content id="1">', origin: { kind: 'composer' } })]);
+    expect(item?.kind === 'prompt' && [item.text, item.conclusion?.text]).toEqual(['', 'We take it.']);
+    expect(other).toMatchObject({ text: 'Look: <pasted_content id="1">' });
   });
 
   it('leaves out Claude Code telling Claude that a background task ended: the person never said it', () => {

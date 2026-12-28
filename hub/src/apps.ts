@@ -463,7 +463,7 @@ export class Apps extends EventEmitter<{ app: [AppEvent] }> {
   private atWork(chatId: string): boolean {
     try {
       const chat = this.chatOf(chatId)
-      return !chat.archived && chat.status !== 'stopped'
+      return !chat.archived && (chat.status !== 'stopped' || chat.sides?.some((side) => side.status !== 'stopped') === true)
     } catch {
       return false // a workflow that is gone
     }

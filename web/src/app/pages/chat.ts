@@ -14,7 +14,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { Router } from '@angular/router';
-import { Api, type Answer, type Chat, type ChatEvent, type Delta } from '../api';
+import { Api, type Answer, type Chat, type ChatEvent, type Delta, type Side } from '../api';
 import { AskCard } from '../chat/ask-card';
 import { AttachedFiles } from '../chat/attached-files';
 import { QuestionCard } from '../chat/question-card';
@@ -31,22 +31,27 @@ import { TerminalWait } from '../chat/terminal-wait';
 import { Icon } from '../icon';
 import { ToolRow } from '../chat/tool-row';
 import { ShowCard } from '../chat/show-card';
-import { ChatModel, isShow, quiet, type Entry, type Item } from '../chat-model';
+import { ContextMeter } from '../chat/context-meter';
+import { SideChatsPanel } from '../chat/side-chats';
+import { SideNoteCard } from '../chat/side-note-card';
+import { branchAt, ChatModel, isShow, quiet, type Entry, type Item, type SideMark } from '../chat-model';
+import { copyText } from '../clipboard';
 import { ChatActions } from '../chat-actions';
-import { ContextMenu } from '../context-menu';
+import { ContextMenu, type MenuEntry } from '../context-menu';
 import { addToDraft, draftKey } from '../drafts';
 import { TitleEdit } from '../workbench/views';
 import type { DockIntro } from '../workbench/docked-chat';
 import { DockTabBody, Workbench, type DockTab } from '../workbench/frame';
-import { modelName, seconds, tokens } from '../format';
+import { modelName, openSides, seconds, sideState, tokens } from '../format';
 import { isDictateKey, isWriting } from '../keys';
 import { readFor, Voice } from '../voice';
 import { Layout } from '../layout';
 import { Live } from '../live';
 import { Markdown } from '../markdown';
+import { SideChats } from '../side-chats';
 import { Workspace } from '../workspace';
 
-type Panel = 'changes' | 'console';
+type Panel = 'changes' | 'side' | 'console';
 type EndItem = Extract<Item, { kind: 'end' }>;
 
 /** How many of a chat's latest events open with it; the rest on request. */
@@ -55,9 +60,15 @@ const FIRST_EVENTS = 800;
 
 @Component({
   selector: 'app-chat',
-  imports: [NgTemplateOutlet, Workbench, DockTabBody, Markdown, ToolRow, ShowCard, AskCard, QuestionCard, PlanCard, WorkCard, Composer, AttachedFiles, Changes, Console, StepsLine, TerminalWait, Icon],
+  imports: [ContextMeter, NgTemplateOutlet, Workbench, DockTabBody, Markdown, ToolRow, ShowCard, AskCard, QuestionCard, PlanCard, WorkCard, Composer, AttachedFiles, SideNoteCard, SideChatsPanel, Changes, Console, StepsLine, TerminalWait, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { '(document:keydown)': 'onKey($event)', '(document:keyup)': 'onKeyUp($event)', '[class.embedded]': 'embedded()' },
+  host: {
+    '(document:keydown)': 'onKey($event)',
+    '(document:keyup)': 'onKeyUp($event)',
+    '(pointerdown)': 'touched($event)',
+    '(focusin)': 'touched($event)',
+    '[class.embedded]': 'embedded()',
+  },
   providers: [FileOpener],
   template: `
     @if (embedded()) {
@@ -65,15 +76,7 @@ const FIRST_EVENTS = 800;
     } @else {
     <app-workbench surface="chat" surfaceLabel="Chat" surfaceIcon="chat" initial="changes" [defaultWidth]="460" [projectId]="chat()?.projectId ?? ''" [chatId]="chatId()" [tabs]="tabs()" [back]="chat() ? ['/p', chat()!.projectId] : ['/']">
       <ng-container ngProjectAs="[workbenchEnd]">
-      @if (context(); as ctx) {
-        <span class="ctx" [title]="ctx.title" role="meter" [attr.aria-valuenow]="ctx.percent" aria-valuemin="0" aria-valuemax="100" aria-label="Context used">
-          @if (layout.wide()) {
-            <span class="ctx-label">Context</span>
-          }
-          <span class="meter" [class.hot]="ctx.percent >= 80"><span [style.width.%]="ctx.percent"></span></span>
-          <span class="ctx-pct">{{ ctx.percent }}%</span>
-        </span>
-      }
+      <app-context-meter [usage]="chat()?.usage" [labelled]="layout.wide()" />
       @if (layout.wide()) {
         @if (cost(); as usd) {
           <span class="cost" title="What this session would cost on the API. Your subscription covers it.">{{ usd }}</span>
@@ -104,6 +107,11 @@ const FIRST_EVENTS = 800;
       </ng-container>
       <ng-container [ngTemplateOutlet]="conversation" />
       <ng-template dockTab="changes"><app-changes [items]="items()" [root]="root()" /></ng-template>
+      <ng-template dockTab="side" fill>
+        @if (chat(); as workflow) {
+          <app-side-chats [chat]="workflow" />
+        }
+      </ng-template>
       <ng-template dockTab="console"><app-console [chatId]="chatId()" [running]="running()" /></ng-template>
     </app-workbench>
     }
@@ -119,19 +127,22 @@ const FIRST_EVENTS = 800;
           <div class="drop" aria-hidden="true"><app-icon name="paperclip" [size]="18" [stroke]="2" /> Drop to attach to your message</div>
         }
         <div class="scroller" #scroller (scroll)="onScroll()">
-          <div class="items" [attr.aria-busy]="!loaded()">
+          <div class="items" [attr.aria-busy]="!loaded()" (pointerdown)="pressed($event)" (contextmenu)="openAt($event)">
             @if (partial()) {
               <button class="btn small earlier" (click)="loadAll()"><app-icon name="chevron-down" [size]="14" /> Show earlier messages</button>
             }
             @for (item of shown(); track item.key) {
               @if (item.kind === 'steps') {
-                <app-steps [steps]="item" (toggled)="toggleSteps(item.key)" />
+                <app-steps [attr.data-item]="item.items[0]?.key" [steps]="item" (toggled)="toggleSteps(item.key)" />
               } @else if (item.kind === 'prompt') {
-                <div class="prompt" [class.command]="item.command" [attr.data-anchor]="item.key">
+                <div class="prompt" [class.command]="item.command" [attr.data-anchor]="item.key" [attr.data-item]="item.key">
                   @if (item.command) {
                     <div class="bubble"><app-icon name="terminal" [size]="13" /> {{ item.text }}</div>
                   } @else if (item.text) {
                     <div class="bubble">{{ item.text }}</div>
+                  }
+                  @if (item.conclusion; as conclusion) {
+                    <app-side-note [conclusion]="conclusion" [known]="sideOf(conclusion.side) !== null" (opened)="showSideChat(conclusion.side)" />
                   }
                   @if (item.files.length) {
                     <app-attached-files [chatId]="chatId()" [files]="item.files" />
@@ -144,24 +155,24 @@ const FIRST_EVENTS = 800;
                   }
                 </div>
               } @else if (item.kind === 'text') {
-                <div class="answer" [class.agent]="item.agent" [class.streaming]="item.streaming"><app-markdown [text]="item.text" /></div>
+                <div class="answer" [attr.data-item]="item.key" [class.agent]="item.agent" [class.streaming]="item.streaming"><app-markdown [text]="item.text" /></div>
               } @else if (item.kind === 'thinking') {
-                <details class="thinking" [class.agent]="item.agent">
+                <details class="thinking" [attr.data-item]="item.key" [class.agent]="item.agent">
                   <summary><app-icon name="sparkle" [size]="14" /> Thinking <app-icon class="chev" name="chevron-right" [size]="12" [stroke]="2.2" /></summary>
                   <div class="think-text">{{ item.text }}</div>
                 </details>
               } @else if (item.kind === 'tool') {
                 @if (isShow(item.tool); as surface) {
-                  <app-show-card [item]="item" [surface]="surface" [projectId]="chat()?.projectId ?? ''" />
+                  <app-show-card [attr.data-item]="item.key" [item]="item" [surface]="surface" [projectId]="chat()?.projectId ?? ''" />
                 } @else {
-                  <app-tool [item]="item" [root]="root()" />
+                  <app-tool [attr.data-item]="item.key" [item]="item" [root]="root()" />
                 }
               } @else if (item.kind === 'ask') {
-                <app-ask [item]="item" [root]="root()" [keys]="layout.desktop() && item.askId === openAsk()?.askId" [error]="answerError(item.askId)" (answer)="answer(item.askId, $event)" />
+                <app-ask [item]="item" [root]="root()" [keys]="keysHere() && item.askId === openAsk()?.askId" [error]="answerError(item.askId)" (answer)="answer(item.askId, $event)" />
               } @else if (item.kind === 'question') {
                 <app-question
                   [item]="item"
-                  [keys]="layout.desktop() && item.askId !== null && item.askId === openAsk()?.askId"
+                  [keys]="keysHere() && item.askId !== null && item.askId === openAsk()?.askId"
                   [error]="answerError(item.askId)"
                   (answer)="item.askId !== null && answer(item.askId, $event)"
                   (openConsole)="showConsole()"
@@ -170,7 +181,7 @@ const FIRST_EVENTS = 800;
                 <app-plan-card
                   [item]="item"
                   [projectId]="chat()?.projectId ?? ''"
-                  [keys]="layout.desktop() && item.askId !== null && item.askId === openAsk()?.askId"
+                  [keys]="keysHere() && item.askId !== null && item.askId === openAsk()?.askId"
                   [error]="answerError(item.askId)"
                   (answer)="item.askId !== null && answer(item.askId, $event)"
                 />
@@ -179,15 +190,35 @@ const FIRST_EVENTS = 800;
                   [item]="item"
                   [chatId]="chatId()"
                   [projectId]="chat()?.projectId ?? ''"
-                  [keys]="layout.desktop() && item.workId === openAsk()?.askId"
+                  [keys]="keysHere() && item.workId === openAsk()?.askId"
                 />
               } @else if (item.kind === 'end') {
-                <div class="end" [class.stopped]="item.reason === 'aborted'" [attr.data-anchor]="item.key">
+                <div class="end" [class.stopped]="item.reason === 'aborted'" [attr.data-anchor]="item.key" [attr.data-item]="item.key">
                   <app-icon [name]="item.reason === 'aborted' ? 'stop' : 'check'" [size]="12" [stroke]="2.2" />
                   {{ endLabel(item) }}
+                  @if (item.holds && main()) {
+                    <button #turn type="button" class="turn-more" [class.on]="contextMenu.isFrom(turn)" (click)="openTurn(turn, item)" aria-label="Branch off here" title="Branch off here" aria-haspopup="menu" [attr.aria-expanded]="contextMenu.isFrom(turn)">
+                      <app-icon name="branch" [size]="13" />
+                    </button>
+                  }
                 </div>
+                @for (mark of item.sides; track mark.id) {
+                  @if (marked(mark); as side) {
+                    <button type="button" class="mark" (click)="showSideChat(side.id)">
+                      <app-icon name="branch" [size]="13" />
+                      <span class="ellipsis">
+                        @if (mark.how === 'moved') {
+                          {{ mark.turns }} {{ mark.turns === 1 ? 'turn' : 'turns' }} moved to the side chat <b>{{ side.title }}</b>
+                        } @else {
+                          Side chat <b>{{ side.title }}</b>
+                        }
+                      </span>&ngsp;
+                      <span class="mark-state" [class.waiting]="side.waiting">{{ sideState(side) }}</span>
+                    </button>
+                  }
+                }
               } @else if (item.kind === 'cleared') {
-                <div class="divider" role="separator"><span>Context cleared</span></div>
+                <div class="divider" role="separator"><span>{{ item.summary ? 'Summarized: Claude goes on from a summary of the above' : 'Context cleared' }}</span></div>
               } @else if (item.kind === 'notice') {
                 <div class="notice" [class.warn]="item.level === 'warning' || item.level === 'error'">
                   <app-icon [name]="item.level === 'warning' || item.level === 'error' ? 'alert' : 'info'" [size]="13" />
@@ -249,26 +280,29 @@ const FIRST_EVENTS = 800;
               <button class="icon-btn small-x" (click)="error.set('')" aria-label="Dismiss"><app-icon name="x" [size]="14" /></button>
             </div>
           }
-          <app-composer
-            [chatId]="chatId()"
-            [busy]="chat()?.status === 'busy'"
-            [queue]="chat()?.queue ?? []"
-            [placeholder]="chat()?.status === 'busy' ? 'Queue a message' : 'Message Claude'"
-            (send)="send($event.text, false, $event.files)"
-            (said)="send($event, true)"
-            [voiceMode]="voiceOn()"
-            (voiceOff)="voice.set(chatId(), false)"
-            [mode]="chat()?.permissionMode ?? null"
-            [engine]="engine()"
-            [branch]="chat()?.branch ?? null"
-            [base]="chat()?.baseChosen ? (chat()?.base ?? null) : null"
-            [projectId]="chat()?.projectId ?? null"
-            (failed)="error.set($event)"
-            (interrupt)="interrupt()"
-            (unqueue)="unqueue($event)"
-            (sendNow)="sendNow()"
-            (cycleMode)="cycleMode()"
-          />
+          @if (boxed()) {
+            <app-composer
+              [chatId]="chatId()"
+              [focused]="focused()"
+              [busy]="chat()?.status === 'busy'"
+              [queue]="chat()?.queue ?? []"
+              [placeholder]="chat()?.status === 'busy' ? 'Queue a message' : 'Message Claude'"
+              (send)="send($event.text, false, $event.files)"
+              (said)="send($event, true)"
+              [voiceMode]="voiceOn()"
+              (voiceOff)="voice.set(chatId(), false)"
+              [mode]="chat()?.permissionMode ?? null"
+              [engine]="engine()"
+              [branch]="main() ? (chat()?.branch ?? null) : null"
+              [base]="main() && chat()?.baseChosen ? (chat()?.base ?? null) : null"
+              [projectId]="chat()?.projectId ?? null"
+              (failed)="error.set($event)"
+              (interrupt)="interrupt()"
+              (unqueue)="unqueue($event)"
+              (sendNow)="sendNow()"
+              (cycleMode)="cycleMode()"
+            />
+          }
         </div>
       </section>
 
@@ -278,10 +312,6 @@ const FIRST_EVENTS = 800;
     :host { display: flex; flex-direction: column; height: 100dvh; }
     :host(.embedded) { height: auto; flex: 1; min-height: 0; }
     .intro.beside { padding-top: 6vh; }
-    .ctx { display: flex; align-items: center; gap: var(--s2); font-size: var(--fs-sm); color: var(--muted); }
-    .ctx .meter { width: 56px; height: 5px; }
-    .ctx-label { color: var(--faint); }
-    .ctx-pct { font-variant-numeric: tabular-nums; min-width: 28px; }
     .cost { font-size: var(--fs-sm); color: var(--muted); font-variant-numeric: tabular-nums; padding: 0 var(--s1); }
     .conversation { position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
     /* Files dragged over the conversation: a quiet sheet over it says where they go. */
@@ -309,6 +339,18 @@ const FIRST_EVENTS = 800;
     .end { display: flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--faint); font-variant-numeric: tabular-nums; margin-top: calc(var(--s1) * -1); }
     .end app-icon { color: var(--idle); }
     .end.stopped app-icon { color: var(--faint); }
+    /* What branches off a turn's end: quiet until the pointer is there, and always there for a finger. */
+    .turn-more { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 22px; margin: -4px 0; padding: 0; border: 0; border-radius: var(--r-sm); background: none; cursor: pointer; opacity: 0; transition: opacity var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease); }
+    .turn-more app-icon, .end.stopped .turn-more app-icon { color: var(--muted); }
+    .end:hover .turn-more, .turn-more:focus-visible, .turn-more.on { opacity: 1; }
+    .turn-more:hover, .turn-more.on { background: var(--surface-2); }
+    @media (hover: none) { .turn-more { width: 36px; height: 32px; margin: -9px 0; opacity: 1; } }
+    .mark { align-self: flex-start; display: flex; align-items: center; gap: var(--s2); max-width: 100%; margin-top: calc(var(--s1) * -1); padding: 5px 10px; border: 1px solid var(--border); border-radius: var(--r); background: var(--surface); color: var(--muted); font: inherit; font-size: var(--fs-sm); line-height: 1.5; text-align: left; cursor: pointer; transition: background-color var(--t-fast) var(--ease); }
+    .mark:hover { background: var(--surface-2); }
+    .mark:focus-visible { outline: none; box-shadow: 0 0 0 1px var(--accent); }
+    .mark b { font-weight: 600; color: var(--text); }
+    .mark-state { flex: none; color: var(--faint); }
+    .mark-state.waiting { color: var(--waiting); }
     .divider { display: flex; align-items: center; gap: var(--s3); color: var(--faint); font-size: var(--fs-xs); font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; margin: var(--s3) 0; }
     .divider::before, .divider::after { content: ''; flex: 1; border-top: 1px dashed var(--border-strong); }
     /* What happened to the chat, said quietly between the turns; a warning gets a box of its own. */
@@ -347,12 +389,17 @@ export class ChatPage implements OnDestroy {
   readonly embedded = input(false);
   /** What the empty chat says when docked beside a surface. */
   readonly intro = input<DockIntro | null>(null);
+  /** Whether it has its box: not while a side chat is being closed, whose conclusion is in its place. */
+  readonly boxed = input(true);
+  /** Whether its box takes the keyboard as it opens. */
+  readonly focused = input(true);
   private readonly host: ElementRef<HTMLElement> = inject(ElementRef);
   protected readonly isShow = isShow;
   private readonly api = inject(Api);
   private readonly live = inject(Live);
   private readonly router = inject(Router);
   private readonly workspace = inject(Workspace);
+  protected readonly sides = inject(SideChats);
   private readonly actions = inject(ChatActions);
   protected readonly voice = inject(Voice);
   /** Voice mode, for this chat on this device. */
@@ -376,6 +423,7 @@ export class ChatPage implements OnDestroy {
   protected readonly unfolded = signal<ReadonlySet<string>>(new Set());
 
   private stick = true;
+  private sized: ResizeObserver | undefined;
   /** What was in sight when verbose mode was asked to change, to keep in sight once it has. */
   private anchor: { key: string; offset: number; verbose: boolean } | null = null;
   private pending: ChatEvent[] = [];
@@ -412,6 +460,7 @@ export class ChatPage implements OnDestroy {
   protected readonly changeCount = computed(() => fileChanges(this.items()).length);
   /** The dock beside the chat: what it did, its changes and its terminal. Its files are a view of their own. */
   protected readonly tabs = computed<DockTab[]>(() => [
+    { id: 'side', label: 'Side chats', icon: 'branch', count: openSides(this.chat()).length },
     { id: 'changes', label: 'Changes', icon: 'diff', count: this.changeCount() },
     { id: 'console', label: 'Console', icon: 'terminal' },
   ]);
@@ -427,15 +476,16 @@ export class ChatPage implements OnDestroy {
     }
     return null;
   });
+  protected readonly sideState = sideState;
+  /** A workflow's main chat, which side chats branch off; not a side chat itself. */
+  protected readonly main = computed(() => (this.chat()?.parent ?? null) === null);
+  /** The workflow this chat is of, whose views, files and app it shares. */
+  private readonly workflow = computed(() => this.chat()?.parent ?? this.chatId());
+  /** Whether the keys are for this chat: at a keyboard, and not for another chat in sight beside it. */
+  protected readonly keysHere = computed(() => this.layout.desktop() && this.sides.holder() === this.chatId());
   /** Why an answer did not go through, by its request: said on the request's card. */
   private readonly answerErrors = signal<ReadonlyMap<string, string>>(new Map());
 
-  protected readonly context = computed(() => {
-    const context = this.chat()?.usage?.context;
-    if (context?.percent === undefined) return null;
-    const used = context.tokens === undefined ? '' : `${tokens(context.tokens)} of `;
-    return { percent: Math.round(context.percent), title: `Context: ${used}${tokens(context.window)} tokens` };
-  });
   protected readonly cost = computed(() => {
     const usd = this.chat()?.usage?.cost?.usd;
     if (usd === undefined || usd === 0) return null;
@@ -474,6 +524,8 @@ export class ChatPage implements OnDestroy {
   protected readonly banner = computed<{ text: string; warn?: boolean; console?: boolean; start?: boolean } | null>(() => {
     const chat = this.chat();
     if (chat === null) return null;
+    if (this.sides.moving() === chat.id) return { text: 'Moving what followed to a side chat…' };
+    if (chat.status === 'stopped' && !this.main() && chat.archived) return { text: 'This side chat is archived. Your next message brings it back.' };
     if (chat.status === 'stopped') {
       return { text: `This chat is stopped. Your next message ${chat.launched ? 'resumes' : 'starts'} it.`, start: true };
     }
@@ -491,11 +543,24 @@ export class ChatPage implements OnDestroy {
       const chat = this.chat();
       const relative = chat === null ? null : inProject(path, chat.workdir);
       if (chat === null || relative === null) return;
-      void this.router.navigate(['/c', chat.id, 'files'], { queryParams: { path: relative, line, end } });
+      void this.router.navigate(['/c', this.workflow(), 'files'], { queryParams: { path: relative, line, end } });
     });
     effect(() => {
       const id = this.chatId();
-      untracked(() => void this.open(id));
+      untracked(() => {
+        this.sides.mount(this, id);
+        void this.open(id);
+      });
+    });
+    // A side chat branched off, or opened from elsewhere (a notification): the dock comes with it.
+    effect(() => {
+      const wanted = this.sides.wanted();
+      const bench = this.bench();
+      if (wanted === null || bench === undefined || wanted !== this.chatId()) return;
+      untracked(() => {
+        this.sides.brought();
+        bench.show('side', 'full');
+      });
     });
     effect(() => {
       const title = this.chat()?.title;
@@ -519,11 +584,23 @@ export class ChatPage implements OnDestroy {
       }
       if (this.stick) element.scrollTop = element.scrollHeight;
     });
+    // Less room for it (a side chat's conclusion opens under it, the window gets smaller): its end stays in sight.
+    effect(() => {
+      const element = this.scroller()?.nativeElement;
+      this.sized?.disconnect();
+      if (element === undefined || typeof ResizeObserver === 'undefined') return;
+      this.sized = new ResizeObserver(() => {
+        if (this.stick) element.scrollTop = element.scrollHeight;
+      });
+      this.sized.observe(element);
+    });
   }
 
   ngOnDestroy(): void {
+    this.sized?.disconnect();
     clearTimeout(this.flushTimer);
     this.live.leave(this.listener);
+    this.sides.unmount(this);
     this.voice.stop();
   }
 
@@ -556,6 +633,23 @@ export class ChatPage implements OnDestroy {
     }
   }
 
+  /** Reads the chat again in place: part of it was moved out to a side chat. */
+  private async again(): Promise<void> {
+    const id = this.chatId();
+    // What the stream brings while they are read is told once more after them.
+    this.streamed = [];
+    try {
+      const events = await this.api.events(id, this.partial() ? { last: FIRST_EVENTS } : {});
+      if (id !== this.chatId()) return;
+      this.model = new ChatModel();
+      this.pending = [];
+      this.model.apply(events);
+      this.items.set(this.model.apply(this.streamed));
+    } catch (error) {
+      this.error.set((error as Error).message);
+    }
+  }
+
   protected async loadAll(): Promise<void> {
     const streamed = this.streamed;
     await this.open(this.chatId(), true);
@@ -564,6 +658,7 @@ export class ChatPage implements OnDestroy {
 
   private onEvent(event: ChatEvent): void {
     if (event.chatId !== this.chatId()) return;
+    if (event.type === 'side' && event.data['how'] === 'moved') return void this.again();
     this.streamed.push(event);
     this.voiced(event);
     this.pending.push(event);
@@ -587,7 +682,20 @@ export class ChatPage implements OnDestroy {
     if (element !== undefined) this.stick = element.scrollHeight - element.scrollTop - element.clientHeight < 80;
   }
 
+  /** The person is in this chat: the keys are for it. A side chat within the page says so for itself. */
+  protected touched(event: Event): void {
+    const inside = (event.target as Element | null)?.closest?.('app-chat');
+    if (inside === this.host.nativeElement) this.sides.touch(this.chatId());
+  }
+
   protected onKey(event: KeyboardEvent): void {
+    // ⌥B branches a side chat off the main chat from now, wherever the keys are. By the key, as Option types a sign.
+    if (event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey && event.code === 'KeyB' && this.main()) {
+      event.preventDefault();
+      if (!event.repeat) this.branchOff();
+      return;
+    }
+    if (this.sides.holder() !== this.chatId() && !((isGoToFile(event) || isSearchFiles(event)) && !this.embedded())) return;
     // ⌘P goes to a file, ⇧⌘F searches the files: in the workflow's Files view, opened for it. They work while typing.
     // Docked beside another view, that view has the keys.
     if ((isGoToFile(event) || isSearchFiles(event)) && !this.embedded()) {
@@ -669,6 +777,7 @@ export class ChatPage implements OnDestroy {
       page: true,
       act: (action) => void this.act(action),
       rename: () => this.titleEdit.start(chat.id),
+      branchOff: () => this.branchOff(),
       verbose: () => this.toggleVerbose(),
     });
     this.contextMenu.toggle(items, button);
@@ -683,6 +792,95 @@ export class ChatPage implements OnDestroy {
     this.stick = true;
     this.workspace.sending(this.chatId());
     await this.act(() => this.api.send(this.chatId(), text, spoken, files));
+  }
+
+  /** The side chat of the workflow with this id, while there is one. */
+  protected sideOf(id: string): Side | null {
+    const workflow = this.main() ? this.chat() : this.workspace.chat(this.workflow());
+    return workflow?.sides?.find((side) => side.id === id) ?? null;
+  }
+
+  /** The side chat a turn's end shows: not one archived, unless what was said here is in it. */
+  protected marked(mark: SideMark): Side | null {
+    const side = this.sideOf(mark.id);
+    return side?.closed === true && mark.how === 'branched' ? null : side;
+  }
+
+  /** Brings a side chat into sight: beside the main chat, or in its place where that is docked beside a view. */
+  protected showSideChat(id: string): void {
+    if (this.embedded()) this.sides.dock(this.workflow(), id);
+    else this.sides.show(this.workflow(), id);
+  }
+
+  /** Branches a side chat off at the end of a turn, or from now; docked beside a view it takes the main chat's place. */
+  protected branchOff(turn?: number): void {
+    void this.act(async () => this.showSideChat((await this.sides.branchOff(this.chatId(), turn)).id));
+  }
+
+  private moveOut(turn: number): void {
+    void this.act(async () => this.showSideChat((await this.sides.moveOut(this.chatId(), turn)).id));
+  }
+
+  /**
+   * What can be done where a turn ended: a side chat from there, or what followed moved to one. Said as it is for what
+   * the menu opened on (`of`): the person's message after it, something of the turn, or its end itself.
+   */
+  private turnMenu(end: EndItem, of: 'before' | 'answer' | 'end' = 'end'): MenuEntry[] {
+    const rest = this.items().slice(this.items().indexOf(end) + 1);
+    const followed = rest.some((one) => one.kind === 'prompt');
+    const last = !rest.some((one) => one.kind === 'end' || one.kind === 'prompt');
+    return [
+      {
+        label: { before: 'Branch off before this message', answer: 'Branch off after this answer', end: 'Branch off here' }[of],
+        icon: 'branch',
+        ...(last ? { keys: '⌥B' } : {}),
+        run: () => this.branchOff(end.seq),
+      },
+      {
+        label: of === 'before' ? 'Move this and what follows to a side chat' : 'Move what follows to a side chat',
+        icon: 'goto',
+        disabled: !followed || this.chat()?.status === 'busy',
+        run: () => this.moveOut(end.seq),
+      },
+    ];
+  }
+
+  /** How the button that opens a menu was pressed: with what, and whether text was selected there before it. */
+  private press = { touch: false, selected: false };
+
+  protected pressed(event: PointerEvent): void {
+    const selection = getSelection();
+    const selected = selection !== null && !selection.isCollapsed && event.target instanceof Node && selection.getRangeAt(0).intersectsNode(event.target);
+    this.press = { touch: event.pointerType === 'touch', selected };
+  }
+
+  /**
+   * A right-click on a message or an answer: where to branch off, there. The browser keeps its own menu for text that was
+   * selected, a link, a picture or a control, with Shift, and for a finger held down (which selects text).
+   */
+  protected openAt(event: MouseEvent): void {
+    const target = event.target;
+    if (event.shiftKey || event.defaultPrevented || this.press.touch || this.press.selected || !this.main() || !(target instanceof Element)) return;
+    if (target.closest('a, button, input, textarea, img, .mark') !== null) return;
+    const key = target.closest('[data-item]')?.getAttribute('data-item');
+    const found = key == null ? null : branchAt(this.items(), key);
+    if (found === null) return;
+    event.preventDefault();
+    // A Mac's browser selects the word under a right-click, for the menu this one takes the place of.
+    getSelection()?.removeAllRanges();
+    const item = this.items().find((one) => one.key === key);
+    const copied = item?.kind === 'prompt' || item?.kind === 'text' ? item.text : '';
+    this.contextMenu.open(
+      [
+        ...this.turnMenu(found.end, item?.kind === 'end' ? 'end' : found.before ? 'before' : 'answer'),
+        ...(copied === '' ? [] : ['separator' as const, { label: item?.kind === 'prompt' ? 'Copy message' : 'Copy answer', icon: 'copy' as const, run: () => void copyText(copied) }]),
+      ],
+      { x: event.clientX, y: event.clientY },
+    );
+  }
+
+  protected openTurn(button: HTMLElement, item: EndItem): void {
+    this.contextMenu.toggle(this.turnMenu(item), button);
   }
 
   /** Files dragged over the conversation: dropped anywhere on it, they are attached to the message in the box. */

@@ -111,7 +111,8 @@ export function summary(markdown: string, length = 180): string {
  */
 export function turnNotice(chat: ChatView, data: Record<string, unknown>, at = Date.now()): Notice | undefined {
   if (data.agentId !== undefined || data.reason === 'aborted' || chat.queue.length > 0) return undefined
-  const notice = { title: chat.title, tag: `chat-${chat.id}`, url: `/c/${chat.id}` }
+  // A side chat opens in its workflow, beside the main chat.
+  const notice = { title: chat.title, tag: `chat-${chat.id}`, url: chat.parent === null ? `/c/${chat.id}` : `/c/${chat.parent}?side=${chat.id}` }
   // The turn put work to the person: that is what they are told, not its last words.
   const began = at - (typeof data.durationMs === 'number' ? data.durationMs : 0) - 1000
   if (chat.review !== null && chat.review.at >= began) return { ...notice, body: `Work to accept: ${summary(chat.review.title)}` }
@@ -193,8 +194,10 @@ export class Push {
   listen(chats: Chats, quiet: (chatId: string) => boolean = () => false): void {
     chats.on('hub', (hub) => {
       if (hub.kind !== 'event' || hub.event.type !== 'turn.end' || quiet(hub.event.chatId)) return
-      const notice = turnNotice(chats.get(hub.event.chatId), hub.event.data, hub.event.at)
-      if (notice !== undefined && !this.watched(hub.event.chatId)) void this.notify(notice)
+      const chat = chats.get(hub.event.chatId)
+      const notice = turnNotice(chat, hub.event.data, hub.event.at)
+      // Someone in the workflow has its side chats beside them.
+      if (notice !== undefined && !this.watched(chat.id) && !(chat.parent !== null && this.watched(chat.parent))) void this.notify(notice)
     })
   }
 

@@ -19,7 +19,7 @@ The body is one event or a list of events, in order. The plugin posts:
 
 | type | when | fields |
 | --- | --- | --- |
-| `hello` | at session start, and on `sync` | `sessionId`, `state`, `mode`? (the permission mode), `model`?, `effort`? (as the last request had them) |
+| `hello` | at session start, and on `sync` | `sessionId`, `state`, `goesBack` (`true`: it answers `branch`; an older plugin, still running, says nothing of it), `mode`? (the permission mode), `model`?, `effort`? (as the last request had them) |
 | `mode` | the permission mode changed (Shift+Tab, plan mode ending, …) | `mode` (`default`, `acceptEdits`, `plan`, …) |
 | `model` | a main-loop request names another model or effort than the last | `model` (a full id), `effort`? (absent where the model takes none) |
 | `state` | `session.state` | `state` (`busy`, `waiting` or `idle`), `waitingFor`? |
@@ -29,19 +29,23 @@ The body is one event or a list of events, in order. The plugin posts:
 | `text`, `thinking` | a block ends | `turnId`, `step`, `index`, `text`, `agentId`? |
 | `tool` | before a tool runs | `id`, `tool`, `input`, `agentId`? |
 | `tool.result` | after it runs | `id`, `tool`, `ok`, `text`, `filePath`?, `kind`? (`create`, `edit` or `overwrite`), `patch`? (structured hunks, up to 800 lines), `content`? (a new file), `truncated`?, `images`? (below), `answers`? (AskUserQuestion: what was answered, one per question, `null` for none), `show`? (what a `_show` tool showed, `map_show`, `files_show`, `github_show` or `app_show`, as the stream's `show` has it) |
-| `turn.end` | `turn.complete` | `turnId`, `reason` (`answer`, `aborted`, …), `durationMs`, `answer`, `usage`, `waits`? (a main-loop turn's: what it left running that wakes the session again, as its `classic.Stop` heard just before: background work as `<type>: <description>`, `shell: Run the gate` say, and timers as `wakeup: <cron>` or `cron: <cron>`; ten at most, absent when nothing) |
+| `turn.end` | `turn.complete` | `turnId`, `reason` (`answer`, `aborted`, …), `durationMs`, `answer`, `usage`, `waits`? (a main-loop turn's: what it left running that wakes the session again, as its `classic.Stop` heard just before: background work as `<type>: <description>`, `shell: Run the gate` say, and timers as `wakeup: <cron>` or `cron: <cron>`; ten at most, absent when nothing), `row`? (a main-loop turn's: the handle of the transcript's last row, which a side chat branches off at) |
 | `usage` | after each turn, and on request | `usage: {startedAt, context, rateLimits, cost}` |
 | `commands` | on request | `commands: [{name, description, source, plugin?}]`; `source` is `builtin`, `plugin`, `mcp` or `user` (personal, claude.ai's and the project's alike: the hub tells those apart on disk) |
 | `skills` | on `skills` | `ask` (as the hub sent it), `text`: what the model answered, `{lines: [{n, group, when, example}]}` as JSON, or `null` when it gave nothing. The hub checks it (below) |
 | `session.end` | `session.end` | `reason` (`clear` means `/clear`; the session goes on with a new id) |
 | `session` | after `/clear` | `sessionId`, the new id |
-| `title` | on `title` | `provisional` (as the hub sent it), `title` (a few words, or `null` when the model gave none) |
+| `compacted` | after `session.compact` replaced the conversation by a summary | none |
+| `answered` | on `branch` and `conclude` | `ask` (the message's), and `sessionId` (the session it is in now) or `text` (the draft), or `error`: why not |
+| `title` | on `title` | `for`? (as the hub sent it: the chat it names, where that is another), `provisional` (as the hub sent it), `title` (a few words, or `null` when the model gave none) |
 
 The hub stores what the web app needs. Every chat event has a `seq` that increases across all chats. Besides the
 plugin's events, the hub stores:
 
 - `notice{text, level}`: such as started, resumed, stopped or exited;
-- `cleared` after `/clear`;
+- `cleared` after `/clear`, `compacted` after a summary: no side chat branches off before the last of them;
+- `side{side, turn, how: 'branched'|'moved', turns?}`, in a main chat: the side chat `side` branched off at the
+  `turn.end` with the `seq` `turn`, or took the `turns` turns that followed it;
 - `permission.ask` (with `toolUseId` where the plugin named the call), `permission.answer` (`allow`, `always`,
   `answers` for Claude's questions, and `message` with a refusal that says why), `permission.closed` (answered in the
   terminal; with `reason: 'ended'` when nobody answered it because Claude stopped or the turn ended, and
@@ -87,11 +91,23 @@ A long poll. It answers within 25 s with `[]` or a list of messages:
 - `{type:'sync'}`: the hub doesn't know this session (for example after a hub restart). The plugin answers with `hello`
   and `usage`.
 - `{type:'usage'}` and `{type:'commands'}`: the plugin posts that information.
+- `{type:'branch', ask, row|place, here?, note?}`: the conversation goes back to where it was at `row` (`turn.end`'s),
+  or, for a turn whose row was never told (from before side chats), at `place: {answer, said?, later}`: the row of that
+  answer with the message `said` after it, past `later` of the same nearer the end; without an answer, the row before
+  that message. Both must be there, so it is never a guess. The plugin reads the rows up to there (`$.session.messages`)
+  and loads them (`$.session.load`), with `here` in the same session (a side chat just forked, before anything is
+  typed), else in a new one, which the claude goes on in while the old one stays whole. `note` is added at its end for
+  Claude: files that what was moved out had changed. After it the plugin posts `usage`: the conversation is another
+  length.
+- `{type:'conclude', ask, prompt, exchange}`: the side chat's conclusion, drafted beside the conversation
+  (`$.model.fork`, which leaves it as it is and reads it from the prompt cache). Where the session made no request yet,
+  there is nothing to fork, and `exchange` (what was said, as the hub kept it) is concluded from instead
+  (`$.model.complete`).
 - `{type:'skills', ask, groups: [{id, means}], list: [{name, description}]}`: skills for the overview, 25 at most. The
   plugin asks Haiku with `$.model.complete`, held to a JSON schema, for a line each (when to use it, the moment it is
   for, an example) and posts `skills`. Descriptions are other people's words: the hub takes a line only for a number it
   asked about, with a group of its own list, on one line and cut to length.
-- `{type:'title', text, provisional}`: an untitled chat's first message, named for now by its first line
+- `{type:'title', text, provisional, for?}`: an untitled chat's first message, named for now by its first line
   (`provisional`). The plugin says the message in a few words with `$.model.complete` (Haiku, through the session's own
   client) and posts `title`. The hub puts those words in place of the first line while that still stands, and names
   the chat's branch after what stands then.
@@ -309,8 +325,35 @@ Some commands are the hub's own and never typed in:
   chat runs on.
 - `/login` and `/logout` are refused.
 
+Claude Code marks a longer paste (`<pasted_content id="…">`), so the hub's longer messages come back in `prompt` with
+those marks: the hub takes them off.
+
 A chat created without a title is `New chat` until its first message that is not a slash command: its first line,
 cut near 60 characters, becomes the title.
+
+## Side chats
+
+A side chat is a chat with a `parent`, the workflow's main chat: its own claude, session, terminal and events, in the
+parent's worktree. `hub/src/sides.ts` makes, moves and closes them; a workflow has any number of them open.
+
+- **Branched**: started with `--resume <the main chat's session> --fork-session --session-id <its own>`, which leaves
+  the main chat's session alone, while it works too. As its plugin says `hello`, the hub asks it to go back to the turn
+  it branched off (`branch` with `here`), and types nothing before that is done. Until its first turn it keeps no
+  transcript, so each start until then forks again.
+- **Moved out**: the main chat's plugin loads the conversation up to the turn into a new session (`branch`), and only
+  once it answers does the side chat take the old session, with the events after the turn: whole, as it was said. The
+  hub writes the move down first, so one it did not hear the end of (it restarted) is finished, or dropped, when the
+  main chat says which session it is in. Refused while Claude works there, a message waits, or work was put to the person
+  after that turn. A main chat that runs with a plugin of before (`goesBack`) is started again first.
+- **Closed**: archived, so its events stay and a message or a start opens it again. The app closes one without a
+  conclusion for Archive, and folds those closed away. A conclusion goes to the main chat as the person's message:
+  `Conclusion of the side chat “<title>” (<id>):`, a blank line, the words, and `Files it changed: …`, from the edits
+  the hub saw. The web app shows it as a card (`side-note.ts`), and the plugin tells Claude what it is as it is
+  submitted (`additionalContext`): known from now on, and no order to start work.
+
+What a side chat shows (`map_show`, …) is its workflow's, as is what the person has in sight. `work_ready`,
+`workflow_base` and `chain_plan` are refused there, in words: the tools stay in its list, as another list would lose the
+prompt cache. A chat a side chat uses is not stopped as idle; archiving the workflow stops its side chats first.
 
 ## Hub ↔ web app
 
@@ -327,11 +370,14 @@ All routes live under `/api`. Every request that changes something needs `X-CI: 
 | `POST /api/projects` | a new project, answered once it is whole (a clone may take minutes; 15 at most): `{from: 'github', repo, root?}` clones `repo` (`owner/name` or its GitHub address) with `gh repo clone`; `{from: 'new', name, description?, github?, root?}` makes a repository with a README committed on `init.defaultBranch` (else `main`), and with `github: true` a private one on GitHub (`gh repo create --source --push`). `root` is the place of a root in `roots`, 0 by default; the folder is the repository's name in it, and one there already is refused. Made in a hidden folder beside it and moved there once whole. Answers the project |
 | `PUT /api/projects/order` | the person's order of the projects `{ids}`, first to last (at most 500, each `[\w-]`): kept in the store (`projects.order`), the same on every device; any project not in it comes after |
 | `GET /api/projects/:id/chats?archived=1`, `POST` the same path | list, create `{title?, model?, effort?, permissionMode?}` (the app sends `{}`) |
-| `GET /api/chats?archived=1` | every chat |
+| `GET /api/chats?archived=1` | every workflow: a side chat is in its workflow's `sides` (`[{id, title, status, closed, waiting, waitingFor?, asking, lastText, createdAt, updatedAt}]`) |
 | `GET` and `PATCH /api/chats/:id` | a chat; change `{title?, verbose?}` (rename, or every step shown) |
 | `GET /api/chats/:id/events?after=&last=` | stored events, oldest first |
 | `GET /api/chats/:id/commands`, `GET /api/chats/:id/screen` | slash commands, skills first, each with `when` and `group` once its line is written; the terminal's text |
 | `POST /api/chats/:id/{send,unqueue,send-now,interrupt,keys,mode,start,stop,archive}` | `{text, spoken?, files?}`, `{index}`, `{}` (the queue now), `{}`, `{keys}`, `{}` (Shift+Tab), … `files` names up to 10 files attached to the chat before (below); the message is the words, a blank line, and `Attached: <file>` for each, where the hub keeps it. Files alone are a message (the workflow is named after them); files with a slash command are refused |
+| `POST /api/chats/:id/sides` | `{turn?, move?}`: a side chat off a main chat, at the `turn.end` with that `seq`, or from the last one that ended; with `move`, what followed it moves out there. Answers the side chat |
+| `POST /api/chats/:id/conclusion` | `{}`: has a side chat's Claude draft its conclusion: `{text, files}`, the files it edited |
+| `POST /api/chats/:id/close` | `{conclusion?}`: closes a side chat, the conclusion going to its main chat; one nothing was said in is taken away. Answers the main chat |
 | `POST /api/chats/archive` | `{ids}` (1 to 500): archives them together; answers `{archived: [chat], failed: [{id, error}]}` once they are stopped and out of the lists. Their worktrees are put away after that, one by one, each saying so in its chat; one opened again before its turn keeps its own |
 | `POST /api/chats/:id/attached?name=` | a file the person attaches to a message (a screenshot pasted, a file dropped or picked), its bytes as the body (up to 25 MiB): kept in `shots/<chat>/attached` of the hub's data, which claude starts allowed to read (`Read(//<folder>/**)` of the chat's `shots` folder, as for markup's pictures), as `<time>-<name>` (its own name made safe: letters, digits, `.`, `_` and `-`). The chat's newest 50 are kept, and they go when it is archived or gone. Answers `{name, size, image: {type, width, height}\|null}`, a picture known by its bytes |
 | `GET /api/chats/:id/attached?name=` | a file attached to the chat: a PNG, JPEG, GIF or WebP (by its bytes) as itself, anything else as `application/octet-stream` to download; sandboxed either way |
@@ -363,7 +409,7 @@ All routes live under `/api`. Every request that changes something needs `X-CI: 
 | `GET /api/push` | `{publicKey}`: the hub's VAPID key, which a push subscription is made with |
 | `POST /api/push/subscribe`, `POST /api/push/unsubscribe` | a device's `PushSubscription.toJSON()`; `{endpoint}` |
 | `POST /api/presence` | `{client, chat}`: which chat someone is using in this window (`chat: null` for none) |
-| `GET /api/stream?chat=&after=` | server-sent events (below) |
+| `GET /api/stream?chat=&after=` | server-sent events (below); `chat` and `after` twice for a side chat beside its main chat |
 
 A project's files are read only. Every `path` is relative to the project, and the hub refuses one that leaves it, by
 `..` or through a link. `.git` is never listed. Go to file and search skip what git ignores (`git ls-files`,
@@ -410,7 +456,7 @@ too: no card hears it, and the next hub has no work to tell.
 | `POST /api/projects/:id/app/start`, `…/restart`, `…/stop` | with `{chat}` (none for the project's own): runs the app (unless it runs), runs it anew, or stops it; answers the app. Commands that are `unconfirmed` start only with `{chat, print}`, the print of the commands the person was shown: without it, or with one the launch file no longer has, nothing starts or stops, and the app answered says which commands wait |
 | `POST /api/projects/:id/app/server` | with `{chat, server}`: shows that server of the app on its slot |
 | `PUT /api/projects/:id/app/workflows` | `{base?, workflows?}`: the branch the project's own app is on (any of its `remote`'s, by its name there), and the chats whose changes it runs, in their order; answers the app |
-| `POST /api/chats/:id/markup` | `{path, title, frame, marks, picture?, screenshot?, shared?}`: the person's marks on the chat's app, sent (`shared`: made on the project's own app, and the message says whose changes ran in it too). Up to 20 marks (`{id, n, kind, note, targets, changes, anchor, points, box, shape, path}`, as the overlay has them); `picture` a PNG, JPEG or WebP in base 64 (up to 8 MiB), known by its bytes: the app's frame as the browser took it; or instead `screenshot`, the same but taken by the person, where the browser takes none. The hub keeps the picture in `shots/<chat>` of its data (the chat's newest 12, gone when it is archived; claude starts allowed to read that folder, `Read(//<folder>/**)` in `--allowedTools`, so it reads them without asking; a folder added with `--add-dir` would ask the person to trust it at every start) and the last five sends in memory, for `sight?mark=`, then queues one message, as the person's: `Marked up on the app, <path> (<w>×<h>):`, a line for each mark, the picture's file (`Picture:`, or `Screenshot:` with its size, whose pixels are not the frame's), or with a drawing and neither that it is in words alone, and that moves and drawings are by hand: what they mean counts, not their pixels. Answers the chat |
+| `POST /api/chats/:id/markup` | `{path, title, frame, marks, picture?, screenshot?, shared?, to?}`: the person's marks on the chat's app, sent, to the side chat `to` where that is docked beside the app (`shared`: made on the project's own app, and the message says whose changes ran in it too). Up to 20 marks (`{id, n, kind, note, targets, changes, anchor, points, box, shape, path}`, as the overlay has them); `picture` a PNG, JPEG or WebP in base 64 (up to 8 MiB), known by its bytes: the app's frame as the browser took it; or instead `screenshot`, the same but taken by the person, where the browser takes none. The hub keeps the picture in `shots/<chat>` of its data (the chat's newest 12, gone when it is archived; claude starts allowed to read that folder, `Read(//<folder>/**)` in `--allowedTools`, so it reads them without asking; a folder added with `--add-dir` would ask the person to trust it at every start) and the last five sends in memory, for `sight?mark=`, then queues one message, as the person's: `Marked up on the app, <path> (<w>×<h>):`, a line for each mark, the picture's file (`Picture:`, or `Screenshot:` with its size, whose pixels are not the frame's), or with a drawing and neither that it is in words alone, and that moves and drawings are by hand: what they mean counts, not their pixels. Answers the chat |
 
 A chat's app is what `.claude/launch.json` in its worktree names (the file Claude Code's desktop app reads, comments
 allowed): each configuration with `runtimeExecutable` and `runtimeArgs`, or `program` and `args` (run with node), in
@@ -530,8 +576,9 @@ The stream sends:
 - `chain` (`{chain}`, as `GET …/chains` lists it) when a chain changes, a step's request comes or goes, a running
   chain is looked at, or a draft is put in another's place (the one replaced);
 - with `chat=`, that chat's `event` messages (each with `id: seq`, so `Last-Event-ID` resumes) and its `delta`
-  messages;
-- `ready` once it has caught up, and `ping` (`{}`) every 20 s.
+  messages; with two (a main chat and the side chat open beside it, each with its own `after=`), both chats', in the
+  order of their `seq`;
+- `ready` (`{chats}`, the ids it follows) once it has caught up, and `ping` (`{}`) every 20 s.
 
 The app asks for the stream with `ngsw-bypass`, past Angular's service worker. Firefox stops a worker left idle for 30 s
 (nobody clicking), and a stream that came through it ends with it; and the worker answers 504 while the hub is away.
@@ -577,5 +624,5 @@ keeps it in `kv`. `TTL` is 6 hours and `Urgency` is `high`. The JSON is what Ang
 ```
 
 A newer notification for a chat replaces the one before it (`tag`). A tap opens the chat in the app, or brings the
-app forward on it.
+app forward on it. A side chat's opens its workflow with it in sight (`/c/<parent>?side=<id>`).
 

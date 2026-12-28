@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { EventEmitter } from 'node:events'
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import type { ChatView } from './chats.ts'
+import type { Chats, ChatView } from './chats.ts'
 import { removeFolder, temporary } from './testing.ts'
 import { Together, type TogetherView } from './together.ts'
 import { exists, makeWorktree, SHARED } from './worktrees.ts'
@@ -238,4 +239,15 @@ test('looks asked for at once are few, and each has every change made before it 
   await looks.at(-1)
   assert.equal(await read('cart.ts'), cart({ 1: 'take 5' }))
   await Promise.all(looks)
+})
+
+test("what a side chat changes in its workflow's worktree is in the app too", async () => {
+  const one = await workflow('one')
+  await together.choose(project, { chats: ['one'] })
+  const heard = Object.assign(new EventEmitter(), { workflowOf: (id: string) => (id === 'side' ? 'one' : id) }) as unknown as Chats
+  together.follow(heard, () => true, () => false)
+  await writeFile(join(one, 'cart.ts'), cart({ 1: 'from the side chat' }))
+  heard.emit('hub', { kind: 'event', event: { seq: 1, chatId: 'side', type: 'tool.result', at: 0, data: {} } })
+  for (const end = Date.now() + 10_000; Date.now() < end && !(await read('cart.ts')).includes('from the side chat'); ) await new Promise((resolve) => setTimeout(resolve, 50))
+  assert.equal(await read('cart.ts'), cart({ 1: 'from the side chat' }))
 })

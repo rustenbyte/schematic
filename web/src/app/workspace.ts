@@ -66,7 +66,8 @@ export class Workspace {
     const all = new Map(this.loaded());
     for (const chat of this.live.chats().values()) all.set(chat.id, chat);
     const gone = this.live.gone();
-    return [...all.values()].filter((chat) => !chat.archived && !gone.has(chat.id)).sort((a, b) => b.updatedAt - a.updatedAt);
+    // A side chat is its workflow's to show: no list has it.
+    return [...all.values()].filter((chat) => !chat.archived && !chat.parent && !gone.has(chat.id)).sort((a, b) => b.updatedAt - a.updatedAt);
   });
 
   /**
@@ -134,7 +135,7 @@ export class Workspace {
     // A chat the stream tells of that is not loaded yet (made elsewhere) brings a refresh a moment later.
     effect(() => {
       const known = this.loaded();
-      const unknown = [...this.live.chats().values()].some((chat) => !chat.archived && !known.has(chat.id));
+      const unknown = [...this.live.chats().values()].some((chat) => !chat.archived && !chat.parent && !known.has(chat.id));
       clearTimeout(this.timer);
       if (unknown) this.timer = setTimeout(() => void this.refresh(), 800);
     });

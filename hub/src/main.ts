@@ -13,6 +13,7 @@ import { serveLink } from './link.ts'
 import { keptAlive, Live } from './live.ts'
 import { Maps, mapSurface } from './maps.ts'
 import { Push } from './push.ts'
+import { Sides } from './sides.ts'
 import { Skills } from './skills.ts'
 import { Speech } from './speech.ts'
 import { Store } from './store.ts'
@@ -27,6 +28,8 @@ const store = new Store(join(config.dataDir, 'hub.db'))
 // Windows has no tmux: there each chat's terminal is a pseudoconsole. Its code is loaded there only.
 const terminal = process.platform === 'win32' ? new (await import('./conpty.ts')).ConPty(config.pythonBin, join(config.dataDir, 'run')) : new Tmux(config.tmuxBin)
 const chats = new Chats(store, terminal, config)
+// Side chats, branched off a workflow's conversation: there before the chats still running say which session they are in.
+const sides = new Sides(store, chats)
 await chats.open()
 const maps = new Maps(store, config)
 // The workbench's surfaces Claude points at and asks about: the map, the project's files, its GitHub, its app.
@@ -64,7 +67,7 @@ const speech = new Speech(config)
 // What to use when: the skills each workflow's claude has, with a plain line for each that a small model writes.
 const skills = new Skills(store, chats)
 skills.follow()
-const site = new Web(chats, store, config, push, maps, surfaces, github, speech, apps, acceptance, chains, live, skills)
+const site = new Web(chats, store, config, push, maps, surfaces, github, speech, apps, acceptance, chains, live, sides, skills)
 const web = await site.listen()
 // GitHub in sight is read again after a turn and every two minutes: only while the app is open somewhere.
 github.follow(chats, (path) => site.watched() && surfaces.open(path, 'github'))

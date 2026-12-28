@@ -204,7 +204,7 @@ describe('Mark up on the app', () => {
     expect(told.marks[0]?.targets[0]).toMatchObject({ styles: {}, html: '' });
 
     await (page as unknown as { sendMarks: () => Promise<void> }).sendMarks();
-    expect(api.sendMarkup).toHaveBeenCalledExactlyOnceWith('c1', { path: '/', title: '', frame: null, marks: [mark] });
+    expect(api.sendMarkup).toHaveBeenCalledExactlyOnceWith('c1', { path: '/', title: '', frame: null, marks: [mark] }, 'c1');
     expect(markup.drafts()).toEqual([]);
     expect(markup.sent().map((one) => one.id)).toEqual(['m1']);
     expect(bench.show).toHaveBeenCalledWith('chat');
@@ -218,7 +218,7 @@ describe('Mark up on the app', () => {
     markup.add({ ...mark, kind: 'draw', shape: 'circle', note: '' });
     await markup.giveScreenshot(new File([new Uint8Array([1, 2, 3])], 'Screenshot.png', { type: 'image/png' }));
     await (page as unknown as { sendMarks: () => Promise<void> }).sendMarks();
-    expect(api.sendMarkup).toHaveBeenCalledExactlyOnceWith('c1', expect.objectContaining({ screenshot: btoa('\x01\x02\x03') }));
+    expect(api.sendMarkup).toHaveBeenCalledExactlyOnceWith('c1', expect.objectContaining({ screenshot: btoa('\x01\x02\x03') }), 'c1');
     expect((api.sendMarkup.mock.lastCall as unknown[] | undefined)?.[1]).not.toHaveProperty('picture');
     expect(markup.screenshot()).toBeNull();
     expect(bench.show).toHaveBeenCalledWith('chat');

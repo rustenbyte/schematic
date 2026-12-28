@@ -1,9 +1,12 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, output, viewChild } from '@angular/core';
 import { Router } from '@angular/router';
 import { addToDraft } from '../drafts';
+import { SideChatView, SideTabs } from '../chat/side-chats';
+import { openSides } from '../format';
 import { Icon, type IconName } from '../icon';
 import { Layout } from '../layout';
 import { ChatPage } from '../pages/chat';
+import { SideChats } from '../side-chats';
 import { Workspace } from '../workspace';
 import { type ViewId, views } from './views';
 
@@ -12,12 +15,12 @@ export type DockIntro = { icon: IconName; title: string; text: string; hint?: st
 
 /**
  * The workflow's chat, docked beside one of its views: what is selected on the view with Ask about it, and the
- * conversation filling the rest. Beside a project's own view there is no chat: asking starts a new workflow, which
+ * conversation filling the rest: the main chat, or one of its side chats, with tabs between them while any are open. Beside a project's own view there is no chat: asking starts a new workflow, which
  * opens at that view with the question in its box.
  */
 @Component({
   selector: 'app-docked-chat',
-  imports: [Icon, ChatPage],
+  imports: [Icon, ChatPage, SideChatView, SideTabs],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (selection(); as picked) {
@@ -38,7 +41,14 @@ export type DockIntro = { icon: IconName; title: string; text: string; hint?: st
       </div>
     }
     @if (chat(); as c) {
-      <app-chat [chatId]="c.id" [embedded]="true" [intro]="intro()" />
+      @if (side() !== null || openSides(c).length > 0) {
+        <app-side-tabs [chat]="c" [current]="side()?.id ?? null" [main]="true" (chosen)="sides.dock(c.id, $event)" />
+      }
+      @if (side(); as docked) {
+        <app-side-chat [side]="docked" />
+      } @else {
+        <app-chat [chatId]="c.id" [embedded]="true" [intro]="intro()" />
+      }
     } @else {
       <div class="empty empty-state">
         <span class="glyph"><app-icon [name]="intro().icon" [size]="20" /></span>
@@ -81,12 +91,20 @@ export class DockedChat {
   /** A keyboard at hand: A asks. Without one the button says it alone. */
   protected readonly layout = inject(Layout);
   private readonly router = inject(Router);
-  private readonly page = viewChild(ChatPage);
+  protected readonly sides = inject(SideChats);
+  protected readonly openSides = openSides;
+  private readonly main = viewChild(ChatPage);
+  private readonly aside = viewChild(SideChatView);
+  /** The chat in sight here: the main chat, or a side chat in its place. */
+  private readonly page = computed(() => this.main() ?? this.aside()?.page());
 
   readonly chat = computed(() => {
     const id = this.chatId();
     return id === null ? null : (this.workspace.chat(id) ?? null);
   });
+
+  /** The side chat docked in the main chat's place; null for the main chat. */
+  protected readonly side = computed(() => this.sides.docked(this.chat()));
 
   /** Starts a workflow with `draft` in its box, and opens it at this view. */
   async start(draft = ''): Promise<void> {
@@ -99,7 +117,7 @@ export class DockedChat {
     void this.router.navigate(at?.link ?? ['/c', chat.id]);
   }
 
-  /** Puts `text` into the box of the workflow's chat; beside a project's own view, starts a workflow with it. */
+  /** Puts `text` into the box of the workflow's chat in sight here; beside a project's own view, starts a workflow with it. */
   draft(text: string): void {
     const chat = this.chat();
     if (chat === null) {
@@ -107,8 +125,9 @@ export class DockedChat {
       return;
     }
     const page = this.page();
-    if (page !== undefined && page.chatId() === chat.id) page.draft(text);
-    else addToDraft(chat.id, text);
+    const id = this.side()?.id ?? chat.id;
+    if (page !== undefined && page.chatId() === id) page.draft(text);
+    else addToDraft(id, text);
   }
 
   /** Whether a key is the chat's: y, a or n while it asks for a permission. */

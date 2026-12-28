@@ -40,6 +40,12 @@ function world(
     /** The branch the workflow builds on (`CI_BASE`), and whether it has yet to choose it (`CI_CHOOSE_BASE`). */
     base?: string
     choose?: boolean
+    /** The chat is a side chat (`CI_SIDE`). */
+    side?: boolean
+    /** The conversation's rows, by their handle: Claude's, or the person's where it starts with `> `. */
+    rows?: string[]
+    /** What the conversation answers when it is asked beside itself, or nothing where it cannot be. */
+    forked?: string
   } = {},
 ) {
   const posted: Posted[] = []
@@ -58,6 +64,21 @@ function world(
   if (options.told === true) env['CI_TOLD'] = '1'
   if (options.base !== undefined) env['CI_BASE'] = options.base
   if (options.choose === true) env['CI_CHOOSE_BASE'] = '1'
+  if (options.side === true) env['CI_SIDE'] = '1'
+  const loads: { id?: string; rows: string[] }[] = []
+  const rows = (options.rows ?? []).map((said, at) => {
+    const handle = said.includes(' ') ? `row${at}` : said
+    return { role: said.startsWith('> ') ? 'user' : 'assistant', text: said.replace(/^> /, ''), toolUses: [], uuid: handle, handle }
+  })
+  on('session.messages', (_$, e) => ({ value: (e as { last?: number }).last === undefined ? rows : rows.slice(-(e as { last: number }).last) }) as never)
+  on('session.load', (_$, e) => {
+    const { id, messages } = e as unknown as { id?: string; messages: { handle?: string; text: string }[] }
+    loads.push({ ...(id === undefined ? {} : { id }), rows: messages.map((row) => row.handle ?? `note: ${row.text}`) })
+    // The session a load ends in is the engine's alone to say: a stand-in can only refuse it.
+    return { skip: 'a dialog is open' } as never
+  })
+  on('session.compact', (_$, e) => ((e as { instructions?: string }).instructions === 'refuse' ? { skip: 'no' } : { messages: [{ role: 'user', text: 'A summary.', toolUses: [] }] }) as never)
+  on('model.fork', () => ({ value: (options.forked === undefined ? { isAnswered: false, reason: 'nothing-to-fork' } : { isAnswered: true, text: options.forked, usage: {}, model: 'x' }) }) as never)
   mock.env(on, env)
   const clock = mock.clock(on, { now: 1000 })
   on('session.id', () => ({ value: 'session-1' }))
@@ -163,7 +184,7 @@ function world(
     return { turnId: e.turnId, index: e.index, answer: 'Hello', toolUses: [], stopReason: 'end_turn', usage: null } as never
   })
   on('turn.complete', () => ({ text: 'Hello', usage: { input_tokens: 1, output_tokens: 2 } }) as never)
-  return { posted, uploaded, asked, clock, registered, described, ran, fetched, sockets, completions, types: () => posted.map((event) => event.type) }
+  return { posted, uploaded, asked, clock, registered, described, ran, fetched, sockets, completions, loads, types: () => posted.map((event) => event.type) }
 }
 
 const start = { cwd: '/tmp/project', surface: 'terminal' as const, isInteractive: true }
@@ -179,7 +200,7 @@ test('a linked session says hello with its id and state, and reports its state',
   const w = world(on)
   await $.session.start(start)
   await $.session.state({ status: 'waiting', waitingFor: 'permission prompt' })
-  expect(w.posted[0]).toEqual({ type: 'hello', sessionId: 'session-1', state: { status: 'idle' } })
+  expect(w.posted[0]).toEqual({ type: 'hello', sessionId: 'session-1', state: { status: 'idle' }, goesBack: true })
   expect(w.posted[1]).toEqual({ type: 'state', status: 'waiting', waitingFor: 'permission prompt' })
 })
 
@@ -725,14 +746,14 @@ test('hello carries the permission mode', async ($, on) => {
   const w = world(on)
   on('state.get', (_$, e) => ({ value: e.plugin === 'engine' && e.key === 'mode' ? { value: 'acceptEdits', version: 1 } : { value: undefined, version: 0 } }) as never)
   await $.session.start(start)
-  expect(w.posted[0]).toEqual({ type: 'hello', sessionId: 'session-1', state: { status: 'idle' }, mode: 'acceptEdits' })
+  expect(w.posted[0]).toEqual({ type: 'hello', sessionId: 'session-1', state: { status: 'idle' }, goesBack: true, mode: 'acceptEdits' })
 })
 
 test('hello carries the model; a main-loop request posts its model and effort when they change', async ($, on) => {
   const w = world(on)
   on('session.model', () => ({ value: 'claude-opus-5-5' }))
   await $.session.start(start)
-  expect(w.posted[0]).toEqual({ type: 'hello', sessionId: 'session-1', state: { status: 'idle' }, model: 'claude-opus-5-5' })
+  expect(w.posted[0]).toEqual({ type: 'hello', sessionId: 'session-1', state: { status: 'idle' }, goesBack: true, model: 'claude-opus-5-5' })
   const step = async (input: Record<string, unknown>) => {
     for await (const _chunk of $.turn.step({ turnId: 't1', index: 0, messageCount: 1, ...input } as never)) {
       // drain the stream as the engine does
@@ -767,6 +788,18 @@ test('a prompt the person spoke tells Claude it was heard, and that the answer i
   expect(w.fetched.filter((call) => call.endsWith('/spoken'))).toEqual(['POST http://hub/link/chat1/spoken', 'POST http://hub/link/chat1/spoken'])
 })
 
+test('a side chat’s conclusion tells Claude what it is, also where Claude Code marks it as a paste', async ($, on) => {
+  world(on)
+  await $.session.start(start)
+  const words = 'Conclusion of the side chat “Which “store”?” (s1-a):\n\nWe take Postgres.'
+  for (const prompt of [words, `\n\n<pasted_content id="a9">\n${words}\n</pasted_content id="a9">\n`]) {
+    const told = await $.classic.UserPromptSubmit({ prompt } as never)
+    expect(told.additionalContext?.length).toBe(1)
+    expect(told.additionalContext?.[0]).toContain('start no work on it')
+  }
+  expect((await $.classic.UserPromptSubmit({ prompt: 'What was the conclusion of the side chat?' } as never)).additionalContext).toBeUndefined()
+})
+
 test('without the hub a prompt is not asked about', async ($, on) => {
   const w = world(on, { linked: false })
   await $.session.start(start)
@@ -788,4 +821,124 @@ test('where the link is an address on this machine, as on Windows, the hub is re
   expect(w.fetched).toContain('POST http://127.0.0.1:4399/link/chat1/events')
   expect(w.fetched.filter((call) => !call.includes(' http://127.0.0.1:4399/link/chat1/'))).toEqual([])
   expect([...new Set(w.sockets)]).toEqual([undefined])
+})
+
+/** What the plugin answered the hub's request `ask`. */
+const answered = (posted: Posted[], ask: string) => posted.find((event) => event.type === 'answered' && event.ask === ask)
+
+test('the conversation goes back to where a turn ended: in place for a side chat’s fork, in a new session where a detour moves out', async ($, on) => {
+  const w = world(on, {
+    rows: ['a', 'b', 'c'],
+    inbox: [
+      { type: 'branch', ask: 'fork', row: 'b', here: true },
+      { type: 'branch', ask: 'there', row: 'c', here: true },
+      { type: 'branch', ask: 'out', row: 'a', note: 'db.sql changed' },
+      { type: 'branch', ask: 'gone', row: 'x' },
+    ],
+  })
+  await $.session.start(start)
+  await w.clock.advance(1)
+  // Its length is told again after each: a fork's was the main chat's.
+  const told = w.posted.map((event) => event['type'])
+  expect(told.lastIndexOf('usage')).toBeGreaterThan(told.lastIndexOf('answered'))
+  // Already there: nothing is loaded.
+  expect(answered(w.posted, 'there')).toEqual({ type: 'answered', ask: 'there', sessionId: 'session-1' })
+  // What the engine refuses, the hub hears with why.
+  expect(answered(w.posted, 'fork')).toEqual({ type: 'answered', ask: 'fork', error: 'a dialog is open' })
+  expect(answered(w.posted, 'out')).toEqual({ type: 'answered', ask: 'out', error: 'a dialog is open' })
+  expect(answered(w.posted, 'gone')?.error).toContain('does not have that turn')
+  expect(w.loads).toHaveLength(2)
+  expect(w.loads).toContainEqual({ id: 'session-1', rows: ['a', 'b'] })
+  expect(w.loads).toContainEqual({ rows: ['a', 'note: db.sql changed'] })
+})
+
+test('a turn whose row was never told is found by its answer and the message after it, never by a guess', async ($, on) => {
+  const out = (ask: string, place: Record<string, unknown>) => ({ type: 'branch', ask, place })
+  const w = world(on, {
+    rows: [
+      '> first question', // 0
+      'It is OK.', // 1
+      '> go on', // 2
+      'Reading the file now.', // 3
+      'It is OK.', // 4
+      '> \n\n<pasted_content id="a1">\nTwo lines\nof it\n</pasted_content id="a1">\n', // 5
+      'Half of an', // 6
+      '> [Request interrupted by user]', // 7
+      '> go on', // 8
+      'It is OK.', // 9
+      '> <command-message>review</command-message>\n<command-name>/review</command-name>', // 10
+      'Reviewed it.', // 11
+    ],
+    inbox: [
+      out('first', { answer: 'It is OK.', said: 'go on', later: 0 }),
+      out('pasted', { answer: 'It is OK.', said: 'Two lines of it', later: 0 }),
+      out('stopped', { answer: '', said: 'go on', later: 0 }),
+      out('stopped halfway', { answer: 'Half of an', said: 'go on', later: 0 }),
+      { type: 'branch', ask: 'stopped, by its row', row: 'row6' },
+      out('command', { answer: 'It is OK.', said: '/review the diff', later: 0 }),
+      out('alone', { answer: 'It is OK.', later: 1 }),
+      out('other', { answer: 'It is OK.', said: 'something else', later: 0 }),
+      out('too many', { answer: 'It is OK.', said: 'go on', later: 1 }),
+    ],
+  })
+  await $.session.start(start)
+  await w.clock.advance(1)
+  expect(w.loads.map((load) => load.rows.length - 1).sort((a, b) => a - b)).toEqual([1, 4, 4, 7, 7, 7, 9])
+  for (const ask of ['other', 'too many']) expect(answered(w.posted, ask)?.error).toContain('does not have that turn')
+})
+
+test('a side chat’s conclusion is asked of the conversation itself, else of a model that reads the exchange', async ($, on) => {
+  const w = world(on, { forked: ' We take Postgres. ', reply: 'not asked', inbox: [{ type: 'conclude', ask: 'q', prompt: 'Conclude.', exchange: 'said' }] })
+  await $.session.start(start)
+  await w.clock.advance(1)
+  expect(answered(w.posted, 'q')).toEqual({ type: 'answered', ask: 'q', text: 'We take Postgres.' })
+  expect(w.completions).toEqual([])
+})
+
+test('a side chat resumed, with no request made yet, is concluded from its exchange', async ($, on) => {
+  const w = world(on, { reply: 'We take Postgres.', inbox: [{ type: 'conclude', ask: 'q', prompt: 'Conclude.', exchange: '<person>\nPostgres?\n</person>' }] })
+  await $.session.start(start)
+  await w.clock.advance(1)
+  expect(answered(w.posted, 'q')).toEqual({ type: 'answered', ask: 'q', text: 'We take Postgres.' })
+  expect(w.completions[0]?.prompt).toBe('<person>\nPostgres?\n</person>\n\nConclude.')
+})
+
+test('a turn’s end says the row it ended at, and a summary that what came before is gone', async ($, on) => {
+  const w = world(on, { rows: ['a', 'b'] })
+  await $.session.start(start)
+  await $.turn.complete({ turnId: 't1', answer: 'Hello', durationMs: 5, isAborted: false, reason: 'answer' } as never)
+  await $.turn.complete({ turnId: 't2', agentId: 'a1', answer: 'Hello', durationMs: 5, isAborted: false, reason: 'answer' } as never)
+  const ends = w.posted.filter((event) => event.type === 'turn.end')
+  expect(ends.map((event) => event.row)).toEqual(['b', undefined])
+  const messages = [{ role: 'user', text: 'Hi', toolUses: [] }]
+  await $.session.compact({ trigger: 'precompute', messages } as never)
+  await $.session.compact({ trigger: 'auto', agentId: 'a1', messages } as never)
+  await $.session.compact({ trigger: 'manual', instructions: 'refuse', messages } as never)
+  expect(w.types()).not.toContain('compacted')
+  await $.session.compact({ trigger: 'auto', messages } as never)
+  expect(w.types()).toContain('compacted')
+})
+
+test('a claude that goes on in another session says hello again from there', async ($, on) => {
+  const w = world(on)
+  await $.session.start(start)
+  await $.session.end({ reason: 'resume', sessionId: 'session-0', resume: { id: 'session-0' } } as never)
+  await w.clock.advance(400)
+  expect(w.posted.filter((event) => event.type === 'hello')).toHaveLength(2)
+})
+
+test('a side chat’s Claude hears what it is, in place of how the work goes in', async ($, on) => {
+  world(on, { side: true, project: '/dev/shop', github: 'me/shop' })
+  await $.session.start(start)
+  const { additionalContext: told } = (await $.classic.SessionStart({ source: 'fork' } as never)) as { additionalContext?: string[] }
+  expect(told).toHaveLength(3)
+  expect(told?.[2]).toContain('This is a side chat.')
+  expect(told?.join(' ')).not.toContain('git worktree')
+})
+
+test('the title of a side chat that moved out comes back for that chat', async ($, on) => {
+  const w = world(on, { reply: 'Which database', inbox: [{ type: 'title', text: 'and Postgres?', provisional: 'And Postgres?', for: 'side1' }] })
+  await $.session.start(start)
+  await w.clock.advance(1)
+  expect(w.posted.find((event) => event.type === 'title')).toEqual({ type: 'title', provisional: 'And Postgres?', title: 'Which database', for: 'side1' })
 })

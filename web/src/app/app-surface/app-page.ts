@@ -25,6 +25,7 @@ import { ProjectBranches } from '../workbench/branches';
 import { DockedChat, type DockIntro } from '../workbench/docked-chat';
 import { DockTabBody, Workbench, type DockTab } from '../workbench/frame';
 import { Sight } from '../workbench/sight';
+import { SideChats } from '../side-chats';
 import { Workspace } from '../workspace';
 import { Beside } from './beside';
 import { base64, canCapture, capture } from './capture';
@@ -412,6 +413,7 @@ export class AppPage implements OnDestroy {
   private readonly live = inject(Live);
   private readonly router = inject(Router);
   private readonly workspace = inject(Workspace);
+  private readonly sides = inject(SideChats);
   private readonly shows = inject(Shows);
   private readonly sight = inject(Sight);
   private readonly injector = inject(Injector);
@@ -1322,7 +1324,7 @@ export class AppPage implements OnDestroy {
       const page = { path: this.path(), title: this.title(), frame: this.frameSize(), ...image };
       if (chatId !== null) {
         this.workspace.sending(chatId);
-        await this.api.sendMarkup(chatId, { ...page, marks });
+        await this.api.sendMarkup(chatId, { ...page, marks }, this.chatFor(chatId));
         if (!here()) return;
         markup.markSent(marks);
       } else {
@@ -1346,6 +1348,11 @@ export class AppPage implements OnDestroy {
     }
   }
 
+  /** The chat of a workflow that marks go to: the one docked beside the app, its main chat or a side chat in its place. */
+  private chatFor(workflow: string): string {
+    return this.sides.docked(this.workspace.chat(workflow))?.id ?? workflow;
+  }
+
   /**
    * Sends the marks on the project's own app, each to the workflow it is for, and opens the chat of the first of them
    * unless one of theirs is open. Those whose workflow could not take them stay to send; says which, and why.
@@ -1364,7 +1371,7 @@ export class AppPage implements OnDestroy {
           if (here()) for (const mark of group.marks) this.markup.give(mark.id, to);
         }
         this.workspace.sending(to);
-        await this.api.sendMarkup(to, { ...page, marks: group.marks.map(({ to: _, ...mark }) => mark), shared: true });
+        await this.api.sendMarkup(to, { ...page, marks: group.marks.map(({ to: _, ...mark }) => mark), shared: true }, this.chatFor(to));
         sent.push(...group.marks.map((mark) => ({ ...mark, to })));
       } catch (error) {
         const why = error instanceof Error ? error.message : String(error);

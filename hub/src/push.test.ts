@@ -69,7 +69,7 @@ test('a notice says the answer in one plain line', () => {
 })
 
 test('a main turn that ends tells the devices; a subagent’s, an interrupted one or one with more queued does not', () => {
-  const chat = { id: 'c1', title: 'Fix the login', queue: [], review: null } as unknown as ChatView
+  const chat = { id: 'c1', title: 'Fix the login', queue: [], review: null, parent: null } as unknown as ChatView
   assert.deepEqual(turnNotice(chat, { turnId: 't', reason: 'answer', answer: 'It **works** now.' }), {
     title: 'Fix the login',
     body: 'It works now.',
@@ -83,7 +83,7 @@ test('a main turn that ends tells the devices; a subagent’s, an interrupted on
 })
 
 test('a turn that put work to the person says so; work from an earlier turn does not', () => {
-  const chat = { id: 'c1', title: 'Fix the login', queue: [], review: { workId: 'w1', title: 'Log in with a passkey', at: 9_000 } } as unknown as ChatView
+  const chat = { id: 'c1', title: 'Fix the login', queue: [], review: { workId: 'w1', title: 'Log in with a passkey', at: 9_000 }, parent: null } as unknown as ChatView
   const ended = { turnId: 't', reason: 'answer', answer: 'Done: PR #7.', durationMs: 5_000 }
   assert.equal(turnNotice(chat, ended, 10_000)?.body, 'Work to accept: Log in with a passkey')
   assert.equal(turnNotice(chat, ended, 60_000)?.body, 'Done: PR #7.')
@@ -134,4 +134,9 @@ test('a device its push service no longer knows is dropped; another failure keep
   r.pushService.status = 410
   await r.push.notify({ title: 'x', body: 'y', tag: 't', url: '/' })
   assert.deepEqual(r.store.pushSubscriptions(), [])
+})
+
+test('a side chat’s notice opens its workflow with it beside, and stays away while someone is in the workflow', () => {
+  const chat = { id: 's1', title: 'Which database', queue: [], review: null, parent: 'c1' } as unknown as ChatView
+  assert.deepEqual(turnNotice(chat, { answer: 'Postgres.' }), { title: 'Which database', body: 'Postgres.', tag: 'chat-s1', url: '/c/c1?side=s1' })
 })

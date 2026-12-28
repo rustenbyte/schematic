@@ -46,6 +46,29 @@ export type ChatView = Omit<ChatRecord, 'secret'> & {
   workdirId: string
   /** Work its Claude put to the person to accept, while it waits for them (accept.ts). */
   review: { workId: string; title: string; at: number } | null
+  /** A workflow's side chats (sides.ts), open and closed, in the order they were branched off; none for a side chat. */
+  sides: SideView[]
+}
+
+/** A side chat as its workflow's view carries it: enough to list it, and to say that it waits for the person. */
+export type SideView = {
+  id: string
+  title: string
+  status: ChatStatus
+  /** Closed: it stays to be read, and a message or a start opens it again. */
+  closed: boolean
+  /** It waits for the person: a request of its own, or its terminal. */
+  waiting: boolean
+  waitingFor?: string
+  asking: { tool: string; questions: number } | null
+  lastText: string
+  createdAt: number
+  updatedAt: number
+}
+
+/** Whether a workflow waits for the person: itself, its work to accept, or a side chat of it. */
+export function waitsForPerson(chat: ChatView): boolean {
+  return chat.status === 'waiting' || chat.asks.length > 0 || chat.review !== null || chat.sides.some((side) => side.waiting)
 }
 
 /** What the web app hears. */
@@ -59,6 +82,14 @@ export type HubEvent =
 
 /** A mistake in what was asked: the web app shows it as said. */
 export class UserError extends Error {}
+
+/** A chat's plugin that did not answer in time: what it was asked may still happen. */
+export class TimedOut extends UserError {}
+
+/** A chat's id, as it stands in addresses and in its terminal's name. */
+export function newChatId(): string {
+  return randomBytes(6).toString('base64url').replaceAll(/[-_]/g, 'x')
+}
 
 /**
  * An answer to a permission request; to Claude's questions (AskUserQuestion), `answers` in their order. A refusal may
@@ -153,6 +184,10 @@ type Runtime = {
   trustTried?: boolean
   /** What the main loop's last turn left running that wakes it again (background work, timers), and when it ended. */
   waits?: { on: string[]; since: number }
+  /** Nothing is typed meanwhile: its conversation is being cut, to branch it off or to move part of it out (sides.ts). */
+  held?: boolean
+  /** Whether its plugin knows how to take the conversation back to a turn, as it says in its hello. */
+  goesBack?: boolean
 }
 
 /**
@@ -177,6 +212,9 @@ export const REFUSED: Record<string, string> = {
 export const UNTITLED = 'New workflow'
 /** What an untitled chat was called before: such a chat is still named by its next message. */
 const UNTITLED_BEFORE = 'New chat'
+/** A side chat's title until its first message names it. */
+export const UNTITLED_SIDE = 'New side chat'
+const UNNAMED = new Set([UNTITLED, UNTITLED_BEFORE, UNTITLED_SIDE])
 
 /** `--effort`'s levels. */
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
@@ -203,6 +241,27 @@ export function setting(message: string): Setting | undefined {
   if (!/^[\w.-]+(\[\w+\])?$/.test(argument)) throw new UserError('/model takes one name, such as opus, sonnet, haiku or default')
   return { key, value: argument }
 }
+
+/**
+ * A message's own words, without the marks Claude Code puts around a longer paste (`<pasted_content id="…">`): all the
+ * hub types comes in as a paste, so its longer messages arrive with them.
+ */
+export function unpasted(text: string): string {
+  const words = text.replace(/\n*<pasted_content id="([\w-]+)">\n([\s\S]*?)\n<\/pasted_content id="\1">\n*/g, (_, _id, pasted: string) => `\n\n${pasted}\n\n`)
+  return words === text ? text : words.trim()
+}
+
+/**
+ * Where a turn ended, for a plugin to find in its session: the transcript's row, or for a turn whose row was not told
+ * (from before side chats, or to an older plugin) what stands around it: its answer, and the message that followed.
+ */
+export type Point = { row: string } | { place: Place }
+/** `later`: how many of the same come after it in the chat. */
+export type Place = { answer: string; said?: string; later: number }
+
+/** A chat's `forkPoint` as it is kept: the row, or the place as JSON. */
+export const keepPoint = (point: Point): string => ('row' in point ? point.row : JSON.stringify(point.place))
+const readPoint = (kept: string): Point => (kept.startsWith('{') ? { place: JSON.parse(kept) as Place } : { row: kept })
 
 /**
  * A title from a first message: its first line, cut at a word near `limit` characters. It stands until the plugin
@@ -269,6 +328,10 @@ export function sendable(queue: readonly string[]): number {
 }
 
 const POLL_MS = 25_000
+/** How long a side chat's fork may take to go back to where it branched off. */
+const TAKE_BACK_MS = 60_000
+/** How long a claude may take to start before what waits on it gives up. */
+const READY_MS = 60_000
 /** How long an open request waits for the plugin to ask again after `{wait}`, before it counts the plugin as gone. */
 const REJOIN_MS = 30_000
 
@@ -312,6 +375,8 @@ export class Chats extends EventEmitter<{
   private readonly timers: NodeJS.Timeout[] = []
   /** New worktrees catching up with their remote, by chat: what moves or removes one waits for it, and so does closing. */
   private readonly catching = new Map<string, Promise<unknown>>()
+  /** What the hub asked a chat's plugin and waits to hear, by the request. */
+  private readonly requests = new Map<string, { chatId: string; heard: (answer: Record<string, unknown>) => void; failed: (error: Error) => void }>()
   /** Worktrees of archived chats being put away, by chat: starting the chat again waits for it, and so does closing. */
   private readonly puttingAway = new Map<string, Promise<void>>()
   /** Closed with the hub: a timer left waiting does nothing more. */
@@ -354,6 +419,7 @@ export class Chats extends EventEmitter<{
       for (const given of runtime.given.values()) clearTimeout(given.timer)
       runtime.poll?.([])
     }
+    for (const request of [...this.requests.values()]) request.failed(new UserError('the hub is restarting'))
     await Promise.all([...this.catching.values(), ...this.puttingAway.values()])
   }
 
@@ -395,7 +461,14 @@ export class Chats extends EventEmitter<{
       asking: firstAsk(runtime.asks),
       reported: { model: runtime.model, effort: runtime.effort },
       review: work === undefined ? null : { workId: work.id, title: work.title, at: work.at },
+      sides: chat.parent === null ? this.store.sides(chat.id).map((side) => this.sideView(side)) : [],
     }
+  }
+
+  private sideView(side: ChatRecord): SideView {
+    const { status, waitingFor, asks } = this.runtime(side.id)
+    const { id, title, archived: closed, lastText, createdAt, updatedAt } = side
+    return { id, title, status, closed, waiting: status === 'waiting' || asks.size > 0, waitingFor, asking: firstAsk(asks), lastText, createdAt, updatedAt }
   }
 
   list(projectPath?: string, archived = false): ChatView[] {
@@ -444,7 +517,22 @@ export class Chats extends EventEmitter<{
 
   private changed(id: string): void {
     const chat = this.store.chat(id)
-    if (chat !== undefined) this.emit('hub', { kind: 'chat', chat: this.view(chat) })
+    if (chat === undefined) return
+    this.emit('hub', { kind: 'chat', chat: this.view(chat) })
+    // Its workflow lists it, and waits for the person where it does.
+    if (chat.parent !== null) this.changed(chat.parent)
+  }
+
+  /** The workflow a chat is of: itself, or a side chat's main chat. Its worktree, its app and its surfaces are the workflow's. */
+  workflowOf(id: string): string {
+    return this.record(id).parent ?? id
+  }
+
+  /** Changes what the chats of a workflow share: its worktree's branch, and the branch its work builds on. */
+  private updateWorkflow(id: string, patch: Pick<Partial<ChatRecord>, 'branch' | 'base' | 'baseChosen'>): void {
+    const workflow = this.workflowOf(id)
+    for (const each of [workflow, ...this.store.sides(workflow).map((side) => side.id)]) this.store.updateChat(each, patch)
+    this.changed(workflow)
   }
 
   private add(id: string, type: string, data: Record<string, unknown>): ChatEvent {
@@ -476,7 +564,7 @@ export class Chats extends EventEmitter<{
     const effort = input.effort ? setting(`/effort ${input.effort}`) : undefined
     const now = Date.now()
     const chat: ChatRecord = {
-      id: randomBytes(6).toString('base64url').replaceAll(/[-_]/g, 'x'),
+      id: newChatId(),
       projectPath: input.projectPath,
       title: input.title?.trim() || UNTITLED,
       sessionId: randomUUID(),
@@ -494,6 +582,9 @@ export class Chats extends EventEmitter<{
       branch: null,
       base: null,
       baseChosen: true,
+      parent: null,
+      forkSession: null,
+      forkPoint: null,
     }
     let made: Worktree | undefined
     let unmade: string | undefined
@@ -521,13 +612,52 @@ export class Chats extends EventEmitter<{
     return this.get(chat.id)
   }
 
-  /** Starts the chat's claude in its terminal: a new session the first time, a resume after that. */
+  /**
+   * Keeps a side chat of a workflow: a chat of its own, in the workflow's worktree, on its model, effort and mode, which
+   * forks from `forkSession` or, moved out of the main chat, goes on in the session it was held in (`launched`).
+   */
+  addSide(id: string, side: Pick<ChatRecord, 'sessionId' | 'launched' | 'forkSession' | 'forkPoint'> & { id?: string; title?: string; lastText?: string }): ChatRecord {
+    const main = this.record(id)
+    const now = Date.now()
+    const chat: ChatRecord = {
+      ...main,
+      id: side.id ?? newChatId(),
+      title: side.title || UNTITLED_SIDE,
+      sessionId: side.sessionId,
+      launched: side.launched,
+      secret: randomBytes(24).toString('base64url'),
+      createdAt: now,
+      updatedAt: now,
+      lastText: side.lastText ?? '',
+      archived: false,
+      baseChosen: true,
+      parent: id,
+      forkSession: side.forkSession,
+      forkPoint: side.forkPoint,
+    }
+    this.store.createChat(chat)
+    return chat
+  }
+
+  /** How full a chat's context window is, where another chat's claude said it: of the session it took over. */
+  setContext(id: string, context: Usage['context']): void {
+    const runtime = this.runtime(id)
+    runtime.usage = { ...runtime.usage, context }
+  }
+
+  /** Starts the chat's claude in its terminal: a new session the first time, or a side chat's fork; a resume after that. */
   async start(id: string): Promise<void> {
-    await this.puttingAway.get(id)
+    const workflow = this.workflowOf(id)
+    await this.puttingAway.get(workflow)
     const chat = this.record(id)
     const runtime = this.runtime(id)
     if (runtime.status !== 'stopped') return
     if (chat.archived) this.store.updateChat(id, { archived: false })
+    // A side chat opened again brings an archived workflow back with it.
+    if (workflow !== id && this.record(workflow).archived) {
+      this.store.updateChat(workflow, { archived: false })
+      this.changed(workflow)
+    }
     if (chat.worktree !== null && chat.branch !== null) {
       // Archiving took it away: back on its branch, or anew where that went too.
       const again = await restoreWorktree(chat.projectPath, chat.worktree, chat.branch, chat.base).catch((error: Error) => {
@@ -540,8 +670,10 @@ export class Chats extends EventEmitter<{
     // its start all the same, and `--session-id` refuses an id in use: such a chat starts a session of its own again.
     const sessionId = chat.launched ? chat.sessionId : randomUUID()
     if (sessionId !== chat.sessionId) this.store.updateChat(id, { sessionId })
+    // Until its first turn a side chat has none either: it forks again, from the same place in the main chat.
+    const fork = chat.launched ? null : chat.forkSession
     const args = [this.config.claudeBin, '--plugin-dir', this.config.pluginDir]
-    args.push(...(chat.launched ? ['--resume', sessionId] : ['--session-id', sessionId]))
+    args.push(...(chat.launched ? ['--resume', sessionId] : [...(fork === null ? [] : ['--resume', fork, '--fork-session']), '--session-id', sessionId]))
     if (chat.model) args.push('--model', chat.model)
     if (chat.effort) args.push('--effort', chat.effort)
     if (chat.permissionMode) args.push('--permission-mode', chat.permissionMode)
@@ -558,7 +690,9 @@ export class Chats extends EventEmitter<{
     ]
     // And the pictures the person's markup of its app comes with, read without asking: a rule, not --add-dir, which
     // would ask the person to trust the folder at every start.
-    args.push('--allowedTools', [...allowed.map((tool) => `mcp__hub-link__${tool}`), readRule(shotsFolder(this.config.dataDir, id))].join(','))
+    // A side chat reads its workflow's too: what it forked from may name them.
+    const shots = [id, ...(workflow === id ? [] : [workflow])].map((each) => readRule(shotsFolder(this.config.dataDir, each)))
+    args.push('--allowedTools', [...allowed.map((tool) => `mcp__hub-link__${tool}`), ...shots].join(','))
     // A new secret for each launch: the claude a restart (/model, /effort) replaced lives on a moment, polls and says
     // hello again, and must not pass for the new one.
     const secret = randomBytes(24).toString('base64url')
@@ -571,11 +705,12 @@ export class Chats extends EventEmitter<{
       env.CI_BASE = chat.base ?? ''
       if (!chat.baseChosen) env.CI_CHOOSE_BASE = '1'
     }
+    if (workflow !== id) env.CI_SIDE = '1'
     // On Windows the hub tells Claude at the start what the plugin tells it elsewhere, which a plugin of the person
     // may not do under an organization's Claude plan (told.ts); the plugin hears that it was said.
     if (process.platform === 'win32') {
       const { toldAtStart } = await import('./told.ts')
-      args.push('--append-system-prompt', toldAtStart(chat.worktree === null ? null : chat.projectPath, github !== '', chat.base ?? '', !chat.baseChosen).join('\n\n'))
+      args.push('--append-system-prompt', toldAtStart(chat.worktree === null ? null : chat.projectPath, github !== '', chat.base ?? '', !chat.baseChosen, workflow !== id).join('\n\n'))
       env.CI_TOLD = '1'
     }
     // Where no shell runs a launcher (Windows), the terminal starts claude itself, the secret in its environment.
@@ -619,6 +754,7 @@ export class Chats extends EventEmitter<{
     // Its requests go with it: the plugin's wait ends, and the cards say nobody answered.
     for (const ask of [...runtime.asks.values()]) ask.settle('ended')
     runtime.poll?.([])
+    for (const request of [...this.requests.values()]) if (request.chatId === id) request.failed(new UserError('its Claude stopped before it answered'))
     Object.assign(runtime, { status: 'stopped', connected: false, waitingFor: undefined, hint: undefined, poll: undefined, inbox: [], typedAt: undefined, model: undefined, effort: undefined, ended: true, waits: undefined })
     this.notice(id, reason)
     this.changed(id)
@@ -656,6 +792,10 @@ export class Chats extends EventEmitter<{
   }
 
   private async shelve(id: string): Promise<void> {
+    // A workflow's side chats stop with it: they work in its worktree. Those open stay so, for when it comes back.
+    if (this.record(id).parent === null) {
+      for (const side of this.store.sides(id)) if (this.runtime(side.id).status !== 'stopped') await this.stop(side.id, 'Stopped with its workflow.')
+    }
     await this.stop(id)
     await this.catching.get(id)
     this.store.updateChat(id, { archived: true })
@@ -665,7 +805,8 @@ export class Chats extends EventEmitter<{
   /** Puts an archived chat's worktree away if nothing would be lost, and says so in the chat; one opened again since keeps it. */
   private async putAway(id: string): Promise<void> {
     const chat = this.store.chat(id)
-    if (chat === undefined || !chat.archived || chat.worktree === null || chat.branch === null) return
+    // A side chat's worktree is its workflow's.
+    if (chat === undefined || !chat.archived || chat.parent !== null || chat.worktree === null || chat.branch === null) return
     const { projectPath, worktree, branch, base } = chat
     const putting = (async () => {
       try {
@@ -685,7 +826,8 @@ export class Chats extends EventEmitter<{
    * waits to, Claude is not at work, and it keeps the name and the settings it was made with.
    */
   private unused(chat: ChatRecord): boolean {
-    return (chat.title === UNTITLED || chat.title === UNTITLED_BEFORE) && chat.model === null && chat.effort === null && this.nothingSent(chat)
+    // A side chat has its workflow's settings from the start.
+    return UNNAMED.has(chat.title) && (chat.parent !== null || (chat.model === null && chat.effort === null)) && this.nothingSent(chat)
   }
 
   /** Whether no message reached the chat's claude (from here or at its terminal), none waits to, and Claude is not at work. */
@@ -711,7 +853,7 @@ export class Chats extends EventEmitter<{
     await this.stop(id, 'Left with nothing sent.')
     await this.catching.get(id)
     const chat = this.record(id)
-    if (chat.worktree !== null && chat.branch !== null) {
+    if (chat.parent === null && chat.worktree !== null && chat.branch !== null) {
       try {
         if ((await removeWorktree(chat.projectPath, chat.worktree, chat.branch, chat.base)) === 'changed') {
           this.notice(id, 'Left with nothing sent, but its worktree has changes: it stays.')
@@ -729,7 +871,117 @@ export class Chats extends EventEmitter<{
     this.store.removeChat(id)
     this.runtimes.delete(id)
     this.emit('hub', { kind: 'gone', chatId: id })
+    if (now.parent !== null) this.changed(now.parent)
     return true
+  }
+
+  /** Whether the chat was left as it was made: `discard` would take it away. */
+  leftUnused(id: string): boolean {
+    return this.unused(this.record(id))
+  }
+
+  /**
+   * Has the chat's claude ready to go back in its conversation: one that runs with a plugin from before it could is
+   * started again, with the one of now.
+   */
+  async readyToGoBack(id: string): Promise<void> {
+    await this.ready(id)
+    if (this.runtime(id).goesBack === true) return
+    await this.terminal.kill(this.terminalName(id))
+    this.stopped(id, 'Restarting Claude, which ran with an older version of schematic.')
+    await this.ready(id)
+  }
+
+  /** Starts the chat's claude where it is stopped, and waits until its plugin said hello. */
+  async ready(id: string, timeoutMs = READY_MS): Promise<void> {
+    const runtime = this.runtime(id)
+    if (runtime.status === 'stopped') await this.start(id)
+    const up = () => runtime.connected && runtime.status !== 'starting'
+    if (up()) return
+    await new Promise<void>((resolve, reject) => {
+      const done = (error?: Error) => {
+        clearTimeout(timer)
+        this.off('hub', look)
+        if (error === undefined) resolve()
+        else reject(error)
+      }
+      const look = (hub: HubEvent) => {
+        if (hub.kind !== 'chat' || hub.chat.id !== id) return
+        if (up()) done()
+        else if (runtime.status === 'stopped') done(new UserError('its Claude did not start'))
+      }
+      const timer = setTimeout(() => done(new UserError('its Claude takes too long to start')), timeoutMs)
+      this.on('hub', look)
+    })
+  }
+
+  /** Asks the chat's plugin something, and waits for its answer (its `answered` event). */
+  request(id: string, message: Record<string, unknown>, timeoutMs: number): Promise<Record<string, unknown>> {
+    const asked = randomBytes(6).toString('base64url')
+    return new Promise((resolve, reject) => {
+      const end = () => {
+        clearTimeout(timer)
+        this.requests.delete(asked)
+      }
+      const failed = (error: Error) => {
+        end()
+        reject(error)
+      }
+      const heard = (answer: Record<string, unknown>) => {
+        end()
+        resolve(answer)
+      }
+      const timer = setTimeout(() => failed(new TimedOut('its Claude did not answer in time')), timeoutMs)
+      this.requests.set(asked, { chatId: id, heard, failed })
+      this.tell(id, { ...message, ask: asked })
+    })
+  }
+
+  /**
+   * Takes a side chat's fork back to where it branched off, before anything is typed into it: it forked from all the
+   * main chat had said. Until its first turn it does so each time its plugin says hello; done twice, it changes nothing.
+   */
+  private async takeBack(id: string): Promise<void> {
+    const chat = this.record(id)
+    const runtime = this.runtime(id)
+    if (chat.launched || chat.forkSession === null || chat.forkPoint === null || runtime.held === true) return
+    runtime.held = true
+    try {
+      const answer = await this.request(id, { type: 'branch', ...readPoint(chat.forkPoint), here: true }, TAKE_BACK_MS)
+      if (typeof answer.sessionId !== 'string') throw new UserError(str(answer.error) || 'Claude Code refused')
+    } catch (error) {
+      if (this.closed || this.runtime(id).status === 'stopped') return
+      this.notice(id, `Could not go back to where this side chat branched off (${(error as Error).message}): it knows all the main chat does.`, 'error')
+    } finally {
+      runtime.held = false
+    }
+  }
+
+  /** Keeps what is sent waiting while part of the chat's conversation is moved out; what waited then goes. */
+  holdBack(id: string, held: boolean): void {
+    this.runtime(id).held = held
+    if (!held) void this.pump(id)
+  }
+
+  /** The session the chat goes on in, once the plugin moved it to another: what is kept of it is up to date before it is told. */
+  private inSession(id: string, sessionId: string): void {
+    const before = this.record(id).sessionId
+    if (!sessionId) return
+    if (sessionId !== before) this.store.updateChat(id, { sessionId })
+    this.onSession(id, before, sessionId)
+  }
+
+  /** Told the session a chat's claude says it is in, and the one it was in before (sides.ts). */
+  onSession: (id: string, before: string, now: string) => void = () => undefined
+
+  /** Names a side chat moved out of its main chat after its own first message, a few words from the main chat's plugin. */
+  nameMoved(id: string, message: string): void {
+    const side = this.record(id)
+    if (side.parent === null || message.startsWith('/')) return
+    const title = titleFrom(message)
+    if (!title) return
+    this.store.updateChat(id, { title })
+    this.tell(side.parent, { type: 'title', text: message.slice(0, NAMING_TEXT_LIMIT), provisional: title, for: id })
   }
 
   rename(id: string, title: string): void {
@@ -769,7 +1021,7 @@ export class Chats extends EventEmitter<{
     if (asked === undefined && command !== undefined) this.emit('typed', command)
     if (asked === undefined) this.name(id, chat, words || attached.map((file) => givenName(basename(file))).join(', '))
     runtime.lastActivity = Date.now()
-    const later = runtime.status === 'busy' || runtime.status === 'waiting' || runtime.queue.length > 0 || runtime.typedAt !== undefined
+    const later = runtime.status === 'busy' || runtime.status === 'waiting' || runtime.queue.length > 0 || runtime.typedAt !== undefined || runtime.held === true
     if (asked !== undefined && !later) {
       await this.apply(id, asked.key, asked.value ?? null)
       return
@@ -786,7 +1038,7 @@ export class Chats extends EventEmitter<{
    * few words once the plugin has said the message in them (`named`).
    */
   private name(id: string, chat: ChatRecord, message: string): void {
-    if ((chat.title !== UNTITLED && chat.title !== UNTITLED_BEFORE) || message.startsWith('/')) return
+    if (!UNNAMED.has(chat.title) || message.startsWith('/')) return
     const title = titleFrom(message)
     if (!title) return
     this.store.updateChat(id, { title })
@@ -804,7 +1056,8 @@ export class Chats extends EventEmitter<{
       this.store.updateChat(id, { title: words })
       this.changed(id)
     }
-    if (chat.worktree !== null) void this.branchMoved(id, nameBranch(chat.worktree, id, words ?? provisional))
+    // The branch is named after the workflow, never after a side chat of it.
+    if (chat.worktree !== null && chat.parent === null) void this.branchMoved(id, nameBranch(chat.worktree, id, words ?? provisional))
   }
 
   /**
@@ -825,7 +1078,7 @@ export class Chats extends EventEmitter<{
     if ('refused' in result) throw new UserError(result.refused)
     const { base, ref, how, commits, at, subject } = result.moved
     const before = chat.baseChosen ? chat.base : null
-    this.store.updateChat(id, { base, baseChosen: true })
+    this.updateWorkflow(id, { base, baseChosen: true })
     this.notice(id, `Builds on ${base}${before !== null && before !== base ? `, not ${before}` : ''}${why === '' ? '.' : `: ${why}`}`)
     this.changed(id)
     const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
@@ -843,9 +1096,9 @@ export class Chats extends EventEmitter<{
   private async branchMoved(id: string, found: Promise<string | null>): Promise<void> {
     const branch = await found.catch(() => null)
     // git may answer after the hub closed (slowly, on Windows).
-    if (this.closed || branch === null || this.store.chat(id)?.branch === branch) return
-    this.store.updateChat(id, { branch })
-    this.changed(id)
+    const chat = this.closed || branch === null ? undefined : this.store.chat(id)
+    if (branch === null || chat === undefined || chat.branch === branch) return
+    this.updateWorkflow(id, { branch })
   }
 
   /** What `/model` or `/effort` alone says: what the chat runs on, and how to change it. */
@@ -926,7 +1179,7 @@ export class Chats extends EventEmitter<{
   /** Types the next queued message once the session is idle. */
   private async pump(id: string): Promise<void> {
     const runtime = this.runtime(id)
-    if (!runtime.connected || runtime.status !== 'idle' || runtime.queue.length === 0) return
+    if (!runtime.connected || runtime.status !== 'idle' || runtime.queue.length === 0 || runtime.held === true) return
     if (runtime.typedAt !== undefined && Date.now() - runtime.typedAt < TYPED_TIMEOUT_MS) return
     const text = runtime.queue.shift() as string
     const spoken = runtime.spokenQueue.shift() ?? false
@@ -963,7 +1216,7 @@ export class Chats extends EventEmitter<{
   wasSpoken(id: string, prompt: string): boolean {
     const spoken = this.runtime(id).spoken
     const plain = (text: string) => text.replace(/\s+/g, ' ').trim()
-    return spoken !== undefined && plain(spoken) === plain(prompt)
+    return spoken !== undefined && plain(spoken) === plain(unpasted(prompt))
   }
 
   /** Interrupts the running turn, as Escape at the terminal does. */
@@ -1153,18 +1406,17 @@ export class Chats extends EventEmitter<{
     const type = str(event.type)
     switch (type) {
       case 'hello': {
-        Object.assign(runtime, { connected: true, hint: undefined })
+        Object.assign(runtime, { connected: true, hint: undefined, goesBack: event.goesBack === true })
         const state = event.state as { status?: ChatStatus; waitingFor?: string } | undefined
         runtime.status = state?.status ?? 'idle'
         runtime.waitingFor = state?.waitingFor
-        const sessionId = str(event.sessionId)
-        if (sessionId && sessionId !== this.record(id).sessionId) this.store.updateChat(id, { sessionId })
+        this.inSession(id, str(event.sessionId))
         this.mode(id, event.mode)
         this.reported(id, event)
         this.tell(id, { type: 'commands' })
         this.tell(id, { type: 'usage' })
         this.changed(id)
-        void this.pump(id)
+        void this.takeBack(id).then(() => this.pump(id))
         return
       }
       case 'state': {
@@ -1177,7 +1429,7 @@ export class Chats extends EventEmitter<{
         return
       }
       case 'prompt': {
-        const text = str(event.text)
+        const text = unpasted(str(event.text))
         if ((event.origin as { kind?: unknown } | null | undefined)?.kind === 'task-notification') {
           // Claude Code telling Claude that a background task ended, in a message of the person's: kept, but it is
           // neither what the hub typed nor what the person said, so it names nothing and is not the chat's last word.
@@ -1272,15 +1524,26 @@ export class Chats extends EventEmitter<{
         return
       case 'session.end':
         if (event.reason === 'clear') this.add(id, 'cleared', { sessionId: str(event.sessionId) })
-        else runtime.connected = false // claude is exiting: the terminal closing marks it stopped
+        // Moved to another session in the same claude (part of it moved out, /resume, /branch): its hello says which.
+        else if (event.reason !== 'resume') runtime.connected = false // claude is exiting: the terminal closing marks it stopped
         return
+      case 'compacted':
+        // Claude goes on from a summary: what came before can be read here, but not branched off any more.
+        this.add(id, type, {})
+        return
+      case 'answered': {
+        const request = this.requests.get(str(event.ask))
+        if (request?.chatId === id) request.heard(this.data(event))
+        return
+      }
       case 'session': {
         const sessionId = str(event.sessionId)
         if (sessionId) this.store.updateChat(id, { sessionId })
         return
       }
       case 'title':
-        this.named(id, str(event.provisional), shortTitle(event.title))
+        // A side chat moved out is named by its main chat's plugin: its own claude is not running yet.
+        this.named(typeof event.for === 'string' && this.store.chat(event.for)?.parent === id ? event.for : id, str(event.provisional), shortTitle(event.title))
         return
       case 'error':
         this.notice(id, `Plugin: ${str(event.message)}`, 'error')
@@ -1317,7 +1580,7 @@ export class Chats extends EventEmitter<{
   /** Matches the chats with the terminal: one whose terminal ended stopped; one still starting may wait in it. */
   async reconcile(): Promise<void> {
     const running = new Set(await this.terminal.list())
-    for (const chat of this.store.chats()) {
+    for (const chat of this.store.chats({ sides: true })) {
       const runtime = this.runtime(chat.id)
       const name = this.terminalName(chat.id)
       if (runtime.status !== 'stopped' && !running.has(name)) {
@@ -1381,6 +1644,12 @@ export class Chats extends EventEmitter<{
    */
   keepWaiting: (id: string) => boolean = () => false
 
+  /** When a workflow's running side chats were last used: now while Claude works in one, or it waits for the person. */
+  private usedBeside(id: string, now: number): number {
+    const beside = this.store.sides(id).flatMap((side) => this.runtimes.get(side.id) ?? [])
+    return Math.max(0, ...beside.map((runtime) => (runtime.status === 'stopped' ? 0 : runtime.status === 'idle' ? runtime.lastActivity : now)))
+  }
+
   /** Stops chats nobody has used for a while; the next message resumes them. */
   async stopIdle(now = Date.now()): Promise<void> {
     const minutes = this.config.idleStopMinutes
@@ -1388,7 +1657,8 @@ export class Chats extends EventEmitter<{
     for (const [id, runtime] of this.runtimes) {
       const idle = runtime.status === 'idle' && runtime.queue.length === 0 && runtime.asks.size === 0
       if (idle && runtime.waits !== undefined && this.keepWaiting(id)) continue
-      if (idle && now - runtime.lastActivity > minutes * 60_000) {
+      // A workflow in use in a side chat is in use: its app runs as long as its main chat does.
+      if (idle && now - Math.max(runtime.lastActivity, this.usedBeside(id, now)) > minutes * 60_000) {
         await this.stop(id, `Stopped after ${minutes} minutes without use. Your next message resumes it.`)
       }
     }

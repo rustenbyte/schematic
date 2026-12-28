@@ -37,6 +37,14 @@ export type ChatRecord = {
    * until it does.
    */
   baseChosen: boolean
+  /** The workflow's main chat, where this is a side chat of it (sides.ts); null for a workflow. */
+  parent: string | null
+  /**
+   * Where a side chat forks from until its first turn, which gives it a conversation of its own to resume: the main
+   * chat's session, and the last row it keeps of that (`row` of the turn's end); null keeps all.
+   */
+  forkSession: string | null
+  forkPoint: string | null
 }
 
 /** One stored event of a chat, in order. */
@@ -79,7 +87,10 @@ create table if not exists chats (
   worktree text,
   branch text,
   base text,
-  base_chosen integer not null default 1
+  base_chosen integer not null default 1,
+  parent text,
+  fork_session text,
+  fork_point text
 );
 create index if not exists chats_project on chats (project_path, updated_at);
 create table if not exists events (
@@ -202,6 +213,19 @@ function chatOf(row: Row): ChatRecord {
     branch: row.branch === null || row.branch === undefined ? null : String(row.branch),
     base: row.base === null || row.base === undefined ? null : String(row.base),
     baseChosen: row.base_chosen !== 0,
+    parent: row.parent === null || row.parent === undefined ? null : String(row.parent),
+    forkSession: row.fork_session === null || row.fork_session === undefined ? null : String(row.fork_session),
+    forkPoint: row.fork_point === null || row.fork_point === undefined ? null : String(row.fork_point),
+  }
+}
+
+function eventOf(row: Row): ChatEvent {
+  return {
+    seq: Number(row.seq),
+    chatId: String(row.chat_id),
+    at: Number(row.at),
+    type: String(row.type),
+    data: JSON.parse(String(row.data)) as Record<string, unknown>,
   }
 }
 
@@ -228,6 +252,9 @@ const COLUMNS: Record<keyof Omit<ChatRecord, 'id'>, string> = {
   branch: 'branch',
   base: 'base',
   baseChosen: 'base_chosen',
+  parent: 'parent',
+  forkSession: 'fork_session',
+  forkPoint: 'fork_point',
 }
 
 function sqlValue(value: unknown): string | number | null {
@@ -252,6 +279,8 @@ export class Store {
     // Chats from before workflows chose their base build on the remote's default branch, as chosen.
     if (!columns.has('base')) this.db.exec('alter table chats add column base text')
     if (!columns.has('base_chosen')) this.db.exec('alter table chats add column base_chosen integer not null default 1')
+    for (const column of ['parent', 'fork_session', 'fork_point']) if (!columns.has(column)) this.db.exec(`alter table chats add column ${column} text`)
+    this.db.exec('create index if not exists chats_parent on chats (parent, created_at)')
   }
 
   close(): void {
@@ -262,8 +291,9 @@ export class Store {
     this.db
       .prepare(
         `insert into chats (id, project_path, title, session_id, launched, model, effort, permission_mode, secret,
-           created_at, updated_at, last_text, archived, verbose, worktree, branch, base, base_chosen)
-           values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           created_at, updated_at, last_text, archived, verbose, worktree, branch, base, base_chosen,
+           parent, fork_session, fork_point)
+           values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         chat.id,
@@ -284,6 +314,9 @@ export class Store {
         chat.branch,
         chat.base,
         chat.baseChosen ? 1 : 0,
+        chat.parent,
+        chat.forkSession,
+        chat.forkPoint,
       )
   }
 
@@ -292,28 +325,30 @@ export class Store {
     return row === undefined ? undefined : chatOf(row)
   }
 
-  chats(options: { projectPath?: string; archived?: boolean } = {}): ChatRecord[] {
+  /** The workflows, the latest used first; their side chats too with `sides`. */
+  chats(options: { projectPath?: string; archived?: boolean; sides?: boolean } = {}): ChatRecord[] {
     const archived = options.archived ? 1 : 0
+    const which = options.sides ? '' : ' and parent is null'
     const rows =
       options.projectPath === undefined
-        ? this.db.prepare('select * from chats where archived = ? order by updated_at desc').all(archived)
+        ? this.db.prepare(`select * from chats where archived = ?${which} order by updated_at desc`).all(archived)
         : this.db
-            .prepare('select * from chats where project_path = ? and archived = ? order by updated_at desc')
+            .prepare(`select * from chats where project_path = ? and archived = ?${which} order by updated_at desc`)
             .all(options.projectPath, archived)
     return (rows as Row[]).map(chatOf)
   }
 
+  /** A workflow's side chats, open and closed (archived), in the order they were branched off. */
+  sides(parent: string): ChatRecord[] {
+    return (this.db.prepare('select * from chats where parent = ? order by created_at, rowid').all(parent) as Row[]).map(chatOf)
+  }
+
   /** Takes a chat away with everything kept of it: its events, turns and work. */
   removeChat(id: string): void {
-    this.db.exec('begin')
-    try {
+    this.together(() => {
       for (const table of ['events', 'turns', 'works']) this.db.prepare(`delete from ${table} where chat_id = ?`).run(id)
       this.db.prepare('delete from chats where id = ?').run(id)
-      this.db.exec('commit')
-    } catch (error) {
-      this.db.exec('rollback')
-      throw error
-    }
+    })
   }
 
   /** Whether a chat has an event of this type. */
@@ -333,6 +368,29 @@ export class Store {
       .prepare('insert into events (chat_id, at, type, data) values (?, ?, ?, ?) returning seq')
       .get(chatId, at, type, JSON.stringify(data)) as { seq: number }
     return { seq: row.seq, chatId, at, type, data }
+  }
+
+  /**
+   * Gives a side chat what its main chat's conversation holds after the turn that ended at `after`: a detour moved out.
+   * Where side chats branched off a turn that stays is the main chat's to tell. An event keeps its `seq`, which is the
+   * same count for every chat, so each conversation stays in order.
+   */
+  moveEvents(from: string, to: string, after: number): void {
+    this.db
+      .prepare(`update events set chat_id = ? where chat_id = ? and seq > ? and not (type = 'side' and json_extract(data, '$.turn') <= ?)`)
+      .run(to, from, after, after)
+  }
+
+  /** Does all of `work` or, where it throws, none of it. */
+  together(work: () => void): void {
+    this.db.exec('begin')
+    try {
+      work()
+      this.db.exec('commit')
+    } catch (error) {
+      this.db.exec('rollback')
+      throw error
+    }
   }
 
   /** The permission requests asked and never answered, closed or expired, oldest first. */
@@ -359,13 +417,15 @@ export class Store {
             .prepare('select * from (select * from events where chat_id = ? and seq > ? order by seq desc limit ?) order by seq')
             .all(chatId, after, last)
     ) as Row[]
-    return rows.map((row) => ({
-      seq: Number(row.seq),
-      chatId: String(row.chat_id),
-      at: Number(row.at),
-      type: String(row.type),
-      data: JSON.parse(String(row.data)) as Record<string, unknown>,
-    }))
+    return rows.map(eventOf)
+  }
+
+  /** A chat's events of these types after `after`, oldest first. */
+  eventsOf(chatId: string, types: readonly string[], after = 0): ChatEvent[] {
+    const rows = this.db
+      .prepare(`select * from events where chat_id = ? and seq > ? and type in (${types.map(() => '?').join(', ')}) order by seq`)
+      .all(chatId, after, ...types) as Row[]
+    return rows.map(eventOf)
   }
 
   addTurn(turn: TurnUsage): void {
@@ -512,5 +572,9 @@ export class Store {
 
   set(key: string, value: string): void {
     this.db.prepare('insert or replace into kv (key, value) values (?, ?)').run(key, value)
+  }
+
+  unset(key: string): void {
+    this.db.prepare('delete from kv where key = ?').run(key)
   }
 }

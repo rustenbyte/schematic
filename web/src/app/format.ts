@@ -1,4 +1,4 @@
-import type { Chat, ChatStatus, RateLimit } from './api';
+import type { Chat, ChatStatus, RateLimit, Side } from './api';
 
 export function ago(at: number, now = Date.now()): string {
   if (!at) return '';
@@ -45,24 +45,43 @@ export function modelName(model: string): string {
   return `${family.charAt(0).toUpperCase()}${family.slice(1)}${version}${wide ? ' (1M)' : ''}`;
 }
 
-/** Whether a chat waits for the person: an answer to a request, the terminal, or work to accept. */
-export function needsYou(chat: Pick<Chat, 'status' | 'asks' | 'review'>): boolean {
-  return chat.status === 'waiting' || chat.asks.length > 0 || (chat.review ?? null) !== null;
+/** The side chats of a workflow that are open. */
+export function openSides(chat: Pick<Chat, 'sides'> | null | undefined): Side[] {
+  return (chat?.sides ?? []).filter((side) => !side.closed);
 }
 
-/** Whether a chat waits for the person here, in the app: a request to answer, or work to accept (not the terminal). */
-export function asksYou(chat: Pick<Chat, 'asks' | 'review'>): boolean {
-  return chat.asks.length > 0 || (chat.review ?? null) !== null;
+/** Whether a workflow waits for the person: an answer to a request, the terminal, work to accept, or a side chat that does. */
+export function needsYou(chat: Pick<Chat, 'status' | 'asks' | 'review' | 'sides'>): boolean {
+  return chat.status === 'waiting' || chat.asks.length > 0 || (chat.review ?? null) !== null || openSides(chat).some((side) => side.waiting);
+}
+
+/** Whether a workflow waits for the person here, in the app: a request to answer, or work to accept (not the terminal). */
+export function asksYou(chat: Pick<Chat, 'asks' | 'review' | 'sides'>): boolean {
+  return chat.asks.length > 0 || (chat.review ?? null) !== null || openSides(chat).some((side) => side.asking !== null);
+}
+
+/** What a request asks of the person, in words; nothing where there is none. */
+function askedIn(asking: Chat['asking']): string {
+  if ((asking ?? null) === null) return '';
+  const { tool, questions } = asking as { tool: string; questions: number };
+  if (questions > 0) return questions === 1 ? 'Asks you a question' : `Asks you ${questions} questions`;
+  return tool === 'ExitPlanMode' ? 'A plan to approve' : `Wants to use ${tool}`;
+}
+
+/** What a side chat is doing, in a word or two: archived (closed), or as any chat. */
+export function sideState(side: Side): string {
+  if (side.closed) return 'Archived';
+  return side.waiting ? 'Needs you' : STATUS_LABEL[side.status];
 }
 
 /** What a chat waits for from the person, in words: Claude's question, a tool it wants to use, work to accept, or the terminal. */
-export function waitsFor(chat: Pick<Chat, 'asks' | 'asking' | 'waitingFor' | 'review'>): string {
-  const asking = chat.asking ?? null;
-  if (asking !== null && asking.questions > 0) return asking.questions === 1 ? 'Asks you a question' : `Asks you ${asking.questions} questions`;
-  if (asking !== null && asking.tool === 'ExitPlanMode') return 'A plan to approve';
-  if (asking !== null) return `Wants to use ${asking.tool}`;
+export function waitsFor(chat: Pick<Chat, 'asks' | 'asking' | 'waitingFor' | 'review' | 'sides'> & { status?: ChatStatus }): string {
+  const asked = askedIn(chat.asking);
+  if (asked !== '') return asked;
   if (chat.asks.length > 0) return 'Wants your permission';
   if ((chat.review ?? null) !== null) return 'Work to accept';
+  const side = chat.status === 'waiting' ? undefined : openSides(chat).find((one) => one.waiting);
+  if (side !== undefined) return `In a side chat: ${askedIn(side.asking) || (side.waitingFor ?? 'waiting in the terminal')}`;
   return chat.waitingFor ?? 'Waiting in the terminal';
 }
 

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, mock, test } from 'node:test'
-import { type HubEvent, sendable, shortTitle, trustQuestion } from './chats.ts'
+import { type HubEvent, sendable, shortTitle, trustQuestion, unpasted } from './chats.ts'
 import { type Rig, rig } from './testing.ts'
 
 let r: Rig
@@ -266,6 +266,20 @@ test('Claude Code’s word that a background task ended is kept, but names no ch
   assert.equal(r.store.chat(chat.id)?.lastText, 'install the dependencies')
   const prompts = r.chats.events(chat.id).filter((event) => event.type === 'prompt')
   assert.deepEqual(prompts.map((event) => (event.data.origin as { kind: string }).kind), ['task-notification', 'composer', 'task-notification'])
+})
+
+test('a longer message, which Claude Code hands back marked as a paste, is kept in the person’s own words', async () => {
+  const chat = await r.chats.create({ projectPath: project() })
+  await r.chats.send(chat.id, 'Fix the total\n\nIt is off by one.', true)
+  const pasted = '\n\n<pasted_content id="a952">\nFix the total\n\nIt is off by one.\n</pasted_content id="a952">\n'
+  r.chats.receive(chat.id, [{ type: 'hello', sessionId: chat.sessionId, state: { status: 'idle' } }])
+  await settle()
+  assert.equal(r.chats.wasSpoken(chat.id, pasted), true)
+  r.chats.receive(chat.id, [{ type: 'prompt', text: pasted, origin: { kind: 'composer' } }])
+  const prompt = r.chats.events(chat.id).find((event) => event.type === 'prompt')
+  assert.deepEqual([prompt?.data.text, prompt?.data.spoken], ['Fix the total\n\nIt is off by one.', true])
+  assert.equal(unpasted('see <pasted_content id="1"> there'), 'see <pasted_content id="1"> there')
+  assert.equal(unpasted('Look:\n\n<pasted_content id="b">\nit\n</pasted_content id="b">\nWhy?'), 'Look:\n\nit\n\nWhy?')
 })
 
 test("the plugin's few words become a title without quotes, a label or a full stop, cut near 48 characters", () => {

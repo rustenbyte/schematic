@@ -133,6 +133,8 @@ describe('a chat’s menu', () => {
   it("puts the workflow in the project's app and goes there; not one without a branch of its own", async () => {
     const { actions, router, together, here, settle } = mount();
     expect(labels(actions.menu(chat(), here()))).not.toContain("Open in the project's app");
+    // A side chat works on its workflow's branch: the workflow is what goes in.
+    expect(labels(actions.sideMenu(chat({ branch: 'chat/cart', parent: 'c0' }), here()))).not.toContain("Open in the project's app");
     item(actions.menu(chat({ branch: 'chat/cart' }), here()), "Open in the project's app").run();
     await settle();
     expect(together.take).toHaveBeenCalledWith('p1', 'c1');

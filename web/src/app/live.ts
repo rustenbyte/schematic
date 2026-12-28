@@ -12,8 +12,8 @@ export const RETRY_MS = 2_000;
 const LOOK_MS = 10_000;
 
 /**
- * The hub's live stream: one EventSource, for every chat's changes and the account's limits, and for one chat's
- * events and streaming text while a chat is open. The browser reconnects by itself where a connection breaks, but gives
+ * The hub's live stream: one EventSource, for every chat's changes and the account's limits, and for the events and
+ * streaming text of the chats open: a workflow's, and a side chat beside it. The browser reconnects by itself where a connection breaks, but gives
  * up for good on an answer that is an error (a proxy's while the hub restarts), and hears nothing of one that is lost
  * silently (a phone asleep, another network). Those are opened again here, after the last event heard.
  */
@@ -42,21 +42,21 @@ export class Live {
 
   private readonly destroyed = inject(DestroyRef);
   private source: EventSource | null = null;
-  private chatId: string | null = null;
-  private listener: Listener | null = null;
-  /** The last of the open chat's events heard: a stream opened again goes on after it. */
-  private after = 0;
+  /** The chats open, by who listens: each with the last of its events heard, which a stream opened again goes on after. */
+  private readonly following = new Map<Listener, { chatId: string; after: number }>();
   private heardAt = 0;
   private lost = false;
   private watching = false;
   private retry: ReturnType<typeof setTimeout> | undefined;
 
-  /** Streams everything, and `chatId`'s events after `after` to `listener`. */
+  /** Streams everything, and `chatId`'s events after `after` to `listener`, in the place of what that one heard. */
   open(chatId: string | null = null, after = 0, listener: Listener | null = null): void {
-    if (this.source !== null && this.chatId === chatId && this.listener === listener) return;
-    this.chatId = chatId;
-    this.listener = listener;
-    this.after = after;
+    if (chatId === null || listener === null) {
+      if (this.source !== null) return;
+    } else {
+      if (this.source !== null && this.following.get(listener)?.chatId === chatId) return;
+      this.following.set(listener, { chatId, after });
+    }
     this.connect();
     this.watch();
   }
@@ -68,9 +68,9 @@ export class Live {
     // Past Angular's service worker. Firefox stops a worker left idle for 30 s, and a stream that came through it ends
     // with it; and the worker answers 504 while the hub is away. After either the browser never tries again.
     const query = new URLSearchParams({ 'ngsw-bypass': '1' });
-    if (this.chatId !== null) {
-      query.set('chat', this.chatId);
-      query.set('after', String(this.after));
+    for (const { chatId, after } of this.following.values()) {
+      query.append('chat', chatId);
+      query.append('after', String(after));
     }
     const source = new EventSource(`/api/stream?${query}`);
     this.source = source;
@@ -130,11 +130,16 @@ export class Live {
     source.addEventListener('event', (message) => {
       if (this.source !== source) return;
       const event = JSON.parse((message as MessageEvent).data) as ChatEvent;
-      this.after = Math.max(this.after, event.seq);
-      this.listener?.onEvent(event);
+      for (const [listener, chat] of this.following) {
+        if (chat.chatId !== event.chatId) continue;
+        chat.after = Math.max(chat.after, event.seq);
+        listener.onEvent(event);
+      }
     });
     source.addEventListener('delta', (message) => {
-      if (this.source === source) this.listener?.onDelta(JSON.parse((message as MessageEvent).data) as Delta);
+      if (this.source !== source) return;
+      const delta = JSON.parse((message as MessageEvent).data) as Delta;
+      for (const [listener, chat] of this.following) if (chat.chatId === delta.chatId) listener.onDelta(delta);
     });
   }
 
@@ -170,7 +175,7 @@ export class Live {
 
   /** Stops streaming a chat's events, keeping the rest. */
   leave(listener: Listener): void {
-    if (this.listener === listener) this.open(null);
+    if (this.following.delete(listener)) this.connect();
   }
 
   remember(chat: Chat): void {
