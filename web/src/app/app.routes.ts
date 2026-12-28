@@ -10,6 +10,7 @@ export const routes: Routes = [
   { path: 'c/:chatId', loadComponent: () => import('./workbench/workflow-page').then((m) => m.WorkflowPage) },
   { path: 'c/:chatId/:view', loadComponent: () => import('./workbench/workflow-page').then((m) => m.WorkflowPage) },
   { path: 'usage', loadComponent: () => import('./pages/usage').then((m) => m.UsagePage), title: 'Usage' },
+  { path: 'skills', loadComponent: () => import('./pages/skills').then((m) => m.SkillsPage), title: 'Skills' },
   { path: 'settings', loadComponent: () => import('./pages/settings').then((m) => m.SettingsPage), title: 'Settings' },
   { path: 'help', loadComponent: () => import('./pages/help').then((m) => m.HelpPage), title: 'Help' },
   { path: '**', redirectTo: '' },

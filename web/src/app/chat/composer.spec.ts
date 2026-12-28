@@ -1,15 +1,16 @@
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { describe, expect, it } from 'vitest';
-import { Api } from '../api';
+import { describe, expect, it, vi } from 'vitest';
+import { Router } from '@angular/router';
+import { Api, type Command } from '../api';
 import { Layout } from '../layout';
 import { Composer } from './composer';
 
-async function mount(mode: string | null) {
+async function mount(mode: string | null, commands: Command[] = []) {
   TestBed.configureTestingModule({
     imports: [Composer],
     providers: [
-      { provide: Api, useValue: { commands: async () => [] } },
+      { provide: Api, useValue: { commands: async () => commands } },
       { provide: Layout, useValue: { desktop: signal(true), wide: signal(true) } },
     ],
   });
@@ -38,6 +39,37 @@ describe('Composer', () => {
     area.dispatchEvent(tab);
     expect(cycled()).toBe(1);
     expect(tab.defaultPrevented).toBe(false);
+  });
+
+  it('lists skills with the hub’s lines in its order, and last the way to the Skills page', async () => {
+    const { element, fixture } = await mount('default', [
+      { name: 'code-review', description: 'Review the current diff…', when: 'You want bugs found.', group: 'check' },
+      { name: 'model', description: 'Switch model (currently Opus)', when: 'Switches the model.', group: 'other' },
+      { name: 'theme', description: 'Change the theme' },
+    ]);
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    const area = element.querySelector('textarea') as HTMLTextAreaElement;
+    const type = async (text: string) => {
+      area.value = text;
+      area.dispatchEvent(new Event('input'));
+      await fixture.whenStable();
+      return [...element.querySelectorAll('.suggest li')].map((row) => [row.querySelector('.cmd')?.textContent, row.querySelector('.desc')?.textContent]);
+    };
+    const all = await type('/');
+    expect(all[0]).toEqual(['/code-review', 'You want bugs found.']);
+    // /model is the hub's own here: it says what it does here.
+    expect(all[1]?.[1]).toContain("This chat's model");
+    expect(all[2]).toEqual(['/theme', 'Change the theme']);
+    expect(all.at(-1)?.[0]).toBe('What to use when');
+    // What names no command, a path say, lists nothing.
+    expect(await type('/nothing-like-it')).toEqual([]);
+    await type('/');
+    // One up from the first is the last: Enter goes to the page, and leaves the box empty.
+    area.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', cancelable: true }));
+    area.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }));
+    await fixture.whenStable();
+    expect(navigate).toHaveBeenCalledWith(['/skills']);
+    expect(localStorage.length).toBe(0);
   });
 
   it('shows the mode as the terminal footer does, and steps it on a click', async () => {

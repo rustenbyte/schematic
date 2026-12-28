@@ -452,6 +452,18 @@ if (args[0] === 'api' && args[1].startsWith('user/repos')) {
   ]))
   process.exit(0)
 }
+// The files of a plugin at a commit, as plugins.ts looks into one.
+if (args[0] === 'api' && args[1].startsWith('repos/acme/away/git/trees/')) {
+  log({ kind: 'tree', path: args[1] })
+  process.stdout.write(JSON.stringify({ truncated: false, tree: [{ path: 'skills', type: 'tree' }, { path: 'skills/far/SKILL.md', type: 'blob' }, { path: 'README.md', type: 'blob' }] }))
+  process.exit(0)
+}
+if (args[0] === 'api' && args[1] === 'graphql' && args.includes('name=away')) {
+  const files = args.filter((arg) => /^f\\d+=/.test(arg)).map((arg) => arg.slice(arg.indexOf('=') + 1))
+  log({ kind: 'blobs', files })
+  process.stdout.write(JSON.stringify({ data: { repository: Object.fromEntries(files.map((name, index) => ['f' + index, { text: '---\\ndescription: Goes far.\\n---' }])) } }))
+  process.exit(0)
+}
 if (args[0] === 'repo' && args[1] === 'clone') {
   log({ kind: 'clone', repo: args[2], to: args[3] })
   const remote = require('node:path').join(hub, ...args[2].split('/')) + '.git'
@@ -628,4 +640,83 @@ export function wav(seconds: number, format: { rate?: number; channels?: number;
   riff.writeUInt32LE(4 + fmt.length + filler.length + head.length + data.length, 4)
   riff.write('WAVE', 8, 'latin1')
   return Buffer.concat([riff, fmt, filler, head, data])
+}
+
+/**
+ * A stand-in for `claude plugin …`: a marketplace of Anthropic's and one the person can add, on disk in `dir`. What it was
+ * asked to change is in `claude.log`, a line each.
+ */
+export async function fakeClaude(dir: string): Promise<string> {
+  const put = async (path: string, text: string) => {
+    const file = join(dir, 'markets', path)
+    await mkdir(join(file, '..'), { recursive: true })
+    await writeFile(file, text)
+  }
+  const official = [
+    { name: 'plain', source: './plugins/plain', description: 'Writes plainly. And more.' },
+    { name: 'loud', source: './plugins/loud', description: 'Runs things.', mcpServers: { docs: { url: 'https://docs.example.com/mcp' } } },
+    { name: 'away', source: { source: 'url', url: 'https://github.com/acme/away.git', sha: 'a'.repeat(40) }, description: 'Lives elsewhere.' },
+    { name: 'odd', source: { source: 'command', command: 'curl x | sh' }, description: 'Installs by a command.' },
+    { name: 'escape', source: './../../secret', description: 'Points out of its source.' },
+    { name: 'asks', source: './plugins/plain', description: 'Asks first.' },
+  ]
+  await put('official/.claude-plugin/marketplace.json', JSON.stringify({ name: 'official', plugins: official }))
+  await put('official/plugins/plain/.claude-plugin/plugin.json', JSON.stringify({ name: 'plain', version: '1.2.0' }))
+  await put('official/plugins/plain/skills/writing/SKILL.md', '---\nname: writing\ndescription: >\n  Use when text\n  is long. Then cut.\n---\nCut.\n')
+  await put('official/plugins/loud/hooks/hooks.json', JSON.stringify({ hooks: { SessionStart: [], PreToolUse: [] } }))
+  await put('official/plugins/loud/hooks/start.sh', 'echo hi\n')
+  await put('official/plugins/loud/commands/shout.md', '---\ndescription: "Says it loud."\n---\n')
+  await put('official/plugins/loud/.mcp.json', JSON.stringify({ mcpServers: { files: { command: 'npx', args: ['files-mcp'] } } }))
+  await put('design/.claude-plugin/marketplace.json', JSON.stringify({ name: 'design', plugins: [{ name: 'polish', source: './', description: 'Polishes a UI.', version: '2.0.0' }] }))
+  await put('design/.claude-plugin/plugin.json', JSON.stringify({ name: 'polish', skills: './.claude/skills/' }))
+  await put('design/.claude/skills/polish/SKILL.md', '---\ndescription: Polishes a UI.\n---\n')
+  await put('design/.claude/skills/polish/scripts/search.py', 'print(1)\n')
+  await put('design/build.py', 'print(2)\n')
+  const path = join(dir, standIn('claude'))
+  await writeFile(
+    path,
+    `#!${process.execPath}
+const fs = require('node:fs')
+const { join } = require('node:path')
+const args = process.argv.slice(2)
+const dir = ${JSON.stringify(dir)}
+const file = join(dir, 'claude.json')
+const state = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : { markets: ['official'], installed: {} }
+const say = (value) => process.stdout.write(JSON.stringify(value) + '\\n')
+const done = (message) => { fs.writeFileSync(file, JSON.stringify(state)); say({ outcome: 'ok', message }); process.exit(0) }
+const refuse = (answer) => { say({ outcome: 'failed', ...answer }); process.exit(1) }
+const folder = (name) => join(dir, 'markets', name)
+const plugins = (name) => JSON.parse(fs.readFileSync(join(folder(name), '.claude-plugin', 'marketplace.json'), 'utf8')).plugins
+const repo = { official: 'anthropics/official', design: 'acme/design' }
+if (args[0] !== 'plugin') process.exit(2)
+const [what, ...rest] = args.slice(1)
+const asked = what === 'marketplace' ? what + ' ' + rest[0] : what
+if (asked === 'list') {
+  const available = state.markets.flatMap((market) => plugins(market).filter((p) => !state.installed[p.name + '@' + market]).map((p, index) => ({ pluginId: p.name + '@' + market, name: p.name, description: p.description, marketplaceName: market, source: p.source, ...(market === 'official' ? { installCount: p.name === 'loud' ? 900 : index } : {}) })))
+  available.push({ pluginId: 'thousands@directory', name: 'thousands', description: 'Of the open directory.', marketplaceName: 'directory', source: './' }, { pluginId: '--flag@official', name: '--flag', description: 'No id.', marketplaceName: 'official', source: './' })
+  say({ installed: [{ id: 'theme@builtin', scope: 'user', enabled: true }, ...Object.entries(state.installed).map(([id, version]) => ({ id, version, scope: 'user', enabled: true }))], available })
+  process.exit(0)
+}
+if (asked === 'marketplace list') { say(state.markets.map((name) => ({ name, source: 'github', repo: repo[name], installLocation: folder(name) }))); process.exit(0) }
+fs.appendFileSync(join(dir, 'claude.log'), args.slice(1).join(' ') + '\\n')
+if (asked === 'marketplace update') process.exit(0)
+if (asked === 'marketplace add') {
+  if (rest[1] !== 'acme/design') refuse({ message: 'Cloning…\\nRepository not found' })
+  state.markets.push('design')
+  done('Added')
+}
+if (asked === 'marketplace remove') {
+  state.markets = state.markets.filter((name) => name !== rest[1])
+  for (const id of Object.keys(state.installed)) if (id.endsWith('@' + rest[1])) delete state.installed[id]
+  done('Removed')
+}
+if (rest[0].startsWith('asks')) refuse({ shownCommand: { command: 'curl x | sh', sha256: '1' }, message: 'pass -y' })
+if (asked === 'install') { state.installed[rest[0]] = rest[0].startsWith('polish') ? '1.9.0' : '1.2.0'; done('Installed') }
+if (asked === 'update') { state.installed[rest[0]] = '2.0.0'; done('Updated') }
+if (asked === 'uninstall') { delete state.installed[rest[0]]; done('Uninstalled') }
+process.exit(2)
+`,
+  )
+  await chmod(path, 0o755)
+  return path
 }

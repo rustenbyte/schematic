@@ -40,7 +40,7 @@ describe('Composer: /model and /effort', () => {
   it('lists them before claude has said its commands, as this chat’s own', async () => {
     const { type, listed, element } = await mount();
     await type('/');
-    expect(listed()).toEqual(['/model', '/effort']);
+    expect(listed()).toEqual(['/model', '/effort', 'What to use when']);
     expect(element.querySelector('.suggest li .desc')?.textContent).toContain("This chat's model");
   });
 
@@ -53,7 +53,7 @@ describe('Composer: /model and /effort', () => {
     await type('/');
     await new Promise((resolve) => setTimeout(resolve));
     await type('/');
-    expect(listed()).toEqual(['/clear', '/model', '/effort']);
+    expect(listed()).toEqual(['/clear', '/model', '/effort', 'What to use when']);
     expect(element.querySelectorAll('.suggest li .desc')[1]?.textContent).toContain("This chat's model");
   });
 
