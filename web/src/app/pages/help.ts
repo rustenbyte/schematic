@@ -140,6 +140,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
       { keys: ['Alt+hover'], what: 'Outline an element of the app, with the component it is in' },
       { keys: ['Alt+click'], what: 'Select it: Claude sees it, and Element shows its components and their files' },
       { keys: ['A'], what: 'Ask the workflow’s chat about the selected element' },
+      { keys: ['J', 'K'], what: 'On a project’s own app: the chat of the next workflow in it, or of the one before' },
       { keys: ['Esc'], what: 'Clear the selection' },
     ],
   },
@@ -155,7 +156,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
       { keys: ['←', '→', '↑', '↓'], what: 'Nudge what is selected a pixel; with Shift, ten' },
       { keys: ['⌥↑', '⌥↓'], what: 'Select its parent, or back down' },
       { keys: ['Enter'], what: 'A note on what is selected; in the note, keep it' },
-      { keys: ['⌘Enter'], what: 'Send the marks to the workflow’s chat, as one message' },
+      { keys: ['⌘Enter'], what: 'Send the marks to the workflow’s chat, as one message; on a project’s own app, each to the workflow it is for' },
       { keys: ['⌘Z', '⇧⌘Z'], what: 'Undo, redo' },
       { keys: ['Backspace'], what: 'Remove the chosen mark, and what it changed' },
       { keys: ['Esc'], what: 'Step back: the note, the selection, the tool, Mark up' },
@@ -253,7 +254,8 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               between them, also while you write. A dot on a view says Claude showed you something there that you have not seen yet.
             </li>
             <li>
-              A <strong>project</strong>'s page has views too: its <strong>Workflows</strong>, and its own Schema, Files (the project's folder) and
+              A <strong>project</strong>'s page has views too: its <strong>Workflows</strong>, its own <strong>App</strong> (several workflows'
+              changes together, see <a routerLink="/help" fragment="app">The app</a>), and its own Schema, Files (the project's folder) and
               GitHub, to look around without a workflow. Asking about something there starts a workflow about it.
             </li>
             <li>
@@ -618,10 +620,36 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
             A workflow's <strong>App</strong> view runs the project's app from the workflow's own worktree and shows it, with the workflow's chat
             beside it: what Claude changes shows as it changes it. Each workflow has its own.
           </p>
+          <p>
+            A <strong>project</strong> has an <strong>App</strong> view too, for reviewing several workflows in one go: it runs the changes of the
+            workflows you put in it together, committed or not, with their chats beside it.
+          </p>
           <ul>
             <li>
+              <strong>Several workflows</strong>: in the project's App, the <strong>Workflows</strong> tab (Chats on a phone) switches between the
+              chats of the workflows in it, also with <kbd>J</kbd> and <kbd>K</kbd>. <strong>All</strong> lists the project's workflows, to put in
+              or leave out; New workflow starts one that is in it at once. A workflow's menu has <strong>Open in the project's app</strong>. With
+              none in it, the app is its branch as it is.
+            </li>
+            <li>
+              Two workflows that change the same lines cannot both be in it: the later one is left out, and All says with which it conflicts and in
+              which file. <strong>Show this one instead</strong> swaps them. The app is on one branch, named above it (in its ⋯ on a phone):
+              click it to put the app on any other of the remote's. Workflows that build on another branch are left out until the app is on theirs.
+            </li>
+            <li>
+              On it, each <strong>mark</strong> says who it is for: the workflow whose chat was open as you made it, unless you choose another, or a
+              new workflow, in its note or in Marks. One Send gives each its own. What Claude shows takes the page only from the workflow whose chat
+              is open; what another shows waits in the Workflows tab, with <strong>Show it</strong>.
+            </li>
+            <li>
+              It runs in a worktree of its own that nobody works in, so no workflow's files are touched. It stops ten minutes after its workflows have
+              stopped and nobody looks at it. A project without git has none.
+            </li>
+            <li>
               The hub runs what the project's <code>.claude/launch.json</code> names, the file Claude Code's desktop app reads: each server on a free
-              port of its own, given as <code>PORT</code> (and each other server's as <code>PORT_&lt;NAME&gt;</code>). A worktree without its
+              port of its own, whatever port the file names, given as <code>PORT</code> (and each other server's as
+              <code>PORT_&lt;NAME&gt;</code>), so apps never get in each other's way. A server with <code>"autoPort": false</code> keeps its port in a
+              workflow's app; a project's own app gives it a free one too. The Log tab says which port each runs on. A worktree without its
               dependencies gets them first (<code>npm ci</code>, <code>uv sync</code>). Without the file, Ask Claude to write it.
             </li>
             <li>
@@ -629,7 +657,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               when you press Start. Until then nothing starts them: not opening the App, and not Claude showing you something on it.
             </li>
             <li>
-              The app stops when its workflow stops or is archived, and with the hub. Start, Restart and Stop are in the row above it (in its ⋯ while Mark
+              A workflow's app stops when its workflow stops or is archived, and with the hub. Start, Restart and Stop are in the row above it (in its ⋯ while Mark
               up is on); with several servers, choose which to see there.
             </li>
             <li>

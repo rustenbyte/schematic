@@ -1,6 +1,7 @@
 import { inject, Injectable } from '@angular/core';
 import { Router } from '@angular/router';
 import { Api, type Chat } from './api';
+import { Together } from './app-surface/together';
 import { copyText } from './clipboard';
 import type { MenuEntry } from './context-menu';
 import { needsYou } from './format';
@@ -49,6 +50,7 @@ export class ChatActions {
   private readonly live = inject(Live);
   private readonly router = inject(Router);
   private readonly voice = inject(Voice);
+  private readonly together = inject(Together);
 
   menu(chat: Chat, here: ChatHere): MenuEntry[] {
     const entries: MenuEntry[] = [];
@@ -68,6 +70,8 @@ export class ChatActions {
       ...(this.voice.supported
         ? [{ label: 'Voice mode', icon: 'mic' as const, checked: this.voice.on(chat.id), run: () => this.voice.set(chat.id, !this.voice.on(chat.id)) }]
         : []),
+      // Not where it works in the project's own folder: it has no changes of its own to put in.
+      ...(chat.branch != null ? [{ label: "Open in the project's app", icon: 'monitor' as const, run: () => here.act(() => this.openInApp(chat)) }] : []),
       'separator',
       { label: 'Copy resume command', icon: 'copy', run: () => void copyText(`claude --resume ${chat.sessionId}`) },
       { label: 'Copy terminal attach command', icon: 'terminal', run: () => void copyText(`tmux -L schematic attach -t ci-${chat.id}`) },
@@ -79,6 +83,12 @@ export class ChatActions {
 
   openInTab(chatId: string): void {
     window.open(this.router.serializeUrl(this.router.createUrlTree(['/c', chatId])), '_blank', 'noopener');
+  }
+
+  /** Puts the workflow in the project's own app, beside those in it already, and goes there with its chat open. */
+  async openInApp(chat: Chat): Promise<void> {
+    await this.together.take(chat.projectId, chat.id);
+    await this.router.navigate(['/p', chat.projectId, 'app']);
   }
 
   async start(chatId: string): Promise<void> {

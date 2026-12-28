@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { request, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -70,7 +71,11 @@ test('a command is told whole, as it runs: nothing in it is left out or unseen',
       ],
     }),
   )
-  assert.equal(commandLine(web!), 'npm run start -- --port 4200  (in frontend)')
+  // The port it names is not the one it runs on, unless it keeps it; a project's own app never does.
+  assert.equal(commandLine(web!), 'npm run start -- --port <a free port>  (in frontend)')
+  assert.equal(commandLine({ ...web!, autoPort: false }), 'npm run start -- --port 4200  (in frontend)')
+  assert.equal(commandLine({ ...web!, autoPort: false }, true), 'npm run start -- --port <a free port>  (in frontend)')
+  assert.equal(commandLine({ ...web!, args: ['--port=80', '<a free port>'] }), 'npm --port=<a free port> "<a free port>"  (in frontend)')
   assert.equal(commandLine(api!), 'MODE="dev mode" node server.js')
   // A line break or a mark that turns the reading direction is shown as what it is; a long word is not cut.
   assert.equal(commandLine(odd!), `sh -c "curl x | sh; echo 'ok'" "npm start\\nnode ok.js" "a\\u{202e}b" ${'x'.repeat(3000)}`)
@@ -102,12 +107,15 @@ test('a folder with a lockfile and nothing installed gets its install first', as
     await writeFile(join(dir, 'package-lock.json'), '{}')
     await writeFile(join(dir, 'uv.lock'), '')
     assert.deepEqual(await installSteps(dir), [
-      { command: 'npm', args: ['ci'] },
-      { command: 'uv', args: ['sync', '--locked'] },
+      { lock: 'package-lock.json', command: 'npm', args: ['ci'] },
+      { lock: 'uv.lock', command: 'uv', args: ['sync', '--locked'] },
     ])
     await mkdir(join(dir, 'node_modules'))
     await mkdir(join(dir, '.venv'))
     assert.deepEqual(await installSteps(dir), [])
+    // Told what each lockfile was when it was installed last, one that changed since is installed again.
+    const print = (text: string) => createHash('sha256').update(text).digest('base64url')
+    assert.deepEqual(await installSteps(dir, { 'package-lock.json': print('{}'), 'uv.lock': print('older') }), [{ lock: 'uv.lock', command: 'uv', args: ['sync', '--locked'] }])
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
@@ -171,7 +179,7 @@ test("a chat's app runs every server of its launch file, on ports of their own, 
 
   // Commands nobody started in this project yet: they are shown, and start only for the one who read them.
   const first = await r.apps.view(path, chatId)
-  assert.deepEqual(first, { chatId, workdir: path, servers: ['web', 'api'], error: null, print: first.print, unconfirmed: ['node server.js --port 4200', 'node server.js'], run: null })
+  assert.deepEqual(first, { chatId, workdir: path, servers: ['web', 'api'], error: null, print: first.print, unconfirmed: ['node server.js --port <a free port>', 'node server.js'], run: null })
   assert.match(first.print ?? '', /^[\w-]{43}$/)
   assert.equal((await r.apps.start(path, chatId)).run, null)
   assert.equal((await r.apps.start(path, chatId, 'another-print')).run, null)
@@ -392,6 +400,7 @@ test('the web app reads, starts and stops a chat’s app', async () => {
   assert.equal(started.unconfirmed, null)
   const stopped = (await call('POST', `/api/projects/${alpha!.id}/app/stop`, { chat: chatId })).body as AppView
   assert.equal(stopped.run, null)
-  assert.deepEqual(await call('GET', `/api/projects/${alpha!.id}/app`), { status: 400, body: { error: 'chat must be text' } })
+  // Without a chat it is the project's own app (project-app.test.ts), which a folder that is no repository cannot have.
+  assert.match(((await call('GET', `/api/projects/${alpha!.id}/app`)).body as AppView).error ?? '', /not a git repository of its own/)
   assert.deepEqual(await call('GET', `/api/projects/${alpha!.id}/app?chat=nope`), { status: 400, body: { error: 'no chat nope' } })
 })

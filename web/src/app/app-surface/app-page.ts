@@ -14,23 +14,27 @@ import {
   viewChild,
 } from '@angular/core';
 import { Router } from '@angular/router';
-import type { Box, MarkupKey, OverlayComponent, OverlaySelection, ToOverlay, Tool } from '../../overlay/overlay';
-import { Api, type AppShow, type AppView } from '../api';
+import type { Box, Mark, MarkupKey, OverlayComponent, OverlaySelection, ToOverlay, Tool } from '../../overlay/overlay';
+import { Api, type AppShow, type AppView, type MarkupSend } from '../api';
 import { ContextMenu, MenuTrigger, type MenuEntry } from '../context-menu';
 import { Icon } from '../icon';
 import { Layout } from '../layout';
 import { Live } from '../live';
 import { Shows } from '../map/shows';
+import { ProjectBranches } from '../workbench/branches';
 import { DockedChat, type DockIntro } from '../workbench/docked-chat';
 import { DockTabBody, Workbench, type DockTab } from '../workbench/frame';
 import { Sight } from '../workbench/sight';
 import { Workspace } from '../workspace';
+import { Beside } from './beside';
 import { base64, canCapture, capture } from './capture';
 import { AppElement } from './element';
 import { AppLog } from './log';
 import { briefMark, Markup, screenshotBase64, TOOLS } from './marks';
 import { MarksList } from './marks-list';
 import { Properties } from './properties';
+import { byRecipient, FIRST_NEW, isNew, recipientOf, recipients } from './recipients';
+import { Together } from './together';
 import {
   aboutElement,
   buildOption,
@@ -63,16 +67,39 @@ export const WRITE_LAUNCH =
  * A workflow's running app, as its view on the workbench: run from the workflow's own worktree by the hub and shown on
  * a port of its own, with the workflow's chat docked beside it. Alt+click selects an element for Claude, and A
  * asks about it; Claude opens pages, outlines elements and offers CSS options to try here.
+ *
+ * Without a workflow it is the project's own app, which runs the changes of the workflows the person puts in it
+ * together, their chats beside it (`beside.ts`): a mark goes to one of them, or to a new one, and what one shows takes
+ * the page only while its chat is the one open.
  */
 @Component({
   selector: 'app-app-page',
-  imports: [Icon, Workbench, DockTabBody, DockedChat, AppElement, AppLog, MarksList, Properties, MenuTrigger],
+  imports: [Icon, Workbench, DockTabBody, DockedChat, Beside, AppElement, AppLog, MarksList, Properties, MenuTrigger],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'onKey($event)', '(window:message)': 'onMessage($event)' },
   template: `
     <app-workbench surface="app" surfaceLabel="App" surfaceIcon="monitor" initial="chat" [projectId]="projectId()" [chatId]="chatId()" [tabs]="tabs()" [back]="['/p', projectId()]">
       <ng-container ngProjectAs="[surfaceBar]">
         @if (view(); as v) {
+          @if (layout.wide() && v.together?.remote) {
+            <button
+              type="button"
+              class="on-branch"
+              aria-haspopup="dialog"
+              [attr.aria-busy]="moving() !== null"
+              [attr.aria-label]="'The app is on ' + branchName() + '. Choose another branch'"
+              title="The branch the app is on: the workflows that build on it can be in it"
+              (click)="pickBranch()"
+            >
+              @if (moving() !== null) {
+                <span class="spin" aria-hidden="true"></span>
+              } @else {
+                <app-icon name="branch" [size]="12" />
+              }
+              <span class="ellipsis">{{ branchName() }}</span>
+              <app-icon name="chevron-down" [size]="12" />
+            </button>
+          }
           @if (layout.wide() && v.servers.length > 1 && v.run) {
             <select class="input server" [value]="v.run.shown" (change)="showServer($any($event.target).value)" aria-label="The server shown" title="The server shown">
               @for (name of v.servers; track name) {
@@ -126,7 +153,7 @@ export const WRITE_LAUNCH =
               }
             }
             @if (markup.drafts().length) {
-              <button type="button" class="btn small primary" [disabled]="markup.sending()" (click)="sendMarks()" title="Send the marks to the workflow's chat as your message (⌘Enter)">
+              <button type="button" class="btn small primary" [disabled]="markup.sending()" (click)="sendMarks()" [title]="(own() ? 'Send each mark to its workflow' : 'Send the marks to the workflow') + '’s chat as your message (⌘Enter)'">
                 <app-icon name="send" [size]="13" /> Send {{ markup.drafts().length }}
               </button>
             }
@@ -137,9 +164,9 @@ export const WRITE_LAUNCH =
               <button type="button" class="btn small ghost" (click)="restart()" title="Restart the app's servers"><app-icon name="refresh" [size]="14" /> Restart</button>
               <button type="button" class="btn small ghost" (click)="stop()" title="Stop the app's servers"><app-icon name="stop" [size]="14" /> Stop</button>
             } @else if (v.servers.length) {
-              <button type="button" class="btn small" (click)="start()" title="Run the app from the chat's worktree"><app-icon name="play" [size]="14" /> Start</button>
+              <button type="button" class="btn small" (click)="start()" [title]="own() ? 'Run the app' : 'Run the app from the chat’s worktree'"><app-icon name="play" [size]="14" /> Start</button>
             }
-          } @else if (v.servers.length) {
+          } @else if (v.servers.length || v.together?.remote) {
             <button
               #more
               type="button"
@@ -156,6 +183,13 @@ export const WRITE_LAUNCH =
         }
       </ng-container>
       <div class="app-surface" #surface tabindex="-1">
+        @if (own() && view()?.run && view()?.unconfirmed && !toConfirm()) {
+          <div class="changed" role="status">
+            <app-icon name="terminal" [size]="14" />
+            <span>The launch file changed: the app still runs as it was started.</span>
+            <button type="button" class="btn small" (click)="confirming.set(true)">See the commands</button>
+          </div>
+        }
         @if (pointer(); as p) {
           <!-- Right-click (or its ⋯) to like it, dislike it or comment on it. -->
           <div class="pointer" role="status" [appMenu]="shownMenu()">
@@ -228,21 +262,23 @@ export const WRITE_LAUNCH =
             <p>{{ failure() }}</p>
           </div>
         } @else if (!view()) {
-          <div class="state"><span class="spin" aria-hidden="true"></span> Looking for the app…</div>
+          <div class="state"><span class="spin" aria-hidden="true"></span> {{ own() ? 'Putting the app together…' : 'Looking for the app…' }}</div>
         } @else if (view()?.error) {
           <div class="state empty-state">
             <span class="glyph"><app-icon name="file" [size]="20" /></span>
-            <h2>No way to run the app yet</h2>
+            <h2>{{ apart() ? 'No app of the project’s own' : 'No way to run the app yet' }}</h2>
             <p>{{ view()?.error }}</p>
-            <button type="button" class="btn primary" (click)="askForLaunch()"><app-icon name="sparkle" [size]="14" /> Ask Claude to write it</button>
+            @if (!apart()) {
+              <button type="button" class="btn primary" (click)="askForLaunch()"><app-icon name="sparkle" [size]="14" /> Ask Claude to write it</button>
+            }
           </div>
         } @else if (toConfirm()) {
           <div class="state empty-state">
             <span class="glyph"><app-icon name="terminal" [size]="20" /></span>
             <h2>{{ view()?.run ? 'The launch file changed' : 'New commands to start' }}</h2>
             <p>
-              You have not started these in this project before. They run on this Mac as you, in the workflow's worktree, after any install its
-              folders need.
+              You have not started these in this project before. They run on this Mac as you, in {{ own() ? 'a worktree of the app’s own' : 'the workflow’s worktree' }}, after any
+              install its folders need.
             </p>
             <pre class="tail commands">{{ commandText() }}</pre>
             <div class="confirm">
@@ -287,16 +323,20 @@ export const WRITE_LAUNCH =
           <div class="state empty-state">
             <span class="glyph"><app-icon name="monitor" [size]="20" /></span>
             <h2>The app is not running</h2>
-            <p>Its servers start in the workflow's worktree.</p>
+            <p>{{ own() ? 'It runs the changes of the workflows you put in it, together.' : 'Its servers start in the workflow’s worktree.' }}</p>
             <button type="button" class="btn primary" (click)="start()"><app-icon name="play" [size]="14" /> Start</button>
           </div>
         }
       </div>
       <ng-template dockTab="chat" fill>
-        <app-docked-chat [projectId]="projectId()" [chatId]="chatId()" view="app" [selection]="selectionName()" [intro]="intro" (ask)="askAbout()" />
+        @if (own()) {
+          <app-beside [projectId]="projectId()" [selection]="selectionName()" [intro]="intro" [offers]="offers()" (ask)="askAbout()" (shown)="takeOffer($event)" (dismissed)="dropOffer($event)" />
+        } @else {
+          <app-docked-chat [projectId]="projectId()" [chatId]="chatId()" view="app" [selection]="selectionName()" [intro]="intro" (ask)="askAbout()" />
+        }
       </ng-template>
       <ng-template dockTab="marks">
-        <app-marks-list [markup]="markup" [touch]="!layout.desktop()" [canPicture]="canPicture" (send)="sendMarks()" (choose)="chooseMark($event)" />
+        <app-marks-list [markup]="markup" [touch]="!layout.desktop()" [canPicture]="canPicture" [recipients]="recipients()" [who]="who" (send)="sendMarks()" (choose)="chooseMark($event)" />
       </ng-template>
       <ng-template dockTab="element">
         @if (markup.on() && markup.picked().length) {
@@ -321,6 +361,13 @@ export const WRITE_LAUNCH =
     .server { width: auto; max-width: 9rem; padding-block: 3px; }
     .address { flex: 1; min-width: 3rem; max-width: 26rem; }
     .address .input { width: 100%; padding-block: 3px; font-family: var(--mono, ui-monospace, monospace); font-size: var(--fs-sm); }
+    .on-branch { flex: none; display: inline-flex; align-items: center; gap: 4px; max-width: 14rem; height: 26px; padding: 0 6px; border: 0; border-radius: var(--r-sm); background: none; color: var(--muted); font-size: var(--fs-sm); font-family: var(--mono); cursor: pointer; }
+    .on-branch:hover { background: var(--surface-2); color: var(--text); }
+    .on-branch:focus-visible { outline: none; box-shadow: 0 0 0 1px var(--accent); }
+    .on-branch .spin { flex: none; width: 12px; height: 12px; border-radius: 50%; border: 2px solid color-mix(in srgb, currentColor 30%, transparent); border-top-color: currentColor; animation: spin 0.7s linear infinite; }
+    .on-branch .ellipsis { font-size: var(--fs-xs); }
+    .changed { display: flex; align-items: center; gap: var(--s2); flex: none; padding: 6px var(--s2) 6px var(--s3); border-bottom: 1px solid var(--border); background: var(--surface); color: var(--muted); font-size: var(--fs-sm); }
+    .changed span { flex: 1; min-width: 0; }
     .btn.on { background: var(--surface-2); border-color: var(--accent); color: var(--text); }
     .app-surface { display: flex; flex-direction: column; min-width: 0; min-height: 0; outline: none; }
     .frame { flex: 1; min-height: 0; width: 100%; border: 0; background: #fff; }
@@ -359,8 +406,8 @@ export const WRITE_LAUNCH =
 })
 export class AppPage implements OnDestroy {
   readonly projectId = input.required<string>();
-  /** The workflow whose app this is. */
-  readonly chatId = input.required<string>();
+  /** The workflow whose app this is; null for the project's own, of several workflows together. */
+  readonly chatId = input<string | null>(null);
   private readonly api = inject(Api);
   private readonly live = inject(Live);
   private readonly router = inject(Router);
@@ -371,13 +418,26 @@ export class AppPage implements OnDestroy {
   protected readonly layout = inject(Layout);
   protected readonly contextMenu = inject(ContextMenu);
   private readonly bench = viewChild.required(Workbench);
-  protected readonly docked = viewChild(DockedChat);
+  private readonly dockedChat = viewChild(DockedChat);
+  private readonly beside = viewChild(Beside);
+  /** The chat docked beside the app, of the workflow or of the one open among several. */
+  protected readonly docked = computed(() => this.beside()?.docked() ?? this.dockedChat());
+  private readonly together = inject(Together);
+  private readonly branches = inject(ProjectBranches);
+  protected readonly own = computed(() => this.chatId() === null);
+  /** The workflow whose chat is beside the app; null where the project's own has none in it. */
+  private readonly talking = computed(() => this.chatId() ?? this.together.beside(this.projectId()));
   private readonly frame = viewChild<ElementRef<HTMLIFrameElement>>('frame');
   private readonly surface = viewChild<ElementRef<HTMLElement>>('surface');
   protected readonly letters = LETTERS;
   protected readonly serverState = serverState;
-  /** Mark up on the workflow's app: its tool, the person's marks, Claude's. */
-  protected readonly markup = new Markup();
+  /** Who a mark is for where it does not say: the workflow whose chat is open, else a new one. */
+  private readonly usual = computed(() => this.talking() ?? FIRST_NEW);
+  /** Mark up on the app: its tool, the person's marks, Claude's. */
+  protected readonly markup = new Markup(() => (this.own() ? this.usual() : null));
+  /** Who a mark can be for, on the project's own app. */
+  protected readonly recipients = computed(() => (this.own() ? recipients(this.together.chats(this.projectId()), this.markup.drafts()) : []));
+  protected readonly who = (mark: Mark): string => recipientOf(mark, this.recipients(), this.usual());
   protected readonly tools = TOOLS;
   protected readonly toolIcons: Record<Tool, 'pointer' | 'pin' | 'type' | 'pen' | 'arrow'> = { select: 'pointer', note: 'pin', text: 'type', pen: 'pen', arrow: 'arrow' };
   /** Whether this browser can take a picture of the page for a drawing (Chrome or Edge on a computer). */
@@ -386,7 +446,7 @@ export class AppPage implements OnDestroy {
   protected readonly intro: DockIntro = {
     icon: 'monitor',
     title: 'Talk about the app',
-    text: 'The workflow’s chat, beside its app: the app runs from its worktree, so what Claude changes shows here.',
+    text: 'The workflow’s chat, beside the app: what Claude changes shows here as it changes it.',
     hint: this.layout.desktop()
       ? 'Alt+click an element to select it; Claude sees it, and A asks about it.'
       : 'Turn on Select and tap an element; Claude sees it, and Ask about it here asks about it.',
@@ -400,7 +460,12 @@ export class AppPage implements OnDestroy {
     const loaded = this.loaded();
     return loaded?.chatId !== chatId ? null : loaded;
   });
+  /** The project cannot have an app of its own: its workflows' changes cannot be put together. */
+  protected readonly apart = computed(() => this.own() && this.view() !== null && this.view()?.together === undefined);
   protected readonly failure = signal('');
+  /** The branch the project's own app is being put on; null while it is on one. */
+  protected readonly moving = signal<string | null>(null);
+  protected readonly branchName = computed(() => this.moving() ?? this.view()?.together?.base ?? "the folder's commit");
   /** A start or a restart was held back: its commands are new to this project, and wait for the person. */
   protected readonly confirming = signal(false);
   /** The launch commands to read before they run, where there are such. */
@@ -426,6 +491,8 @@ export class AppPage implements OnDestroy {
     return picked === null ? null : elementName(picked);
   });
   protected readonly picking = signal(false);
+  /** What workflows whose chat is not open showed on the project's own app, until the person looks. */
+  protected readonly offers = signal<ReadonlyMap<string, AppShow>>(new Map());
   /** What Claude last showed on this app, and its options. */
   protected readonly shown = signal<AppShow | null>(null);
   protected readonly options = computed(() => this.shown()?.options ?? []);
@@ -463,7 +530,9 @@ export class AppPage implements OnDestroy {
   protected readonly tabs = computed<readonly DockTab[]>(() => {
     const problems = this.view()?.run?.problems.length ?? 0;
     return [
-      { id: 'chat', label: 'Chat', icon: 'chat', title: "The workflow's chat: A asks it about the selected element" },
+      this.own()
+        ? { id: 'chat', label: this.layout.wide() ? 'Workflows' : 'Chats', icon: 'chat', count: this.offers().size || undefined, title: 'The chats of the workflows in the app (J and K go through them), and which are in it' }
+        : { id: 'chat', label: 'Chat', icon: 'chat', title: "The workflow's chat: A asks it about the selected element" },
       { id: 'marks', label: 'Marks', icon: 'markup', count: this.markup.drafts().length || undefined, title: 'Your marks on the app, to send to Claude in one message, and Claude’s' },
       { id: 'element', label: 'Element', icon: 'pointer', title: 'The element selected in the app: its properties to change in Mark up, and the components it is in' },
       { id: 'log', label: 'Log', icon: 'terminal', count: problems || undefined, title: "What went wrong in the app, and its servers' output" },
@@ -472,7 +541,7 @@ export class AppPage implements OnDestroy {
 
   /** The last show the stream told of: the one before the page opened is not shown again. */
   private lastTold: object | null = inject(Live).shown()?.show ?? null;
-  /** The chats whose app this page started, once each: Stop is not undone by the page itself. */
+  /** The workflows and projects whose app this page started, once each: Stop is not undone by the page itself. */
   private readonly started = new Set<string>();
   /** The page asked of the frame, and what to do once the overlay in it answers. */
   private wanted = '/';
@@ -490,7 +559,7 @@ export class AppPage implements OnDestroy {
       const chatId = this.chatId();
       untracked(() => {
         this.reset();
-        this.markup.load(chatId);
+        this.markup.load(chatId ?? `project.${projectId}`);
         void this.load(projectId, chatId);
       });
     });
@@ -507,13 +576,16 @@ export class AppPage implements OnDestroy {
         sent: [...this.markup.sent()],
         claude: [...this.markup.claude()],
         selected: this.markup.selected(),
+        ...this.addressing(),
       };
       if (this.ready()) untracked(() => this.post(message));
     });
     effect(() => {
-      const told = this.live.apps().get(this.chatId());
+      const told = this.live.apps().get(this.chatId() ?? this.project()?.path ?? '');
       if (told !== undefined) untracked(() => this.loaded.set(told));
     });
+    // The workflow whose chat is in sight beside the project's own app: its turns end without a notification here.
+    effect(() => this.together.inSight.set(this.own() ? this.talking() : null));
     // The frame loads the page wanted once the app is shown on a port.
     effect(() => {
       const frame = this.frame()?.nativeElement;
@@ -530,17 +602,18 @@ export class AppPage implements OnDestroy {
       const path = this.project()?.path;
       if (told === null || told.surface !== 'app' || path === undefined || told.projectPath !== path || told.show === this.lastTold) return;
       this.lastTold = told.show;
-      if (told.show.chatId !== this.chatId()) return;
       const show = told.show;
-      untracked(() => this.apply(show));
+      untracked(() => this.hear(show));
     });
     // A show asked for from a chat (a click on its card).
     effect(() => {
       const chatId = this.chatId();
+      const projectId = this.projectId();
       if (this.shows.askedApp() === null) return;
       untracked(() => {
-        const show = this.shows.takeApp(chatId);
+        const show = chatId === null ? this.shows.takeSharedApp((id) => this.workspace.chat(id)?.projectId === projectId) : this.shows.takeApp(chatId);
         if (show !== null) {
+          if (chatId === null) this.together.open(projectId, show.chatId);
           this.bench().showSurface();
           this.apply(show);
         }
@@ -562,14 +635,16 @@ export class AppPage implements OnDestroy {
     effect(() => {
       const projectId = this.projectId();
       const chatId = this.chatId();
+      const own = chatId === null;
       const sight = {
         chatId,
+        beside: own ? this.talking() : null,
         server: this.view()?.run?.shown ?? '',
         path: this.path(),
         title: this.title(),
         selection: this.selection(),
         frame: this.frameSize(),
-        marks: this.markup.drafts().map(briefMark),
+        marks: this.markup.drafts().map((mark) => (own ? { ...briefMark(mark), to: this.who(mark) } : briefMark(mark))),
       };
       untracked(() => {
         if (this.told !== null && this.told !== projectId) this.sight.publish(this.told, 'app', null);
@@ -584,7 +659,53 @@ export class AppPage implements OnDestroy {
 
   ngOnDestroy(): void {
     clearInterval(this.greeting);
+    this.together.leave();
     if (this.told !== null) this.sight.publish(this.told, 'app', null);
+  }
+
+  /** On the project's own app, who marks can be for, for the note box on the page. */
+  private addressing(): Pick<Extract<ToOverlay, { kind: 'marks' }>, 'recipients' | 'recipient'> {
+    return this.own() ? { recipients: this.recipients(), recipient: this.usual() } : {};
+  }
+
+  /**
+   * What a workflow's Claude showed on its app, here in place. On the project's own app only what the workflow whose chat
+   * is open shows takes the page; what another shows is offered beside it.
+   */
+  private hear(show: AppShow): void {
+    if (this.own() ? !show.shared : show.shared === true || show.chatId !== this.chatId()) return;
+    if (!this.own() || show.chatId === this.talking()) {
+      this.dropOffer(show.chatId);
+      this.apply(show);
+      return;
+    }
+    this.offers.update((offers) => {
+      const next = new Map(offers);
+      next.delete(show.chatId);
+      return next.set(show.chatId, show);
+    });
+  }
+
+  protected dropOffer(chatId: string): void {
+    if (!this.offers().has(chatId)) return;
+    this.offers.update((offers) => new Map([...offers].filter(([id]) => id !== chatId)));
+  }
+
+  /** Shows what a workflow whose chat was not open had shown, with its chat beside it. */
+  protected takeOffer(chatId: string): void {
+    const show = this.offers().get(chatId);
+    if (show === undefined) return;
+    this.dropOffer(chatId);
+    this.talkTo(chatId);
+    this.bench().showSurface();
+    this.apply(show);
+  }
+
+  /** Opens a workflow's chat beside the project's own app. */
+  private talkTo(chatId: string): void {
+    const beside = this.beside();
+    if (beside !== undefined) beside.pick(chatId);
+    else this.together.open(this.projectId(), chatId);
   }
 
   private reset(): void {
@@ -592,6 +713,7 @@ export class AppPage implements OnDestroy {
     this.failure.set('');
     this.confirming.set(false);
     this.selection.set(null);
+    this.offers.set(new Map());
     this.shown.set(null);
     this.chosen.set(null);
     this.outlineMissing.set(false);
@@ -606,33 +728,42 @@ export class AppPage implements OnDestroy {
     this.measuring = null;
   }
 
-  private async load(projectId: string, chatId: string): Promise<void> {
+  private async load(projectId: string, chatId: string | null): Promise<void> {
+    const here = () => this.projectId() === projectId && this.chatId() === chatId;
     try {
       const view = await this.api.app(projectId, chatId);
-      if (this.chatId() !== chatId) return;
-      this.loaded.set(view);
-      if (view.run === null && view.error === null && view.servers.length > 0 && !this.started.has(chatId)) {
-        this.started.add(chatId);
-        this.loaded.set(await this.api.startApp(projectId, chatId));
+      if (!here()) return;
+      this.hearApp(view);
+      const key = chatId ?? projectId;
+      if (view.run === null && view.error === null && view.servers.length > 0 && !this.started.has(key)) {
+        this.started.add(key);
+        const running = await this.api.startApp(projectId, chatId);
+        if (here()) this.hearApp(running);
       }
     } catch (error) {
-      if (this.chatId() === chatId) this.failure.set(error instanceof Error ? error.message : String(error));
+      if (here()) this.failure.set(error instanceof Error ? error.message : String(error));
     }
   }
 
-  private async act(call: (projectId: string, chatId: string) => Promise<AppView>): Promise<void> {
+  /** The app as the hub answered it: the project's own is what the Workflows tab lists by, too. */
+  private hearApp(view: AppView): void {
+    this.loaded.set(view);
+    if (view.chatId === null) this.together.heard(this.projectId(), view);
+  }
+
+  private async act(call: (projectId: string, chatId: string | null) => Promise<AppView>): Promise<void> {
     const chatId = this.chatId();
     try {
       this.failure.set('');
-      this.started.add(chatId);
-      this.loaded.set(await call(this.projectId(), chatId));
+      this.started.add(chatId ?? this.projectId());
+      this.hearApp(await call(this.projectId(), chatId));
     } catch (error) {
       this.failure.set(error instanceof Error ? error.message : String(error));
     }
   }
 
   /** Starts or restarts, and says when the hub held it back: commands new to this project are read first. */
-  private async launch(call: (projectId: string, chatId: string) => Promise<AppView>): Promise<void> {
+  private async launch(call: (projectId: string, chatId: string | null) => Promise<AppView>): Promise<void> {
     await this.act(call);
     this.confirming.set(this.view()?.unconfirmed != null);
   }
@@ -657,6 +788,21 @@ export class AppPage implements OnDestroy {
     void this.act((projectId, chatId) => this.api.stopApp(projectId, chatId));
   }
 
+  /** Puts the project's own app on another branch: the workflows that build on it can be in it. */
+  protected onBranch(base: string): void {
+    this.moving.set(base);
+    void this.act((projectId) => this.api.setAppWorkflows(projectId, { base })).finally(() => this.moving.set(null));
+  }
+
+  /** Opens the project's branches, for the one its own app is on. */
+  protected pickBranch(): void {
+    const together = this.view()?.together;
+    if (!together?.remote) return;
+    const workflows = new Map<string, number>();
+    for (const { base, state } of together.members) if (base !== null && state !== 'folder') workflows.set(base, (workflows.get(base) ?? 0) + 1);
+    this.branches.picking.set({ projectId: this.projectId(), app: { remote: together.remote, base: together.base, workflows, choose: (name) => this.onBranch(name) } });
+  }
+
   protected showServer(name: string): void {
     this.wanted = '/';
     void this.act((projectId, chatId) => this.api.showServer(projectId, chatId, name));
@@ -668,6 +814,10 @@ export class AppPage implements OnDestroy {
     if (view === null) return;
     const shown = view.run?.shown ?? null;
     const items: MenuEntry[] = [];
+    if (view.together?.remote && !this.layout.wide()) {
+      items.push({ label: `On ${this.branchName()}: choose another`, icon: 'branch', run: () => this.pickBranch() });
+      if (view.servers.length > 0) items.push('separator');
+    }
     if (view.run !== null && view.servers.length > 1) {
       for (const name of view.servers) items.push({ label: `Show ${name}`, icon: 'monitor', checked: name === shown, run: () => this.showServer(name) });
       items.push('separator');
@@ -676,7 +826,7 @@ export class AppPage implements OnDestroy {
     if (origin !== '') items.push({ label: 'Open in a new tab', icon: 'open', run: () => void window.open(`${origin}${this.path()}`, '_blank', 'noopener') });
     if (this.running()) {
       items.push({ label: 'Restart', icon: 'refresh', run: () => this.restart() }, { label: 'Stop', icon: 'stop', run: () => this.stop() });
-    } else {
+    } else if (view.servers.length > 0) {
       items.push({ label: 'Start', icon: 'play', run: () => this.start() });
     }
     this.contextMenu.toggle(items, button);
@@ -697,9 +847,13 @@ export class AppPage implements OnDestroy {
     this.go(this.path());
   }
 
-  /** Says hello to the overlay in the page as it loads, until it answers: only then does it talk. */
+  /**
+   * Says hello to the overlay in the page as it loads, until it answers: only then does it talk. A page the app loaded
+   * by itself (its dev server's reload after a change, a link) is a new one, whose overlay has not heard it yet.
+   */
   protected greet(): void {
     clearInterval(this.greeting);
+    this.ready.set(false);
     let tries = 0;
     const hello = () => {
       if (this.ready() || ++tries > 40) {
@@ -768,6 +922,9 @@ export class AppPage implements OnDestroy {
       case 'note':
         this.markup.note(message.id, message.note);
         break;
+      case 'to':
+        this.markup.give(message.id, message.to);
+        break;
       case 'change':
         this.markup.change(
           message.targets.map((one) => this.inProject(one)),
@@ -810,7 +967,7 @@ export class AppPage implements OnDestroy {
     // Mark up as it was, with its marks: a page loaded anew finds them again by their elements.
     const markup = this.markup;
     this.markup.picked.set([]);
-    this.post({ source: 'schematic', kind: 'marks', drafts: [...markup.drafts()], sent: [...markup.sent()], claude: [...markup.claude()], selected: markup.selected() });
+    this.post({ source: 'schematic', kind: 'marks', drafts: [...markup.drafts()], sent: [...markup.sent()], claude: [...markup.claude()], selected: markup.selected(), ...this.addressing() });
     if (markup.on()) this.post({ source: 'schematic', kind: 'markup', on: true, tool: markup.tool() });
   }
 
@@ -850,7 +1007,7 @@ export class AppPage implements OnDestroy {
     const show = this.shown();
     if (show === null || index === null) return;
     if (index !== this.chosen()) this.choose(index);
-    this.draft(buildOption(show, index));
+    this.draft(buildOption(show, index), show.chatId);
   }
 
   /** Where a reaction to a show, or to one of its options, is kept: the same show shown again keeps it. */
@@ -887,7 +1044,8 @@ export class AppPage implements OnDestroy {
     if (was === reaction) return;
     this.reactions.update((now) => new Map(now).set(key, reaction));
     this.unsent.set('');
-    const chatId = this.chatId();
+    // To the workflow that showed it, also where another's chat is open.
+    const chatId = show.chatId;
     this.workspace.sending(chatId);
     try {
       await this.api.send(chatId, reactTo(show, reaction, index));
@@ -906,7 +1064,7 @@ export class AppPage implements OnDestroy {
   /** Puts what Claude showed, or one of its options, into the box of the workflow's chat, for the person to say more. */
   private comment(index: number | null): void {
     const show = this.shown();
-    if (show !== null) this.draft(commentOn(show, index));
+    if (show !== null) this.draft(commentOn(show, index), show.chatId);
   }
 
   protected setPicking(on: boolean): void {
@@ -925,35 +1083,57 @@ export class AppPage implements OnDestroy {
     this.draft(aboutElement(picked, this.path()));
   }
 
-  private draft(text: string): void {
+  /**
+   * Puts words into the box of the workflow's chat, in the dock. On the project's own app that is the chat open, or that
+   * of `chatId`, which opens; with no workflow in it, a new one starts with them.
+   */
+  private draft(text: string, chatId: string | null = null): void {
     this.bench().show('chat');
+    if (this.own()) {
+      const to = chatId ?? this.talking();
+      if (to === null) {
+        void this.together.start(this.projectId(), text).catch((error: unknown) => this.notice.set(error instanceof Error ? error.message : String(error)));
+        return;
+      }
+      this.talkTo(to);
+      // Its chat may still have to take the place of another, or of the list.
+      afterNextRender(() => this.docked()?.draft(text), { injector: this.injector });
+      return;
+    }
     const docked = this.docked();
     if (docked !== undefined) docked.draft(text);
     else afterNextRender(() => this.docked()?.draft(text), { injector: this.injector });
   }
 
-  /** A component's file in the workflow's files, at its line. */
+  /** Where a component's file opens: in the workflow whose chat is beside the app, else in the project. */
+  private scope(): string[] {
+    const chatId = this.talking();
+    return chatId === null ? ['/p', this.projectId()] : ['/c', chatId];
+  }
+
+  /** A component's file, at its line. */
   protected openFile(component: OverlayComponent): void {
     if (component.file === null) return;
-    void this.router.navigate(['/c', this.chatId(), 'files'], { queryParams: { path: component.file, line: component.line } });
+    void this.router.navigate([...this.scope(), 'files'], { queryParams: { path: component.file, line: component.line } });
   }
 
   /** A component's file on the schema: the sheet that holds it, with its part lit. */
   protected async showOnMap(component: OverlayComponent): Promise<void> {
-    const chatId = this.chatId();
+    const chatId = this.talking();
     if (component.file === null) return;
     const base = `/api/projects/${this.projectId()}/map/`;
     try {
       const states = (await (await fetch(`${base}states`)).json()) as { current?: string };
       const state = states.current ?? 'working';
       const answer = await fetch(`${base}states/${encodeURIComponent(state)}/point?name=${encodeURIComponent(component.file)}`);
-      const show = answer.ok ? mapShowOf((await answer.json()) as Pointing, state, chatId) : null;
+      const show = answer.ok ? mapShowOf((await answer.json()) as Pointing, state, chatId ?? '') : null;
       if (show === null) {
         this.notice.set(`${component.file} is not on the schema: scan the project, or look for its folder there.`);
         return;
       }
-      this.shows.ask(show);
-      void this.router.navigate(['/c', chatId, 'schema']);
+      // A project's own schema takes no shows: it opens, without the part lit.
+      if (chatId !== null) this.shows.ask(show);
+      void this.router.navigate([...this.scope(), 'schema']);
     } catch {
       this.notice.set('The schema could not be reached.');
     }
@@ -975,10 +1155,26 @@ export class AppPage implements OnDestroy {
     if ((event.key === 'a' || event.key === 'A') && this.selection() !== null) {
       event.preventDefault();
       this.askAbout();
+    } else if (this.own() && !event.shiftKey && (event.key === 'j' || event.key === 'k')) {
+      event.preventDefault();
+      this.nextChat(event.key === 'j' ? 1 : -1);
     } else if (event.key === 'Escape' && this.selection() !== null) {
       event.preventDefault();
       this.clearSelection();
     }
+  }
+
+  /** The chat of the next workflow in the project's own app, or of the one before. */
+  private nextChat(by: 1 | -1): void {
+    this.bench().show('chat');
+    const beside = this.beside();
+    const step = (tab: Beside | undefined) => {
+      tab?.step(by);
+      // A chat that opens takes the keys into its box, a moment after it is drawn: the next J or K is the page's.
+      afterNextRender(() => setTimeout(() => this.surface()?.nativeElement.focus({ preventScroll: true })), { injector: this.injector });
+    };
+    if (beside !== undefined) step(beside);
+    else afterNextRender(() => step(this.beside()), { injector: this.injector });
   }
 
   private clearSelection(): void {
@@ -1093,7 +1289,8 @@ export class AppPage implements OnDestroy {
   }
 
   /**
-   * Sends the marks to the workflow's chat, in one message the hub words: where each is on the page now, and with a
+   * Sends the marks to the workflow's chat, in one message the hub words (on the project's own app one to each workflow
+   * they are for, those for a new one starting it): where each is on the page now, and with a
    * drawing (or the camera on) a picture of the page, for which the browser asks to share this tab. A browser that
    * cannot takes the person's own screenshot instead, where they gave one. Without either the marks go in words alone,
    * and the Marks tab says so: before Send where the browser cannot, after it (staying in sight) where the share failed.
@@ -1102,7 +1299,8 @@ export class AppPage implements OnDestroy {
     const markup = this.markup;
     const drafts = markup.drafts();
     if (drafts.length === 0 || markup.sending()) return;
-    const chatId = this.chatId();
+    const [projectId, chatId] = [this.projectId(), this.chatId()];
+    const here = () => this.projectId() === projectId && this.chatId() === chatId;
     markup.sending.set(true);
     markup.fault.set('');
     try {
@@ -1120,20 +1318,63 @@ export class AppPage implements OnDestroy {
           without = error instanceof DOMException && error.name === 'NotAllowedError' ? 'the tab was not shared.' : error instanceof Error ? error.message : String(error);
         }
       }
-      this.workspace.sending(chatId);
       const image = picture !== undefined ? { picture } : shot !== null ? { screenshot: screenshotBase64(shot) } : {};
-      await this.api.sendMarkup(chatId, { path: this.path(), title: this.title(), frame: this.frameSize(), marks, ...image });
-      if (this.chatId() !== chatId) return;
-      markup.markSent(marks);
+      const page = { path: this.path(), title: this.title(), frame: this.frameSize(), ...image };
+      if (chatId !== null) {
+        this.workspace.sending(chatId);
+        await this.api.sendMarkup(chatId, { ...page, marks });
+        if (!here()) return;
+        markup.markSent(marks);
+      } else {
+        const failed = await this.sendEach(projectId, marks, page, here);
+        if (!here()) return;
+        if (failed !== '') {
+          markup.fault.set(failed);
+          this.bench().show('marks');
+          return;
+        }
+      }
       if (without !== '') markup.fault.set(`Sent without a picture: ${without}`);
       this.bench().show(without === '' ? 'chat' : 'marks');
     } catch (error) {
-      if (this.chatId() === chatId) {
+      if (here()) {
         markup.fault.set(`Not sent: ${error instanceof Error ? error.message : String(error)}`);
         this.bench().show('marks');
       }
     } finally {
       markup.sending.set(false);
     }
+  }
+
+  /**
+   * Sends the marks on the project's own app, each to the workflow it is for, and opens the chat of the first of them
+   * unless one of theirs is open. Those whose workflow could not take them stay to send; says which, and why.
+   */
+  private async sendEach(projectId: string, marks: readonly Mark[], page: Omit<MarkupSend, 'marks'>, here: () => boolean): Promise<string> {
+    const label = new Map(this.recipients().map((one) => [one.id, one.label]));
+    const open = this.talking();
+    const sent: Mark[] = [];
+    const failed: string[] = [];
+    for (const group of byRecipient(marks, this.who)) {
+      let to = group.to;
+      try {
+        if (isNew(to)) {
+          to = (await this.together.start(projectId)).id;
+          // It is there now: where its marks do not reach it, they are its own to send again.
+          if (here()) for (const mark of group.marks) this.markup.give(mark.id, to);
+        }
+        this.workspace.sending(to);
+        await this.api.sendMarkup(to, { ...page, marks: group.marks.map(({ to: _, ...mark }) => mark), shared: true });
+        sent.push(...group.marks.map((mark) => ({ ...mark, to })));
+      } catch (error) {
+        const why = error instanceof Error ? error.message : String(error);
+        failed.push(`${isNew(group.to) ? 'a new workflow' : `“${label.get(group.to) ?? 'the workflow'}”`}: ${why}`);
+      }
+    }
+    if (!here()) return '';
+    if (sent.length > 0) this.markup.markSent(sent);
+    const first = sent[0]?.to;
+    if (first !== undefined) this.talkTo(sent.some((mark) => mark.to === open) && open !== null ? open : first);
+    return failed.length === 0 ? '' : `Not sent to ${failed.join('; ')}`;
   }
 }

@@ -114,8 +114,8 @@ export class Live {
       this.github.update((all) => new Map(all).set(projectPath, github));
     });
     source.addEventListener('app', (message) => {
-      const { chatId, app } = JSON.parse((message as MessageEvent).data) as { chatId: string; app: AppView };
-      this.apps.update((all) => new Map(all).set(chatId, app));
+      const { projectPath, chatId, app } = JSON.parse((message as MessageEvent).data) as { projectPath: string; chatId: string | null; app: AppView };
+      this.apps.update((all) => new Map(all).set(chatId ?? projectPath, app));
     });
     source.addEventListener('chain', (message) => {
       this.chain.set((JSON.parse((message as MessageEvent).data) as { chain: Chain }).chain);
@@ -123,6 +123,8 @@ export class Live {
     source.addEventListener('show', (message) => {
       const { projectPath, surface, show } = JSON.parse((message as MessageEvent).data) as Shown;
       this.shown.set({ projectPath, surface, show } as Shown);
+      // Shown on the project's own app, it is not in the workflow's App view: that one gets no dot for it.
+      if (surface === 'app' && show.shared) return;
       this.lastShows.update((last) => new Map(last).set(`${show.chatId} ${surface}`, Date.now()));
     });
     source.addEventListener('event', (message) => {

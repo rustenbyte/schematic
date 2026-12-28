@@ -2,7 +2,7 @@ import { mkdir } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { Acceptance } from './accept.ts'
 import { AppProxy } from './app-proxy.ts'
-import { Apps, appSurface } from './apps.ts'
+import { Apps, appSurface, ownInSight } from './apps.ts'
 import { Markups } from './markup.ts'
 import { Chains } from './chains.ts'
 import { Chats } from './chats.ts'
@@ -18,6 +18,7 @@ import { Speech } from './speech.ts'
 import { Store } from './store.ts'
 import { Surfaces } from './surfaces.ts'
 import { Tmux } from './tmux.ts'
+import { Together } from './together.ts'
 import { Web } from './web.ts'
 
 const config = loadConfig()
@@ -35,8 +36,13 @@ surfaces.register(filesSurface(new ProjectFiles()))
 const github = new GitHub(config)
 surfaces.register(githubSurface(github))
 // Each chat's app, run in its worktree and shown on a port of its own (never the hub's origin).
-const apps = new Apps((id) => chats.get(id), store, new Markups(config.dataDir))
-apps.follow(chats)
+// A project has one of its own too, of several workflows' changes together, in a worktree nobody works in.
+const together = new Together(chats, store)
+const apps = new Apps((id) => chats.get(id), store, new Markups(config.dataDir), together)
+// The projects' own take their workflows' changes in while they run, and stop once nobody has them in sight.
+const ownSeen = (path: string) => site.watched() && ownInSight(surfaces.seen(path, 'app'))
+apps.follow(chats, ownSeen)
+together.follow(chats, (path) => apps.runsOwn(path), ownSeen)
 surfaces.register(appSurface(apps))
 const proxy = new AppProxy(config, apps)
 apps.useSlots(await proxy.listen())
@@ -74,6 +80,7 @@ const shutdown = () => {
   maps.close()
   speech.close()
   github.close()
+  together.close()
   apps.close()
   proxy.close()
   web.close()

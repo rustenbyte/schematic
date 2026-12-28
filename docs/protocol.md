@@ -187,6 +187,13 @@ surface is not open. A bad request answers 400 `{error}`; so does a surface ther
   sent lately in full, open or not: its line, then each of its elements as a selection is told. The hub always allows
   `app_show` and `app_view`.
 
+  While the person has the project's own app in sight (`chatId` null) and the asking chat's changes are in it, `show`
+  goes there: the app is first brought up to the worktrees as they are, the show has `shared: true`, and `text` says so,
+  and says when another workflow's chat is open beside it, where the person is offered the show rather than shown it. A
+  chat whose changes are not in it shows on its own app, and `text` says why they are not. That sight has `beside` (the
+  chat open beside the app) and a `to` on each mark (the chat it is for); `text` tells the branch, whose changes run in
+  it, whether the asking chat's are among them, and only the marks for that chat.
+
 `POST /link/:chat/show` and `GET /link/:chat/sight` are the map's: the plugin a chat started with before the other
 surfaces asks there.
 
@@ -393,26 +400,42 @@ too: no card hears it, and the next hub has no work to tell.
 | `POST /api/projects/:id/map/scan`, `POST /api/projects/:id/map/scan/stop` | start or stop the project's scan |
 | `POST /api/projects/:id/map/commit` | `{sha}`: scans that commit for the schema unless the engine has it (`schematic scan --revision`), answering once it is: a branch looked at on the project's page is drawn as its state |
 | `GET /api/projects/:id/map/states…`, `GET /api/projects/:id/map/compare…` | the sheets, as `schematic.api` answers them, from the engine |
-| `PUT /api/projects/:id/:surface/sight`, `DELETE /api/projects/:id/:surface/sight` | what the person has in sight on a surface; none once they leave it. The map: `{state, base, sheet, sheetTitle, level, selected, parts, flow}`. The files: `{path, line, end, visible: [first, last]}` (`path` null with no file open). The app: `{chatId, server, path, title, selection, frame, marks}`. GitHub: `{view, milestone, project, query, selected: {number, title, kind, state}, visible: [{number, title, state}]}` (`milestone` and `project` as `{number, title}`, or null) |
+| `PUT /api/projects/:id/:surface/sight`, `DELETE /api/projects/:id/:surface/sight` | what the person has in sight on a surface; none once they leave it. The map: `{state, base, sheet, sheetTitle, level, selected, parts, flow}`. The files: `{path, line, end, visible: [first, last]}` (`path` null with no file open). The app: `{chatId, beside, server, path, title, selection, frame, marks}` (`chatId` null on the project's own, whose marks each have a `to`). GitHub: `{view, milestone, project, query, selected: {number, title, kind, state}, visible: [{number, title, state}]}` (`milestone` and `project` as `{number, title}`, or null) |
 
 ### The app
 
 | | |
 | --- | --- |
-| `GET /api/projects/:id/app?chat=` | `{chatId, workdir, servers, error, print, unconfirmed, run}`: the chat's app. `servers` are the names its launch file gives, `error` why it gives none; `print` names the launch file's commands as they are now, and `unconfirmed` lists them, a line each, while the person has not started them in this project before (else null); `run` is null when it is not running, else `{servers: [{name, cwd, port, state, code, output}], shown, slot, problems: [{at, kind, text}], startedAt}` |
-| `POST /api/projects/:id/app/start`, `…/restart`, `…/stop` | with `{chat}`: runs the chat's app (unless it runs), runs it anew, or stops it; answers the app. Commands that are `unconfirmed` start only with `{chat, print}`, the print of the commands the person was shown: without it, or with one the launch file no longer has, nothing starts or stops, and the app answered says which commands wait |
+| `GET /api/projects/:id/app?chat=` | `{chatId, workdir, servers, error, print, unconfirmed, run, together?}`: the chat's app, or without `chat` the project's own (`chatId` null, below). `servers` are the names its launch file gives, `error` why it gives none; `print` names the launch file's commands as they are now, and `unconfirmed` lists them, a line each (`<a free port>` where the hub puts one), while the person has not started them in this project before (else null); `run` is null when it is not running, else `{servers: [{name, cwd, port, state, code, output}], shown, slot, problems: [{at, kind, text}], startedAt}` |
+| `POST /api/projects/:id/app/start`, `…/restart`, `…/stop` | with `{chat}` (none for the project's own): runs the app (unless it runs), runs it anew, or stops it; answers the app. Commands that are `unconfirmed` start only with `{chat, print}`, the print of the commands the person was shown: without it, or with one the launch file no longer has, nothing starts or stops, and the app answered says which commands wait |
 | `POST /api/projects/:id/app/server` | with `{chat, server}`: shows that server of the app on its slot |
-| `POST /api/chats/:id/markup` | `{path, title, frame, marks, picture?, screenshot?}`: the person's marks on the chat's app, sent. Up to 20 marks (`{id, n, kind, note, targets, changes, anchor, points, box, shape, path}`, as the overlay has them); `picture` a PNG, JPEG or WebP in base 64 (up to 8 MiB), known by its bytes: the app's frame as the browser took it; or instead `screenshot`, the same but taken by the person, where the browser takes none. The hub keeps the picture in `shots/<chat>` of its data (the chat's newest 12, gone when it is archived; claude starts allowed to read that folder, `Read(//<folder>/**)` in `--allowedTools`, so it reads them without asking; a folder added with `--add-dir` would ask the person to trust it at every start) and the last five sends in memory, for `sight?mark=`, then queues one message, as the person's: `Marked up on the app, <path> (<w>×<h>):`, a line for each mark, the picture's file (`Picture:`, or `Screenshot:` with its size, whose pixels are not the frame's), or with a drawing and neither that it is in words alone, and that moves and drawings are by hand: what they mean counts, not their pixels. Answers the chat |
+| `PUT /api/projects/:id/app/workflows` | `{base?, workflows?}`: the branch the project's own app is on (any of its `remote`'s, by its name there), and the chats whose changes it runs, in their order; answers the app |
+| `POST /api/chats/:id/markup` | `{path, title, frame, marks, picture?, screenshot?, shared?}`: the person's marks on the chat's app, sent (`shared`: made on the project's own app, and the message says whose changes ran in it too). Up to 20 marks (`{id, n, kind, note, targets, changes, anchor, points, box, shape, path}`, as the overlay has them); `picture` a PNG, JPEG or WebP in base 64 (up to 8 MiB), known by its bytes: the app's frame as the browser took it; or instead `screenshot`, the same but taken by the person, where the browser takes none. The hub keeps the picture in `shots/<chat>` of its data (the chat's newest 12, gone when it is archived; claude starts allowed to read that folder, `Read(//<folder>/**)` in `--allowedTools`, so it reads them without asking; a folder added with `--add-dir` would ask the person to trust it at every start) and the last five sends in memory, for `sight?mark=`, then queues one message, as the person's: `Marked up on the app, <path> (<w>×<h>):`, a line for each mark, the picture's file (`Picture:`, or `Screenshot:` with its size, whose pixels are not the frame's), or with a drawing and neither that it is in words alone, and that moves and drawings are by hand: what they mean counts, not their pixels. Answers the chat |
 
 A chat's app is what `.claude/launch.json` in its worktree names (the file Claude Code's desktop app reads, comments
 allowed): each configuration with `runtimeExecutable` and `runtimeArgs`, or `program` and `args` (run with node), in
 `cwd` (a folder of the project). `url`-only configurations are left out. Each server gets a free port in `PORT`, also
-put in place of a `--port` or `-p` in its arguments unless `autoPort` is false, and each other server's port in
-`PORT_<NAME>` (its name upper-cased, other characters `_`), with its `env` on top. A folder with `package-lock.json`
-and no `node_modules` gets `npm ci` first, one with `uv.lock` and no `.venv` `uv sync --locked`. A server is
-`installing`, `starting`, `running` once its port answers (within 120 s) or `exited` with its `code`; `output` is its
-last 200 lines. Each runs under a watchdog in a process group of its own, which ends the group when the hub goes. The
-app stops when its chat stops or is archived.
+put in place of a `--port` or `-p` in its arguments, unless `autoPort` is false (then it keeps its `port`, but not in a
+project's own app, which runs beside the chats' and takes free ones only), and each other server's port in `PORT_<NAME>`
+(its name upper-cased, other characters `_`), with its `env` on top. A folder with `package-lock.json` and no
+`node_modules` gets `npm ci` first, one with `uv.lock` and no `.venv` `uv sync --locked`. A server is `installing`,
+`starting`, `running` once its port answers (within 120 s) or `exited` with its `code`; `output` is its last 200 lines.
+Each runs under a watchdog in a process group of its own, which ends the group when the hub goes. The app stops when its
+chat stops or is archived.
+
+A project's **own app** runs the changes of several chats together (`together.ts`), in a detached worktree nobody works
+in, `.claude/worktrees/project-app`. `together` is `{base, remote, members}`: the branch it is on (null: the folder's
+own commit, where there is no remote), the remote any of whose branches it can be on, and each chat of the project as
+`{chatId, state, chosen, base, files, with, several?}`. `state` is `in`; `out` (not chosen); `conflicts` (left out, over
+`files`, with the chat `with`, or null: the branch itself, or with `several` the others only together); `elsewhere` (it
+builds on another branch); `away` (its worktree is put away); or `folder` (it has none). Each chat's changes, committed
+or not, are taken as a commit in git's own store through a copy of its index, so its worktree is only read, and merged
+one after another onto the branch with `git merge-tree`; the worktree is then set to the result, and git writes only the
+files that differ. That is done after a tool of a chat in it ran and at its turn's end, every 5 s while the app is in
+sight, and before a show, while the app runs. In the middle of a merge or a rebase a chat stays in it as it was. A
+lockfile that changed is installed again and the servers started again, and so is a changed launch file, whose commands
+wait for the person as any. The app stops once its chats have stopped and nobody had it in sight for ten minutes. A
+project that is no git repository of its own has none: `error` says so, and there is no `together`.
 
 A running app is shown on a **slot**, a port of the hub's own (`appPorts`, by default 4410–4419), so it has an origin
 of its own and nothing in it can reach the hub's API. A slot checks the person as the hub does, forwards to the shown
@@ -429,17 +452,18 @@ each to the other's origin only, and the overlay only after the workbench's `hel
 Mark up is a second script, `/__schematic/markup.js` (`web/src/overlay/markup.ts`, served the same way), which the
 overlay loads with `import()` the first time it is wanted and lends its own helpers to, so it imports nothing. The
 overlay hears the pointer, the mouse and the keys at the window first (its script runs before the app's): with Mark up
-on, the app hears none of them, and the wheel still scrolls. The workbench sends `markup {on, tool}` (`select`,
-`note`, `text`, `pen`, `arrow`), `marks {drafts, sent, claude, selected}` (the page draws them and previews what the
-drafts change: a move as the `translate` property, a style as an inline `!important` one, a text in its own text node,
-each put back as it was when the mark goes), `key {key}` (a key of the page's heard by the workbench), `measure` and
-`focus {id}`. The overlay sends `picked {selection, design}` (what Select has, and how the first is drawn), `mark
-{mark}` (a new one, kept), `note {id, note}`, `change {targets, pin, changes}` (moved, resized, its text rewritten),
-`chose {id}` (a pin clicked), `key {key}` (a key of the workbench's pressed in the page), `measured {boxes, viewport}`
-and `palette {swatches}` (the custom properties on its root that are colours). A mark is anchored to an element (its
-selector, and points from its corner), so it follows the page as it scrolls and is found again after a reload. The
-overlay's timers run only while something is outlined; it hears a new route from the Navigation API where the browser
-has it.
+on, the app hears none of them, and the wheel still scrolls. The workbench sends `markup {on, tool}` (`select`, `note`,
+`text`, `pen`, `arrow`), `marks {drafts, sent, claude, selected, recipients?, recipient?}` (on a project's own app
+`recipients` are who a mark can be for, `{id, label}` each, and `recipient` who a new one is for: the note box asks; the
+page draws them and previews what the drafts change: a move as the `translate` property, a style as an inline
+`!important` one, a text in its own text node, each put back as it was when the mark goes), `key {key}` (a key of the
+page's heard by the workbench), `measure` and `focus {id}`. The overlay sends `picked {selection, design}` (what Select
+has, and how the first is drawn), `mark {mark}` (a new one, kept), `note {id, note}`, `to {id, to}` (given to another
+workflow), `change {targets, pin, changes}` (moved, resized, its text rewritten), `chose {id}` (a pin clicked), `key
+{key}` (a key of the workbench's pressed in the page), `measured {boxes, viewport}` and `palette {swatches}` (the custom
+properties on its root that are colours). A mark is anchored to an element (its selector, and points from its corner),
+so it follows the page as it scrolls and is found again after a reload. The overlay's timers run only while something is
+outlined; it hears a new route from the Navigation API where the browser has it.
 
 A drawing (or Send with its camera on) comes with a picture of the page: the browser shares the tab (`getDisplayMedia`
 with `preferCurrentTab`), Region Capture crops it to the app's frame (`CropTarget`, which refuses any tab but this
@@ -448,7 +472,8 @@ browser has no Region Capture (Safari, Firefox, a phone), Marks says the drawing
 of the person's own instead: pasted into an editable box of its own (Safari fires a paste only there), dropped on the
 tab, or picked. It goes as `screenshot`, and the message tells Claude it is theirs.
 
-The stream sends `app` (`{projectPath, chatId, app}`) when a chat's app changes, at most every 400 ms.
+The stream sends `app` (`{projectPath, chatId, app}`) when a chat's app changes, or the project's own (`chatId` null), at
+most every 400 ms.
 
 ### GitHub
 
@@ -501,7 +526,7 @@ The stream sends:
   `map` `{chatId, state, sheet, level, parts, wires, note, elements, at}`, in the `files` `{chatId, path, line, end,
   note, at}`, on `github` `{chatId, view, milestone, project, lit: [{number, title}], where, note, at}`, on the `app`
   `{chatId, path, selector, note, options, at}`;
-- `app` (`{projectPath, chatId, app}`) when a chat's app changes;
+- `app` (`{projectPath, chatId, app}`) when a chat's app changes, or with `chatId` null the project's own;
 - `chain` (`{chain}`, as `GET …/chains` lists it) when a chain changes, a step's request comes or goes, a running
   chain is looked at, or a draft is put in another's place (the one replaced);
 - with `chat=`, that chat's `event` messages (each with `id: seq`, so `Last-Event-ID` resumes) and its `delta`

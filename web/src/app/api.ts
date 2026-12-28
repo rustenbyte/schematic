@@ -368,13 +368,29 @@ export type AppServer = { name: string; cwd: string; port: number; state: AppSer
 export type AppProblem = { at: number; kind: 'console' | 'request'; text: string };
 /** A chat's app while it runs: its servers, the one shown, and the hub's port it is shown on (null: none free). */
 export type AppRun = { servers: AppServer[]; shown: string; slot: number | null; problems: AppProblem[]; startedAt: number };
+/** How a workflow is in a project's own app (the hub's `Member`): whether the person chose it, and why its changes are not in it. */
+export type InApp = {
+  chatId: string;
+  state: 'in' | 'out' | 'conflicts' | 'elsewhere' | 'away' | 'folder';
+  chosen: boolean;
+  /** The branch it builds on. */
+  base: string | null;
+  /** Where it conflicts, and with which workflow: null for the branch itself, or (`several`) for the others together. */
+  files: string[];
+  with: string | null;
+  several?: true;
+};
+/** A project's own app as its workflows make it: the branch it is on, those it could be on, and each workflow, the chosen first. */
+export type TogetherView = { base: string | null; remote: string | null; members: InApp[] };
 /**
- * A chat's app: the servers its `.claude/launch.json` names (or why it names none), and its run. `unconfirmed` lists
+ * A chat's app, or with `chatId` null the project's own, which runs its workflows' changes together (`together`; none
+ * where the project cannot have one): the servers its `.claude/launch.json` names (or why it names none), and its run. `unconfirmed` lists
  * the launch file's commands while the person has not started them in this project before, and `print` names them:
  * such commands start only when the person asks with their print, from where they are shown.
  */
 export type AppView = {
-  chatId: string;
+  chatId: string | null;
+  together?: TogetherView;
   workdir: string;
   servers: string[];
   error: string | null;
@@ -386,15 +402,17 @@ export type AppView = {
 export type AppOption = { label: string; css: string; component: string | null };
 /**
  * What a chat's Claude showed on its app: a page to open, an element to outline, marks of its own (none in a show
- * from before there were), options to try.
+ * from before there were), options to try; `shared` where it showed it on the project's own app.
  */
-export type AppShow = { chatId: string; path: string | null; selector: string | null; note: string; marks?: ClaudeMark[]; options: AppOption[]; at: number };
+export type AppShow = { chatId: string; shared?: true; path: string | null; selector: string | null; note: string; marks?: ClaudeMark[]; options: AppOption[]; at: number };
 /**
  * What the person has in sight on the app, for Claude: whose app, which server and page, the element selected, and
- * the frame's size in CSS pixels (the width the app lays itself out for).
+ * the frame's size in CSS pixels (the width the app lays itself out for). On a project's own app (`chatId` null)
+ * `beside` is the workflow whose chat is open beside it, and each mark says who it is for (`to`).
  */
 export type AppSight = {
-  chatId: string;
+  chatId: string | null;
+  beside: string | null;
   server: string;
   path: string;
   title: string;
@@ -404,8 +422,8 @@ export type AppSight = {
   marks: Mark[];
 };
 /** The person's marks, sent: the page, the frame's size, and the picture of a drawing (WebP or PNG, in base 64). */
-/** Marks to send, with a picture of the page the browser took, or where it takes none a screenshot of the person's own. */
-export type MarkupSend = { path: string; title: string; frame: { width: number; height: number } | null; marks: Mark[]; picture?: string; screenshot?: string };
+/** Marks to send (`shared`: made on the project's own app), with a picture of the page the browser took, or where it takes none a screenshot of the person's own. */
+export type MarkupSend = { path: string; title: string; frame: { width: number; height: number } | null; marks: Mark[]; picture?: string; screenshot?: string; shared?: true };
 
 /** What a chat's Claude showed, as the stream tells it: on which surface, in which project. */
 export type Shown = { projectPath: string } & (
@@ -632,18 +650,22 @@ export class Api {
   editGitHub(projectId: string, number: number, change: GitHubEdit) {
     return this.call<GitHubView>('POST', `/api/projects/${projectId}/github/items/${number}`, change);
   }
-  /** A chat's app: what its launch file names, and how its servers are doing (the stream brings the changes). */
-  app(projectId: string, chatId: string) {
-    return this.call<AppView>('GET', `/api/projects/${projectId}/app?chat=${encodeURIComponent(chatId)}`);
+  /** A chat's app, or the project's own (`chatId` null): what its launch file names, and how its servers are doing (the stream brings the changes). */
+  app(projectId: string, chatId: string | null) {
+    return this.call<AppView>('GET', `/api/projects/${projectId}/app${chatId === null ? '' : `?chat=${encodeURIComponent(chatId)}`}`);
+  }
+  /** Sets the workflows whose changes the project's own app runs, in their order, or the branch it is on. */
+  setAppWorkflows(projectId: string, change: { base?: string; workflows?: readonly string[] }) {
+    return this.call<AppView>('PUT', `/api/projects/${projectId}/app/workflows`, change);
   }
   /** Starts the app. Commands the person has not started before start only with `print`: they read them first. */
-  startApp(projectId: string, chatId: string, print?: string) {
+  startApp(projectId: string, chatId: string | null, print?: string) {
     return this.call<AppView>('POST', `/api/projects/${projectId}/app/start`, { chat: chatId, print });
   }
-  restartApp(projectId: string, chatId: string, print?: string) {
+  restartApp(projectId: string, chatId: string | null, print?: string) {
     return this.call<AppView>('POST', `/api/projects/${projectId}/app/restart`, { chat: chatId, print });
   }
-  stopApp(projectId: string, chatId: string) {
+  stopApp(projectId: string, chatId: string | null) {
     return this.call<AppView>('POST', `/api/projects/${projectId}/app/stop`, { chat: chatId });
   }
   /** Sends the person's marks on the app to the workflow's chat, as their message (the hub words it). */
@@ -651,13 +673,13 @@ export class Api {
     return this.call<Chat>('POST', `/api/chats/${chatId}/markup`, markup);
   }
   /** Shows another of the app's servers. */
-  showServer(projectId: string, chatId: string, server: string) {
+  showServer(projectId: string, chatId: string | null, server: string) {
     return this.call<AppView>('POST', `/api/projects/${projectId}/app/server`, { chat: chatId, server });
   }
   chats(projectId: string, archived = false) {
     return this.call<Chat[]>('GET', `/api/projects/${projectId}/chats${archived ? '?archived=1' : ''}`);
   }
-  createChat(projectId: string, input: { title?: string; model?: string; effort?: string; permissionMode?: string } = {}) {
+  createChat(projectId: string, input: { title?: string; model?: string; effort?: string; permissionMode?: string; base?: string } = {}) {
     return this.call<Chat>('POST', `/api/projects/${projectId}/chats`, input);
   }
   allChats(archived = false) {

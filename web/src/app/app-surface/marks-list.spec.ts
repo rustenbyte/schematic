@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Mark } from '../../overlay/overlay';
 import { MarksList } from './marks-list';
 import { Markup } from './marks';
@@ -56,9 +56,9 @@ describe('the Marks tab where the browser takes no picture of the page', () => {
     expect(box.getAttribute('contenteditable')).toBe('true');
     const event = paste(box, [png()]);
     expect(event.defaultPrevented).toBe(true);
-    await settle();
+    // The picture is read first, which takes as long as it takes.
+    await vi.waitFor(() => expect(markup.screenshot()?.name).toBe('Screenshot.png'));
     await fixture.whenStable();
-    expect(markup.screenshot()?.name).toBe('Screenshot.png');
     expect(element.querySelector<HTMLImageElement>('.shot img')?.src.startsWith('data:image/png;base64,')).toBe(true);
     expect(element.querySelector('.shot')?.textContent).toContain('Your screenshot goes with this mark');
 

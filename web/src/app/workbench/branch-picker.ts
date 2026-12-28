@@ -3,7 +3,7 @@ import type { Branch } from '../api';
 import { ago } from '../format';
 import { Icon } from '../icon';
 import { Layout } from '../layout';
-import { branchNote, filterBranches, isCheckedOut, localName, ProjectBranches, type Viewed } from './branches';
+import { type AppBranch, appBranches, appBranchNote, branchNote, filterBranches, isCheckedOut, localName, ProjectBranches, type Viewed } from './branches';
 
 /** The most rows the list draws; typing narrows the rest down. */
 const SHOWN = 200;
@@ -14,6 +14,8 @@ type Row = { branch: Branch; index: number; note: string; looked: boolean };
  * The branch a project's page looks at: its folder's own branches, then each remote's, the latest first. Choosing one
  * shows it on the project's Schema and Files as git has it, without touching the folder; the branch checked out is the
  * folder as it is. While another branch is looked at, the folder can be switched to it, where the hub allows that.
+ *
+ * With `app` it is the branch the project's own app is on instead: any of the remote's, those workflows build on first.
  */
 @Component({
   selector: 'app-branch-picker',
@@ -21,7 +23,7 @@ type Row = { branch: Branch; index: number; note: string; looked: boolean };
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="backdrop" (click)="closed.emit()">
-      <div class="palette" role="dialog" aria-modal="true" aria-label="Branch to look at" (click)="$event.stopPropagation()" (keydown.escape)="close($event)">
+      <div class="palette" role="dialog" aria-modal="true" [attr.aria-label]="app() ? 'Branch the app is on' : 'Branch to look at'" (click)="$event.stopPropagation()" (keydown.escape)="close($event)">
         <div class="search-box">
           <app-icon name="search" [size]="15" />
           <input
@@ -35,11 +37,17 @@ type Row = { branch: Branch; index: number; note: string; looked: boolean };
             autocomplete="off"
             spellcheck="false"
             [value]="text()"
-            (input)="text.set($any($event.target).value)"
+            (input)="find($any($event.target).value)"
             (keydown)="onKey($event)"
           />
         </div>
-        @if (viewed(); as v) {
+        @if (app(); as a) {
+          <div class="switch">
+            <div class="switch-text">
+              <span>The app is on <b>{{ a.base ?? "the folder's commit" }}</b>, with the changes of the workflows in it that build on it.</span>
+            </div>
+          </div>
+        } @else if (viewed(); as v) {
           <div class="switch">
             <div class="switch-text">
               <span>Looking at <b>{{ v.name }}</b> as committed; the folder is on {{ list()?.current ?? 'no branch' }}.</span>
@@ -105,7 +113,7 @@ type Row = { branch: Branch; index: number; note: string; looked: boolean };
         </div>
         <div class="foot">
           <span><kbd>↑</kbd><kbd>↓</kbd> choose</span>
-          <span><kbd>↵</kbd> look at it</span>
+          <span><kbd>↵</kbd> {{ app() ? 'put the app on it' : 'look at it' }}</span>
           <span><kbd>esc</kbd> close</span>
           <span class="fetch" [title]="fetchError()">{{ fetchState() }}</span>
         </div>
@@ -148,6 +156,8 @@ type Row = { branch: Branch; index: number; note: string; looked: boolean };
 })
 export class BranchPicker {
   readonly projectId = input.required<string>();
+  /** Where the branch is the one the project's own app is on: which that can be, and what choosing one does. */
+  readonly app = input<AppBranch | null>(null);
   readonly closed = output<void>();
 
   private readonly branches = inject(ProjectBranches);
@@ -167,26 +177,32 @@ export class BranchPicker {
 
   protected readonly list = computed(() => this.branches.lists().get(this.projectId()));
   protected readonly viewed = computed(() => this.branches.viewed(this.projectId()));
-  private readonly matching = computed(() => filterBranches(this.list()?.branches ?? [], this.text()));
+  private readonly matching = computed(() => {
+    const app = this.app();
+    const all = this.list()?.branches ?? [];
+    return filterBranches(app === null ? all : appBranches(all, app), this.text());
+  });
   protected readonly more = computed(() => Math.max(0, this.matching().length - SHOWN));
   /** The rows shown, by place: the one looked at (the folder's branch when none is) is ticked. */
   protected readonly rows = computed<Row[]>(() => {
     const list = this.list();
     const viewed = this.viewed();
+    const app = this.app();
     return this.matching()
       .slice(0, SHOWN)
       .map((branch, index) => ({
         branch,
         index,
-        note: branchNote(branch, list),
-        looked: viewed === null ? isCheckedOut(list, branch.ref) : branch.ref === viewed.ref,
+        note: app !== null ? appBranchNote(branch, app, list) : branchNote(branch, list),
+        looked: app !== null ? branch.name === app.base : viewed === null ? isCheckedOut(list, branch.ref) : branch.ref === viewed.ref,
       }));
   });
-  /** The folder's own branches, then each remote's. */
+  /** The folder's own branches, then each remote's; for the app those workflows build on, then the remote's others. */
   protected readonly groups = computed(() => {
+    const app = this.app();
     const groups = new Map<string, Row[]>();
     for (const row of this.rows()) {
-      const label = row.branch.remote ?? 'This folder';
+      const label = app?.workflows.has(row.branch.name) ? 'Workflows build on' : (row.branch.remote ?? 'This folder');
       groups.set(label, [...(groups.get(label) ?? []), row]);
     }
     return [...groups].map(([label, rows]) => ({ label, rows }));
@@ -201,12 +217,6 @@ export class BranchPicker {
     effect(() => {
       const projectId = this.projectId();
       untracked(() => void this.read(projectId));
-    });
-    // Typing starts at the best match; with nothing typed, at the branch looked at.
-    effect(() => {
-      this.text();
-      const rows = untracked(() => this.rows());
-      untracked(() => this.active.set(this.text() ? 0 : Math.max(0, rows.findIndex((row) => row.looked))));
     });
     // A keyboard types at once; a phone's would cover the list. Closed, the focus goes back where it was.
     const before = document.activeElement;
@@ -244,6 +254,12 @@ export class BranchPicker {
     }
   }
 
+  /** Typing starts at the best match, at once: Enter may follow. With nothing typed, at the branch looked at. */
+  protected find(text: string): void {
+    this.text.set(text);
+    this.active.set(text ? 0 : Math.max(0, this.rows().findIndex((row) => row.looked)));
+  }
+
   protected onKey(event: KeyboardEvent): void {
     const count = this.rows().length;
     if (event.key === 'ArrowDown' || (event.key === 'n' && event.ctrlKey)) {
@@ -262,7 +278,9 @@ export class BranchPicker {
   protected choose(index: number): void {
     const row = this.rows()[index];
     if (row === undefined) return;
-    this.branches.choose(this.projectId(), row.branch);
+    const app = this.app();
+    if (app === null) this.branches.choose(this.projectId(), row.branch);
+    else if (row.branch.name !== app.base) app.choose(row.branch.name);
     this.closed.emit();
   }
 

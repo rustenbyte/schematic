@@ -73,7 +73,12 @@ export type Mark = {
   shape: Shape | null;
   /** The page it was made on. */
   path: string;
+  /** Who it is for, on an app of several workflows: a `Recipient`'s id. Without one it is the open workflow's. */
+  to?: string;
 };
+
+/** Who a mark can be for, on an app that runs several workflows' changes: one of them, or a new one. */
+export type Recipient = { id: string; label: string };
 
 /** What Claude marked on the page (app_show): an element by its selector, or one of the person's marks by its number. */
 export type ClaudeMark = { selector: string | null; mark: number | null; note: string };
@@ -97,6 +102,8 @@ export type FromOverlay =
   | { source: 'schematic'; kind: 'mark'; mark: Mark }
   /** A mark's note, rewritten. */
   | { source: 'schematic'; kind: 'note'; id: string; note: string }
+  /** A mark given to another workflow, in its note box. */
+  | { source: 'schematic'; kind: 'to'; id: string; to: string }
   /** Elements changed on the page: moved, resized, their text rewritten. `pin` is where a new mark's pin goes. */
   | { source: 'schematic'; kind: 'change'; targets: OverlaySelection[]; pin: [number, number]; changes: MarkChanges }
   /** A mark's pin, clicked. */
@@ -115,8 +122,11 @@ export type ToOverlay =
   | { source: 'schematic'; kind: 'pick'; on: boolean }
   /** Mark up on or off, and its tool. */
   | { source: 'schematic'; kind: 'markup'; on: boolean; tool: Tool }
-  /** The marks to draw: the person's not sent yet (their changes previewed), those sent, and Claude's. */
-  | { source: 'schematic'; kind: 'marks'; drafts: Mark[]; sent: Mark[]; claude: ClaudeMark[]; selected: string | null }
+  /**
+   * The marks to draw: the person's not sent yet (their changes previewed), those sent, and Claude's; and where a mark
+   * can go to one of several workflows, those, with the one a new mark is for.
+   */
+  | { source: 'schematic'; kind: 'marks'; drafts: Mark[]; sent: Mark[]; claude: ClaudeMark[]; selected: string | null; recipients?: Recipient[]; recipient?: string }
   /** A key the workbench heard that is the page's: arrows, Enter, Escape. */
   | { source: 'schematic'; kind: 'key'; key: MarkupKey }
   /** Where the marks are now, for the message and its picture: the page's own marks are put out of sight for it. */
@@ -471,6 +481,8 @@ export type Markup = {
   set(on: boolean, tool: Tool): void;
   /** The marks to draw, and to preview the changes of. */
   marks(marks: { drafts: Mark[]; sent: Mark[]; claude: ClaudeMark[]; selected: string | null }): void;
+  /** Who a mark can be for, and who a new one is for; none where there is one workflow only, and its note box asks nothing. */
+  recipients(all: readonly Recipient[], usual: string): void;
   /** A key the workbench passed on: true when the page had a use for it. */
   key(key: MarkupKey): boolean;
   /** Where each mark not sent is now, with the page's own marks put out of sight until the pointer moves. */
@@ -698,6 +710,7 @@ export function start(win: Window & typeof globalThis, load: MarkupLoader = from
   };
   // Mark up is loaded once, the first time it is wanted; what is asked meanwhile is done in turn once it is there.
   let loading: Promise<Markup | null> | null = null;
+  let recipients: [Recipient[], string] = [[], ''];
   const withMarkup = (wanted: boolean, act: (loaded: Markup) => void) => {
     if (markup !== null) return act(markup);
     if (!wanted) return;
@@ -751,11 +764,19 @@ export function start(win: Window & typeof globalThis, load: MarkupLoader = from
       const on = data.on === true;
       const tool = TOOLS.includes(data.tool) ? data.tool : 'select';
       if (on) show(hover, null);
-      withMarkup(on, (loaded) => loaded.set(on, tool));
+      withMarkup(on, (loaded) => {
+        loaded.recipients(...recipients);
+        loaded.set(on, tool);
+      });
     } else if (data.kind === 'marks') {
       const list = (value: unknown) => (Array.isArray(value) ? value : []);
       const marks = { drafts: list(data.drafts) as Mark[], sent: list(data.sent) as Mark[], claude: list(data.claude) as ClaudeMark[], selected: typeof data.selected === 'string' ? data.selected : null };
-      withMarkup(marks.drafts.length + marks.sent.length + marks.claude.length > 0, (loaded) => loaded.marks(marks));
+      // Kept until Mark up is wanted: its first note says who it is for too.
+      recipients = [(list(data.recipients) as Recipient[]).map((one) => ({ id: String(one?.id), label: String(one?.label) })), String(data.recipient ?? '')];
+      withMarkup(marks.drafts.length + marks.sent.length + marks.claude.length > 0, (loaded) => {
+        loaded.recipients(...recipients);
+        loaded.marks(marks);
+      });
     } else if (data.kind === 'key') {
       markup?.key(data.key);
     } else if (data.kind === 'measure') {
