@@ -2,6 +2,7 @@ import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked, viewChild } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { Api, type Chat } from '../api';
+import { AppPage } from '../app-surface/app-page';
 import { ago, asksYou, needsYou, plain, STATUS_LABEL } from '../format';
 import { Icon } from '../icon';
 import { Layout } from '../layout';
@@ -18,16 +19,19 @@ import { NewChain } from './new-chain';
 import { PickBar, Picking, PickRow, RowOf } from './pick-workflows';
 
 /**
- * A project (`/p/:projectId`, `…/schema`, `…/files`, `…/github`): its workflows and their chains, and its own schema,
- * files (the main checkout) and GitHub, to look around without a workflow. Asking about something there starts a
- * workflow.
+ * A project (`/p/:projectId`, `…/app`, `…/schema`, `…/files`, `…/github`): its workflows and their chains, its own app
+ * (several workflows' changes together, their chats beside it), and its own schema, files (the main checkout) and
+ * GitHub, to look around without a workflow. Asking about something there starts a workflow.
  */
 @Component({
   selector: 'app-project',
-  imports: [RouterLink, Limits, Icon, Workbench, MapPage, FilesPage, GitHubPage, Chains, NewChain, NgTemplateOutlet, PickBar, PickRow, RowOf],
+  imports: [RouterLink, Limits, Icon, Workbench, AppPage, MapPage, FilesPage, GitHubPage, Chains, NewChain, NgTemplateOutlet, PickBar, PickRow, RowOf],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @switch (view()) {
+      @case ('app') {
+        <app-app-page [projectId]="projectId()" />
+      }
       @case ('schema') {
         <app-map [projectId]="projectId()" />
       }
@@ -175,7 +179,7 @@ export class ProjectPage {
   readonly projectId = input.required<string>();
   /** The view's part of the address: none for the workflows. */
   readonly at = input<string | undefined>(undefined, { alias: 'view' });
-  protected readonly view = computed(() => (['schema', 'files', 'github'].includes(this.at() ?? '') ? this.at() : null));
+  protected readonly view = computed(() => (['app', 'schema', 'files', 'github'].includes(this.at() ?? '') ? this.at() : null));
   private readonly api = inject(Api);
   protected readonly workspace = inject(Workspace);
   protected readonly layout = inject(Layout);

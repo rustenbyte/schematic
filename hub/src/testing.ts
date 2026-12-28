@@ -3,7 +3,7 @@ import { realpathSync } from 'node:fs'
 import { chmod, mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { Apps, appSurface, freePort } from './apps.ts'
+import { Apps, appSurface, freePort, ownInSight } from './apps.ts'
 import { Markups } from './markup.ts'
 import { Acceptance } from './accept.ts'
 import { Chats } from './chats.ts'
@@ -12,6 +12,7 @@ import { filesSurface, ProjectFiles } from './files.ts'
 import { GitHub, githubSurface } from './github.ts'
 import { Maps, mapSurface } from './maps.ts'
 import { Surfaces } from './surfaces.ts'
+import { Together } from './together.ts'
 import { Push } from './push.ts'
 import { Sides } from './sides.ts'
 import { Speech } from './speech.ts'
@@ -93,6 +94,7 @@ export type Rig = {
   github: GitHub
   speech: Speech
   apps: Apps
+  together: Together
   acceptance: Acceptance
   done: () => Promise<void>
 }
@@ -146,8 +148,10 @@ export async function rig(overrides: Partial<Config> = {}): Promise<Rig> {
   surfaces.register(githubSurface(github))
   github.follow(chats, (path) => surfaces.open(path, 'github'), 60_000)
   const speech = new Speech(config)
-  const apps = new Apps((id) => chats.get(id), store, new Markups(dir))
+  const together = new Together(chats, store)
+  const apps = new Apps((id) => chats.get(id), store, new Markups(dir), together)
   apps.follow(chats)
+  together.follow(chats, (path) => apps.runsOwn(path), (path) => ownInSight(surfaces.seen(path, 'app')))
   surfaces.register(appSurface(apps))
   const acceptance = new Acceptance(store, chats, github, maps)
   return {
@@ -164,9 +168,11 @@ export async function rig(overrides: Partial<Config> = {}): Promise<Rig> {
     github,
     speech,
     apps,
+    together,
     acceptance,
     done: async () => {
       speech.close()
+      together.close()
       apps.close()
       await chats.close()
       github.close()

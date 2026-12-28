@@ -159,19 +159,17 @@ export class Workspace {
   }
 
   /**
-   * Starts a chat in the project and opens it, with nothing to fill in: its first message names it, and `/model`
-   * and `/effort` set what it runs on. Claude starts while the first message is written.
-   */
-  /**
    * Starts a chat in the project with `draft` in its box to go on from, and opens it unless `open` is false (as
-   * beside the map, where it opens in the panel): the chat, or null when it could not start.
+   * beside the map, where it opens in the panel): the chat, or null when it could not start. Its first message names
+   * it, and `/model` and `/effort` set what it runs on; Claude starts while that is written. `base` is the branch it
+   * builds on, where that is settled already (as beside the project's own app).
    */
-  async newChat(projectId: string, draft = '', open = true): Promise<Chat | null> {
+  async newChat(projectId: string, draft = '', open = true, base?: string): Promise<Chat | null> {
     if (this.starting() !== null) return null;
     this.starting.set(projectId);
     this.startError.set('');
     try {
-      const chat = await this.api.createChat(projectId);
+      const chat = await this.api.createChat(projectId, base === undefined ? {} : { base });
       if (draft) addToDraft(chat.id, draft);
       this.live.remember(chat);
       if (open) await this.router.navigate(['/c', chat.id]);
@@ -194,8 +192,9 @@ export class Workspace {
    * The person left a workflow: one as it was made goes. The hub takes it away only if nothing was sent in it
    * meanwhile, from another device too.
    */
-  private left(chatId: string): void {
+  left(chatId: string): void {
     const chat = this.chat(chatId);
+    if (workflowOf(this.router.url) === chatId) return;
     if (chat === undefined || this.sent.has(chatId) || !untouched(chat, localStorage.getItem(draftKey(chatId)) ?? '')) return;
     this.api.discard(chatId).then(
       ({ discarded }) => discarded && this.live.forget(chatId),

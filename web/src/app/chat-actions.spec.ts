@@ -3,6 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Api, type Chat } from './api';
+import { Together } from './app-surface/together';
 import { ChatActions, type ChatHere } from './chat-actions';
 import type { MenuEntry, MenuItem } from './context-menu';
 import { Live } from './live';
@@ -45,15 +46,18 @@ function mount() {
     archive: vi.fn(async (id: string) => chat({ id, archived: true, status: 'stopped' })),
   };
   const live = { remember: vi.fn() };
+  const together = { take: vi.fn(async () => undefined) };
   TestBed.configureTestingModule({
     providers: [
       provideRouter([
         { path: 'c/:chatId', component: Blank },
         { path: 'p/:projectId/map', component: Blank },
+        { path: 'p/:projectId/app', component: Blank },
         { path: 'p/:projectId', component: Blank },
       ]),
       { provide: Api, useValue: api },
       { provide: Live, useValue: live },
+      { provide: Together, useValue: together },
     ],
   });
   const actions = TestBed.inject(ChatActions);
@@ -61,7 +65,7 @@ function mount() {
   const done: Promise<unknown>[] = [];
   const here = (changes: Partial<ChatHere> = {}): ChatHere => ({ act: (action) => void done.push(action()), rename: vi.fn(), ...changes });
   const settle = () => Promise.all(done);
-  return { actions, router, api, live, here, settle };
+  return { actions, router, api, live, together, here, settle };
 }
 
 const items = (entries: readonly MenuEntry[]) => entries.filter((entry): entry is MenuItem => entry !== 'separator');
@@ -124,6 +128,17 @@ describe('a chat’s menu', () => {
     item(actions.menu(chat(), here({ verbose })), 'Verbose mode').run();
     expect(verbose).toHaveBeenCalledOnce();
     expect(api.setVerbose).toHaveBeenCalledOnce();
+  });
+
+  it("puts the workflow in the project's app and goes there; not one without a branch of its own", async () => {
+    const { actions, router, together, here, settle } = mount();
+    expect(labels(actions.menu(chat(), here()))).not.toContain("Open in the project's app");
+    // A side chat works on its workflow's branch: the workflow is what goes in.
+    expect(labels(actions.sideMenu(chat({ branch: 'chat/cart', parent: 'c0' }), here()))).not.toContain("Open in the project's app");
+    item(actions.menu(chat({ branch: 'chat/cart' }), here()), "Open in the project's app").run();
+    await settle();
+    expect(together.take).toHaveBeenCalledWith('p1', 'c1');
+    expect(router.url).toBe('/p/p1/app');
   });
 
   it('renames in place, as the place does it', () => {

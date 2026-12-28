@@ -57,19 +57,27 @@ function said(error: unknown): string {
 }
 
 /**
- * The files in which a commit conflicts with a remote's branch, as fetched last: none where it merges, null where git
- * cannot say (one older than 2.38). Nothing is checked out: git merges the two in its own store.
+ * Two commits merged in git's own store, nothing checked out: the tree they make, or the files they conflict in; both
+ * null where git cannot say (one older than 2.38, or a commit it does not know).
  */
-export async function conflictsWith(folder: string, onto: string, head: string): Promise<string[] | null> {
+export async function mergeOf(folder: string, onto: string, head: string): Promise<{ tree: string | null; files: string[] | null }> {
   try {
-    await git(folder, ['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', onto, head])
-    return []
+    const out = await git(folder, ['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', onto, head])
+    return { tree: out.split('\0')[0]?.trim() || null, files: [] }
   } catch (error) {
     const { code, stdout } = error as { code?: unknown; stdout?: unknown }
     // 1 with files says they conflict: the tree it made, then the files. A branch git does not know is a 1 without any.
     const files = code === 1 && typeof stdout === 'string' ? stdout.split('\0').slice(1).filter(Boolean) : []
-    return files.length > 0 ? files : null
+    return { tree: null, files: files.length > 0 ? files : null }
   }
+}
+
+/**
+ * The files in which a commit conflicts with a remote's branch, as fetched last: none where it merges, null where git
+ * cannot say.
+ */
+export async function conflictsWith(folder: string, onto: string, head: string): Promise<string[] | null> {
+  return (await mergeOf(folder, onto, head)).files
 }
 
 /** The files named in a sentence, in brackets with a space before; '' where none are known. */

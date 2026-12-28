@@ -1,6 +1,7 @@
 import { inject, Injectable } from '@angular/core';
 import { NavigationEnd, Router } from '@angular/router';
 import { Api } from './api';
+import { Together } from './app-surface/together';
 
 /** Without a key, click, touch or scroll for this long, nobody counts as using the window. */
 export const IDLE_MS = 2 * 60_000;
@@ -9,6 +10,8 @@ const RENEW_MS = 20_000;
 
 export type Seen = {
   path: string;
+  /** The workflow whose chat is open beside a project's own app, where one is: its address does not say. */
+  beside: string | null;
   visible: boolean;
   focused: boolean;
   lastInput: number;
@@ -20,7 +23,7 @@ export type Seen = {
  * front, and touched in the last two minutes.
  */
 export function using(seen: Seen): string | null {
-  const chat = /^\/c\/([\w-]+)/.exec(seen.path)?.[1] ?? null;
+  const chat = /^\/c\/([\w-]+)/.exec(seen.path)?.[1] ?? seen.beside;
   return seen.visible && seen.focused && seen.now - seen.lastInput < IDLE_MS ? chat : null;
 }
 
@@ -32,6 +35,7 @@ export function using(seen: Seen): string | null {
 export class Presence {
   private readonly api = inject(Api);
   private readonly router = inject(Router);
+  private readonly together = inject(Together);
   private readonly client = crypto.randomUUID();
   private lastInput = Date.now();
   private said: string | null = null;
@@ -64,6 +68,7 @@ export class Presence {
     const now = Date.now();
     const chat = using({
       path: this.router.url,
+      beside: this.together.inSight(),
       visible: document.visibilityState === 'visible',
       focused: document.hasFocus(),
       lastInput: this.lastInput,

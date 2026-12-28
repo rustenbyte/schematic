@@ -130,6 +130,12 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
     a surface (what Claude shows and offers on it, what the person selected there). Launch commands the person has not
     started in the project before (`launchPrint`) start only by their Start, where they are shown: never by the page
     opening or by `app_show`, which does not ask.
+    A project has one of its own too (`chatId` null everywhere), which runs several workflows' changes together: it
+    installs again and restarts itself where a lockfile or the launch file changed, takes free ports only (`autoPort`
+    false too), and stops once nobody uses it.
+  - `together.ts`: those changes, combined: each workflow's worktree taken as a commit through a copy of its index (so it
+    is only read), merged in order onto the branch with `git merge-tree`, and put in `.claude/worktrees/project-app`,
+    where nobody works. One that conflicts stays out and says with which. Never write in a workflow's worktree here.
   - `app-proxy.ts`: the slots a running app is shown on (`appPorts`), each an origin of its own so the app can never
     reach the hub's API: it forwards to the app's server, lets only the hub frame it, refuses what a page elsewhere
     asks (a WebSocket too), adds the overlay to its pages and keeps its failed requests and console errors.
@@ -164,10 +170,10 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
     `Attached:` lines back out of a message, and `chat/attached-files.ts` shows them under it.
   - `side-chats.ts`: the side chats in this window: which is open beside each main chat, and `holder`, the chat the keys
     are for where two are in sight (the one touched last): a chat's own keys ask it first. `chat/side-chats.ts`: the
-    dock's Side chats (the list, tabs between those open, one whole), also docked in the main chat's place;
-    `chat/conclusion-card.ts` closes one; `chat/context-meter.ts` is how full a chat's context window is, the main
-    chat's in the top bar and a side chat's in its head; `chat/side-note.ts` reads a conclusion back out of a message,
-    by the hub's words (`tellConclusion`: change the two together, and the plugin's `CONCLUSION`).
+    dock's Side chats (the list, those archived folded away; tabs between those open; one whole), also docked in the
+    main chat's place; `chat/conclusion-card.ts` closes one; `chat/context-meter.ts` is how full a chat's context window
+    is, the main chat's in the top bar and a side chat's in its head; `chat/side-note.ts` reads a conclusion back out of
+    a message, by the hub's words (`tellConclusion`: change the two together, and the plugin's `CONCLUSION`).
   - `chat/work-card.ts`: work to accept: Claude's summary, the PR and its checks, the change on the schema, Claude's
     walk, Accept changes (no key: a stray letter must never merge) and Send back (N).
   - `pages/chains.ts`: the chains in a project's Workflows: a draft to change (title, goal, steps, what each comes
@@ -203,7 +209,7 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
   - `workbench/*`: the frame every page in the middle is built on (`frame.ts`): a view in the middle with the dock
     beside it, in one of two scopes. A workflow (`/c/:chatId`, `workflow-page.ts`; a chat is a workflow to the person)
     has its Chat, App, Schema, Files (its worktree) and GitHub; a project (`/p/:projectId`) its Workflows and its own
-    Schema, Files and GitHub. On a phone the dock is a bottom sheet over the view: a bar of its tabs at rest, raised
+    App, Schema, Files and GitHub. On a phone the dock is a bottom sheet over the view: a bar of its tabs at rest, raised
     halfway or all the way by a tab or a drag (`sheet.ts`), and its `cover` tells the view how much is hidden. The top bar holds the scope's title and its views (`views.ts`: ⌥1 and on, the view each
     workflow had open last, a dot where Claude showed something unseen); a view's own controls are in its toolbar row
     (`[surfaceBar]`). The workflow's chat is docked beside its other views (`docked-chat.ts`; on a project's, A starts
@@ -213,7 +219,9 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
     Claude's options and marks), its pure logic in `model.ts`. What comes from the app's page is checked and cut to
     size there. Mark up's state is `marks.ts` (the person's marks, undo, kept for the tab), its tab `marks-list.ts`,
     Properties `properties.ts` (a design tool's words, not CSS's), the picture of a drawing `capture.ts` (the browser
-    shares the tab, cropped to the frame).
+    shares the tab, cropped to the frame). On a project's own app (no `chatId`): `beside.ts` the Workflows tab (the
+    strip of chats, All to put them in or leave out), `together.ts` which are in it and whose chat is open,
+    `recipients.ts` who each mark is for. A show takes the page only from the workflow whose chat is open.
   - `../overlay/overlay.ts`: the script the slots add to the app's pages, plain TypeScript with no imports (the hub
     serves it with its types stripped): Alt+click selects an element with its Angular components, Claude's outlines and
     options show there. It talks to the workbench only, by `postMessage`, after its hello. `../overlay/markup.ts` is

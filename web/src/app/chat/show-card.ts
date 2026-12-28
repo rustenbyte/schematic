@@ -6,6 +6,7 @@ import { showWhat } from '../app-surface/model';
 import type { Item } from '../chat-model';
 import { FileOpener } from '../files/opener';
 import { Icon, type IconName } from '../icon';
+import { Live } from '../live';
 import { marksLine, marksOf } from '../map/proposal';
 import { Shows } from '../map/shows';
 
@@ -198,6 +199,7 @@ export class ShowCard {
   private readonly router = inject(Router);
   /** Opens a file beside the chat, or in the middle: none outside a chat. */
   protected readonly opener = inject(FileOpener, { optional: true });
+  private readonly live = inject(Live);
 
   private readonly show = computed(() => this.item().result?.show ?? null);
   protected readonly mapShow = computed(() => (this.surface() === 'map' ? (this.show() as MapShow | null) : null));
@@ -258,7 +260,10 @@ export class ShowCard {
     const show = this.appShow();
     if (show === null) return;
     this.shows.askApp(show);
-    this.open(show.chatId, 'app');
+    // Shown on the project's own app, it shows there again; this chat is beside it.
+    const project = show.shared ? this.live.chats().get(show.chatId)?.projectId : undefined;
+    if (project === undefined) this.open(show.chatId, 'app');
+    else if (this.router.url.split(/[?#]/)[0] !== `/p/${project}/app`) void this.router.navigate(['/p', project, 'app']);
   }
 
   /** Opens the view of the workflow whose Claude showed it, unless it is open: it then takes the show at once. */

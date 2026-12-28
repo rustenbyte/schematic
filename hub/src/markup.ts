@@ -292,8 +292,11 @@ export function markLine(mark: Mark, picture = false): string {
   return `${mark.n}. ${subject}${said.length === 0 ? '' : `: ${said.join('; ')}`}`
 }
 
-/** The message the person's marks make, typed into the workflow's chat as theirs. */
-export function tellMarkup(sent: Pick<Sent, 'path' | 'frame' | 'marks' | 'picture'>): string {
+/**
+ * The message the person's marks make, typed into the workflow's chat as theirs. Marked on the project's own app,
+ * `beside` names the other workflows whose changes ran in it too: what is marked may be theirs.
+ */
+export function tellMarkup(sent: Pick<Sent, 'path' | 'frame' | 'marks' | 'picture'>, beside: readonly string[] | null = null): string {
   const frame = sent.frame === null ? '' : ` (${sent.frame.width}×${sent.frame.height})`
   const picture = sent.picture
   const lines = [`Marked up on the app, ${sent.path}${frame}:`, ...sent.marks.map((mark) => markLine(mark, picture !== null && !picture.screenshot))]
@@ -305,6 +308,9 @@ export function tellMarkup(sent: Pick<Sent, 'path' | 'frame' | 'marks' | 'pictur
   } else if (sent.marks.some((mark) => mark.kind === 'draw' || mark.kind === 'arrow')) {
     // Their browser takes no picture (or they did not share the tab): Claude knows it has the words only.
     lines.push('No picture came with them: what was drawn is in words alone.')
+  }
+  if (beside !== null && beside.length > 0) {
+    lines.push(`(Marked on the project's own app, which also ran the changes of ${beside.join(', ')}: what your worktree does not have is theirs.)`)
   }
   lines.push('(Moves and drawings are by hand: what they mean counts, not their pixels. app_view with mark: n tells one in full.)')
   return lines.join('\n')

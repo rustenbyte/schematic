@@ -131,17 +131,23 @@ describe('Markup', () => {
     for (let index = 0; index < MARKS + 1; index++) markup.add(mark({ id: `m${index}`, n: index + 1 }));
     expect(markup.drafts().length).toBe(MARKS);
     expect(markup.fault()).toMatch(/send these first/);
+    // Some sent, and the rest not (their workflow could not be reached): those stay to send, with the picture asked for.
+    markup.camera.set(true);
     markup.markSent(markup.drafts().slice(0, 2));
+    expect(markup.drafts().length).toBe(MARKS - 2);
+    expect(markup.camera()).toBe(true);
+    markup.markSent(markup.drafts());
     expect(markup.drafts()).toEqual([]);
+    expect(markup.camera()).toBe(false);
     expect(markup.canUndo()).toBe(false);
-    markup.add(mark({ id: 'n1', n: 1 }));
+    markup.add(mark({ id: 'n1', n: 3 }));
     // A number a sent mark has is not given again: Claude reads them by number.
-    expect(markup.drafts()[0]?.n).toBe(3);
+    expect(markup.drafts()[0]?.n).toBe(MARKS + 1);
 
     const again = new Markup();
     again.load('c1');
     expect(again.drafts().map((one) => one.id)).toEqual(['n1']);
-    expect(again.sent().length).toBe(2);
+    expect(again.sent().length).toBe(MARKS - 2);
     again.load('c2');
     expect(again.drafts()).toEqual([]);
   });

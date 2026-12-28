@@ -127,10 +127,10 @@ describe('what Claude showed on the app', () => {
     const draft = vi.spyOn(page as unknown as { draft: (text: string) => void }, 'draft').mockImplementation(() => undefined);
     await rightClick(card());
     await choose('Comment…');
-    expect(draft).toHaveBeenLastCalledWith('About what you showed on the app (“The button moves”, button.pay):');
+    expect(draft).toHaveBeenLastCalledWith('About what you showed on the app (“The button moves”, button.pay):', 'c1');
     await rightClick(option(1));
     await choose('Comment on option B…');
-    expect(draft).toHaveBeenLastCalledWith('About option B (“Wide”) of what you showed on the app:');
+    expect(draft).toHaveBeenLastCalledWith('About option B (“Wide”) of what you showed on the app:', 'c1');
     expect(api.send).not.toHaveBeenCalled();
   });
 });
@@ -163,6 +163,19 @@ const mark: Mark = {
   path: '/',
 };
 
+describe('the page in the frame', () => {
+  it('is greeted again when it loads by itself, as after a change: what was on it is put on it again', async () => {
+    const { page } = await mount();
+    const inner = page as unknown as { greet: () => void; post: (message: { kind: string }) => void; ready: { (): boolean; set: (on: boolean) => void } };
+    const post = vi.spyOn(inner, 'post').mockImplementation(() => undefined);
+    inner.ready.set(true);
+    inner.greet();
+    expect(inner.ready()).toBe(false);
+    expect(post).toHaveBeenLastCalledWith({ source: 'schematic', kind: 'hello' });
+    page.ngOnDestroy();
+  });
+});
+
 describe('Mark up on the app', () => {
   /** The workbench's frame is not drawn here: what the page asks of it is taken by a stand-in. */
   const benched = (page: AppPage) => {
@@ -191,7 +204,7 @@ describe('Mark up on the app', () => {
     expect(told.marks[0]?.targets[0]).toMatchObject({ styles: {}, html: '' });
 
     await (page as unknown as { sendMarks: () => Promise<void> }).sendMarks();
-    expect(api.sendMarkup).toHaveBeenCalledExactlyOnceWith('c1', { path: '/', title: '', frame: null, marks: [mark] });
+    expect(api.sendMarkup).toHaveBeenCalledExactlyOnceWith('c1', { path: '/', title: '', frame: null, marks: [mark] }, 'c1');
     expect(markup.drafts()).toEqual([]);
     expect(markup.sent().map((one) => one.id)).toEqual(['m1']);
     expect(bench.show).toHaveBeenCalledWith('chat');
@@ -205,7 +218,7 @@ describe('Mark up on the app', () => {
     markup.add({ ...mark, kind: 'draw', shape: 'circle', note: '' });
     await markup.giveScreenshot(new File([new Uint8Array([1, 2, 3])], 'Screenshot.png', { type: 'image/png' }));
     await (page as unknown as { sendMarks: () => Promise<void> }).sendMarks();
-    expect(api.sendMarkup).toHaveBeenCalledExactlyOnceWith('c1', expect.objectContaining({ screenshot: btoa('\x01\x02\x03') }));
+    expect(api.sendMarkup).toHaveBeenCalledExactlyOnceWith('c1', expect.objectContaining({ screenshot: btoa('\x01\x02\x03') }), 'c1');
     expect((api.sendMarkup.mock.lastCall as unknown[] | undefined)?.[1]).not.toHaveProperty('picture');
     expect(markup.screenshot()).toBeNull();
     expect(bench.show).toHaveBeenCalledWith('chat');

@@ -37,8 +37,8 @@ import { Workspace } from './workspace';
       }
     </div>
     <app-context-menu />
-    @if (branches.picking(); as projectId) {
-      <app-branch-picker [projectId]="projectId" (closed)="branches.picking.set(null)" />
+    @if (branches.picking(); as picking) {
+      <app-branch-picker [projectId]="picking.projectId" [app]="picking.app ?? null" (closed)="branches.picking.set(null)" />
     }
     @if (workspace.addingProject()) {
       <app-new-project (closed)="workspace.addingProject.set(false)" />

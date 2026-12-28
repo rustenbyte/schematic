@@ -64,7 +64,7 @@ hub ─ 127.0.0.1:4410…4419  a port of its own for each chat's running app (it
 - **Workflows and their views**: the sidebar lists each project's workflows, nothing else. A workflow's top bar holds
   its views, **Chat · App · Schema · Files · GitHub** (⌥1–⌥5), and every view is the workflow's own: its app, its
   worktree's files, what its Claude shows. Beside the chat the dock holds its side chats, changes and console; beside its other
-  views, its chat. A project's page has **Workflows · Schema · Files · GitHub**, its own, where asking about something
+  views, its chat. A project's page has **Workflows · App · Schema · Files · GitHub**, its own, where asking about something
   starts a workflow. `]` shows or hides the dock, `[` the sidebar, and `A` puts what is selected into the chat's box.
   On the phone, the views and the dock's tabs are a row under the top bar.
 - **Side chats**: a conversation takes a turn, and you want to come back from it. Right-click a message or an answer and
@@ -110,6 +110,12 @@ hub ─ 127.0.0.1:4410…4419  a port of its own for each chat's running app (it
   sight, and marks the lines it shows you. On the computer the hub runs on, a file also opens in its default app (a
   script opens as text, never run) and a file or folder shows in Finder or Explorer: beside the open file, in a row's
   menu, and for the whole folder.
+- **Several workflows in one app**: a project's own App view runs the changes of the workflows you put in it together,
+  committed or not, with their chats beside it (`J` and `K` go through them). Each mark goes to the workflow you choose,
+  or starts a new one, and one Send gives each its own. Two that change the same lines cannot both be in it: the later
+  one is left out, says with which it conflicts, and can be shown instead. The branch in its toolbar puts it on any
+  other of the remote's. It runs in a worktree of its own and on free ports only, so no workflow's files or app are
+  touched.
 - **The app**: the project's own app, running from the workflow's worktree, with its chat beside it. The hub runs what
   the project's `.claude/launch.json` names (the file Claude Code's desktop app reads) in that worktree, so Claude's changes
   show as it makes them: each server on a free port (`PORT`, and `PORT_<NAME>` for the others), dependencies installed

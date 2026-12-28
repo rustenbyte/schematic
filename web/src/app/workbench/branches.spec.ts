@@ -1,8 +1,10 @@
 import { TestBed } from '@angular/core/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Api, type Branch, type BranchList } from '../api';
+import { Layout } from '../layout';
 import { Workspace } from '../workspace';
-import { branchNote, filterBranches, isCheckedOut, localName, namesOf, ProjectBranches, VIEWED_KEY } from './branches';
+import { appBranches, appBranchNote, branchNote, filterBranches, isCheckedOut, localName, namesOf, ProjectBranches, VIEWED_KEY } from './branches';
+import { BranchPicker } from './branch-picker';
 
 const branch = (name: string, changes: Partial<Branch> = {}): Branch => {
   const remote = /^origin\//.test(name) ? 'origin' : null;
@@ -53,6 +55,58 @@ describe('the branches of a project', () => {
     const branches = [branch('origin/main', { sha: shared }), branch('main', { sha: shared }), branch('origin/release/2.0', { sha: 'r'.repeat(40) })];
     expect(namesOf(branches, null)).toEqual(new Map([[shared, 'main'], ['r'.repeat(40), 'origin/release/2.0']]));
     expect(namesOf(branches, { name: 'origin/main', ref: 'refs/remotes/origin/main', remote: 'origin', sha: shared }).get(shared)).toBe('origin/main');
+  });
+});
+
+describe('the branch a project’s own app is on', () => {
+  const read = list({ branches: [branch('main'), branch('mine'), branch('origin/main'), branch('origin/release/2.0'), branch('origin/release/3.0'), branch('fork/main', { remote: 'fork' })] });
+  const workflows = new Map([['release/3.0', 2], ['main', 1]]);
+
+  it("is any of the remote's, by the name workflows build on it by: those with workflows first", () => {
+    const found = appBranches(read.branches, { remote: 'origin', workflows });
+    expect(found.map((one) => one.name)).toEqual(['main', 'release/3.0', 'release/2.0']);
+    expect(found.map((one) => appBranchNote(one, { workflows }, read))).toEqual(["1 workflow, the folder's", '2 workflows', '']);
+  });
+
+  it('is chosen in the picker, which leaves the branch the page looks at alone', async () => {
+    // jsdom scrolls nothing.
+    Element.prototype.scrollIntoView ??= () => undefined;
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: Api, useValue: { branches: vi.fn(async () => read) } },
+        { provide: Workspace, useValue: {} },
+        { provide: Layout, useValue: { desktop: () => false } },
+      ],
+    });
+    const choose = vi.fn();
+    const closed = vi.fn();
+    const fixture = TestBed.createComponent(BranchPicker);
+    fixture.componentRef.setInput('projectId', 'p1');
+    fixture.componentRef.setInput('app', { remote: 'origin', base: 'main', workflows, choose });
+    fixture.componentInstance.closed.subscribe(closed);
+    const element = fixture.nativeElement as HTMLElement;
+    await vi.waitFor(async () => {
+      await fixture.whenStable();
+      expect(element.querySelectorAll('.item')).toHaveLength(3);
+    });
+    expect([...element.querySelectorAll('.label')].map((one) => one.textContent)).toEqual(['Workflows build on', 'origin']);
+    expect(element.querySelector('.switch')?.textContent).toContain('The app is on main');
+    const rows = [...element.querySelectorAll<HTMLElement>('.item')];
+    expect(rows.map((row) => row.querySelector('.mark app-icon') !== null)).toEqual([true, false, false]);
+    rows[2]!.click();
+    expect(choose).toHaveBeenCalledExactlyOnceWith('release/2.0');
+    expect(TestBed.inject(ProjectBranches).viewed('p1')).toBeNull();
+    // The one it is on already is left as it is.
+    rows[0]!.click();
+    expect(choose).toHaveBeenCalledOnce();
+    expect(closed).toHaveBeenCalledTimes(2);
+    // Enter right after typing takes the best match, not the row that was lit before.
+    const input = element.querySelector('input')!;
+    input.value = '3.0';
+    input.dispatchEvent(new Event('input'));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    expect(choose).toHaveBeenLastCalledWith('release/3.0');
+    TestBed.resetTestingModule();
   });
 });
 
