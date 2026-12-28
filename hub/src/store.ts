@@ -495,6 +495,16 @@ export class Store {
     this.db.prepare('update works set state = ?, at = ?, data = ? where id = ?').run(state, at, JSON.stringify(data), id)
   }
 
+  /** How often Claude used each skill, and when last, as its calls name them. */
+  skillUses(): { skill: string; count: number; last: number }[] {
+    return this.db
+      .prepare(
+        `select json_extract(data, '$.input.skill') as skill, count(*) as count, max(at) as last from events
+         where type = 'tool' and instr(data, '"tool":"Skill"') > 0 and json_type(data, '$.input.skill') = 'text' group by skill`,
+      )
+      .all() as { skill: string; count: number; last: number }[]
+  }
+
   get(key: string): string | undefined {
     const row = this.db.prepare('select value from kv where key = ?').get(key) as { value: string } | undefined
     return row?.value

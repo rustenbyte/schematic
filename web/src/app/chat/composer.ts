@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, effect, ElementRef, inject, input, output, signal, viewChild } from '@angular/core';
+import { Router } from '@angular/router';
 import { Api, type Attached, type Command } from '../api';
 import { Icon } from '../icon';
 import { Layout } from '../layout';
@@ -58,8 +59,10 @@ const VALUES: Record<string, { value: string; description: string }[]> = {
   ],
 };
 
-/** A line of the list above the box: a command, or a value for the command typed. */
-type Suggestion = { key: string; label: string; description: string; fill: string };
+/** A line of the list above the box: a command, or a value for the command typed; or, last, the way to the Skills page (`page`). */
+type Suggestion = { key: string; label: string; description: string; fill: string; page?: true };
+
+const SKILLS_PAGE: Suggestion = { key: '?', label: 'What to use when', description: 'Every skill, by what you want to do', fill: '', page: true };
 
 /** The model and effort a chat runs on, in words, and whether the chat set them itself or runs on the defaults. */
 export type Engine = { model: string; effort: string | null; own: boolean; title: string };
@@ -117,10 +120,12 @@ function keepFiles(chatId: string, files: readonly KeptFile[]): void {
       @if (suggestions().length) {
         <ul class="suggest" role="listbox" aria-label="Commands">
           @for (item of suggestions(); track item.key) {
-            <li role="option" [class.active]="$index === picked()" [attr.aria-selected]="$index === picked()" (mousedown)="$event.preventDefault(); pick(item)" (mouseenter)="picked.set($index)">
+            <li role="option" [class.page]="item.page" [class.active]="$index === picked()" [attr.aria-selected]="$index === picked()" (mousedown)="$event.preventDefault(); pick(item)" (mouseenter)="picked.set($index)">
               <span class="cmd">{{ item.label }}</span>
               <span class="desc ellipsis">{{ item.description }}</span>
-              @if ($index === picked() && layout.desktop()) {
+              @if (item.page) {
+                <app-icon name="chevron-right" [size]="14" />
+              } @else if ($index === picked() && layout.desktop()) {
                 <kbd>Tab</kbd>
               }
             </li>
@@ -358,6 +363,11 @@ function keepFiles(chatId: string, files: readonly KeptFile[]): void {
     .suggest li { display: flex; gap: var(--s3); align-items: center; height: 34px; padding: 0 10px; border-radius: var(--r-sm); cursor: pointer; }
     .suggest li.active { background: var(--accent-soft); }
     .suggest li.active .cmd { color: var(--accent); }
+    /* The way to the Skills page stays in sight under the list. */
+    .suggest li.page { position: sticky; bottom: calc(-1 * var(--s1)); margin: var(--s1) calc(-1 * var(--s1)) calc(-1 * var(--s1)); padding: 0 calc(10px + var(--s1)); height: 38px; border-top: 1px solid var(--border); border-radius: 0 0 var(--r-lg) var(--r-lg); background: var(--surface); }
+    .suggest li.page.active { background: var(--surface-2); }
+    .suggest li.page .cmd { font-family: inherit; color: var(--text); }
+    .suggest li.page app-icon { flex: none; color: var(--faint); }
     .cmd { font-family: var(--mono); font-size: var(--fs-ui); font-weight: 500; flex: none; color: var(--text-strong); }
     .desc { flex: 1; color: var(--muted); font-size: var(--fs-sm); min-width: 0; }
   `,
@@ -395,6 +405,7 @@ export class Composer {
   readonly cycleMode = output<void>();
 
   private readonly api = inject(Api);
+  private readonly router = inject(Router);
   protected readonly layout = inject(Layout);
   private readonly area = viewChild.required<ElementRef<HTMLTextAreaElement>>('area');
   private readonly picker = viewChild.required<ElementRef<HTMLInputElement>>('picker');
@@ -432,7 +443,8 @@ export class Composer {
   private takes = 0;
 
   /**
-   * While the box holds only `/word`, the commands that start with it, or else hold it; after `/model ` or
+   * While the box holds only `/word`, the commands that start with it, or else hold it, as the hub orders them (skills
+   * first, each with its plain line), and last the way to the Skills page; after `/model ` or
    * `/effort `, the values that start with what follows, with or without their `claude-` (`op` finds Opus 5.6 too).
    */
   protected readonly suggestions = computed<Suggestion[]>(() => {
@@ -450,16 +462,15 @@ export class Composer {
     const query = (match[1] ?? '').toLowerCase();
     const listed = this.commands()
       .filter((command) => !HIDDEN.has(command.name))
-      .map((command) => (OWN[command.name] === undefined ? command : { ...command, description: OWN[command.name] }));
+      .map((command) => (OWN[command.name] === undefined ? command : { ...command, description: OWN[command.name], when: undefined }));
     const missing = Object.entries(OWN)
       .filter(([name]) => !listed.some((command) => command.name === name))
       .map(([name, description]) => ({ name, description }));
     const shown = [...listed, ...missing];
     const starts = shown.filter((command) => command.name.toLowerCase().startsWith(query));
     const contains = shown.filter((command) => !command.name.toLowerCase().startsWith(query) && command.name.toLowerCase().includes(query));
-    return [...starts, ...contains]
-      .slice(0, 40)
-      .map((command) => ({ key: command.name, label: `/${command.name}`, description: command.description, fill: `/${command.name} ` }));
+    const found = [...starts, ...contains].map((command: Command) => ({ key: command.name, label: `/${command.name}`, description: command.when ?? command.description, fill: `/${command.name} ` }));
+    return found.length === 0 ? [] : [...found, SKILLS_PAGE];
   });
 
   /** How many queued messages Send now takes while Claude works: those before a slash command, which keeps its turn. */
@@ -547,6 +558,11 @@ export class Composer {
   }
 
   protected pick(suggestion: Suggestion): void {
+    if (suggestion.page) {
+      this.setText('');
+      void this.router.navigate(['/skills']);
+      return;
+    }
     this.setText(suggestion.fill);
     // `/model ` and `/effort ` go on to list their values.
     if (!/^\/(model|effort) $/.test(suggestion.fill)) this.dismissed.set(true);

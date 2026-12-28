@@ -54,6 +54,7 @@ const OPEN_KEY = 'ci.sidebar.open';
         }
       </a>
       <a class="link" routerLink="/usage" routerLinkActive="active"><app-icon name="gauge" /> Usage</a>
+      <a class="link" routerLink="/skills" routerLinkActive="active" title="What to use when"><app-icon name="sparkle" /> Skills</a>
       <a class="link" routerLink="/help" routerLinkActive="active" title="How schematic works, and its keys (?)"><app-icon name="question" /> Help <kbd>?</kbd></a>
     </nav>
     <div class="label">

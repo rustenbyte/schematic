@@ -65,6 +65,11 @@ import { VoicePicker } from '../voice';
       </div>
 
       <div class="rows help">
+        <a class="row link" routerLink="/skills">
+          <app-icon name="sparkle" [size]="16" />
+          <span class="grow"><span class="name">Skills</span><span class="meta">What to use when: every skill Claude has</span></span>
+          <app-icon name="chevron-right" [size]="14" />
+        </a>
         <a class="row link" routerLink="/help">
           <app-icon name="question" [size]="16" />
           <span class="grow"><span class="name">Help</span><span class="meta">How schematic works, and its keys</span></span>

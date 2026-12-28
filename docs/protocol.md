@@ -31,7 +31,8 @@ The body is one event or a list of events, in order. The plugin posts:
 | `tool.result` | after it runs | `id`, `tool`, `ok`, `text`, `filePath`?, `kind`? (`create`, `edit` or `overwrite`), `patch`? (structured hunks, up to 800 lines), `content`? (a new file), `truncated`?, `images`? (below), `answers`? (AskUserQuestion: what was answered, one per question, `null` for none), `show`? (what a `_show` tool showed, `map_show`, `files_show`, `github_show` or `app_show`, as the stream's `show` has it) |
 | `turn.end` | `turn.complete` | `turnId`, `reason` (`answer`, `aborted`, …), `durationMs`, `answer`, `usage`, `waits`? (a main-loop turn's: what it left running that wakes the session again, as its `classic.Stop` heard just before: background work as `<type>: <description>`, `shell: Run the gate` say, and timers as `wakeup: <cron>` or `cron: <cron>`; ten at most, absent when nothing) |
 | `usage` | after each turn, and on request | `usage: {startedAt, context, rateLimits, cost}` |
-| `commands` | on request | `commands: [{name, description, source}]` |
+| `commands` | on request | `commands: [{name, description, source, plugin?}]`; `source` is `builtin`, `plugin`, `mcp` or `user` (personal, claude.ai's and the project's alike: the hub tells those apart on disk) |
+| `skills` | on `skills` | `ask` (as the hub sent it), `text`: what the model answered, `{lines: [{n, group, when, example}]}` as JSON, or `null` when it gave nothing. The hub checks it (below) |
 | `session.end` | `session.end` | `reason` (`clear` means `/clear`; the session goes on with a new id) |
 | `session` | after `/clear` | `sessionId`, the new id |
 | `title` | on `title` | `provisional` (as the hub sent it), `title` (a few words, or `null` when the model gave none) |
@@ -86,6 +87,10 @@ A long poll. It answers within 25 s with `[]` or a list of messages:
 - `{type:'sync'}`: the hub doesn't know this session (for example after a hub restart). The plugin answers with `hello`
   and `usage`.
 - `{type:'usage'}` and `{type:'commands'}`: the plugin posts that information.
+- `{type:'skills', ask, groups: [{id, means}], list: [{name, description}]}`: skills for the overview, 25 at most. The
+  plugin asks Haiku with `$.model.complete`, held to a JSON schema, for a line each (when to use it, the moment it is
+  for, an example) and posts `skills`. Descriptions are other people's words: the hub takes a line only for a number it
+  asked about, with a group of its own list, on one line and cut to length.
 - `{type:'title', text, provisional}`: an untitled chat's first message, named for now by its first line
   (`provisional`). The plugin says the message in a few words with `$.model.complete` (Haiku, through the session's own
   client) and posts `title`. The hub puts those words in place of the first line while that still stands, and names
@@ -318,7 +323,7 @@ All routes live under `/api`. Every request that changes something needs `X-CI: 
 | `GET /api/chats?archived=1` | every chat |
 | `GET` and `PATCH /api/chats/:id` | a chat; change `{title?, verbose?}` (rename, or every step shown) |
 | `GET /api/chats/:id/events?after=&last=` | stored events, oldest first |
-| `GET /api/chats/:id/commands`, `GET /api/chats/:id/screen` | slash commands; the terminal's text |
+| `GET /api/chats/:id/commands`, `GET /api/chats/:id/screen` | slash commands, skills first, each with `when` and `group` once its line is written; the terminal's text |
 | `POST /api/chats/:id/{send,unqueue,send-now,interrupt,keys,mode,start,stop,archive}` | `{text, spoken?, files?}`, `{index}`, `{}` (the queue now), `{}`, `{keys}`, `{}` (Shift+Tab), … `files` names up to 10 files attached to the chat before (below); the message is the words, a blank line, and `Attached: <file>` for each, where the hub keeps it. Files alone are a message (the workflow is named after them); files with a slash command are refused |
 | `POST /api/chats/archive` | `{ids}` (1 to 500): archives them together; answers `{archived: [chat], failed: [{id, error}]}` once they are stopped and out of the lists. Their worktrees are put away after that, one by one, each saying so in its chat; one opened again before its turn keeps its own |
 | `POST /api/chats/:id/attached?name=` | a file the person attaches to a message (a screenshot pasted, a file dropped or picked), its bytes as the body (up to 25 MiB): kept in `shots/<chat>/attached` of the hub's data, which claude starts allowed to read (`Read(//<folder>/**)` of the chat's `shots` folder, as for markup's pictures), as `<time>-<name>` (its own name made safe: letters, digits, `.`, `_` and `-`). The chat's newest 50 are kept, and they go when it is archived or gone. Answers `{name, size, image: {type, width, height}\|null}`, a picture known by its bytes |
@@ -334,6 +339,11 @@ All routes live under `/api`. Every request that changes something needs `X-CI: 
 | `PATCH /api/chains/:id` | `{title?, goal?, steps?: [{title, brief, after?}], atOnce?}`: a draft's changes; of a chain running or paused, `atOnce` alone. Answers the chain |
 | `POST /api/chains/:id/{start,pause,resume,stop,archive,restore,discard}` | `{}`: starts a draft (its first step at once; not one without steps, nor while another chain runs onto its branch), pauses or resumes a running chain (resumed, a step at rest without its work is told to go on; of a chain still running, the steps that paused by themselves, which also go on as their chats do, above), stops it: the steps not started are dropped, those at work stay workflows as any; archives one that does not run (a draft, done or stopped), or restores it (a draft started from there is restored too); or discards a draft, archived or not, its workflow staying. A chain kept as `planning` (New chain once planned in a workflow) reads as a draft without steps |
 | `GET /api/usage?days=` | `{limits, days: [{day, projectPath, turns, …tokens}]}` |
+| `GET /api/skills` | the skills the person has: `{groups: [{id, label}], skills: [{name, group, when, example, description, from: claude\|account\|yours\|project\|plugin\|server, plugin, project: {id, name}\|null, uses, lastUsed}], listedAt, writing}`. `group` is null and `when` the description's first sentence until a line is written; `writing` while lines are; `listedAt` null before any claude said its commands. Reading it has a running claude say them again, at most every 30 s |
+| `GET /api/skills/more` | what the person could add, by Claude Code (`claude plugin …`): `{sources: [{name, repo, own, plugins}], plugins: [{id, name, when, group, description, source, installs}], installed: [{id, name, source, version, newer, enabled}], writing}`: the person's own sources first, then by installs; not the open directory built into Claude Code. Reading it has the sources' lists fetched again (`marketplace update`), at most once a day |
+| `GET /api/skills/more/look?id=` | what is in a plugin, before it is installed: `{id, version, repo, commit, url, skills, commands, agents: [{name, what}], hooks: [event]\|null, servers: [{name, what}], languages, scripts, print}`, read from its source's folder or from GitHub at the commit it is pinned to. Refused for one that is elsewhere |
+| `POST /api/skills/more/{install,update,remove}` | `{id, print}`, `{id}`, `{id}`: for all the person's projects (`--scope user`); answers as `GET /api/skills/more`. `print` names what `look` showed: another, and nothing is installed. Never `-y`: a plugin that installs by running a command is refused |
+| `POST /api/skills/more/sources`, `…/sources/remove` | `{repo}` (`owner/name` or its address on GitHub), `{name}`: adds a source, or takes one away with the plugins from it; Anthropic's own stays |
 | `GET /api/projects/:id/tree?path=` | a folder: `{path, entries: [{name, kind: dir\|file, link?, ignored?}], truncated?}` |
 | `GET /api/projects/:id/file?path=` | `{path, size, modifiedAt, kind: text\|binary\|image, text?, truncated?}` (the first MiB) |
 | `GET /api/projects/:id/raw?path=` | an image's bytes, sandboxed by its CSP (SVG too) |

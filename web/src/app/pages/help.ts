@@ -11,6 +11,7 @@ export const SECTIONS: readonly { id: string; title: string }[] = [
   { id: 'workflows', title: 'Workflows' },
   { id: 'chats', title: 'The chat' },
   { id: 'answers', title: 'Answering Claude' },
+  { id: 'skills', title: 'Skills' },
   { id: 'speech', title: 'Speaking instead of typing' },
   { id: 'workbench', title: 'The workbench' },
   { id: 'panels', title: 'Changes, Console and Files' },
@@ -84,7 +85,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
       { keys: ['Shift+Enter'], what: 'A new line' },
       { keys: ['Esc'], what: 'Stop Claude; while dictating, drop the recording; while an answer is read aloud, stop reading' },
       { keys: ['Shift+Tab'], what: 'The next permission mode, in the message box' },
-      { keys: ['/'], what: 'Claude Code’s commands, at the start of a message: ↑ ↓ choose, Tab completes, Esc hides them' },
+      { keys: ['/'], what: 'Skills and commands, each with when to use it, at the start of a message: ↑ ↓ choose, Tab completes, Esc hides them; the last row opens Skills' },
       { keys: ['⌘V'], what: 'In the message box, a screenshot or files copied are attached to the message; text pastes as text. In Marks, where the browser takes no picture, a screenshot goes with the marks' },
       { keys: ['Ctrl+O'], what: 'Verbose mode on or off' },
       { keys: ['Ctrl+M'], what: 'Dictate into the message box (in voice mode: speak to Claude): hold it while you talk, or tap it to start and again (or Enter) to stop. Esc cancels' },
@@ -403,6 +404,34 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
           </ul>
         </section>
 
+        <section id="skills" aria-labelledby="skills-title">
+          <h2 id="skills-title">Skills</h2>
+          <p>
+            A skill is a way of working Claude can follow: reviewing a change, making a PDF, researching a question. Claude picks many up by
+            itself. <a routerLink="/skills">Skills</a>, in the sidebar or the phone's Settings, says when to use which.
+          </p>
+          <ul>
+            <li>
+              <strong>What you have</strong> is sorted by the moment you are in, a plain line each. Open one for an example, its own description,
+              and how often it was used. <strong>Try it</strong> starts a workflow with the skill in its message box; nothing is sent until you
+              do. <kbd>/</kbd> in a message box lists the same lines.
+            </li>
+            <li>
+              It keeps itself: the list is what your workflows' Claude says it has, and a small model of your own subscription writes the lines,
+              for new and changed skills only. What is gone from Claude Code is gone here.
+            </li>
+            <li>
+              <strong>You could add</strong> shows plugins from Anthropic's list and from the sources you add, a repository on GitHub as
+              <code>owner/name</code>. Open one to see what it adds and what of it runs on your machine: hooks, servers and scripts run as you.
+              Install is only there, and only you can press it: Claude cannot.
+            </li>
+            <li>
+              What you install is there in every project, for new workflows; one that runs has it once it starts again. Remove is in its ⋯ menu,
+              and Update shows where its source has another version.
+            </li>
+          </ul>
+        </section>
+
         <section id="speech" aria-labelledby="speech-title">
           <h2 id="speech-title">Speaking instead of typing</h2>
           <ul>
@@ -680,7 +709,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
             <li>
               The tab bar at the foot holds what the Mac's sidebar does: <strong>Workflows</strong> (what needs you, every workflow, and New
               workflow), <strong>Projects</strong>, <strong>Usage</strong>, and <strong>Settings</strong> (theme, notifications, voice, the hub's
-              connection, Reload newest and this help).
+              connection, Reload newest, Skills and this help).
             </li>
             <li>
               A project and a workflow open as pages of their own over the tabs: Back goes from a workflow to its project, and from a project to
