@@ -166,6 +166,9 @@ hub ─ 127.0.0.1:4410…4419  a port of its own for each chat's running app (it
   it runs in the background (a long gate) is woken by it, and the chain waits. A request auto mode leaves, or a step that
   stops without its work, waits for you and notifies you, while the steps that do not need it go on; it goes on by itself
   once you answer in its workflow, or accept its work there yourself.
+
+  A chain's ⋯ (or a right-click) archives it once it does not run: a draft, or one that is done or stopped. It is kept
+  under Archived, to be restored from there, and its workflows stay as they are. A draft can be discarded for good.
 - **Stopped workflows** resume with `claude --resume`. Workflows left idle for an hour are stopped to save memory (their
   apps with them), and your next message starts them again.
 - **Menus**: right-click a workflow or a project in the sidebar, or a part of the schema (Shift+F10 or the menu key from

@@ -390,6 +390,7 @@ export type Answer = { allow: boolean; always?: boolean; answers?: string[]; mes
  * most `atOnce` at the same time; paused (by them, or as every step that could go on waits for them), done or stopped.
  */
 export type ChainState = 'draft' | 'running' | 'paused' | 'done' | 'stopped';
+export type ChainAction = 'start' | 'pause' | 'resume' | 'stop' | 'archive' | 'restore' | 'discard';
 /** Where a step stands: not started, at work, asking the person, its work presented, paused by itself, accepted, or left out. */
 export type ChainStepState = 'waiting' | 'working' | 'asking' | 'presented' | 'paused' | 'accepted' | 'dropped';
 export type ChainStep = {
@@ -419,6 +420,8 @@ export type Chain = {
   steps: ChainStep[];
   /** How many of its steps run at the same time, at most. */
   atOnce: number;
+  /** Put away by the person, under Archived: never one that runs or is paused. */
+  archived: boolean;
   at: number;
 };
 
@@ -682,9 +685,9 @@ export class Api {
   returnWork(id: string, workId: string, note: string) {
     return this.call<Chat>('POST', `/api/chats/${id}/works/${workId}/return`, { note });
   }
-  /** A project's chains, newest first. */
-  chains(projectId: string) {
-    return this.call<Chain[]>('GET', `/api/projects/${projectId}/chains`);
+  /** A project's chains, newest first: those in sight, or those archived. */
+  chains(projectId: string, archived = false) {
+    return this.call<Chain[]>('GET', `/api/projects/${projectId}/chains${archived ? '?archived=1' : ''}`);
   }
   /** Changes a draft: its title, goal and steps, in their order. */
   editChain(id: string, patch: { title?: string; goal?: string; steps?: { title: string; brief: string; after: number[] }[]; atOnce?: number }) {
@@ -698,7 +701,7 @@ export class Api {
   runChain(projectId: string, run: ChainRun) {
     return this.call<Chain>('POST', `/api/projects/${projectId}/chains`, run);
   }
-  chainAction(id: string, action: 'start' | 'pause' | 'resume' | 'stop' | 'discard') {
+  chainAction(id: string, action: ChainAction) {
     return this.call<Chain>('POST', `/api/chains/${id}/${action}`, {});
   }
   answer(id: string, askId: string, answer: Answer) {

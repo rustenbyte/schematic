@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { Api, type Chain, type ChainState, type ChainStep, type ChainStepState } from '../api';
+import { Api, type Chain, type ChainAction, type ChainState, type ChainStep, type ChainStepState } from '../api';
+import { ContextMenu, type MenuEntry, MenuTrigger } from '../context-menu';
 import { Icon } from '../icon';
 import { Live } from '../live';
 import { workflowLink } from '../workbench/views';
@@ -51,11 +52,12 @@ type Draft = { id: string; title: string; goal: string; steps: DraftStep[]; atOn
  * The chains of workflows of a project, in its Workflows: a milestone's packages started in New chain, Claude's drafts
  * (`chain_plan`), which the person changes and starts or discards, and the chains running their steps, each a workflow
  * of its own that starts once those it comes after are accepted. The rail beside the steps draws which those are. The
- * hub runs them (`chains.ts`); here they are read, started, paused, resumed and stopped.
+ * hub runs them (`chains.ts`); here they are read, started, paused, resumed and stopped, and archived once they do not
+ * run: those show under the page's Archived (`archived`), to be restored from there.
  */
 @Component({
   selector: 'app-chains',
-  imports: [RouterLink, Icon, ChainRail, ComesAfter],
+  imports: [RouterLink, Icon, ChainRail, ComesAfter, MenuTrigger],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (chains().length) {
@@ -66,15 +68,29 @@ type Draft = { id: string; title: string; goal: string; steps: DraftStep[]; atOn
       <div class="list">
         @for (chain of chains(); track chain.id) {
           <section class="card chain" [attr.aria-label]="chain.title">
-            <button class="head" [attr.aria-expanded]="isOpen(chain)" (click)="toggle(chain)">
-              <span class="dot" [class]="state[chain.state].dot"></span>
-              <span class="grow">
-                <span class="name ellipsis">{{ chain.title }}</span>
-                <span class="meta"><app-icon name="branch" [size]="12" /> onto {{ chain.base }}</span>
-              </span>
-              <span class="side">{{ state[chain.state].label }} · {{ head(chain) }}</span>
-              <app-icon class="fold" name="chevron-down" [size]="14" />
-            </button>
+            <div class="top" [appMenu]="actions(chain)">
+              <button class="head" [attr.aria-expanded]="isOpen(chain)" (click)="toggle(chain)">
+                <span class="dot" [class]="state[chain.state].dot"></span>
+                <span class="grow">
+                  <span class="name ellipsis">{{ chain.title }}</span>
+                  <span class="meta"><app-icon name="branch" [size]="12" /> onto {{ chain.base }}</span>
+                </span>
+                <span class="side">{{ state[chain.state].label }} · {{ head(chain) }}</span>
+                <app-icon class="fold" name="chevron-down" [size]="14" />
+              </button>
+              <button
+                #more
+                type="button"
+                class="icon-btn"
+                [class.on]="menu.isFrom(more)"
+                (click)="menu.toggle(actions(chain), more)"
+                [attr.aria-label]="'More for ' + chain.title"
+                aria-haspopup="menu"
+                [attr.aria-expanded]="menu.isFrom(more)"
+              >
+                <app-icon name="more" [size]="16" />
+              </button>
+            </div>
             @if (isOpen(chain)) {
               <div class="body">
                 @if (chain.state === 'draft') {
@@ -196,8 +212,10 @@ type Draft = { id: string; title: string; goal: string; steps: DraftStep[]; atOn
     :host { display: block; }
     :host:has(.list) { margin-bottom: var(--s8); }
     .chain { overflow: hidden; }
-    .head { display: flex; align-items: center; gap: var(--s3); width: 100%; padding: var(--s3) var(--s4); border: 0; background: none; color: inherit; text-align: left; cursor: pointer; }
-    .head:hover { background: var(--surface-2); }
+    .top { display: flex; align-items: center; padding-right: var(--s2); }
+    .top:hover { background: var(--surface-2); }
+    .top .icon-btn:hover { background: var(--surface-3); }
+    .head { display: flex; align-items: center; gap: var(--s3); flex: 1; min-width: 0; padding: var(--s3) var(--s2) var(--s3) var(--s4); border: 0; background: none; color: inherit; text-align: left; cursor: pointer; }
     .head:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--accent); }
     .head[aria-expanded='true'] .fold { transform: rotate(180deg); }
     .fold { color: var(--faint); flex: none; }
@@ -245,7 +263,10 @@ type Draft = { id: string; title: string; goal: string; steps: DraftStep[]; atOn
 })
 export class Chains {
   readonly projectId = input.required<string>();
+  /** The archived ones, rather than those in sight. */
+  readonly archived = input(false);
   private readonly api = inject(Api);
+  protected readonly menu = inject(ContextMenu);
   private readonly live = inject(Live);
   private readonly all = signal<Chain[]>([]);
   /** The ones still going first, then the newest. */
@@ -255,7 +276,7 @@ export class Chains {
   });
   /** The person's changes to a draft, not saved yet. */
   private readonly draft = signal<Draft | null>(null);
-  /** The chains folded and unfolded by the person; the rest are open while they still go. */
+  /** The chains folded and unfolded by the person; the rest are open while they still go, and are not archived. */
   private readonly folded = signal<ReadonlyMap<string, boolean>>(new Map());
   protected readonly busy = signal<string | null>(null);
   protected readonly stopping = signal<string | null>(null);
@@ -287,7 +308,7 @@ export class Chains {
 
   private async load(projectId: string): Promise<void> {
     try {
-      const chains = await this.api.chains(projectId);
+      const chains = await this.api.chains(projectId, this.archived());
       if (projectId === this.projectId()) this.all.set(chains);
     } catch (error) {
       this.error.set((error as Error).message);
@@ -295,7 +316,46 @@ export class Chains {
   }
 
   protected isOpen(chain: Chain): boolean {
-    return this.folded().get(chain.id) ?? !(chain.state === 'done' || chain.state === 'stopped');
+    return this.folded().get(chain.id) ?? !(chain.archived || chain.state === 'done' || chain.state === 'stopped');
+  }
+
+  /** What can be done to a chain from its head, folded or not: its ⋯ button's menu, and a right-click's. */
+  protected actions(chain: Chain): MenuEntry[] {
+    const disabled = this.busy() !== null;
+    const run = (action: ChainAction) => () => void this.act(chain, action);
+    if (chain.state === 'running' || chain.state === 'paused') {
+      return [
+        chain.state === 'running' ? { label: 'Pause', icon: 'pause', disabled, run: run('pause') } : { label: 'Resume', icon: 'play', disabled, run: run('resume') },
+        'separator',
+        { label: 'Stop', icon: 'stop', danger: true, disabled, run: () => this.asked(`Stop "${chain.title}"? The steps not started are dropped; those at work stay workflows as any.`, run('stop')) },
+      ];
+    }
+    const count = chain.steps.length;
+    return [
+      chain.archived ? { label: 'Restore', icon: 'undo', disabled, run: run('restore') } : { label: 'Archive', icon: 'archive', disabled, run: () => void this.archive(chain) },
+      ...(chain.state === 'draft'
+        ? [
+            'separator' as const,
+            {
+              label: 'Discard draft',
+              icon: 'x' as const,
+              danger: true,
+              disabled,
+              run: () => this.asked(`Discard "${chain.title}"? ${count === 1 ? 'Its step is' : `Its ${count} steps are`} gone for good; the workflow that drafted it stays, as any.`, run('discard')),
+            },
+          ]
+        : []),
+    ];
+  }
+
+  /** Does it once the person says so: from the menu the question may be asked of a chain that is folded. */
+  private asked(question: string, run: () => void): void {
+    if (confirm(question)) run();
+  }
+
+  /** Puts a chain away under Archived, with what the person changed in a draft. */
+  private async archive(chain: Chain): Promise<void> {
+    if (await this.save(chain)) await this.act(chain, 'archive');
   }
 
   protected toggle(chain: Chain): void {
@@ -397,13 +457,14 @@ export class Chains {
     if (await this.save(chain)) await this.act(chain, 'start');
   }
 
-  protected async act(chain: Chain, action: 'start' | 'pause' | 'resume' | 'stop' | 'discard'): Promise<void> {
+  protected async act(chain: Chain, action: ChainAction): Promise<void> {
     await this.run(chain, async () => {
       const changed = await this.api.chainAction(chain.id, action);
       this.stopping.set(null);
       this.discarding.set(null);
-      if (action === 'discard') {
-        if (this.draft()?.id === chain.id) this.draft.set(null);
+      if (action === 'discard' && this.draft()?.id === chain.id) this.draft.set(null);
+      // Discarded, or in the other list now: archived, restored, or started from Archived.
+      if (action === 'discard' || changed.archived !== this.archived()) {
         this.all.update((all) => all.filter((found) => found.id !== chain.id));
       } else {
         this.all.update((all) => all.map((found) => (found.id === changed.id ? changed : found)));
