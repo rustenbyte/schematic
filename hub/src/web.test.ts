@@ -692,3 +692,32 @@ test('the app sends a spoken message as spoken, and the plugin asks whether the 
   assert.equal((await call({ ...link, path: `/link/${chat.id}/spoken` })).status, 405)
   assert.equal((await call({ socketPath: r.chats.socketPath, method: 'POST', path: `/link/${chat.id}/spoken`, body: {} })).status, 403)
 })
+
+test('a stream opens with every current chat as it stands, and the one it names if that is archived', async () => {
+  const [alpha] = (await call({ path: '/api/projects' })).body as { id: string }[]
+  const make = async (title: string) => (await call({ method: 'POST', path: `/api/projects/${alpha!.id}/chats`, headers: app, body: { title } })).body as { id: string }
+  const [first, second, third] = [await make('One'), await make('Two'), await make('Three')]
+  await call({ method: 'POST', path: '/api/chats/archive', headers: app, body: { ids: [second.id, third.id] } })
+  /** What a stream says until it has caught up. */
+  const opened = (path: string) =>
+    new Promise<{ event: string; data: { chats?: { id: string; archived: boolean }[] } }[]>((resolve, reject) => {
+      const sent = request({ host: '127.0.0.1', port: r.config.port, path }, (response) => {
+        let text = ''
+        response.on('data', (chunk) => {
+          text += chunk
+          if (!text.includes('event: ready')) return
+          sent.destroy()
+          resolve([...text.matchAll(/event: (.*)\ndata: (.*)\n\n/g)].map(([, event, data]) => ({ event: event!, data: JSON.parse(data!) })))
+        })
+        response.on('error', () => undefined)
+      })
+      sent.on('error', reject)
+      sent.end()
+    })
+  const told = async (path: string) => (await opened(path)).find((message) => message.event === 'chats')!.data.chats!.map((chat) => [chat.id, chat.archived])
+  assert.deepEqual(await told('/api/stream?ngsw-bypass=1'), [[first.id, false]])
+  assert.deepEqual(await told(`/api/stream?ngsw-bypass=1&chat=${second.id}&after=0`), [[first.id, false], [second.id, true]])
+  // A chat it does not know is a failure said on the stream, which still tells the rest.
+  const unknown = await opened('/api/stream?chat=nope&after=0')
+  assert.deepEqual(unknown.map((message) => message.event).filter((event) => event !== 'limits'), ['chats', 'failure', 'ready'])
+})

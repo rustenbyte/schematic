@@ -178,6 +178,21 @@ describe('Workspace', () => {
     expect(workspace.chat('c1')).toBeDefined();
   });
 
+  it('loads its lists again once the stream is back after it was lost, and not over an archived workflow open here', async () => {
+    const { api, live } = await mount([chat()]);
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    TestBed.tick();
+    const before = api.allChats.mock.calls.length;
+    live.remember(chat({ id: 'old', archived: true }));
+    TestBed.tick();
+    await wait(900);
+    expect(api.allChats).toHaveBeenCalledTimes(before);
+    live.resumed.set(1);
+    TestBed.tick();
+    await wait(0);
+    expect(api.allChats).toHaveBeenCalledTimes(before + 1);
+  });
+
   it('drops a workflow the stream says is gone, and takes no later word of it', async () => {
     const { workspace, live } = await mount([chat()]);
     live.forget('c1');
