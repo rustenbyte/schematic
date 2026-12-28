@@ -137,6 +137,13 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
   - `attachments.ts`: the files the person attaches to a message (a screenshot pasted, a file dropped or picked): kept
     in the chat's `shots/<chat>/attached` folder, which its claude may read by the same rule as markup's pictures, and
     named in the message, a line each (`Attached: <file>`). Its newest 50, gone with the chat.
+  - `skills.ts`: the skills the person has and when to use each: the list as running claudes say it (`commands`), a
+    project's own by its folder, and a line each (`SKILL_GROUPS`: the moments) that a running session's model writes
+    through the plugin (`plainLines`), for new and changed ones only. Descriptions are other people's text: `readLines`
+    takes only what was asked about. Also the message box's `/` list.
+  - `plugins.ts`: the plugins the person could add and has, by `claude plugin …`: the sources (never the open directory
+    built in), what is in one before it is installed (`look`; its `print` is what Install must name), install, update,
+    remove. The person's alone, from the app: no tool for Claude, and never `-y`.
   - `push.ts`: notifications when a turn ends (Web Push: VAPID and aes128gcm with `node:crypto`), and who is using
     which chat.
   - `speech.ts`: speech to text on the Mac: whisper.cpp's server on a socket in the run folder, started when a recording
@@ -189,6 +196,8 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
     (Workflows, Projects, Usage, Settings: the `pages/` of those names, the first `overview.ts`); a project and a
     workflow open over them with a Back.
   - `context-menu.ts`: the app's one menu (right-click, the menu key, a ⋯ button); `chat-actions.ts` is a chat's.
+  - `pages/skills.ts` and `pages/skills-add.ts`: Skills, what the person has and what they could add, by moment; its
+    pure logic in `pages/skills-model.ts`.
   - `pages/help.ts`: the in-app help, for the person using the app. Change it with any feature or key it describes:
     its `SHORTCUTS` must list every key the app answers.
   - `workbench/*`: the frame every page in the middle is built on (`frame.ts`): a view in the middle with the dock

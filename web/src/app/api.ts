@@ -136,7 +136,77 @@ export type ChatEvent = {
 
 export type Delta = { chatId: string; turnId: string; step: number; index: number; text: string };
 
-export type Command = { name: string; description: string; source?: string };
+/** A command of a chat's claude; `when` and `group` once the hub has a plain line for it (`Skill`). */
+export type Command = { name: string; description: string; source?: string; when?: string; group?: SkillGroup };
+
+/** The moments skills are for; `other` is what is no skill: a command that sets or opens something. */
+export type SkillGroup = 'before' | 'build' | 'check' | 'ship' | 'make' | 'setup' | 'other';
+
+/** A skill Claude has, and when to use it. */
+export type Skill = {
+  name: string;
+  /** Its moment; null while no line is written for it, and `when` is then its description's first sentence. */
+  group: SkillGroup | null;
+  when: string;
+  /** What to type. */
+  example: string | null;
+  description: string;
+  from: 'claude' | 'account' | 'yours' | 'plugin' | 'project' | 'server';
+  plugin: string | null;
+  project: { id: string; name: string } | null;
+  uses: number;
+  lastUsed: number | null;
+};
+
+export type SkillsView = {
+  groups: { id: SkillGroup; label: string }[];
+  skills: Skill[];
+  /** When a workflow's claude last said which it has; null before any did. */
+  listedAt: number | null;
+  /** Lines are being written now. */
+  writing: boolean;
+};
+
+/** A plugin with skills the person could add. */
+export type Addable = {
+  id: string;
+  name: string;
+  when: string;
+  /** Its moment; null while no line is written for it. */
+  group: SkillGroup | null;
+  description: string;
+  /** The source it is from, by name. */
+  source: string;
+  installs: number | null;
+};
+
+/** A plugin the person added; `newer` is the version its source has now, where that is another. */
+export type Added = { id: string; name: string; source: string; version: string | null; newer: string | null; enabled: boolean };
+
+export type AddView = {
+  /** The marketplaces: Anthropic's own list, and the repositories the person added (`own`). */
+  sources: { name: string; repo: string | null; own: boolean; plugins: number }[];
+  plugins: Addable[];
+  installed: Added[];
+  writing: boolean;
+};
+
+/** What is in a plugin, shown before it is installed; Install names what was shown by its `print`. */
+export type PluginContents = {
+  id: string;
+  version: string | null;
+  repo: string | null;
+  commit: string | null;
+  url: string | null;
+  skills: { name: string; what: string }[];
+  commands: { name: string; what: string }[];
+  agents: { name: string; what: string }[];
+  hooks: string[] | null;
+  servers: { name: string; what: string }[];
+  languages: string[];
+  scripts: number;
+  print: string;
+};
 
 export type Limits = { rateLimits: RateLimit[]; at: number };
 
@@ -633,6 +703,35 @@ export class Api {
   }
   commands(id: string) {
     return this.call<Command[]>('GET', `/api/chats/${id}/commands`);
+  }
+  /** What to use when: every skill, with a plain line for each. */
+  skills() {
+    return this.call<SkillsView>('GET', '/api/skills');
+  }
+  /** What the person could add, and what they added. */
+  addable() {
+    return this.call<AddView>('GET', '/api/skills/more');
+  }
+  /** What is in a plugin, before it is installed. */
+  lookInto(id: string) {
+    return this.call<PluginContents>('GET', `/api/skills/more/look?id=${encodeURIComponent(id)}`);
+  }
+  /** Installs a plugin as it was shown (`print`), for all the person's projects. */
+  addPlugin(id: string, print: string) {
+    return this.call<AddView>('POST', '/api/skills/more/install', { id, print });
+  }
+  updatePlugin(id: string) {
+    return this.call<AddView>('POST', '/api/skills/more/update', { id });
+  }
+  removePlugin(id: string) {
+    return this.call<AddView>('POST', '/api/skills/more/remove', { id });
+  }
+  /** Adds a repository on GitHub as a source of plugins. */
+  addSource(repo: string) {
+    return this.call<AddView>('POST', '/api/skills/more/sources', { repo });
+  }
+  removeSource(name: string) {
+    return this.call<AddView>('POST', '/api/skills/more/sources/remove', { name });
   }
   screen(id: string) {
     return this.call<{ text: string }>('GET', `/api/chats/${id}/screen`);

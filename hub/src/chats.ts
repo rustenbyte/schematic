@@ -19,7 +19,11 @@ export type Usage = {
   cost?: { usd: number }
 }
 
-export type Command = { name: string; description: string; source?: string }
+/** A command as a session lists it: `source` is where Claude Code says it comes from, `plugin` the plugin that adds it. */
+export type Command = { name: string; description: string; source?: string; plugin?: string }
+
+/** Skills for a session's model to say, in a line each, when a person would use them (skills.ts). */
+export type LinesRequest = { ask: string; groups: { id: string; means: string }[]; list: { name: string; description: string }[] }
 
 /** A chat as the web app sees it: what is kept, and how its claude is doing now. */
 export type ChatView = Omit<ChatRecord, 'secret'> & {
@@ -199,7 +203,7 @@ export function trustQuestion(screen: string): { choice: 'yes' | 'no' | null } |
 }
 
 /** Commands the web app does not send, and why. */
-const REFUSED: Record<string, string> = {
+export const REFUSED: Record<string, string> = {
   login: 'Log in from a terminal on the Mac mini.',
   logout: 'Log out from a terminal on the Mac mini.',
 }
@@ -358,7 +362,15 @@ function num(value: unknown): number {
 }
 
 /** The chats: their claude processes in the terminal, the plugin's link to each, and what the web app sees. */
-export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
+export class Chats extends EventEmitter<{
+  hub: [HubEvent]
+  /** The commands a chat's claude has, each time it says them. */
+  commands: [string, Command[]]
+  /** What a chat's model answered an `askLines`; null when it gave nothing. */
+  lines: [string, { ask: string; text: string | null }]
+  /** A slash command sent from the app, by its name. */
+  typed: [string]
+}> {
   private readonly runtimes = new Map<string, Runtime>()
   private readonly timers: NodeJS.Timeout[] = []
   /** New worktrees catching up with their remote, by chat: what moves or removes one waits for it, and so does closing. */
@@ -470,6 +482,32 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
   commands(id: string): Command[] {
     this.record(id)
     return this.runtime(id).commands
+  }
+
+  /** The chats whose claude the plugin has connected, the one active last first. */
+  private connected(): string[] {
+    return [...this.runtimes]
+      .filter(([, runtime]) => runtime.connected && runtime.status !== 'stopped')
+      .sort(([, a], [, b]) => b.lastActivity - a.lastActivity)
+      .map(([id]) => id)
+  }
+
+  /** Has a running claude say its commands again: skills may have come or gone since it started. False when none runs. */
+  relist(): boolean {
+    const id = this.connected()[0]
+    if (id !== undefined) this.tell(id, { type: 'commands' })
+    return id !== undefined
+  }
+
+  /**
+   * Has a chat's model (`preferred`, or any that runs, but for those in `except`) say when to use some skills; `lines`
+   * answers. Which chat was asked; null when there is none to ask.
+   */
+  askLines(request: LinesRequest, preferred?: string, except: ReadonlySet<string> = new Set()): string | null {
+    const running = this.connected().filter((id) => !except.has(id))
+    const id = preferred !== undefined && running.includes(preferred) ? preferred : running[0]
+    if (id !== undefined) this.tell(id, { type: 'skills', ...request })
+    return id ?? null
   }
 
   events(id: string, after = 0, last?: number): ChatEvent[] {
@@ -980,6 +1018,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
       return
     }
     // Named after the words, or the names of the files sent without any.
+    if (asked === undefined && command !== undefined) this.emit('typed', command)
     if (asked === undefined) this.name(id, chat, words || attached.map((file) => givenName(basename(file))).join(', '))
     runtime.lastActivity = Date.now()
     const later = runtime.status === 'busy' || runtime.status === 'waiting' || runtime.queue.length > 0 || runtime.typedAt !== undefined || runtime.held === true
@@ -1469,6 +1508,10 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
       }
       case 'commands':
         runtime.commands = Array.isArray(event.list) ? (event.list as Command[]) : []
+        this.emit('commands', id, runtime.commands)
+        return
+      case 'skills':
+        this.emit('lines', id, { ask: str(event.ask), text: typeof event.text === 'string' ? event.text : null })
         return
       case 'mode':
         this.mode(id, event.mode)

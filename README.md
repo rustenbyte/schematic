@@ -36,6 +36,12 @@ hub ─ 127.0.0.1:4410…4419  a port of its own for each chat's running app (it
   and its answer. Click the line to see those steps. **Verbose mode** (the list button, the chat's menu or Ctrl+O)
   shows every step of the chat, its earlier turns included. Each chat keeps its own setting, the same on every device,
   and every step stays stored either way.
+- **Skills, and when to use which**: Skills (in the sidebar, or the phone's Settings) sorts every skill Claude Code has
+  by the moment you are in, before you build, while you build, checking, shipping, with a plain line each on when to
+  use it, an example, and Try it, which opens a workflow with it in the box. It keeps itself: the list comes from your
+  own workflows and Haiku writes the lines, through your subscription, for what is new or changed. **You could add**
+  shows plugins from Anthropic's list and from repositories you add (`owner/name`): what is in one, and what of it runs
+  on the Mac, shows before Install does. `/` in the message box lists the same lines.
 - **Permission requests** appear in the app and in the terminal at once. Whichever you answer first wins. They wait
   for you as long as it takes: until you answer, Claude stops or the turn ends.
 - **Claude's questions** (AskUserQuestion) are a form in the chat: pick an option for each question, several where it
@@ -86,7 +92,7 @@ hub ─ 127.0.0.1:4410…4419  a port of its own for each chat's running app (it
   committed, read from git and scanned for it once, without touching the folder. While another branch is shown, the
   folder can be switched to it: not with changes not committed, nor for schematic's own folder, which the hub runs from.
 - **On the phone**, a tab bar holds what the Mac's sidebar does: **Workflows** (what needs you, every workflow, and New
-  workflow), **Projects**, **Usage** and **Settings** (theme, notifications, voice, the hub's connection and the help).
+  workflow), **Projects**, **Usage** and **Settings** (theme, notifications, voice, the hub's connection, Skills and the help).
   A project and a workflow open over them, with a Back.
 - **Claude points, and sees what you point at**, on each view. It shows you parts of the schema (`map_show`), the
   lines of a file it means (`files_show`), issues on GitHub (`github_show`) and elements of the app (`app_show`): the
@@ -364,6 +370,11 @@ or `/effort` into a chat, because they would save the value as your default for 
 - The commands a project's `.claude/launch.json` names run on the Mac as you, and the file is in the worktree, where
   Claude writes. Commands you have not started in the project before are shown to you first and wait for your Start.
   Nothing else starts them: not opening the App, and not Claude's `app_show`, which never asks.
+- A plugin runs on the Mac as you: its hooks, servers and scripts. Only you install, update or remove one, or add a
+  source, in the app; Claude has no tool for it. What is in it shows first, and one that changed since is not
+  installed. What cannot be looked into (not on GitHub) is not installed here either. A source you add is as good as
+  whoever keeps it. The sources' lists are fetched from GitHub by Claude Code, at most once a day and only while you
+  look at You could add.
 - There is no telemetry and nothing loads from third parties. Data stays in `~/.schematic` (`hub.db` is SQLite).
 - GitHub is read by the hub, with `gh` as you are logged in, and only for a project with a GitHub remote. New project
   asks it for your repositories, clones with `gh repo clone` and makes a private repository with `gh repo create`, the

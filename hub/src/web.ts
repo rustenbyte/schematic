@@ -18,6 +18,7 @@ import { readBytes, readJson } from './link.ts'
 import type { Live } from './live.ts'
 import { readMarkup, tellMarkup } from './markup.ts'
 import type { MapEvent, Maps } from './maps.ts'
+import { Plugins } from './plugins.ts'
 import { NewProjects, readProjectRequest } from './new-project.ts'
 import { type Project, scanProjects } from './projects.ts'
 import type { Push } from './push.ts'
@@ -25,6 +26,7 @@ import type { Sides } from './sides.ts'
 import type { ChatEvent, Store } from './store.ts'
 import { SPEECH_LIMIT, type Speech } from './speech.ts'
 import type { ShowEvent, Surfaces } from './surfaces.ts'
+import { Skills } from './skills.ts'
 
 /** When this hub started: Reload newest knows the hub launchd starts again by another. */
 const STARTED = Math.round(performance.timeOrigin)
@@ -132,12 +134,16 @@ export class Web {
   /** schematic going live with its folder (Reload newest); none where the hub runs from no checkout of its own. */
   private readonly live: Live | undefined
   private readonly sides: Sides | undefined
+  /** What to use when: the skills, and a plain line for each. */
+  private readonly skills: Skills
+  /** The plugins the person could add, and has: Claude Code's own, changed by the person alone. */
+  private readonly plugins: Plugins
   /** Starts what opens a file on this machine (`desktop.ts`); the tests keep what it is given. */
   launch: (command: DesktopCommand) => Promise<void> = launch
   /** The app's streams open now: none, and nobody is looking at anything. */
   private streams = 0
 
-  constructor(chats: Chats, store: Store, config: Config, push: Push, maps: Maps, surfaces: Surfaces, github: GitHub, speech: Speech, apps: Apps, acceptance: Acceptance, chains?: Chains, live?: Live, sides?: Sides) {
+  constructor(chats: Chats, store: Store, config: Config, push: Push, maps: Maps, surfaces: Surfaces, github: GitHub, speech: Speech, apps: Apps, acceptance: Acceptance, chains?: Chains, live?: Live, sides?: Sides, skills = new Skills(store, chats)) {
     this.chats = chats
     this.store = store
     this.config = config
@@ -151,6 +157,8 @@ export class Web {
     this.chains = chains
     this.live = live
     this.sides = sides
+    this.skills = skills
+    this.plugins = new Plugins(config, store, skills)
     this.newProjects = new NewProjects(config)
     this.attachments = new Attachments(config.dataDir)
     // A chat gone: the files attached to it with it.
@@ -472,7 +480,21 @@ export class Web {
       const last = context.url.searchParams.get('last')
       return chats.events(param(context, 0), after, last === null ? undefined : Number(last))
     })
-    this.route('GET', '/api/chats/:id/commands', async (context) => chats.commands(param(context, 0)))
+    this.route('GET', '/api/chats/:id/commands', async (context) => this.skills.describe(chats.commands(param(context, 0))))
+    // What to use when: every skill the workflows' claudes said they have, each with a plain line.
+    this.route('GET', '/api/skills', async () => this.skills.view())
+    // What the person could add: plugins of the marketplaces they have. What is in one is shown before Install, which
+    // names what was shown. Only the person changes these, from the app: Claude has no tool for it.
+    this.route('GET', '/api/skills/more', async () => this.plugins.view())
+    this.route('GET', '/api/skills/more/look', async (context) => this.plugins.look(context.url.searchParams.get('id') ?? ''))
+    this.route('POST', '/api/skills/more/install', async (context) => {
+      const body = await this.body(context)
+      return this.plugins.install(text(body.id, 'id'), text(body.print, 'print'))
+    })
+    this.route('POST', '/api/skills/more/remove', async (context) => this.plugins.remove(text((await this.body(context)).id, 'id')))
+    this.route('POST', '/api/skills/more/update', async (context) => this.plugins.update(text((await this.body(context)).id, 'id')))
+    this.route('POST', '/api/skills/more/sources', async (context) => this.plugins.addSource(text((await this.body(context)).repo, 'repo')))
+    this.route('POST', '/api/skills/more/sources/remove', async (context) => this.plugins.removeSource(text((await this.body(context)).name, 'name')))
     this.route('GET', '/api/chats/:id/screen', async (context) => ({ text: await chats.screen(param(context, 0)) }))
     // `files`: the names of files attached to the chat before (`attached`), which the message names for Claude to read.
     this.route('POST', '/api/chats/:id/send', async (context) => {
