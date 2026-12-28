@@ -64,7 +64,7 @@ export type Side = {
   id: string;
   title: string;
   status: ChatStatus;
-  /** Closed: it stays to be read, and a message or a start opens it again. */
+  /** Closed, so archived: it stays to be read, and a message or a start opens it again. */
   closed: boolean;
   /** It waits for the person: a request to answer, or its terminal. */
   waiting: boolean;

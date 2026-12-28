@@ -111,13 +111,21 @@ export class SideChats {
     return side;
   }
 
-  /** Closes a side chat, with the conclusion for the main chat or without one. */
+  /** Closes a side chat, which archives it, with the conclusion for the main chat or without one. */
   async close(side: string, conclusion = ''): Promise<void> {
     const workflow = await this.api.closeSide(side, conclusion);
     this.live.remember(workflow);
     this.drafts.delete(side);
-    this.leave(workflow.id);
-    this.dock(workflow.id, null);
+    // Another one in sight stays there.
+    if (this.beside().get(workflow.id) === side) this.leave(workflow.id);
+    if (this.inPlace().get(workflow.id) === side) this.dock(workflow.id, null);
+  }
+
+  /** Archives a side chat that is not needed any more: at once, or asked first where Claude is still at something in it. */
+  async archive(side: Side): Promise<void> {
+    const still = side.waiting ? 'It waits for your answer' : side.status === 'busy' || side.status === 'starting' ? 'Claude is still working in it' : null;
+    if (still !== null && !confirm(`Archive "${side.title}"? ${still}, and stops. What was said stays.`)) return;
+    await this.close(side.id);
   }
 
   /** The conclusion as the person left it, while the side chat stands as it did then. */

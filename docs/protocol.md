@@ -333,10 +333,11 @@ parent's worktree. `hub/src/sides.ts` makes, moves and closes them; a workflow h
   hub writes the move down first, so one it did not hear the end of (it restarted) is finished, or dropped, when the
   main chat says which session it is in. Refused while Claude works there, a message waits, or work was put to the person
   after that turn. A main chat that runs with a plugin of before (`goesBack`) is started again first.
-- **Closed**: archived, so its events stay and a message or a start opens it again. A conclusion goes to the main chat as
-  the person's message: `Conclusion of the side chat “<title>” (<id>):`, a blank line, the words, and
-  `Files it changed: …`, from the edits the hub saw. The web app shows it as a card (`side-note.ts`), and the plugin
-  tells Claude what it is as it is submitted (`additionalContext`): known from now on, and no order to start work.
+- **Closed**: archived, so its events stay and a message or a start opens it again. The app closes one without a
+  conclusion for Archive, and folds those closed away. A conclusion goes to the main chat as the person's message:
+  `Conclusion of the side chat “<title>” (<id>):`, a blank line, the words, and `Files it changed: …`, from the edits
+  the hub saw. The web app shows it as a card (`side-note.ts`), and the plugin tells Claude what it is as it is
+  submitted (`additionalContext`): known from now on, and no order to start work.
 
 What a side chat shows (`map_show`, …) is its workflow's, as is what the person has in sight. `work_ready`,
 `workflow_base` and `chain_plan` are refused there, in words: the tools stay in its list, as another list would lose the

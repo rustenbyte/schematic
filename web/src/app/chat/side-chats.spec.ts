@@ -3,6 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Api, type Chat, type Side } from '../api';
+import { ContextMenu } from '../context-menu';
 import { Icon } from '../icon';
 import { Live } from '../live';
 import '../pages/chat';
@@ -39,6 +40,7 @@ const api = {
   closeSide: vi.fn(),
   branchOff: vi.fn(),
   chat: vi.fn(),
+  start: vi.fn(),
 };
 
 beforeEach(() => {
@@ -61,10 +63,62 @@ async function panel(chat: Chat) {
 }
 
 describe('the side chats beside a main chat', () => {
-  it('lists as many as there are, those open first, and says which need the person', async () => {
-    const { texts } = await panel(workflow(side('a', { closed: true, updatedAt: 9 }), side('b'), side('c', { waiting: true, updatedAt: 3 }), side('d', { status: 'busy', updatedAt: 2 })));
+  it('lists as many as are open, says which need the person, and folds those archived away', async () => {
+    const { texts, click } = await panel(workflow(side('a', { closed: true, updatedAt: 9 }), side('b'), side('c', { waiting: true, updatedAt: 3 }), side('d', { status: 'busy', updatedAt: 2 })));
+    expect(texts('.what')).toEqual(['Side c', 'Side d', 'Side b']);
+    expect(texts('.end > :first-child')).toEqual(['Needs you', 'Working', 'Ready']);
+    expect(texts('.fold')).toEqual(['Archived 1']);
+    await click('.fold', 'Archived');
     expect(texts('.what')).toEqual(['Side c', 'Side d', 'Side b', 'Side a']);
-    expect(texts('.end > :first-child')).toEqual(['Needs you', 'Working', 'Ready', 'Closed']);
+    await click('.row', 'Side a');
+    expect(texts('.head .state')).toEqual(['Archived']);
+  });
+
+  it('archives one from its row at once, and asks first where Claude is at work in it or waits', async () => {
+    const chat = workflow(side('a'), side('b', { status: 'busy' }), side('c', { waiting: true }), side('d', { closed: true }));
+    api.closeSide.mockResolvedValue(chat);
+    api.start.mockResolvedValue({ id: 'd' });
+    const asked = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const { element, click, fixture } = await panel(chat);
+    const press = async (label: string) => {
+      element.querySelector<HTMLElement>(`[aria-label="${label}"]`)!.click();
+      await fixture.whenStable();
+    };
+    const sides = TestBed.inject(SideChats);
+    // Another, docked beside a view, stays there.
+    sides.dock('c1', 'b');
+    await press('Archive Side a');
+    expect(api.closeSide.mock.calls).toEqual([['a', '']]);
+    expect(asked).not.toHaveBeenCalled();
+    expect(sides.docked(chat)?.id).toBe('b');
+    await press('Archive Side b');
+    await press('Archive Side c');
+    expect(asked.mock.calls.map(([text]) => text)).toEqual([
+      'Archive "Side b"? Claude is still working in it, and stops. What was said stays.',
+      'Archive "Side c"? It waits for your answer, and stops. What was said stays.',
+    ]);
+    expect(api.closeSide).toHaveBeenCalledTimes(1);
+    asked.mockReturnValue(true);
+    await press('Archive Side b');
+    expect(api.closeSide).toHaveBeenLastCalledWith('b', '');
+    expect(sides.docked(chat)).toBeNull();
+    await click('.fold', 'Archived');
+    await press('Restore Side d');
+    expect(api.start).toHaveBeenCalledExactlyOnceWith('d');
+    expect(sides.openBeside(chat)?.id).toBe('d');
+    asked.mockRestore();
+  });
+
+  it('says why one could not be archived', async () => {
+    api.closeSide.mockRejectedValue(new Error('The hub is away.'));
+    const { element, fixture } = await panel(workflow(side('a')));
+    const menu = TestBed.inject(ContextMenu);
+    element.querySelector('.item')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    const entries = menu.shown()!.items.flatMap((item) => (item === 'separator' ? [] : [item]));
+    expect(entries.map((item) => item.label)).toEqual(['Open', 'Archive']);
+    entries[1]!.run();
+    await fixture.whenStable();
+    expect(element.querySelector('[role=alert]')?.textContent).toContain('The hub is away.');
   });
 
   it('goes between several open ones by their tabs, and back to the list', async () => {

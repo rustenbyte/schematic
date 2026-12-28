@@ -68,9 +68,9 @@ function askedIn(asking: Chat['asking']): string {
   return tool === 'ExitPlanMode' ? 'A plan to approve' : `Wants to use ${tool}`;
 }
 
-/** What a side chat is doing, in a word or two: closed, or as any chat. */
+/** What a side chat is doing, in a word or two: archived (closed), or as any chat. */
 export function sideState(side: Side): string {
-  if (side.closed) return 'Closed';
+  if (side.closed) return 'Archived';
   return side.waiting ? 'Needs you' : STATUS_LABEL[side.status];
 }
 

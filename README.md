@@ -65,12 +65,13 @@ hub ─ 127.0.0.1:4410…4419  a port of its own for each chat's running app (it
   **branch off** there (or on the line that ends a turn, or ⌥B from now): a side chat opens beside the main one, a
   second conversation that starts with all that Claude knew at that point, while the main chat keeps its own. **Close
   side chat** has Claude draft what came of it; you change that, and it goes back to the main chat as your message, with
-  the files the side chat edited. **Move this and what follows to a side chat**, on the message a detour began with,
-  does it afterwards: all of it leaves the main chat, whose Claude goes on as if it was never said, and is the side
-  chat's, whole. A workflow has as many open at once as you like, each with a claude of its own, all in the workflow's
-  one worktree, and one that needs you marks its workflow. Beside the other views, tabs choose which chat is docked. A
-  side chat has none of its own, puts no work to you to accept, and cannot go back to before a `/clear` or a summary of
-  the conversation.
+  the files the side chat edited. **Archive** puts one you do not need any more away without; those archived are folded
+  away under the list, to be read or restored. **Move this and what follows to a side chat**, on the message a detour
+  began with, does it afterwards: all of it leaves the main chat, whose Claude goes on as if it was never said, and is
+  the side chat's, whole. A workflow has as many open at once as you like, each with a claude of its own, all in the
+  workflow's one worktree, and one that needs you marks its workflow. Beside the other views, tabs choose which chat is
+  docked. A side chat has none of its own, puts no work to you to accept, and cannot go back to before a `/clear` or a
+  summary of the conversation.
 - **New projects**: New project (on the Overview's projects, the phone's Projects, or the + beside Projects in the
   sidebar) clones one of your repositories from GitHub, or makes one from scratch. **From GitHub** lists the
   repositories you can reach, pushed to last first, to find by name; type `owner/name` or paste its address for any

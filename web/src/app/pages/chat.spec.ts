@@ -128,13 +128,15 @@ describe('a chat’s turns', () => {
 
   it('show the side chats that branched off them, while those are there; a side chat offers none of its own', async () => {
     const side = { id: 's1', title: 'Which store?', status: 'busy', closed: false, waiting: false, asking: null, lastText: '', createdAt: 0, updatedAt: 0 } as const;
-    chats.set(new Map([['c1', chat('c1', { sides: [side] })], ['s1', chat('s1', { parent: 'c1' })]]));
+    // One archived is not shown where it branched off, but still where what was said here is in it.
+    const done = { ...side, status: 'stopped', closed: true } as const;
+    chats.set(new Map([['c1', chat('c1', { sides: [side, { ...done, id: 's2', title: 'Aside' }, { ...done, id: 's3', title: 'My cat' }] })], ['s1', chat('s1', { parent: 'c1' })]]));
     const one = said('one');
     const end = ended('r1');
-    events['c1'] = [one, end, event('side', { side: 's1', turn: end.seq, how: 'branched' }), event('side', { side: 'gone', turn: end.seq, how: 'branched' })];
+    events['c1'] = [one, end, event('side', { side: 's1', turn: end.seq, how: 'branched' }), event('side', { side: 'gone', turn: end.seq, how: 'branched' }), event('side', { side: 's2', turn: end.seq, how: 'branched' }), event('side', { side: 's3', turn: end.seq, how: 'moved', turns: 2 })];
     events['s1'] = [said('and this?'), ended('r9')];
     const { element } = await open('c1');
-    expect([...element.querySelectorAll('.mark')].map((mark) => mark.textContent?.trim().replace(/\s+/g, ' '))).toEqual(['Side chat Which store? Working']);
+    expect([...element.querySelectorAll('.mark')].map((mark) => mark.textContent?.trim().replace(/\s+/g, ' '))).toEqual(['Side chat Which store? Working', '2 turns moved to the side chat My cat Archived']);
     expect((await open('s1')).element.querySelector('.turn-more')).toBeNull();
   });
 });

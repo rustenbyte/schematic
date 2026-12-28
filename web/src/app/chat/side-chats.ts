@@ -1,7 +1,8 @@
+import { NgTemplateOutlet } from '@angular/common';
 import { afterRenderEffect, ChangeDetectionStrategy, Component, computed, effect, ElementRef, forwardRef, inject, input, output, signal, untracked, viewChild } from '@angular/core';
 import { Api, type Chat, type Side } from '../api';
 import { ChatActions } from '../chat-actions';
-import { ContextMenu } from '../context-menu';
+import { ContextMenu, type MenuEntry, MenuTrigger } from '../context-menu';
 import { ago, openSides, plain, sideState } from '../format';
 import { Icon } from '../icon';
 import { Layout } from '../layout';
@@ -91,8 +92,8 @@ export class SideTabs {
       }
       <app-context-meter [usage]="usage()" />
       @if (side().closed) {
-        <span class="state">Closed</span>
-        <button type="button" class="btn small" (click)="reopen()">Open again</button>
+        <span class="state">Archived</span>
+        <button type="button" class="btn small" (click)="reopen()">Restore</button>
       } @else if (!concluding()) {
         <button type="button" class="btn small" (click)="conclude()">Close side chat</button>
       }
@@ -189,7 +190,10 @@ export class SideChatView {
   protected openMore(button: HTMLElement): void {
     const chat = this.live.chats().get(this.side().id);
     if (chat === undefined) return;
-    this.menu.toggle(this.actions.sideMenu(chat, { act: (action) => void this.tried(action), rename: () => this.renaming.set(true), page: true }), button);
+    const entries = this.actions.sideMenu(chat, { act: (action) => void this.tried(action), rename: () => this.renaming.set(true), page: true });
+    const side = this.side();
+    if (!side.closed) entries.push('separator', { label: 'Archive', icon: 'archive', danger: true, run: () => void this.tried(() => this.sides.archive(side)) });
+    this.menu.toggle(entries, button);
   }
 
   private async tried(action: () => Promise<unknown>): Promise<void> {
@@ -202,10 +206,10 @@ export class SideChatView {
   }
 }
 
-/** A workflow's side chats, in the dock beside its main chat: the list of them, or the one in sight with tabs to the others. */
+/** A workflow's side chats, in the dock beside its main chat: the list of them, those archived folded away, or the one in sight with tabs to the others. */
 @Component({
   selector: 'app-side-chats',
-  imports: [SideChatView, SideTabs, Icon],
+  imports: [SideChatView, SideTabs, Icon, MenuTrigger, NgTemplateOutlet],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (side(); as shown) {
@@ -218,10 +222,10 @@ export class SideChatView {
         @if (error()) {
           <p class="error" role="alert"><app-icon name="alert" [size]="13" /> {{ error() }}</p>
         }
-        @if (listed().length === 0) {
+        @if (open().length === 0) {
           <div class="empty-state">
             <span class="glyph"><app-icon name="branch" [size]="20" /></span>
-            <h2>No side chats</h2>
+            <h2>{{ archived().length === 0 ? 'No side chats' : 'No open side chats' }}</h2>
             <p>Branch off to work something out beside this chat, as often as you like. A side chat starts with all that was said here, and closes with a conclusion for this one.</p>
             <button type="button" class="btn primary" (click)="branchOff()" [disabled]="!chat().launched || branching()">
               <app-icon name="branch" [size]="14" /> Branch off from now
@@ -231,22 +235,8 @@ export class SideChatView {
             </button>
           </div>
         } @else {
-          @for (one of listed(); track one.id) {
-            <button type="button" class="row" (click)="sides.show(chat().id, one.id)">
-              <span class="dot" [class]="one.closed ? 'stopped' : one.status" [class.waiting]="one.waiting"></span>
-              <span class="grow">
-                <span class="ellipsis what">{{ one.title }}</span>
-                <span class="ellipsis said">{{ plain(one.lastText) || 'Nothing said yet' }}</span>
-              </span>
-              <span class="end">
-                @if (one.waiting) {
-                  <span class="badge waiting">Needs you</span>
-                } @else {
-                  <span class="state">{{ stateOf(one) }}</span>
-                }
-                <span class="when">{{ ago(one.updatedAt) }}</span>
-              </span>
-            </button>
+          @for (one of open(); track one.id) {
+            <ng-container [ngTemplateOutlet]="row" [ngTemplateOutletContext]="{ $implicit: one }" />
           }
           <button type="button" class="btn more" (click)="branchOff()" [disabled]="!chat().launched || branching()">
             <app-icon name="branch" [size]="14" /> Branch off from now
@@ -255,16 +245,60 @@ export class SideChatView {
             }
           </button>
         }
+        @if (archived().length > 0) {
+          <button type="button" class="fold" (click)="unfolded.set(!unfolded())" [attr.aria-expanded]="unfolded()">
+            <app-icon class="chev" [class.open]="unfolded()" name="chevron-right" [size]="12" [stroke]="2.2" /> Archived <span class="n">{{ archived().length }}</span>
+          </button>
+          @if (unfolded()) {
+            @for (one of archived(); track one.id) {
+              <ng-container [ngTemplateOutlet]="row" [ngTemplateOutletContext]="{ $implicit: one }" />
+            }
+          }
+        }
       </div>
     }
+    <ng-template #row let-one>
+      <div class="item" [appMenu]="rowMenu(one)">
+        <button type="button" class="row" (click)="sides.show(chat().id, one.id)">
+          <span class="dot" [class]="one.closed ? 'stopped' : one.status" [class.waiting]="one.waiting"></span>
+          <span class="grow">
+            <span class="ellipsis what">{{ one.title }}</span>
+            <span class="ellipsis said">{{ plain(one.lastText) || 'Nothing said yet' }}</span>
+          </span>
+          <span class="end">
+            @if (one.waiting) {
+              <span class="badge waiting">Needs you</span>
+            } @else if (!one.closed) {
+              <span class="state">{{ stateOf(one) }}</span>
+            }
+            <span class="when">{{ ago(one.updatedAt) }}</span>
+          </span>
+        </button>
+        @if (one.closed) {
+          <button type="button" class="icon-btn put" (click)="reopen(one)" [attr.aria-label]="'Restore ' + one.title" title="Restore"><app-icon name="refresh" [size]="15" /></button>
+        } @else {
+          <button type="button" class="icon-btn put" (click)="archive(one)" [attr.aria-label]="'Archive ' + one.title" title="Archive"><app-icon name="archive" [size]="15" /></button>
+        }
+      </div>
+    </ng-template>
   `,
   styles: `
     :host { display: flex; flex-direction: column; min-height: 0; font-size: var(--fs-md); line-height: 1.5; }
     .list { flex: 1; min-height: 0; overflow-y: auto; padding: var(--s2); display: flex; flex-direction: column; gap: 2px; }
     .empty-state { padding: var(--s6) var(--s4); }
     .empty-state .btn { margin-top: var(--s4); }
-    .row { display: flex; align-items: center; gap: var(--s3); width: 100%; padding: 10px var(--s3); border: 0; border-radius: var(--r); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
-    .row:hover { background: var(--surface-2); }
+    .item { flex: none; display: flex; align-items: center; border-radius: var(--r); }
+    .item:hover { background: var(--surface-2); }
+    .row { flex: 1; display: flex; align-items: center; gap: var(--s3); min-width: 0; padding: 10px var(--s1) 10px var(--s3); border: 0; border-radius: var(--r); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+    .put { flex: none; margin-right: var(--s1); }
+    /* With a pointer the button comes with it, and with the keyboard; a finger has nothing to hover with. */
+    @media (hover: hover) { .item:not(:hover, :focus-within, .menu-open) .put { opacity: 0; } }
+    .fold { flex: none; align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; margin: var(--s2) var(--s2); height: 30px; padding: 0 var(--s2); border: 0; border-radius: var(--r-sm); background: none; color: var(--muted); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
+    .fold:hover { background: var(--surface-2); color: var(--text); }
+    .fold:focus-visible { outline: none; box-shadow: 0 0 0 1px var(--accent); }
+    .fold .n { color: var(--faint); font-variant-numeric: tabular-nums; }
+    .chev { transition: transform var(--t) var(--ease); }
+    .chev.open { transform: rotate(90deg); }
     .row:focus-visible { outline: none; box-shadow: 0 0 0 1px var(--accent); }
     .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; }
     .what { font-size: var(--fs-ui); font-weight: 550; color: var(--text-strong); }
@@ -272,7 +306,7 @@ export class SideChatView {
     .end { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
     .state { flex: none; font-size: var(--fs-sm); color: var(--muted); }
     .when { font-size: var(--fs-xs); color: var(--faint); }
-    .btn.more { align-self: flex-start; margin: var(--s3) var(--s3); }
+    .btn.more { flex: none; align-self: flex-start; margin: var(--s3) var(--s3); }
     .error { display: flex; align-items: center; gap: 6px; flex: none; margin: 0; padding: var(--s2) var(--s3); color: var(--danger); font-size: var(--fs-sm); }
   `,
 })
@@ -289,10 +323,49 @@ export class SideChatsPanel {
   protected readonly side = computed(() => this.sides.openBeside(this.chat()));
   /** Whether there is another to go to than the one in sight. */
   protected readonly several = computed(() => openSides(this.chat()).some((side) => side.id !== this.side()?.id));
-  /** Those open first, then those closed; the latest of each first. */
-  protected readonly listed = computed<Side[]>(() => [...(this.chat().sides ?? [])].sort((a, b) => Number(a.closed) - Number(b.closed) || b.updatedAt - a.updatedAt));
+  /** Those open, and those archived, which are folded away; the latest first. */
+  protected readonly open = computed(() => this.listed(false));
+  protected readonly archived = computed(() => this.listed(true));
+  protected readonly unfolded = signal(false);
   protected readonly branching = signal(false);
   protected readonly error = signal('');
+
+  private readonly api = inject(Api);
+  private readonly live = inject(Live);
+
+  private listed(closed: boolean): Side[] {
+    return (this.chat().sides ?? []).filter((side) => side.closed === closed).sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  protected rowMenu(side: Side): MenuEntry[] {
+    return [
+      { label: 'Open', icon: 'open', run: () => this.sides.show(this.chat().id, side.id) },
+      'separator',
+      side.closed
+        ? { label: 'Restore', icon: 'refresh', run: () => void this.reopen(side) }
+        : { label: 'Archive', icon: 'archive', danger: true, run: () => void this.archive(side) },
+    ];
+  }
+
+  protected archive(side: Side): Promise<void> {
+    return this.tried(() => this.sides.archive(side));
+  }
+
+  protected reopen(side: Side): Promise<void> {
+    return this.tried(async () => {
+      this.live.remember(await this.api.start(side.id));
+      this.sides.show(this.chat().id, side.id);
+    });
+  }
+
+  private async tried(action: () => Promise<unknown>): Promise<void> {
+    this.error.set('');
+    try {
+      await action();
+    } catch (error) {
+      this.error.set((error as Error).message);
+    }
+  }
 
   protected choose(side: string | null): void {
     if (side !== null) this.sides.show(this.chat().id, side);
@@ -300,13 +373,7 @@ export class SideChatsPanel {
 
   protected async branchOff(): Promise<void> {
     this.branching.set(true);
-    this.error.set('');
-    try {
-      this.sides.show(this.chat().id, (await this.sides.branchOff(this.chat().id)).id);
-    } catch (error) {
-      this.error.set((error as Error).message);
-    } finally {
-      this.branching.set(false);
-    }
+    await this.tried(async () => this.sides.show(this.chat().id, (await this.sides.branchOff(this.chat().id)).id));
+    this.branching.set(false);
   }
 }

@@ -38,7 +38,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
       { keys: ['['], what: 'Fold the sidebar away, or show it again' },
       { keys: [']'], what: 'Show or hide the dock beside the view in the middle' },
       { keys: ['⌥1–⌥5'], what: 'The views of a workflow (Chat, App, Schema, Files, GitHub) or of a project, in the order of its top bar; while typing too' },
-      { keys: ['Right-click', 'Shift+F10', 'Menu key'], what: 'The menu of a workflow, a project, a message or an answer in the main chat (right-click), a file or folder in the files, a part of the schema, or what Claude showed you on the app' },
+      { keys: ['Right-click', 'Shift+F10', 'Menu key'], what: 'The menu of a workflow, a project, a message or an answer in the main chat (right-click), a side chat in its list, a file or folder in the files, a part of the schema, or what Claude showed you on the app' },
       { keys: ['Shift+right-click'], what: 'The browser’s own menu instead' },
     ],
   },
@@ -398,7 +398,12 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
             <li>
               <strong>Close side chat</strong>: Claude drafts what was decided, why, and what is still open. Change it as you like, then
               <strong>Bring back to main</strong> sends it to the main chat as your message, with the files the side chat edited named under it.
-              <strong>Close without</strong> sends nothing. A closed side chat stays to be read, and opens again with Open again or a message.
+              <strong>Close without</strong> sends nothing. Either way it is archived.
+            </li>
+            <li>
+              <strong>Archive</strong> puts a side chat you don't need any more away at once, without a conclusion: the button on its row in the list
+              (or right-click the row), or its ⋯ menu. Those archived are folded away under the list, to be read there. Restore, or a
+              message, brings one back.
             </li>
             <li>
               All of them work in the workflow's one folder, on its branch: two chats that change the same file see each other's changes. Work to

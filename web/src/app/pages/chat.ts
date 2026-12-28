@@ -34,7 +34,7 @@ import { ShowCard } from '../chat/show-card';
 import { ContextMeter } from '../chat/context-meter';
 import { SideChatsPanel } from '../chat/side-chats';
 import { SideNoteCard } from '../chat/side-note-card';
-import { branchAt, ChatModel, isShow, quiet, type Entry, type Item } from '../chat-model';
+import { branchAt, ChatModel, isShow, quiet, type Entry, type Item, type SideMark } from '../chat-model';
 import { copyText } from '../clipboard';
 import { ChatActions } from '../chat-actions';
 import { ContextMenu, type MenuEntry } from '../context-menu';
@@ -203,7 +203,7 @@ const FIRST_EVENTS = 800;
                   }
                 </div>
                 @for (mark of item.sides; track mark.id) {
-                  @if (sideOf(mark.id); as side) {
+                  @if (marked(mark); as side) {
                     <button type="button" class="mark" (click)="showSideChat(side.id)">
                       <app-icon name="branch" [size]="13" />
                       <span class="ellipsis">
@@ -525,7 +525,7 @@ export class ChatPage implements OnDestroy {
     const chat = this.chat();
     if (chat === null) return null;
     if (this.sides.moving() === chat.id) return { text: 'Moving what followed to a side chat…' };
-    if (chat.status === 'stopped' && !this.main() && chat.archived) return { text: 'This side chat is closed. Your next message opens it again.' };
+    if (chat.status === 'stopped' && !this.main() && chat.archived) return { text: 'This side chat is archived. Your next message brings it back.' };
     if (chat.status === 'stopped') {
       return { text: `This chat is stopped. Your next message ${chat.launched ? 'resumes' : 'starts'} it.`, start: true };
     }
@@ -798,6 +798,12 @@ export class ChatPage implements OnDestroy {
   protected sideOf(id: string): Side | null {
     const workflow = this.main() ? this.chat() : this.workspace.chat(this.workflow());
     return workflow?.sides?.find((side) => side.id === id) ?? null;
+  }
+
+  /** The side chat a turn's end shows: not one archived, unless what was said here is in it. */
+  protected marked(mark: SideMark): Side | null {
+    const side = this.sideOf(mark.id);
+    return side?.closed === true && mark.how === 'branched' ? null : side;
   }
 
   /** Brings a side chat into sight: beside the main chat, or in its place where that is docked beside a view. */
