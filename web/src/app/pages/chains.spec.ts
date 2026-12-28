@@ -1,7 +1,8 @@
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Api, type Chain, type ChainStep } from '../api';
+import { ContextMenu, type MenuItem } from '../context-menu';
 import { Chains, headOf, progressOf, stepStatus } from './chains';
 
 const step = (changes: Partial<ChainStep> = {}): ChainStep => ({ title: '', brief: 'Do it.', after: [], chatId: null, accepted: null, reason: null, state: 'waiting', ...changes });
@@ -16,6 +17,7 @@ const chain = (changes: Partial<Chain> = {}): Chain => ({
   state: 'draft',
   steps: [step({ title: 'Passkeys', brief: 'Add passkeys.' }), step({ title: 'Settings', brief: 'Name them.', after: [1] })],
   atOnce: 3,
+  archived: false,
   at: 1,
   ...changes,
 });
@@ -51,13 +53,14 @@ describe('the chains in a project’s Workflows', () => {
         {
           provide: Api,
           useValue: {
-            chains: async () => listed,
+            chains: async (_id: string, archived = false) => listed.filter((found) => found.archived === archived),
             editChain: async (id: string, patch: Partial<Chain>) => {
               calls.push(['edit', id, patch]);
               return { ...chain(), ...patch };
             },
             chainAction: async (id: string, action: string) => {
               calls.push([action, id]);
+              if (action === 'archive' || action === 'restore') return { ...listed.find((found) => found.id === id)!, archived: action === 'archive' };
               return chain({ state: action === 'start' ? 'running' : action === 'pause' ? 'paused' : action === 'discard' ? 'draft' : 'stopped' });
             },
           },
@@ -66,9 +69,12 @@ describe('the chains in a project’s Workflows', () => {
     });
   });
 
-  async function mount() {
+  afterEach(() => vi.unstubAllGlobals());
+
+  async function mount(archived = false) {
     const fixture = TestBed.createComponent(Chains);
     fixture.componentRef.setInput('projectId', 'p');
+    fixture.componentRef.setInput('archived', archived);
     await fixture.whenStable();
     const element = fixture.nativeElement as HTMLElement;
     const button = (label: string) => [...element.querySelectorAll('button')].find((found) => found.textContent?.trim() === label || found.getAttribute('aria-label') === label) as HTMLButtonElement;
@@ -76,7 +82,17 @@ describe('the chains in a project’s Workflows', () => {
       button(label).click();
       await fixture.whenStable();
     };
-    return { fixture, element, button, click };
+    /** Opens the chain's ⋯ menu: its items, and running one. */
+    const more = () => {
+      (element.querySelector('.top .icon-btn') as HTMLButtonElement).click();
+      return (TestBed.inject(ContextMenu).shown()?.items ?? []).filter((entry): entry is MenuItem => entry !== 'separator');
+    };
+    const choose = async (label: string) => {
+      more().find((item) => item.label === label)!.run();
+      TestBed.inject(ContextMenu).close();
+      await fixture.whenStable();
+    };
+    return { fixture, element, button, click, more, choose };
   }
 
   it('shows nothing where the project has no chain', async () => {
@@ -191,6 +207,55 @@ describe('the chains in a project’s Workflows', () => {
     await click('Discard');
     await click('Discard draft');
     expect(calls).toEqual([['discard', 'k1']]);
+  });
+
+  it('archives a chain that is over from its menu, and it leaves the list', async () => {
+    listed = [chain({ state: 'done', title: '0.3.2' })];
+    const { element, more, choose } = await mount();
+    expect(more().map((item) => item.label)).toEqual(['Archive']);
+    TestBed.inject(ContextMenu).close();
+    await choose('Archive');
+    expect(calls).toEqual([['archive', 'k1']]);
+    expect(element.textContent?.trim()).toBe('');
+  });
+
+  it('archives a draft with what the person changed in it, or discards it once asked', async () => {
+    listed = [chain()];
+    const asked = vi.fn((_question: string) => false);
+    vi.stubGlobal('confirm', asked);
+    const { element, choose } = await mount();
+    await choose('Discard draft');
+    expect(asked.mock.calls[0]?.[0]).toContain('Discard "Milestone 1"? Its 2 steps are gone for good');
+    expect(calls).toEqual([]);
+    const title = element.querySelector('input[aria-label="Step 1 title"]') as HTMLInputElement;
+    title.value = 'Passkeys first';
+    title.dispatchEvent(new Event('input'));
+    await choose('Archive');
+    expect(calls.map(([action]) => action)).toEqual(['edit', 'archive']);
+    expect(element.textContent?.trim()).toBe('');
+  });
+
+  it('shows the archived chains folded, and restores one', async () => {
+    listed = [chain({ archived: true }), chain({ id: 'k2', title: 'In sight' })];
+    const { element, more, choose } = await mount(true);
+    expect(element.textContent).toContain('Milestone 1');
+    expect(element.textContent).not.toContain('In sight');
+    expect(element.querySelector('.steps')).toBeNull();
+    expect(more().map((item) => item.label)).toEqual(['Restore', 'Discard draft']);
+    TestBed.inject(ContextMenu).close();
+    await choose('Restore');
+    expect(calls).toEqual([['restore', 'k1']]);
+    expect(element.textContent?.trim()).toBe('');
+  });
+
+  it('offers no Archive while a chain runs: it is stopped first, once asked', async () => {
+    listed = [chain({ state: 'running' })];
+    vi.stubGlobal('confirm', () => true);
+    const { more, choose } = await mount();
+    expect(more().map((item) => item.label)).toEqual(['Pause', 'Stop']);
+    TestBed.inject(ContextMenu).close();
+    await choose('Stop');
+    expect(calls).toEqual([['stop', 'k1']]);
   });
 
   it('folds a chain that is over', async () => {

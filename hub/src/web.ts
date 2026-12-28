@@ -592,7 +592,7 @@ export class Web {
     // Chains of workflows (chains.ts): a project's, and the person's changes to one.
     const chains = this.chains
     if (chains !== undefined) {
-      this.route('GET', '/api/projects/:id/chains', async (context) => chains.list((await this.project(param(context, 0))).path))
+      this.route('GET', '/api/projects/:id/chains', async (context) => chains.list((await this.project(param(context, 0))).path, context.url.searchParams.get('archived') === '1'))
       // New chain: a milestone's open issues as its packages, in order; the ones chosen run, starting now.
       this.route('GET', '/api/projects/:id/chains/milestones/:number', async (context) => {
         const number = Number(param(context, 1))

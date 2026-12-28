@@ -83,6 +83,9 @@ import { PickBar, Picking, PickRow, RowOf } from './pick-workflows';
                   }
                 </div>
               }
+              @if (archived()) {
+                <app-chains [projectId]="projectId()" [archived]="true" />
+              }
               @if (error() || workspace.startError()) {
                 <p class="error"><app-icon name="x-circle" [size]="15" /> {{ error() || 'The workflow did not start: ' + workspace.startError() }}</p>
               }

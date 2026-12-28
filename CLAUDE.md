@@ -152,10 +152,12 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
     walk, Accept changes (no key: a stray letter must never merge) and Send back (N).
   - `pages/chains.ts`: the chains in a project's Workflows: a draft to change (title, goal, steps, what each comes
     after) and start or discard, then each step's state in words with one mark and its workflow, with Pause, Resume and
-    Stop (asked first). `pages/new-chain.ts`: New chain, beside New workflow: a milestone, its open issues as the steps
-    (in or out, moved, after which), how many at the same time, and the branch; Start chain. `pages/chain-order.ts`:
-    the order's pure logic, and the rail that draws it as a git graph; `pages/chain-steps.ts`: that rail and "after …" as
-    the lists show them. Nothing of a chain is anywhere else in the app: its steps are workflows as any.
+    Stop (asked first). Its head's menu (⋯, right-click) has these too, and archives a chain that does not run: it then
+    shows under the page's Archived. `pages/new-chain.ts`: New chain, beside New workflow: a milestone, its open issues
+    as the steps (in or out, moved, after which), how many at the same time, and the branch; Start chain.
+    `pages/chain-order.ts`: the order's pure logic, and the rail that draws it as a git graph; `pages/chain-steps.ts`:
+    that rail and "after …" as the lists show them. Nothing of a chain is anywhere else in the app: its steps are
+    workflows as any.
   - `pages/pick-workflows.ts`: Select, over a project's workflows and the phone's Workflows: ticking rows (`Picking`) and
     the bar that archives them together (`POST /api/chats/archive`; what it asks first is in `chat-actions.ts`).
   - `pages/chat.ts`: the chat view.

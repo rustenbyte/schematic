@@ -296,6 +296,12 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               <strong>Start chain</strong> or <strong>Discard</strong> it.
             </li>
             <li>
+              To get a chain out of the way, choose <strong>Archive</strong> from its <app-icon class="inline" name="more" [size]="13" /> or by
+              right-clicking it: a draft, or one that is done or stopped (<strong>Stop</strong> a running one first). It is kept under Archived on
+              the project's page, where the same menu has <strong>Restore</strong>; its workflows are not touched.
+              <strong>Discard draft</strong> takes a draft away for good.
+            </li>
+            <li>
               <strong>Rename</strong> a workflow by clicking its title in the top bar, or from its menu. <strong>Archive</strong> stops its Claude
               and its app, puts its worktree away if nothing would be lost, and keeps its history under Archived on the project's page; opening
               it or sending it a message brings it back.

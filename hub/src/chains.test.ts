@@ -404,6 +404,60 @@ test('a draft is discarded and the workflow it was drafted in stays; one kept fr
   assert.deepEqual(chains.list(project), [])
 })
 
+test('a chain that does not run is archived and restored; one that runs is stopped first', async () => {
+  await draft()
+  const { id, at } = chain()
+  await assert.rejects(chains.act(id, 'restore'), /not archived/)
+  assert.equal((await chains.act(id, 'archive')).archived, true)
+  assert.deepEqual(chains.list(project), [])
+  assert.deepEqual(
+    chains.list(project, true).map((found) => [found.id, found.state]),
+    [[id, 'draft']],
+  )
+
+  // Archived to keep it: another draft of the same workflow does not take its place.
+  await draft({ title: 'Another' })
+  assert.deepEqual(
+    chains.list(project, true).map((found) => found.id),
+    [id],
+  )
+  await chains.act(chain().id, 'discard')
+
+  await chains.act(id, 'restore')
+  assert.equal(chain().id, id)
+  assert.equal(chain().at, at, 'back in its place')
+  await chains.act(id, 'archive')
+  await chains.act(id, 'start')
+  assert.equal(chain().id, id, 'started, it is in sight again')
+  await assert.rejects(chains.act(id, 'archive'), /stop it first/)
+  await chains.act(id, 'pause')
+  await assert.rejects(chains.act(id, 'archive'), /stop it first/)
+  await chains.act(id, 'stop')
+  await chains.act(id, 'archive')
+  assert.deepEqual(chains.list(project), [])
+
+  // Kept so past a restart.
+  await chains.close()
+  chains = new Chains(r.store, r.chats, r.acceptance, { everyMs: 60_000, quietMs: 0, settleMs: 10 })
+  chains.open()
+  assert.deepEqual(
+    chains.list(project, true).map((found) => [found.id, found.state]),
+    [[id, 'stopped']],
+  )
+})
+
+test("a step left at work by a chain that was stopped and archived closes its issue too", async () => {
+  const id = await packagesStarted()
+  const first = stepChat(0)
+  await chains.act(id, 'stop')
+  await chains.act(id, 'archive')
+  await finish(first, 7, 'passkeys.py', 'SUCCESS')
+  await until('its work presented', () => r.store.openWork(first) !== undefined)
+  await r.acceptance.accept(first, r.store.openWork(first)?.id as string)
+  await until('the issue closed', () => closed.length > 0)
+  assert.deepEqual(closed, [11])
+})
+
 test("a step is a workflow on the chain's branch, in auto mode, told its brief; its questions take the recommended option, the rest wait", async () => {
   const id = await started()
   const stepId = stepChat(0)

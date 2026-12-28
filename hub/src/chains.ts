@@ -42,6 +42,9 @@ import { remoteOf } from './worktrees.ts'
  * person, and what comes after it waits; the rest of the chain goes on. The person answers in its workflow, and it goes
  * on as they do. Its work accepted in the app counts as the chain's own.
  *
+ * A chain that does not run, a draft or one that is over, is archived as a workflow is: out of the list, kept under
+ * Archived, and brought back from there. A draft can be discarded instead, which takes it away for good.
+ *
  * Chains are kept in the hub's key-value store. Each look at a running or paused chain works out from its steps'
  * workflows where they stand, so it goes on after the hub restarts (schematic's own accepted work restarts it).
  */
@@ -102,6 +105,8 @@ export type Chain = {
   steps: ChainStep[]
   /** How many of its steps run at the same time, at most. */
   atOnce: number
+  /** Put away by the person, under Archived: never one that runs or is paused. */
+  archived: boolean
   at: number
 }
 
@@ -403,6 +408,7 @@ function upgraded(kept: Chain & { reason?: string | null }): Chain {
     // Kept while its steps were planned in a workflow, as New chain once did: a draft without them.
     state: (chain.state as string) === 'planning' ? 'draft' : halted ? 'running' : chain.state,
     atOnce: chain.atOnce ?? AT_ONCE,
+    archived: chain.archived ?? false,
     steps: chain.steps.map((step, at) => ({ ...step, after: step.after ?? (at === 0 ? [] : [at]), told: step.told ?? [], reason: step.reason ?? (halted && at === current ? reason : null) })),
   }
 }
@@ -470,9 +476,10 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
 
   // What the app asks, and the person does.
 
-  list(projectPath: string): ChainView[] {
+  /** A project's chains, newest first: those in sight, or those archived. */
+  list(projectPath: string, archived = false): ChainView[] {
     return this.all()
-      .filter((chain) => chain.projectPath === projectPath)
+      .filter((chain) => chain.projectPath === projectPath && chain.archived === archived)
       .sort((a, b) => b.at - a.at)
       .map((chain) => this.view(chain))
   }
@@ -497,8 +504,9 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
   }
 
   /**
-   * Starts a draft, pauses or resumes a running chain, or stops it: the steps at work go on as any workflow. Or
-   * discards a draft: the workflow it was drafted in stays. Resuming takes on the steps that paused by themselves too.
+   * Starts a draft, pauses or resumes a running chain, or stops it: the steps at work go on as any workflow. Archives
+   * one that does not run, or restores it. Or discards a draft: the workflow it was drafted in stays. Resuming takes on
+   * the steps that paused by themselves too.
    */
   async act(id: string, action: string): Promise<ChainView> {
     if (action === 'discard') return this.serial(id, async () => this.discard(id))
@@ -508,7 +516,7 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
         if (chain.state !== 'draft') throw new UserError('this chain has started already')
         if (chain.steps.length === 0) throw new UserError('this chain has no steps: give it some, or discard it')
         this.alone(chain.projectPath, await this.checkBase(chain.projectPath, chain.base))
-        this.update(id, { state: 'running' })
+        this.update(id, { state: 'running', archived: false })
       } else if (action === 'pause') {
         if (chain.state !== 'running') throw new UserError('this chain is not running')
         this.update(id, { state: 'paused' })
@@ -527,6 +535,12 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
       } else if (action === 'stop') {
         if (chain.state === 'done' || chain.state === 'stopped') throw new UserError('this chain is over already')
         this.update(id, { state: 'stopped' })
+      } else if (action === 'archive') {
+        if (runs(chain)) throw new UserError('this chain is not over: stop it first, then archive it')
+        this.update(id, { archived: true, at: chain.at })
+      } else if (action === 'restore') {
+        if (!chain.archived) throw new UserError('this chain is not archived')
+        this.update(id, { archived: false, at: chain.at })
       } else {
         throw new UserError(`a chain cannot ${action}`)
       }
@@ -577,7 +591,7 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
       read.description.trim() === ''
         ? `The milestone ${read.title} on GitHub: its packages, planned already, each after those it needs.`
         : `The milestone ${read.title} on GitHub:\n${clip(read.description, GOAL_LIMIT)}`
-    const chain: Chain = { id: newId(), projectPath, chatId: null, title: read.title, goal, base, state: 'running', steps, atOnce, at: Date.now() }
+    const chain: Chain = { id: newId(), projectPath, chatId: null, title: read.title, goal, base, state: 'running', steps, atOnce, archived: false, at: Date.now() }
     this.add(chain)
     this.look(chain.id)
     return this.view(chain)
@@ -614,8 +628,8 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
   // What Claude asks.
 
   /**
-   * Claude's draft of a chain (`chain_plan`), for the person, in place of the draft it made before; without a branch,
-   * the workflow's own.
+   * Claude's draft of a chain (`chain_plan`), for the person, in place of the draft it made before, unless they archived
+   * that one to keep it; without a branch, the workflow's own.
    */
   async draft(chatId: string, asked: Record<string, unknown>): Promise<string> {
     const chat = this.chats.get(chatId)
@@ -623,11 +637,11 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
     const goal = text(asked.goal, 'the goal: what the chain delivers as a whole, which every step reads', TEXT_LIMIT)
     const steps = stepsOf(asked.steps)
     const base = await this.checkBase(chat.projectPath, typeof asked.base === 'string' && asked.base.trim() !== '' ? asked.base.trim() : chat.base)
-    const replaced = this.all().filter((chain) => chain.chatId === chatId && chain.state === 'draft')
+    const replaced = this.all().filter((chain) => chain.chatId === chatId && chain.state === 'draft' && !chain.archived)
     this.write(this.all().filter((chain) => !replaced.includes(chain)))
     for (const chain of replaced) this.emit('chain', this.view(chain))
     // A new one, so changes not saved to the one before stay apart.
-    this.add({ id: newId(), projectPath: chat.projectPath, chatId, title, goal, base, state: 'draft', steps, atOnce: AT_ONCE, at: Date.now() })
+    this.add({ id: newId(), projectPath: chat.projectPath, chatId, title, goal, base, state: 'draft', steps, atOnce: AT_ONCE, archived: false, at: Date.now() })
     return (
       `Drafted as a chain of ${steps.length} step${steps.length === 1 ? '' : 's'} onto ${base}. The person finds it in the project's Workflows in schematic, ` +
       'changes what they want and starts it, or asks you to change it: call chain_plan again then, and the new draft takes the place of this one. ' +
@@ -674,9 +688,9 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
     return chain
   }
 
-  /** Changes a chain as it is now, and tells the app. */
+  /** Changes a chain as it is now, and tells the app; `at` in the change keeps its place among the others. */
   private update(id: string, patch: Partial<Chain>): Chain {
-    const chain = { ...this.find(id), ...patch, at: Date.now() }
+    const chain = { ...this.find(id), at: Date.now(), ...patch }
     this.write(this.all().map((found) => (found.id === id ? chain : found)))
     this.emit('chain', this.view(chain))
     return chain
