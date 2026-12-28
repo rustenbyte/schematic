@@ -12,6 +12,7 @@ import { Shows } from '../map/shows';
 import { ProjectBranches } from '../workbench/branches';
 import { DockedChat } from '../workbench/docked-chat';
 import { Sight } from '../workbench/sight';
+import { SideChats } from '../side-chats';
 import { Workspace } from '../workspace';
 import { AppPage } from './app-page';
 import { Beside } from './beside';
@@ -309,6 +310,16 @@ describe("the project's own app", () => {
     expect(together.inSight()).toBe('c2');
     fixture.destroy();
     expect(together.inSight()).toBeNull();
+  });
+
+  it('sends a workflow’s marks to the side chat docked in its main chat’s place', async () => {
+    const side = { id: 's9', title: 'Aside', status: 'idle', closed: false, waiting: false, asking: null, lastText: '', createdAt: 0, updatedAt: 0 } as const;
+    const { page, api } = await mount(both, [two[0]!, { ...two[1]!, sides: [side] }]);
+    TestBed.inject(SideChats).dock('c2', 's9');
+    page.markup.add(mark({ id: 'a' }));
+    page.markup.add(mark({ id: 'b', to: 'c2' }));
+    await page.sendMarks();
+    expect((api.sendMarkup.mock.calls as unknown as [string, unknown, string][]).map(([to, , into]) => [to, into])).toEqual([['c1', 'c1'], ['c2', 's9']]);
   });
 
   it('sends each its own marks at once, those for a new workflow starting it on the app’s branch', async () => {
