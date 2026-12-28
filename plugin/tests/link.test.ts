@@ -42,7 +42,7 @@ function world(
     choose?: boolean
     /** The chat is a side chat (`CI_SIDE`). */
     side?: boolean
-    /** The conversation's rows, by their handle. */
+    /** The conversation's rows, by their handle: Claude's, or the person's where it starts with `> `. */
     rows?: string[]
     /** What the conversation answers when it is asked beside itself, or nothing where it cannot be. */
     forked?: string
@@ -66,7 +66,10 @@ function world(
   if (options.choose === true) env['CI_CHOOSE_BASE'] = '1'
   if (options.side === true) env['CI_SIDE'] = '1'
   const loads: { id?: string; rows: string[] }[] = []
-  const rows = (options.rows ?? []).map((handle) => ({ role: 'assistant', text: handle, toolUses: [], uuid: handle, handle }))
+  const rows = (options.rows ?? []).map((said, at) => {
+    const handle = said.includes(' ') ? `row${at}` : said
+    return { role: said.startsWith('> ') ? 'user' : 'assistant', text: said.replace(/^> /, ''), toolUses: [], uuid: handle, handle }
+  })
   on('session.messages', (_$, e) => ({ value: (e as { last?: number }).last === undefined ? rows : rows.slice(-(e as { last: number }).last) }) as never)
   on('session.load', (_$, e) => {
     const { id, messages } = e as unknown as { id?: string; messages: { handle?: string; text: string }[] }
@@ -197,7 +200,7 @@ test('a linked session says hello with its id and state, and reports its state',
   const w = world(on)
   await $.session.start(start)
   await $.session.state({ status: 'waiting', waitingFor: 'permission prompt' })
-  expect(w.posted[0]).toEqual({ type: 'hello', sessionId: 'session-1', state: { status: 'idle' } })
+  expect(w.posted[0]).toEqual({ type: 'hello', sessionId: 'session-1', state: { status: 'idle' }, goesBack: true })
   expect(w.posted[1]).toEqual({ type: 'state', status: 'waiting', waitingFor: 'permission prompt' })
 })
 
@@ -720,14 +723,14 @@ test('hello carries the permission mode', async ($, on) => {
   const w = world(on)
   on('state.get', (_$, e) => ({ value: e.plugin === 'engine' && e.key === 'mode' ? { value: 'acceptEdits', version: 1 } : { value: undefined, version: 0 } }) as never)
   await $.session.start(start)
-  expect(w.posted[0]).toEqual({ type: 'hello', sessionId: 'session-1', state: { status: 'idle' }, mode: 'acceptEdits' })
+  expect(w.posted[0]).toEqual({ type: 'hello', sessionId: 'session-1', state: { status: 'idle' }, goesBack: true, mode: 'acceptEdits' })
 })
 
 test('hello carries the model; a main-loop request posts its model and effort when they change', async ($, on) => {
   const w = world(on)
   on('session.model', () => ({ value: 'claude-opus-5-5' }))
   await $.session.start(start)
-  expect(w.posted[0]).toEqual({ type: 'hello', sessionId: 'session-1', state: { status: 'idle' }, model: 'claude-opus-5-5' })
+  expect(w.posted[0]).toEqual({ type: 'hello', sessionId: 'session-1', state: { status: 'idle' }, goesBack: true, model: 'claude-opus-5-5' })
   const step = async (input: Record<string, unknown>) => {
     for await (const _chunk of $.turn.step({ turnId: 't1', index: 0, messageCount: 1, ...input } as never)) {
       // drain the stream as the engine does
@@ -821,6 +824,41 @@ test('the conversation goes back to where a turn ended: in place for a side chat
   expect(w.loads).toHaveLength(2)
   expect(w.loads).toContainEqual({ id: 'session-1', rows: ['a', 'b'] })
   expect(w.loads).toContainEqual({ rows: ['a', 'note: db.sql changed'] })
+})
+
+test('a turn whose row was never told is found by its answer and the message after it, never by a guess', async ($, on) => {
+  const out = (ask: string, place: Record<string, unknown>) => ({ type: 'branch', ask, place })
+  const w = world(on, {
+    rows: [
+      '> first question', // 0
+      'It is OK.', // 1
+      '> go on', // 2
+      'Reading the file now.', // 3
+      'It is OK.', // 4
+      '> \n\n<pasted_content id="a1">\nTwo lines\nof it\n</pasted_content id="a1">\n', // 5
+      'Half of an', // 6
+      '> [Request interrupted by user]', // 7
+      '> go on', // 8
+      'It is OK.', // 9
+      '> <command-message>review</command-message>\n<command-name>/review</command-name>', // 10
+      'Reviewed it.', // 11
+    ],
+    inbox: [
+      out('first', { answer: 'It is OK.', said: 'go on', later: 0 }),
+      out('pasted', { answer: 'It is OK.', said: 'Two lines of it', later: 0 }),
+      out('stopped', { answer: '', said: 'go on', later: 0 }),
+      out('stopped halfway', { answer: 'Half of an', said: 'go on', later: 0 }),
+      { type: 'branch', ask: 'stopped, by its row', row: 'row6' },
+      out('command', { answer: 'It is OK.', said: '/review the diff', later: 0 }),
+      out('alone', { answer: 'It is OK.', later: 1 }),
+      out('other', { answer: 'It is OK.', said: 'something else', later: 0 }),
+      out('too many', { answer: 'It is OK.', said: 'go on', later: 1 }),
+    ],
+  })
+  await $.session.start(start)
+  await w.clock.advance(1)
+  expect(w.loads.map((load) => load.rows.length - 1).sort((a, b) => a - b)).toEqual([1, 4, 4, 7, 7, 7, 9])
+  for (const ask of ['other', 'too many']) expect(answered(w.posted, ask)?.error).toContain('does not have that turn')
 })
 
 test('a side chat’s conclusion is asked of the conversation itself, else of a model that reads the exchange', async ($, on) => {

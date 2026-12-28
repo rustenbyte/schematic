@@ -33,7 +33,8 @@ import { ToolRow } from '../chat/tool-row';
 import { ShowCard } from '../chat/show-card';
 import { SideChatsPanel } from '../chat/side-chats';
 import { SideNoteCard } from '../chat/side-note-card';
-import { ChatModel, isShow, quiet, type Entry, type Item } from '../chat-model';
+import { branchAt, ChatModel, isShow, quiet, type Entry, type Item } from '../chat-model';
+import { copyText } from '../clipboard';
 import { ChatActions } from '../chat-actions';
 import { ContextMenu, type MenuEntry } from '../context-menu';
 import { addToDraft, draftKey } from '../drafts';
@@ -133,15 +134,15 @@ const FIRST_EVENTS = 800;
           <div class="drop" aria-hidden="true"><app-icon name="paperclip" [size]="18" [stroke]="2" /> Drop to attach to your message</div>
         }
         <div class="scroller" #scroller (scroll)="onScroll()">
-          <div class="items" [attr.aria-busy]="!loaded()">
+          <div class="items" [attr.aria-busy]="!loaded()" (pointerdown)="pressed($event)" (contextmenu)="openAt($event)">
             @if (partial()) {
               <button class="btn small earlier" (click)="loadAll()"><app-icon name="chevron-down" [size]="14" /> Show earlier messages</button>
             }
             @for (item of shown(); track item.key) {
               @if (item.kind === 'steps') {
-                <app-steps [steps]="item" (toggled)="toggleSteps(item.key)" />
+                <app-steps [attr.data-item]="item.items[0]?.key" [steps]="item" (toggled)="toggleSteps(item.key)" />
               } @else if (item.kind === 'prompt') {
-                <div class="prompt" [class.command]="item.command" [attr.data-anchor]="item.key">
+                <div class="prompt" [class.command]="item.command" [attr.data-anchor]="item.key" [attr.data-item]="item.key">
                   @if (item.command) {
                     <div class="bubble"><app-icon name="terminal" [size]="13" /> {{ item.text }}</div>
                   } @else if (item.text) {
@@ -161,17 +162,17 @@ const FIRST_EVENTS = 800;
                   }
                 </div>
               } @else if (item.kind === 'text') {
-                <div class="answer" [class.agent]="item.agent" [class.streaming]="item.streaming"><app-markdown [text]="item.text" /></div>
+                <div class="answer" [attr.data-item]="item.key" [class.agent]="item.agent" [class.streaming]="item.streaming"><app-markdown [text]="item.text" /></div>
               } @else if (item.kind === 'thinking') {
-                <details class="thinking" [class.agent]="item.agent">
+                <details class="thinking" [attr.data-item]="item.key" [class.agent]="item.agent">
                   <summary><app-icon name="sparkle" [size]="14" /> Thinking <app-icon class="chev" name="chevron-right" [size]="12" [stroke]="2.2" /></summary>
                   <div class="think-text">{{ item.text }}</div>
                 </details>
               } @else if (item.kind === 'tool') {
                 @if (isShow(item.tool); as surface) {
-                  <app-show-card [item]="item" [surface]="surface" [projectId]="chat()?.projectId ?? ''" />
+                  <app-show-card [attr.data-item]="item.key" [item]="item" [surface]="surface" [projectId]="chat()?.projectId ?? ''" />
                 } @else {
-                  <app-tool [item]="item" [root]="root()" />
+                  <app-tool [attr.data-item]="item.key" [item]="item" [root]="root()" />
                 }
               } @else if (item.kind === 'ask') {
                 <app-ask [item]="item" [root]="root()" [keys]="keysHere() && item.askId === openAsk()?.askId" [error]="answerError(item.askId)" (answer)="answer(item.askId, $event)" />
@@ -199,7 +200,7 @@ const FIRST_EVENTS = 800;
                   [keys]="keysHere() && item.workId === openAsk()?.askId"
                 />
               } @else if (item.kind === 'end') {
-                <div class="end" [class.stopped]="item.reason === 'aborted'" [attr.data-anchor]="item.key" (contextmenu)="openTurnAt($event, item)">
+                <div class="end" [class.stopped]="item.reason === 'aborted'" [attr.data-anchor]="item.key" [attr.data-item]="item.key">
                   <app-icon [name]="item.reason === 'aborted' ? 'stop' : 'check'" [size]="12" [stroke]="2.2" />
                   {{ endLabel(item) }}
                   @if (item.holds && main()) {
@@ -831,25 +832,66 @@ export class ChatPage implements OnDestroy {
     void this.act(async () => this.showSideChat((await this.sides.moveOut(this.chatId(), turn)).id));
   }
 
-  /** What can be done at a turn's end: a side chat from there, or what followed moved to one. */
-  private turnMenu(item: EndItem): MenuEntry[] {
-    const items = this.items();
-    const followed = items.slice(items.indexOf(item) + 1).some((one) => one.kind === 'prompt');
-    const last = !items.slice(items.indexOf(item) + 1).some((one) => one.kind === 'end');
+  /**
+   * What can be done where a turn ended: a side chat from there, or what followed moved to one. Said as it is for what
+   * the menu opened on (`of`): the person's message after it, something of the turn, or its end itself.
+   */
+  private turnMenu(end: EndItem, of: 'before' | 'answer' | 'end' = 'end'): MenuEntry[] {
+    const rest = this.items().slice(this.items().indexOf(end) + 1);
+    const followed = rest.some((one) => one.kind === 'prompt');
+    const last = !rest.some((one) => one.kind === 'end' || one.kind === 'prompt');
     return [
-      { label: 'Branch off here', icon: 'branch', ...(last ? { keys: '⌥B' } : {}), run: () => this.branchOff(item.seq) },
-      { label: 'Move what follows to a side chat', icon: 'goto', disabled: !followed || this.chat()?.status === 'busy', run: () => this.moveOut(item.seq) },
+      {
+        label: { before: 'Branch off before this message', answer: 'Branch off after this answer', end: 'Branch off here' }[of],
+        icon: 'branch',
+        ...(last ? { keys: '⌥B' } : {}),
+        run: () => this.branchOff(end.seq),
+      },
+      {
+        label: of === 'before' ? 'Move this and what follows to a side chat' : 'Move what follows to a side chat',
+        icon: 'goto',
+        disabled: !followed || this.chat()?.status === 'busy',
+        run: () => this.moveOut(end.seq),
+      },
     ];
+  }
+
+  /** How the button that opens a menu was pressed: with what, and whether text was selected there before it. */
+  private press = { touch: false, selected: false };
+
+  protected pressed(event: PointerEvent): void {
+    const selection = getSelection();
+    const selected = selection !== null && !selection.isCollapsed && event.target instanceof Node && selection.getRangeAt(0).intersectsNode(event.target);
+    this.press = { touch: event.pointerType === 'touch', selected };
+  }
+
+  /**
+   * A right-click on a message or an answer: where to branch off, there. The browser keeps its own menu for text that was
+   * selected, a link, a picture or a control, with Shift, and for a finger held down (which selects text).
+   */
+  protected openAt(event: MouseEvent): void {
+    const target = event.target;
+    if (event.shiftKey || event.defaultPrevented || this.press.touch || this.press.selected || !this.main() || !(target instanceof Element)) return;
+    if (target.closest('a, button, input, textarea, img, .mark') !== null) return;
+    const key = target.closest('[data-item]')?.getAttribute('data-item');
+    const found = key == null ? null : branchAt(this.items(), key);
+    if (found === null) return;
+    event.preventDefault();
+    // A Mac's browser selects the word under a right-click, for the menu this one takes the place of.
+    getSelection()?.removeAllRanges();
+    const item = this.items().find((one) => one.key === key);
+    const copied = item?.kind === 'prompt' || item?.kind === 'text' ? item.text : '';
+    this.contextMenu.open(
+      [
+        ...this.turnMenu(found.end, item?.kind === 'end' ? 'end' : found.before ? 'before' : 'answer'),
+        ...(copied === '' ? [] : ['separator' as const, { label: item?.kind === 'prompt' ? 'Copy message' : 'Copy answer', icon: 'copy' as const, run: () => void copyText(copied) }]),
+      ],
+      { x: event.clientX, y: event.clientY },
+    );
   }
 
   protected openTurn(button: HTMLElement, item: EndItem): void {
     this.contextMenu.toggle(this.turnMenu(item), button);
-  }
-
-  protected openTurnAt(event: MouseEvent, item: EndItem): void {
-    if (!item.holds || !this.main()) return;
-    event.preventDefault();
-    this.contextMenu.open(this.turnMenu(item), { x: event.clientX, y: event.clientY });
   }
 
   /** Files dragged over the conversation: dropped anywhere on it, they are attached to the message in the box. */

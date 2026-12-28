@@ -620,6 +620,8 @@ async function hello($: EngineInterface): Promise<void> {
     type: 'hello',
     sessionId: await $.session.id(),
     state: info.state ?? { status: 'idle' },
+    // It answers `branch`: an older one, still running in a chat from before, does not.
+    goesBack: true,
     mode: await mode($),
     model: ran.model ?? (await model($)),
     effort: ran.effort,
@@ -673,6 +675,42 @@ async function lastRow($: EngineInterface): Promise<string | undefined> {
   }
 }
 
+/** Words as the hub compares them (`words` in hub/src/sides.ts), without the marks of a paste. */
+function words(text: unknown): string {
+  return String(text ?? '')
+    .replace(/<\/?pasted_content id="[\w-]+">/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 300)
+}
+
+/**
+ * The row a turn ended at, for one whose row the hub was never told: the row of its answer, with the message that
+ * followed after it (`said`), past `later` of the same nearer the end. Without an answer (a turn that was stopped), the
+ * row before that message. -1 where the conversation does not hold it.
+ */
+function placed(rows: readonly { role: string; text: string }[], place: Record<string, unknown>): number {
+  const answer = words(place.answer)
+  const said = place.said === undefined ? undefined : words(place.said)
+  const command = said?.startsWith('/') ? `<command-name>${said.split(' ')[0]}</command-name>` : undefined
+  const isSaid = (row: { role: string; text: string }) => row.role === 'user' && (words(row.text) === said || (command !== undefined && row.text.includes(command)))
+  let later = Number(place.later) || 0
+  for (let at = rows.length - 1; at >= 0; at--) {
+    if (answer === '') {
+      if (said === undefined || !isSaid(rows[at]!)) continue
+      if (later-- === 0) return at - 1
+      continue
+    }
+    if (rows[at]!.role !== 'assistant' || words(rows[at]!.text) !== answer) continue
+    if (said !== undefined) {
+      const next = rows.findIndex((row, index) => index > at && row.role === 'assistant')
+      if (!rows.slice(at + 1, next === -1 ? undefined : next).some(isSaid)) continue
+    }
+    if (later-- === 0) return at
+  }
+  return -1
+}
+
 /**
  * Takes the conversation back to the row a turn ended at: in this session (`here`: a side chat's fork, before its first
  * turn), or in a new one, which leaves this session whole for the side chat that gets it. `note` is told to Claude after
@@ -683,8 +721,11 @@ async function branch($: EngineInterface, message: Record<string, unknown>): Pro
     const id = await $.session.id()
     const rows = await $.session.messages({ id })
     if (!Array.isArray(rows)) return { error: rows.deny }
-    const at = rows.findLastIndex((row) => row.handle === message.row || row.uuid === message.row)
-    if (at === -1) return { error: 'Claude does not have that turn as it was any more' }
+    const place = message.place as Record<string, unknown> | undefined
+    let at = place === undefined ? rows.findLastIndex((row) => row.handle === message.row || row.uuid === message.row) : placed(rows, place)
+    if (at === -1) return { error: 'Claude does not have that turn as it was any more: the conversation was summarized since, or cleared' }
+    // A stopped turn ends with a row that says so, which may come after its end was told: it goes with the turn.
+    while (rows[at + 1]?.role === 'user' && rows[at + 1]!.text.startsWith('[Request interrupted by user')) at++
     const note = typeof message.note === 'string' ? [{ role: 'user' as const, text: message.note, toolUses: [] }] : []
     if (message.here === true && at === rows.length - 1) return { sessionId: id }
     const loaded = await $.session.load({ ...(message.here === true ? { id } : {}), messages: [...rows.slice(0, at + 1), ...note] })

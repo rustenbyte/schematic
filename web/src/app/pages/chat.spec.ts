@@ -90,6 +90,42 @@ describe('a chat’s turns', () => {
     expect(api.branchOff).toHaveBeenLastCalledWith('c1', {});
   });
 
+  it('are branched off by a right-click on a message or an answer, and the browser keeps its menu for the rest', async () => {
+    chats.set(new Map([['c1', chat('c1')], ['s1', chat('s1', { parent: 'c1' })]]));
+    // From before side chats: no row was told.
+    const end = event('turn.end', { turnId: 't1', reason: 'end_turn', durationMs: 1000 });
+    const text = (id: string, words: string) => event('text', { turnId: id, step: 0, index: 0, text: words });
+    const first = [said('one'), text('t1', 'See [the docs](https://example.com).')];
+    events['c1'] = [...first, { ...end, seq: ++seq }, said('my cat'), text('t2', 'Nice.'), ended('r2')];
+    events['s1'] = [said('aside'), ended('r3')];
+    api.branchOff.mockResolvedValue(chat('s2', { parent: 'c1' }));
+    const { element, settle } = await open('c1');
+    const menu = TestBed.inject(ContextMenu);
+    const click = (target: Element, init: MouseEventInit = {}, pointerType = 'mouse') => {
+      menu.close();
+      target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType }));
+      const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, ...init });
+      target.dispatchEvent(event);
+      return event.defaultPrevented ? (menu.shown()?.items.flatMap((item) => (item === 'separator' ? [] : [item])) ?? []) : null;
+    };
+    const [one, cat] = Array.from(element.querySelectorAll('.bubble')) as [Element, Element];
+    const [docs, nice] = Array.from(element.querySelectorAll('.answer')) as [Element, Element];
+    expect(click(cat)?.map((item) => item.label)).toEqual(['Branch off before this message', 'Move this and what follows to a side chat', 'Copy message']);
+    menu.shown()!.items.flatMap((item) => (item === 'separator' ? [] : [item]))[1]!.run();
+    await settle();
+    expect(api.branchOff).toHaveBeenLastCalledWith('c1', { turn: events['c1']![2]!.seq, move: true });
+    expect(click(one)?.map((item) => item.label)).toEqual(['Branch off after this answer', 'Move what follows to a side chat', 'Copy message']);
+    expect(click(nice)?.map((item) => [item.label, item.disabled ?? false])).toEqual([['Branch off after this answer', false], ['Move what follows to a side chat', true], ['Copy answer', false]]);
+    expect(click(docs)?.length).toBe(3);
+    expect(click(docs.querySelector('a')!)).toBeNull();
+    expect(click(cat, { shiftKey: true })).toBeNull();
+    expect(click(cat, {}, 'touch')).toBeNull();
+    getSelection()!.selectAllChildren(nice);
+    expect(click(nice)).toBeNull();
+    getSelection()!.removeAllRanges();
+    expect(click((await open('s1')).element.querySelector('.bubble')!)).toBeNull();
+  });
+
   it('show the side chats that branched off them, while those are there; a side chat offers none of its own', async () => {
     const side = { id: 's1', title: 'Which store?', status: 'busy', closed: false, waiting: false, asking: null, lastText: '', createdAt: 0, updatedAt: 0 } as const;
     chats.set(new Map([['c1', chat('c1', { sides: [side] })], ['s1', chat('s1', { parent: 'c1' })]]));

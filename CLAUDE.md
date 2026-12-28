@@ -84,7 +84,8 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
     (`GitHubEdit`: a Status, a milestone, open or closed), checked against what was read; keep it short. Claude changes
     GitHub with `gh` in Bash. The repository comes from the git remotes (`githubRepo` in `projects.ts`).
   - `sides.ts`: side chats, a second conversation in the same workflow, any number of them: a chat with a `parent`, in
-    its worktree. Branched off a turn (claude's `--fork-session`, then its plugin goes back to that turn's row), or a
+    its worktree. Branched off a turn (claude's `--fork-session`, then its plugin goes back to that turn's row; one
+    whose row was never told is found by its answer and the message after it, `placeOf` and the plugin's `placed`), or a
     detour moved out (the main chat's plugin loads what was before it into a new session; the side chat takes the old
     one and its events), and closed with a conclusion the person changes, which the main chat gets as their message.
     `ChatView.sides` carries them; no list has one of its own. What it says about a side chat to its Claude is

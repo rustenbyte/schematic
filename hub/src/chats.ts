@@ -182,6 +182,8 @@ type Runtime = {
   waits?: { on: string[]; since: number }
   /** Nothing is typed meanwhile: its conversation is being cut, to branch it off or to move part of it out (sides.ts). */
   held?: boolean
+  /** Whether its plugin knows how to take the conversation back to a turn, as it says in its hello. */
+  goesBack?: boolean
 }
 
 /**
@@ -244,6 +246,18 @@ export function unpasted(text: string): string {
   const words = text.replace(/\n*<pasted_content id="([\w-]+)">\n([\s\S]*?)\n<\/pasted_content id="\1">\n*/g, (_, _id, pasted: string) => `\n\n${pasted}\n\n`)
   return words === text ? text : words.trim()
 }
+
+/**
+ * Where a turn ended, for a plugin to find in its session: the transcript's row, or for a turn whose row was not told
+ * (from before side chats, or to an older plugin) what stands around it: its answer, and the message that followed.
+ */
+export type Point = { row: string } | { place: Place }
+/** `later`: how many of the same come after it in the chat. */
+export type Place = { answer: string; said?: string; later: number }
+
+/** A chat's `forkPoint` as it is kept: the row, or the place as JSON. */
+export const keepPoint = (point: Point): string => ('row' in point ? point.row : JSON.stringify(point.place))
+const readPoint = (kept: string): Point => (kept.startsWith('{') ? { place: JSON.parse(kept) as Place } : { row: kept })
 
 /**
  * A title from a first message: its first line, cut at a word near `limit` characters. It stands until the plugin
@@ -822,6 +836,18 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     return this.unused(this.record(id))
   }
 
+  /**
+   * Has the chat's claude ready to go back in its conversation: one that runs with a plugin from before it could is
+   * started again, with the one of now.
+   */
+  async readyToGoBack(id: string): Promise<void> {
+    await this.ready(id)
+    if (this.runtime(id).goesBack === true) return
+    await this.terminal.kill(this.terminalName(id))
+    this.stopped(id, 'Restarting Claude, which ran with an older version of schematic.')
+    await this.ready(id)
+  }
+
   /** Starts the chat's claude where it is stopped, and waits until its plugin said hello. */
   async ready(id: string, timeoutMs = READY_MS): Promise<void> {
     const runtime = this.runtime(id)
@@ -877,7 +903,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     if (chat.launched || chat.forkSession === null || chat.forkPoint === null || runtime.held === true) return
     runtime.held = true
     try {
-      const answer = await this.request(id, { type: 'branch', row: chat.forkPoint, here: true }, TAKE_BACK_MS)
+      const answer = await this.request(id, { type: 'branch', ...readPoint(chat.forkPoint), here: true }, TAKE_BACK_MS)
       if (typeof answer.sessionId !== 'string') throw new UserError(str(answer.error) || 'Claude Code refused')
     } catch (error) {
       if (this.closed || this.runtime(id).status === 'stopped') return
@@ -1335,7 +1361,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     const type = str(event.type)
     switch (type) {
       case 'hello': {
-        Object.assign(runtime, { connected: true, hint: undefined })
+        Object.assign(runtime, { connected: true, hint: undefined, goesBack: event.goesBack === true })
         const state = event.state as { status?: ChatStatus; waitingFor?: string } | undefined
         runtime.status = state?.status ?? 'idle'
         runtime.waitingFor = state?.waitingFor

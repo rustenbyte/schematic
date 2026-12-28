@@ -19,7 +19,7 @@ The body is one event or a list of events, in order. The plugin posts:
 
 | type | when | fields |
 | --- | --- | --- |
-| `hello` | at session start, and on `sync` | `sessionId`, `state`, `mode`? (the permission mode), `model`?, `effort`? (as the last request had them) |
+| `hello` | at session start, and on `sync` | `sessionId`, `state`, `goesBack` (`true`: it answers `branch`; an older plugin, still running, says nothing of it), `mode`? (the permission mode), `model`?, `effort`? (as the last request had them) |
 | `mode` | the permission mode changed (Shift+Tab, plan mode ending, …) | `mode` (`default`, `acceptEdits`, `plan`, …) |
 | `model` | a main-loop request names another model or effort than the last | `model` (a full id), `effort`? (absent where the model takes none) |
 | `state` | `session.state` | `state` (`busy`, `waiting` or `idle`), `waitingFor`? |
@@ -90,8 +90,10 @@ A long poll. It answers within 25 s with `[]` or a list of messages:
 - `{type:'sync'}`: the hub doesn't know this session (for example after a hub restart). The plugin answers with `hello`
   and `usage`.
 - `{type:'usage'}` and `{type:'commands'}`: the plugin posts that information.
-- `{type:'branch', ask, row, here?, note?}`: the conversation goes back to where it was at `row` (`turn.end`'s): the
-  plugin reads the rows up to there (`$.session.messages`) and loads them (`$.session.load`), with `here` in the same
+- `{type:'branch', ask, row|place, here?, note?}`: the conversation goes back to where it was at `row` (`turn.end`'s),
+  or, for a turn whose row was never told (from before side chats), at `place: {answer, said?, later}`: the row of that
+  answer with the message `said` after it, past `later` of the same nearer the end; without an answer, the row before
+  that message. Both must be there, so it is never a guess. The plugin reads the rows up to there (`$.session.messages`) and loads them (`$.session.load`), with `here` in the same
   session (a side chat just forked, before anything is typed), else in a new one, which the claude goes on in while the
   old one stays whole. `note` is added at its end for Claude: files that what was moved out had changed.
 - `{type:'conclude', ask, prompt, exchange}`: the side chat's conclusion, drafted beside the conversation
@@ -328,7 +330,7 @@ parent's worktree. `hub/src/sides.ts` makes, moves and closes them; a workflow h
   once it answers does the side chat take the old session, with the events after the turn: whole, as it was said. The
   hub writes the move down first, so one it did not hear the end of (it restarted) is finished, or dropped, when the
   main chat says which session it is in. Refused while Claude works there, a message waits, or work was put to the person
-  after that turn.
+  after that turn. A main chat that runs with a plugin of before (`goesBack`) is started again first.
 - **Closed**: archived, so its events stay and a message or a start opens it again. A conclusion goes to the main chat as
   the person's message: `Conclusion of the side chat “<title>” (<id>):`, a blank line, the words, and
   `Files it changed: …`, from the edits the hub saw. The web app shows it as a card (`side-note.ts`), and the plugin

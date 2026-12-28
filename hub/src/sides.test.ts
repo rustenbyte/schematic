@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import type { ChatView, HubEvent } from './chats.ts'
 import { Chats, UNTITLED_SIDE } from './chats.ts'
-import { askConclusion, changedFiles, exchange, Sides, tellConclusion } from './sides.ts'
+import { askConclusion, changedFiles, exchange, placeOf, Sides, tellConclusion } from './sides.ts'
 import type { ChatEvent } from './store.ts'
 import { type Rig, rig } from './testing.ts'
 
@@ -42,7 +42,7 @@ function plugin(id: string, answers: (message: Record<string, unknown>) => Recor
     }
   }
   void listen().catch(() => undefined)
-  chats.receive(id, [{ type: 'hello', sessionId: chats.get(id).sessionId, state: { status: 'idle' } }])
+  chats.receive(id, [{ type: 'hello', sessionId: chats.get(id).sessionId, state: { status: 'idle' }, goesBack: true }])
   return asked
 }
 
@@ -141,13 +141,57 @@ test('from now, a side chat branches off the last turn that ended, also while Cl
   const side = await r.sides.branchOff(main.id)
   assert.equal(r.chats.events(main.id).at(-1)?.data.turn, first)
   await assert.rejects(r.sides.branchOff(side.id), /a side chat has no side chats of its own/)
-  // A turn from before the plugin said where it ended: only from now, once Claude is done.
+  // Where the plugin did not say where the last turn ended, and nothing follows it yet: once Claude is done.
   r.chats.receive(main.id, [{ type: 'turn.end', turnId: 't2', answer: 'Second.' }, { type: 'state', status: 'busy' }])
   await assert.rejects(r.sides.branchOff(main.id), /wait until Claude finished this turn/)
-  const old = r.chats.events(main.id).findLast((event) => event.type === 'turn.end')!.seq
-  await assert.rejects(r.sides.branchOff(main.id, old), /from before side chats/)
   r.chats.receive(main.id, [{ type: 'state', status: 'idle' }])
   assert.equal((await r.sides.branchOff(main.id)).forkPoint, null)
+  // Once a message does, that tells where.
+  r.chats.receive(main.id, [{ type: 'prompt', text: 'three', origin: { kind: 'composer' } }, { type: 'state', status: 'busy' }])
+  assert.deepEqual(JSON.parse(String((await r.sides.branchOff(main.id)).forkPoint)), { answer: 'Second.', said: 'three', later: 0 })
+})
+
+test('a turn from before side chats is told to the plugin by what stands around it: its answer, and the message that followed', async () => {
+  const main = await workflow()
+  plugin(main.id)
+  const first = turn(main.id, 'one', 'OK', [], null)
+  turn(main.id, 'go on', 'OK', [], null)
+  const third = turn(main.id, 'go  on', 'OK', [], null)
+  const stopped = turn(main.id, 'and this?', '', [], null)
+  const last = turn(main.id, 'go on', 'Done.', [], null)
+  const events = r.chats.events(main.id)
+  assert.deepEqual(placeOf(events, first), { answer: 'OK', said: 'go on', later: 1 })
+  assert.deepEqual(placeOf(events, third), { answer: 'OK', said: 'and this?', later: 0 })
+  assert.deepEqual(placeOf(events, stopped), { answer: '', said: 'go on', later: 0 })
+  assert.deepEqual(placeOf(events, last), { answer: 'Done.', later: 0 })
+
+  // A longer message was kept with Claude Code's marks of a paste then: they are not what was said.
+  const long = 'the plan, '.repeat(60).trim()
+  const pasted = turn(main.id, `<pasted_content id="a1">\n${long}\n</pasted_content id="a1">`, 'Read it.', [], null)
+  assert.equal(placeOf(r.chats.events(main.id), last)?.said, long.slice(0, 300))
+  await r.sides.branchOff(main.id, pasted)
+  assert.doesNotMatch(JSON.stringify(r.chats.get(main.id).sides?.map((one) => r.chats.events(one.id))), /pasted_content/)
+
+  const side = await r.sides.branchOff(main.id, first)
+  const asked = plugin(side.id, (message) => (message.type === 'branch' ? { sessionId: side.sessionId } : undefined))
+  await settle()
+  assert.deepEqual(asked.filter((message) => message.type === 'branch').map(({ place, row, here }) => ({ place, row, here })), [{ place: { answer: 'OK', said: 'go on', later: 1 }, row: undefined, here: true }])
+})
+
+test('a detour moves out of a chat that still runs with an older plugin: its claude starts again first', async () => {
+  const main = await workflow()
+  // It says hello, and nothing of going back.
+  r.chats.receive(main.id, [{ type: 'hello', sessionId: main.sessionId, state: { status: 'idle' } }])
+  const first = turn(main.id, 'one', 'First.', [], null)
+  turn(main.id, 'my cat', 'Nice.', [], null)
+  const before = r.terminal.started.length
+  const moving = r.sides.moveOut(main.id, first)
+  await settle()
+  assert.equal(r.terminal.started.length, before + 1)
+  const asked = plugin(main.id, (message) => (message.type === 'branch' ? { sessionId: 'session-new' } : undefined))
+  const side = await moving
+  assert.deepEqual(asked.find((message) => message.type === 'branch')?.place, { answer: 'First.', said: 'my cat', later: 0 })
+  assert.deepEqual([prompts(main.id), prompts(side.id), r.chats.get(main.id).sessionId], [['one'], ['my cat'], 'session-new'])
 })
 
 test('nothing branches off from before a /clear or a summary', async () => {

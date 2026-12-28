@@ -61,15 +61,16 @@ hub ─ 127.0.0.1:4410…4419  a port of its own for each chat's running app (it
   views, its chat. A project's page has **Workflows · Schema · Files · GitHub**, its own, where asking about something
   starts a workflow. `]` shows or hides the dock, `[` the sidebar, and `A` puts what is selected into the chat's box.
   On the phone, the views and the dock's tabs are a row under the top bar.
-- **Side chats**: a conversation takes a turn, and you want to come back from it. **Branch off here**, on the line that
-  ends a turn (or ⌥B, from now), opens a side chat beside the main one: a second conversation that starts with all that
-  Claude knew at that point, while the main chat keeps its own. **Close side chat** has Claude draft what came of it;
-  you change that, and it goes back to the main chat as your message, with the files the side chat edited. **Move what
-  follows to a side chat** does it afterwards: the turns after that point leave the main chat, whose Claude goes on as if
-  they were never said, and are the side chat's, whole. A workflow has as many open at once as you like, each with a
-  claude of its own, all in the workflow's one worktree, and one that needs you marks its workflow. Beside the other
-  views, tabs choose which chat is docked. A side chat has none of its own, puts no work to you to accept, and cannot
-  go back to before a `/clear` or a summary of the conversation.
+- **Side chats**: a conversation takes a turn, and you want to come back from it. Right-click a message or an answer and
+  **branch off** there (or on the line that ends a turn, or ⌥B from now): a side chat opens beside the main one, a
+  second conversation that starts with all that Claude knew at that point, while the main chat keeps its own. **Close
+  side chat** has Claude draft what came of it; you change that, and it goes back to the main chat as your message, with
+  the files the side chat edited. **Move this and what follows to a side chat**, on the message a detour began with,
+  does it afterwards: all of it leaves the main chat, whose Claude goes on as if it was never said, and is the side
+  chat's, whole. A workflow has as many open at once as you like, each with a claude of its own, all in the workflow's
+  one worktree, and one that needs you marks its workflow. Beside the other views, tabs choose which chat is docked. A
+  side chat has none of its own, puts no work to you to accept, and cannot go back to before a `/clear` or a summary of
+  the conversation.
 - **New projects**: New project (on the Overview's projects, the phone's Projects, or the + beside Projects in the
   sidebar) clones one of your repositories from GitHub, or makes one from scratch. **From GitHub** lists the
   repositories you can reach, pushed to last first, to find by name; type `owner/name` or paste its address for any

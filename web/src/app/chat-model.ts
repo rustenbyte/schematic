@@ -134,6 +134,23 @@ export function unpasted(text: string): string {
   return words === text ? text : words.trim();
 }
 
+/**
+ * Where a side chat branches off for an item of the chat: for the person's message the turn's end right before it
+ * (`before`), else the end of the turn it is in. Null where Claude does not have that any more, or the turn still runs.
+ */
+export function branchAt(items: readonly Item[], key: string): { end: Extract<Item, { kind: 'end' }>; before: boolean } | null {
+  const at = items.findIndex((item) => item.key === key);
+  const item = items[at];
+  if (item === undefined) return null;
+  if (item.kind === 'prompt') {
+    // What was sent while Claude worked is in the turn of the message before it: nothing ended between them.
+    const before = items[lastIndex(items.slice(0, at), (one) => one.kind === 'end' || one.kind === 'prompt' || one.kind === 'cleared')];
+    if (before?.kind === 'end' && before.holds) return { end: before, before: true };
+  }
+  const end = items.slice(at).find((one) => one.kind === 'end' || one.kind === 'cleared');
+  return end?.kind === 'end' && end.holds ? { end, before: false } : null;
+}
+
 /** A side chat at the turn it branched off, or that what followed was moved out after. */
 export type SideMark = { id: string; how: 'branched' | 'moved'; turns: number };
 
@@ -462,7 +479,7 @@ export class ChatModel {
           reason: str(data['reason']),
           durationMs: Number(data['durationMs'] ?? 0),
           outputTokens: usage.output_tokens ?? 0,
-          holds: str(data['row']) !== '',
+          holds: true,
           sides: [],
         });
         return;

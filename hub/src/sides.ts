@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { isAbsolute, relative, sep } from 'node:path'
-import { type Chats, type ChatView, newChatId, TimedOut, titleFrom, UserError } from './chats.ts'
+import { type Chats, type ChatView, keepPoint, newChatId, type Place, type Point, TimedOut, titleFrom, unpasted, UserError } from './chats.ts'
 import type { ChatEvent, ChatRecord, Store } from './store.ts'
 
 /** What waits to be moved out of a main chat, kept until its claude is in its new session: a hub restart loses nothing. */
@@ -32,6 +32,36 @@ const isTurnEnd = (event: ChatEvent) => event.type === 'turn.end' && event.data.
 
 /** What the person said in a prompt event, not Claude Code telling that a background task ended. */
 const said = (event: ChatEvent) => event.type === 'prompt' && (event.data.origin as { kind?: unknown } | null)?.kind !== 'task-notification'
+
+/**
+ * Words as they are compared with a transcript's: without the marks of a paste (older events have them), their spaces
+ * evened out, and the first of them. The plugin's `words`.
+ */
+const words = (text: unknown) =>
+  str(text)
+    .replaceAll(/<\/?pasted_content id="[\w-]+">/g, ' ')
+    .replaceAll(/\s+/g, ' ')
+    .trim()
+    .slice(0, 300)
+
+/** What stands around the end of a turn whose row is not known, for the plugin to find it by; null where nothing does. */
+export function placeOf(events: readonly ChatEvent[], seq: number): Place | null {
+  const told = events.filter((event) => event.type === 'prompt' || isTurnEnd(event))
+  /** Each turn's answer, and the message right after it: none where another turn came first, or nothing did. */
+  const turns = told.flatMap((event, at) => {
+    const next = told[at + 1]
+    return isTurnEnd(event) ? [{ seq: event.seq, answer: words(event.data.answer), said: next?.type === 'prompt' ? words(next.data.text) : undefined }] : []
+  })
+  const turn = turns.find((one) => one.seq === seq)
+  if (turn === undefined || (turn.answer === '' && !turn.said)) return null
+  const { answer, said } = turn
+  // Without an answer (it was stopped) it is found by the message after it, wherever that was said.
+  const later =
+    answer === ''
+      ? told.filter((event) => event.type === 'prompt' && event.seq > seq && words(event.data.text) === said).length - 1
+      : turns.filter((one) => one.seq > seq && one.answer === answer && (said === undefined || one.said === said)).length
+  return { answer, ...(said === undefined ? {} : { said }), later }
+}
 
 /** The files a chat's Claude changed with its edit tools, in the order they were first changed, from its folder. */
 export function changedFiles(events: readonly ChatEvent[], folder: string): string[] {
@@ -124,7 +154,7 @@ export class Sides {
   }
 
   /** The turn's end the person picked, while the chat's session still holds it as it was. */
-  private turn(id: string, seq: number): { row: string; turn: ChatEvent } {
+  private turn(id: string, seq: number): { point: Point; turn: ChatEvent } {
     const { ends, cut } = this.marks(id)
     const turn = ends.find((event) => event.seq === seq)
     if (turn === undefined) {
@@ -134,14 +164,16 @@ export class Sides {
       throw new UserError('no turn of this chat ended there')
     }
     const row = str(turn.data.row)
-    if (row === '') throw new UserError('that turn is from before side chats: branch off from a later one, or from now')
-    return { row, turn }
+    if (row !== '') return { point: { row }, turn }
+    const place = placeOf(this.store.eventsOf(id, ['prompt', 'turn.end'], cut?.seq ?? 0), seq)
+    if (place === null) throw new UserError('that turn ended without an answer, and nothing tells where: branch off from another one')
+    return { point: { place }, turn }
   }
 
   /** What the person said that began a turn, in a few words. */
   private askedBefore(id: string, seq: number): string {
     const prompt = this.store.eventsOf(id, ['prompt']).findLast((event) => event.seq < seq && said(event))
-    return titleFrom(str(prompt?.data.text), 60)
+    return titleFrom(unpasted(str(prompt?.data.text)), 60)
   }
 
   /**
@@ -153,16 +185,19 @@ export class Sides {
     if (!main.launched) throw new UserError('nothing was said here yet to branch off from')
     const { ends, cut } = this.marks(id)
     const last = ends.at(-1)
-    let from: { row: string | null; turn: ChatEvent | undefined }
+    let from: { point: Point | null; turn: ChatEvent | undefined }
     if (at !== undefined) from = this.turn(id, at)
-    else if (last !== undefined && str(last.data.row) !== '') from = { row: str(last.data.row), turn: last }
+    else if (last !== undefined && str(last.data.row) !== '') from = this.turn(id, last.seq)
     else {
       const { status } = this.chats.get(id)
-      if (status === 'busy' || status === 'waiting') throw new UserError('wait until Claude finished this turn, then branch off')
       if (last === undefined && cut?.type === 'cleared') throw new UserError('nothing was said here since the /clear to branch off from')
-      from = { row: null, turn: last }
+      const place = last === undefined ? null : placeOf(this.store.eventsOf(id, ['prompt', 'turn.end'], cut?.seq ?? 0), last.seq)
+      if (status !== 'busy' && status !== 'waiting') from = { point: null, turn: last }
+      // Claude is at the next message already: the turn before it is told by that.
+      else if (place?.said !== undefined) from = { point: { place }, turn: last }
+      else throw new UserError('wait until Claude finished this turn, then branch off')
     }
-    const side = this.chats.addSide(id, { sessionId: randomUUID(), launched: false, forkSession: main.sessionId, forkPoint: from.row })
+    const side = this.chats.addSide(id, { sessionId: randomUUID(), launched: false, forkSession: main.sessionId, forkPoint: from.point === null ? null : keepPoint(from.point) })
     if (from.turn !== undefined) this.chats.addEvent(id, 'side', { side: side.id, turn: from.turn.seq, how: 'branched' })
     const asked = from.turn === undefined ? '' : this.askedBefore(id, from.turn.seq)
     this.chats.addEvent(side.id, 'notice', {
@@ -181,7 +216,7 @@ export class Sides {
    */
   async moveOut(id: string, at: number): Promise<ChatView> {
     const main = this.main(id)
-    const { row, turn } = this.turn(id, at)
+    const { point, turn } = this.turn(id, at)
     const after = this.store.events(id, turn.seq)
     if (!after.some(said)) throw new UserError('nothing was said after that turn')
     if (after.some((event) => event.type.startsWith('work.'))) {
@@ -192,14 +227,14 @@ export class Sides {
     this.asking.add(id)
     this.chats.holdBack(id, true)
     try {
-      await this.chats.ready(id)
+      await this.chats.readyToGoBack(id)
       this.free(id)
       const move: Move = { side: newChatId(), session: main.sessionId, turn: turn.seq }
       const files = changedFiles(after, main.worktree ?? main.projectPath)
       this.store.set(moveKey(id), JSON.stringify(move))
       let answer: Record<string, unknown>
       try {
-        answer = await this.chats.request(id, { type: 'branch', row, note: noteLeft(files) }, MOVE_MS)
+        answer = await this.chats.request(id, { type: 'branch', ...point, note: noteLeft(files) }, MOVE_MS)
       } catch (error) {
         // It may still happen: then its claude says so (`inSession`).
         if (!(error instanceof TimedOut)) this.store.unset(moveKey(id))
@@ -253,7 +288,7 @@ export class Sides {
     })
     this.chats.addEvent(move.side, 'notice', { text: 'Moved out of the main chat, which goes on from before this. Your next message goes on here.', level: 'info' })
     this.chats.addEvent(id, 'side', { side: move.side, turn: move.turn, how: 'moved', turns: ends.length })
-    this.chats.nameMoved(move.side, str(moved.find(said)?.data.text))
+    this.chats.nameMoved(move.side, unpasted(str(moved.find(said)?.data.text)))
     this.chats.touch(move.side)
   }
 

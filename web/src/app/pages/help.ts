@@ -38,7 +38,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
       { keys: ['['], what: 'Fold the sidebar away, or show it again' },
       { keys: [']'], what: 'Show or hide the dock beside the view in the middle' },
       { keys: ['⌥1–⌥5'], what: 'The views of a workflow (Chat, App, Schema, Files, GitHub) or of a project, in the order of its top bar; while typing too' },
-      { keys: ['Right-click', 'Shift+F10', 'Menu key'], what: 'The menu of a workflow, a project, a file or folder in the files, a part of the schema, or what Claude showed you on the app' },
+      { keys: ['Right-click', 'Shift+F10', 'Menu key'], what: 'The menu of a workflow, a project, a message or an answer in the main chat (right-click), a file or folder in the files, a part of the schema, or what Claude showed you on the app' },
       { keys: ['Shift+right-click'], what: 'The browser’s own menu instead' },
     ],
   },
@@ -381,13 +381,13 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
           </p>
           <ul>
             <li>
-              <strong>Branch off</strong>: <kbd>⌥B</kbd> branches off from now. To go from an earlier point, use the
-              <app-icon class="inline" name="branch" [size]="13" /> button on the line that ends a turn (or right-click that line) and choose Branch off
-              here. The main chat keeps all it has.
+              <strong>Branch off</strong>: <kbd>⌥B</kbd> branches off from now. To go from an earlier point, right-click there: your message to
+              branch off before it, Claude's answer to branch off after it. The <app-icon class="inline" name="branch" [size]="13" /> button on the
+              line that ends a turn does the same, on a phone too. The main chat keeps all it has.
             </li>
             <li>
-              <strong>Move a detour out</strong>: Move what follows to a side chat, in the same menu, takes what came after that turn out of the main
-              chat. Its Claude goes on from that turn as if the rest was never said, and the side chat has it whole. Files changed meanwhile stay
+              <strong>Move a detour out</strong>: right-click the message it began with and choose Move this and what follows to a side chat. All of it
+              leaves the main chat. Its Claude goes on from before it as if it was never said, and the side chat has it whole. Files changed meanwhile stay
               changed, and Claude is told which. It waits until Claude is done and nothing is queued.
             </li>
             <li>
@@ -408,8 +408,8 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               A side chat that needs you marks its workflow as waiting in every list. The number beside a workflow in the sidebar is how many are open.
             </li>
             <li>
-              Not possible: a side chat of a side chat, and branching off from before a <code>/clear</code>, a summary of the conversation, or a turn of
-              before schematic had side chats.
+              Not possible: a side chat of a side chat, and branching off from before a <code>/clear</code> or a summary of the conversation. For
+              selected text, a link or a picture, a right-click keeps the browser's own menu.
             </li>
           </ul>
         </section>
