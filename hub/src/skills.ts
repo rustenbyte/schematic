@@ -75,6 +75,8 @@ const AGAIN_MS = 24 * 60 * 60 * 1000
 const LOST_MS = 3 * 60 * 1000
 /** After a request the model did not answer, none is made for this long. */
 const REST_MS = 10 * 60 * 1000
+/** A chat that let a request get lost is not asked again for this long. */
+const SILENT_MS = 60 * 60 * 1000
 /** Opening the page asks a running claude for its commands again, at most this often. */
 const RELIST_MS = 30 * 1000
 const WHEN_LIMIT = 160
@@ -153,7 +155,12 @@ export class Skills {
   private readonly chats: Chats
   private readonly claudeDir: string
   /** The request under way: at most one, in one chat. */
-  private pending: { ask: string; subjects: Subject[]; at: number } | null = null
+  private pending: { ask: string; subjects: Subject[]; at: number; chatId: string } | null = null
+  /**
+   * The chats that never answered one, by when: a session from before schematic could ask this knows nothing of it.
+   * Another is asked instead, and these again after `SILENT_MS`: they may have started anew by then.
+   */
+  private readonly silent = new Map<string, number>()
   private restUntil = 0
   private relistedAt = 0
   /** What the person could add (`plugins.ts`), whose lines are written after those of what they have. */
@@ -309,13 +316,17 @@ export class Skills {
   /** Has a running claude's model write the next lines, unless it is at it or nothing wants one. */
   private write(chatId?: string): void {
     const now = Date.now()
-    if (this.pending !== null && now - this.pending.at < LOST_MS) return
-    this.pending = null
+    if (this.pending !== null) {
+      if (now - this.pending.at < LOST_MS) return
+      this.silent.set(this.pending.chatId, now)
+      this.pending = null
+    }
     if (now < this.restUntil) return
     const subjects = this.wanting().slice(0, BATCH)
     if (subjects.length === 0) return
     const ask = randomBytes(6).toString('base64url')
-    const told = this.chats.askLines(
+    for (const [id, at] of this.silent) if (now - at >= SILENT_MS) this.silent.delete(id)
+    const asked = this.chats.askLines(
       {
         ask,
         groups: SKILL_GROUPS.map(({ id, means }) => ({ id, means })),
@@ -323,8 +334,9 @@ export class Skills {
         list: subjects.map(({ key, name, description }) => ({ name: key === name ? `/${name}` : name, description: description.slice(0, DESCRIPTION_SENT) })),
       },
       chatId,
+      new Set(this.silent.keys()),
     )
-    if (told) this.pending = { ask, subjects, at: now }
+    if (asked !== null) this.pending = { ask, subjects, at: now, chatId: asked }
   }
 
   /** The model's answer: its lines kept, and the next asked for. What it left out is asked again a day later. */

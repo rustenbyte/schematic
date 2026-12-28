@@ -115,6 +115,29 @@ test('a model that gives nothing is left alone for a while; the next session is 
   assert.equal((await inbox(id)).length, 1)
 })
 
+test('a session that never answers is passed over: another is asked, and it again only much later', async (t) => {
+  const start = Date.now()
+  t.mock.timers.enable({ apis: ['Date'], now: start })
+  // From before schematic could ask this: it says its commands, and knows nothing of `skills`.
+  const old = await connected()
+  lists(old, [REVIEW])
+  assert.equal((await inbox(old)).length, 1)
+  t.mock.timers.setTime(start + 4 * 60 * 1000)
+  lists(old, [REVIEW])
+  assert.deepEqual([await inbox(old), skills.view().writing], [[], false])
+  const fresh = await connected('beta')
+  lists(fresh, [REVIEW])
+  const [ask] = await inbox(fresh)
+  says(fresh, ask!.ask, [{ n: 1, group: 'check', when: 'Use it when you want bugs found.' }])
+  assert.equal(row('code-review')?.group, 'check')
+  // The one that was silent says its commands with something new: the other is asked.
+  lists(old, [REVIEW, THEME])
+  assert.deepEqual([(await inbox(old)).length, (await inbox(fresh)).length], [0, 1])
+  t.mock.timers.setTime(start + 90 * 60 * 1000)
+  lists(old, [REVIEW, THEME])
+  assert.equal((await inbox(old)).length, 1)
+})
+
 test('of an answer only what was asked is taken: a group there is, one short line, an example that types the skill', () => {
   const asked = [
     { key: 'pdf', name: 'pdf', description: 'PDF files' },

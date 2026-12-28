@@ -426,12 +426,15 @@ export class Chats extends EventEmitter<{
     return id !== undefined
   }
 
-  /** Has a chat's model (`preferred`, or any that runs) say when to use some skills; `lines` answers. False when none runs. */
-  askLines(request: LinesRequest, preferred?: string): boolean {
-    const running = this.connected()
+  /**
+   * Has a chat's model (`preferred`, or any that runs, but for those in `except`) say when to use some skills; `lines`
+   * answers. Which chat was asked; null when there is none to ask.
+   */
+  askLines(request: LinesRequest, preferred?: string, except: ReadonlySet<string> = new Set()): string | null {
+    const running = this.connected().filter((id) => !except.has(id))
     const id = preferred !== undefined && running.includes(preferred) ? preferred : running[0]
     if (id !== undefined) this.tell(id, { type: 'skills', ...request })
-    return id !== undefined
+    return id ?? null
   }
 
   events(id: string, after = 0, last?: number): ChatEvent[] {
