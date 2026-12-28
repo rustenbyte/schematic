@@ -98,6 +98,8 @@ function text(value: unknown, name: string): string {
 const PROJECT_ORDER = 'projects.order'
 /** At most so many projects are kept in an order. */
 const ORDERED = 500
+/** At most so many workflows are archived in one go. */
+const ARCHIVED_AT_ONCE = 500
 
 /** Why schematic's own folder is not switched to another branch from the app. */
 const HUB_FOLDER = 'schematic runs from this folder, so it stays on its branch: look at other branches here, and work on them in a workflow'
@@ -148,6 +150,12 @@ export class Web {
       if (event.kind === 'gone') void this.attachments.forget(event.chatId).catch(() => undefined)
     })
     this.define()
+  }
+
+  /** An archived chat's files go with it: the pictures its markup came with, and what was attached to it. */
+  private async forgetFiles(chatId: string): Promise<void> {
+    await this.apps.markups?.forget(chatId)
+    await this.attachments.forget(chatId)
   }
 
   private route(method: string, path: string, handler: Handler): void {
@@ -543,10 +551,17 @@ export class Web {
     })
     this.route('POST', '/api/chats/:id/archive', async (context) => {
       await chats.archive(param(context, 0))
-      // The pictures its markup came with go with it, and the files attached to it.
-      await this.apps.markups?.forget(param(context, 0))
-      await this.attachments.forget(param(context, 0))
+      await this.forgetFiles(param(context, 0))
       return chats.get(param(context, 0))
+    })
+    // Many at once: answered once they are out of the lists; their worktrees are put away after.
+    this.route('POST', '/api/chats/archive', async (context) => {
+      const body = await this.body(context)
+      if (!Array.isArray(body.ids) || body.ids.length === 0 || body.ids.length > ARCHIVED_AT_ONCE) throw new UserError(`ids must be a list of 1 to ${ARCHIVED_AT_ONCE} workflows`)
+      const { archived, failed, away } = await chats.archiveAll(body.ids.map((id) => text(id, 'a workflow id')))
+      void away.catch((error: Error) => console.error(`putting worktrees away: ${error.message}`))
+      for (const id of archived) await this.forgetFiles(id)
+      return { archived: archived.map((id) => chats.get(id)), failed }
     })
     // A new workflow the person left with nothing sent in it goes; one used in any way stays.
     this.route('POST', '/api/chats/:id/discard', async (context) => ({ discarded: await chats.discard(param(context, 0)) }))

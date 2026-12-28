@@ -125,7 +125,8 @@ hub ─ 127.0.0.1:4410…4419  a port of its own for each chat's running app (it
   (`chat/fix-the-toolbar`) and shows under its title, with the branch it builds on (`→ release/2.0`). The worktree shares the project's local Claude
   settings and copies what `.worktreeinclude` names (an `.env`, say); dependencies are installed in it as needed. The
   workflow's Files view reads the worktree. Archiving a workflow puts its worktree away if nothing would be lost, and its
-  branch too when all of it is merged; opening the workflow again brings the worktree back. Claude Code asks whether
+  branch too when all of it is merged; opening the workflow again brings the worktree back. **Select**, over a
+  project's workflows (and the phone's), archives several at once. Claude Code asks whether
   to trust each new worktree: the hub answers Yes, as the worktree is the project's own, and says so in the chat.
 - **Work to accept.** When a workflow's work is done, Claude pushes it, opens its pull request and puts it to you
   (`work_ready`): a card of its own in the chat, and "Work to accept" in the sidebar and in a notification. The card

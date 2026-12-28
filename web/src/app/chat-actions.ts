@@ -3,7 +3,9 @@ import { Router } from '@angular/router';
 import { Api, type Chat } from './api';
 import { copyText } from './clipboard';
 import type { MenuEntry } from './context-menu';
+import { needsYou } from './format';
 import { Live } from './live';
+import { inWords } from './pages/chain-order';
 import { Voice } from './voice';
 
 /** Where a chat's menu opens, and how it does what only that place can. */
@@ -17,6 +19,28 @@ export type ChatHere = {
   /** The chat's own page (its ⋯ button), rather than a row standing for it elsewhere. */
   readonly page?: boolean;
 };
+
+/** Workflows by their titles: the first three, and how many more. */
+function named(chats: readonly Chat[]): string {
+  const titles = chats.slice(0, 3).map((chat) => `"${chat.title}"`);
+  if (chats.length > 3) titles.push(`${chats.length - 3} more`);
+  return inWords(titles);
+}
+
+/** What archiving asks first: of several, it names those that are not done (work to accept, a question, Claude at work). */
+export function archiveQuestion(chats: readonly Chat[]): string {
+  const [only] = chats;
+  if (only !== undefined && chats.length === 1) return `Archive "${only.title}"? Its claude session and its app stop; the history stays.`;
+  const presented = chats.filter((chat) => (chat.review ?? null) !== null);
+  const asking = chats.filter((chat) => needsYou(chat) && !presented.includes(chat));
+  const working = chats.filter((chat) => (chat.status === 'busy' || chat.status === 'starting') && !needsYou(chat));
+  return [
+    `Archive ${chats.length} workflows? Their claude sessions and apps stop; the history stays.`,
+    ...(presented.length > 0 ? [`With work you have not accepted: ${named(presented)}.`] : []),
+    ...(asking.length > 0 ? [`Waiting for your answer: ${named(asking)}.`] : []),
+    ...(working.length > 0 ? [`Claude is still working in ${named(working)}.`] : []),
+  ].join('\n\n');
+}
 
 /** What can be done to a workflow from its menu: one list, on its row in the sidebar and under its chat's ⋯ button. */
 @Injectable({ providedIn: 'root' })
@@ -71,8 +95,21 @@ export class ChatActions {
 
   /** Archives the chat once confirmed; when it is the chat open, its project's page opens in its place. */
   async archive(chat: Chat): Promise<void> {
-    if (!confirm(`Archive "${chat.title}"? Its claude session and its app stop; the history stays.`)) return;
+    if (!confirm(archiveQuestion([chat]))) return;
     this.live.remember(await this.api.archive(chat.id));
     if (this.router.url.split(/[?#]/)[0] === `/c/${chat.id}`) await this.router.navigate(['/p', chat.projectId]);
+  }
+
+  /** Archives the workflows together, once confirmed, and says whether it did; throws where some could not be. */
+  async archiveMany(chats: readonly Chat[]): Promise<boolean> {
+    if (chats.length === 0 || !confirm(archiveQuestion(chats))) return false;
+    const { archived, failed } = await this.api.archiveMany(chats.map((chat) => chat.id));
+    for (const chat of archived) this.live.remember(chat);
+    const [first] = failed;
+    if (first !== undefined) {
+      const not = chats.filter((chat) => failed.some((one) => one.id === chat.id));
+      throw new Error(`Not archived: ${named(not)}. ${first.error}`);
+    }
+    return true;
   }
 }

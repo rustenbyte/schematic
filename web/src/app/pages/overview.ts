@@ -1,4 +1,5 @@
-import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, untracked } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { ContextMenu, type MenuEntry } from '../context-menu';
 import { ago, asksYou, needsYou, plain, STATUS_LABEL, waitsFor } from '../format';
@@ -7,6 +8,7 @@ import { Layout } from '../layout';
 import { Limits } from '../limits';
 import { SidebarToggle } from '../sidebar-toggle';
 import { Workspace } from '../workspace';
+import { PickBar, Picking, PickRow, RowOf } from './pick-workflows';
 import { ProjectList } from './projects';
 
 /**
@@ -15,7 +17,7 @@ import { ProjectList } from './projects';
  */
 @Component({
   selector: 'app-overview',
-  imports: [RouterLink, Limits, Icon, SidebarToggle, ProjectList],
+  imports: [RouterLink, Limits, Icon, SidebarToggle, ProjectList, NgTemplateOutlet, PickBar, PickRow, RowOf],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <header class="topbar">
@@ -46,37 +48,42 @@ import { ProjectList } from './projects';
           }
         </div>
       }
-      <div class="workflows-head">
-        <h2 class="section-title">
-          {{ layout.wide() ? 'Recent workflows' : 'Workflows' }}
-          @if (!layout.wide() && workflows().length) {
-            <span class="n">{{ workflows().length }}</span>
-          }
-        </h2>
-        @if (workspace.projects().length) {
-          <button type="button" class="btn small" [disabled]="workspace.starting() !== null" (click)="newWorkflow($event)" [attr.aria-haspopup]="workspace.projects().length > 1 ? 'menu' : null">
-            @if (workspace.starting() !== null) {
-              <span class="spin" aria-hidden="true"></span> Starting…
-            } @else {
-              <app-icon name="plus" [size]="14" [stroke]="2.2" /> New workflow
+      @if (picking.on()) {
+        <app-pick-bar [picking]="picking" />
+      } @else {
+        <div class="workflows-head">
+          <h2 class="section-title">
+            {{ layout.wide() ? 'Recent workflows' : 'Workflows' }}
+            @if (!layout.wide() && workflows().length) {
+              <span class="n">{{ workflows().length }}</span>
             }
-          </button>
-        }
-      </div>
+          </h2>
+          @if (!layout.wide() && workflows().length) {
+            <button type="button" class="btn small select" (click)="picking.start()" title="Select workflows to archive together">Select</button>
+          }
+          @if (workspace.projects().length) {
+            <button type="button" class="btn small" [disabled]="workspace.starting() !== null" (click)="newWorkflow($event)" [attr.aria-haspopup]="workspace.projects().length > 1 ? 'menu' : null">
+              @if (workspace.starting() !== null) {
+                <span class="spin" aria-hidden="true"></span> Starting…
+              } @else {
+                <app-icon name="plus" [size]="14" [stroke]="2.2" /> New workflow
+              }
+            </button>
+          }
+        </div>
+      }
       @if (workflows().length) {
         <div class="rows">
-          @for (chat of workflows(); track chat.id) {
-            <a class="row" [routerLink]="['/c', chat.id]">
-              <span class="dot" [class]="chat.status" [class.waiting]="asksYou(chat)"></span>
-              <span class="grow">
-                <span class="name ellipsis">{{ chat.title }}</span>
-                <span class="meta"><span class="proj ellipsis">{{ projectName(chat.projectId) }}</span><span class="ellipsis">{{ plain(chat.lastText) || 'Nothing said yet' }}</span></span>
-              </span>
-              <span class="side">
-                <span class="state" [class]="chat.status">{{ label[chat.status] }}</span>
-                <span class="when">{{ ago(chat.updatedAt) }}</span>
-              </span>
-            </a>
+          @for (chat of picking.rows(); track chat.id) {
+            @if (picking.on()) {
+              <button appPickRow class="row" [picked]="picking.has(chat.id)" (pick)="picking.toggle(chat.id, $event)">
+                <ng-container [ngTemplateOutlet]="row" [ngTemplateOutletContext]="{ $implicit: chat }" />
+              </button>
+            } @else {
+              <a class="row" [routerLink]="['/c', chat.id]">
+                <ng-container [ngTemplateOutlet]="row" [ngTemplateOutletContext]="{ $implicit: chat }" />
+              </a>
+            }
           }
         </div>
       } @else if (workspace.ready()) {
@@ -90,6 +97,17 @@ import { ProjectList } from './projects';
         <app-project-list />
       }
     </main>
+    <ng-template #row appRowOf let-chat>
+      <span class="dot" [class]="chat.status" [class.waiting]="asksYou(chat)"></span>
+      <span class="grow">
+        <span class="name ellipsis">{{ chat.title }}</span>
+        <span class="meta"><span class="proj ellipsis">{{ projectName(chat.projectId) }}</span><span class="ellipsis">{{ plain(chat.lastText) || 'Nothing said yet' }}</span></span>
+      </span>
+      <span class="side">
+        <span class="state" [class]="chat.status">{{ label[chat.status] }}</span>
+        <span class="when">{{ ago(chat.updatedAt) }}</span>
+      </span>
+    </ng-template>
   `,
   styles: `
     .title.pad { padding-left: var(--s2); }
@@ -101,6 +119,10 @@ import { ProjectList } from './projects';
     .workflows-head { display: flex; align-items: center; gap: var(--s3); margin: var(--s8) 0 var(--s3); }
     .workflows-head:first-child { margin-top: 0; }
     .workflows-head .section-title { flex: 1; margin: 0; }
+    .select { padding: 0 10px; }
+    /* Under the page's own bar, which stays at the top. */
+    app-pick-bar { --pick-top: calc(var(--topbar-h) + var(--top)); }
+    app-pick-bar:not(:first-child) { margin-top: var(--s6); }
     .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
     .name { font-size: var(--fs-md); font-weight: 550; color: var(--text-strong); }
     .meta { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--fs-sm); color: var(--muted); }
@@ -131,9 +153,14 @@ export class OverviewPage {
   protected readonly waiting = computed(() => this.workspace.chats().filter(needsYou));
   /** The latest few beside the projects on a wide screen; every one on a phone, where this is their section. */
   protected readonly workflows = computed(() => (this.layout.wide() ? this.workspace.chats().slice(0, 6) : this.workspace.chats()));
+  /** On a phone, the workflows ticked, to archive together; on a wide screen a project's page has that. */
+  protected readonly picking = new Picking(this.workflows);
 
   constructor() {
     void this.workspace.refresh();
+    effect(() => {
+      if (this.layout.wide()) untracked(() => this.picking.stop());
+    });
   }
 
   protected projectName(id: string): string {
