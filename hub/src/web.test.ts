@@ -137,6 +137,23 @@ test('the app discards a new chat it left with nothing sent; one with a message 
   assert.deepEqual(((await call({ path: '/api/chats' })).body as { id: string }[]).map((chat) => chat.id), [kept.id])
 })
 
+test('the app archives many chats at once: which went, and which could not and why', async () => {
+  const [alpha] = (await call({ path: '/api/projects' })).body as { id: string }[]
+  const make = async () => ((await call({ method: 'POST', path: `/api/projects/${alpha!.id}/chats`, headers: app, body: {} })).body as { id: string }).id
+  const [first, second, kept] = [await make(), await make(), await make()]
+  const archive = (body: unknown, headers: Record<string, string> = app) => call({ method: 'POST', path: '/api/chats/archive', headers, body })
+  assert.equal((await archive({ ids: [first] }, {})).status, 403)
+  for (const ids of [undefined, 'all', [], [1]]) assert.equal((await archive({ ids })).status, 400)
+
+  const answer = await archive({ ids: [first, second, 'nope'] })
+  assert.equal(answer.status, 200)
+  const { archived, failed } = answer.body as { archived: { id: string; archived: boolean; status: string }[]; failed: { id: string; error: string }[] }
+  assert.deepEqual(archived.map((chat) => [chat.id, chat.archived, chat.status]), [[first, true, 'stopped'], [second, true, 'stopped']])
+  assert.deepEqual(failed.map((one) => one.id), ['nope'])
+  assert.notEqual(failed[0]!.error, '')
+  assert.deepEqual(((await call({ path: '/api/chats' })).body as { id: string }[]).map((chat) => chat.id), [kept])
+})
+
 test('a change without the app header is refused, so another site cannot send prompts', async () => {
   const [alpha] = (await call({ path: '/api/projects' })).body as { id: string }[]
   const refused = await call({ method: 'POST', path: `/api/projects/${alpha!.id}/chats`, body: {} })

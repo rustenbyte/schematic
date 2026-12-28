@@ -59,6 +59,16 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
     ],
   },
   {
+    title: 'Selecting workflows',
+    rows: [
+      { keys: ['Space'], what: 'Tick the workflow in focus, or untick it' },
+      { keys: ['↑', '↓'], what: 'The workflow above or below' },
+      { keys: ['Shift+click'], what: 'Tick every workflow from the one ticked last to this one' },
+      { keys: ['⌘A'], what: 'Tick them all' },
+      { keys: ['Esc'], what: 'Stop selecting' },
+    ],
+  },
+  {
     title: 'New chain',
     rows: [
       { keys: ['⌘Enter', 'Ctrl+Enter'], what: 'Start the chain: its first package starts in a workflow of its own' },
@@ -289,6 +299,11 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               <strong>Rename</strong> a workflow by clicking its title in the top bar, or from its menu. <strong>Archive</strong> stops its Claude
               and its app, puts its worktree away if nothing would be lost, and keeps its history under Archived on the project's page; opening
               it or sending it a message brings it back.
+            </li>
+            <li>
+              To archive several at once, press <strong>Select</strong> over the workflows on the project's page (on a phone, in Workflows too, for
+              every project), tick them and press <strong>Archive</strong>. It asks first, and names those with work you have not accepted, a
+              question for you, or Claude still at work.
             </li>
             <li>
               <strong>Stopped</strong>: a workflow left alone for an hour stops its Claude, to save memory, and its app with it. Your next message

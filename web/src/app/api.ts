@@ -660,6 +660,10 @@ export class Api {
   archive(id: string) {
     return this.call<Chat>('POST', `/api/chats/${id}/archive`, {});
   }
+  /** Archives many at once, answered once they are out of the lists: those that could not be are told with why. */
+  archiveMany(ids: readonly string[]) {
+    return this.call<{ archived: Chat[]; failed: { id: string; error: string }[] }>('POST', '/api/chats/archive', { ids });
+  }
   /** Takes away a new workflow left with nothing sent in it; the hub keeps one used in any way, and says which. */
   discard(id: string) {
     return this.call<{ discarded: boolean }>('POST', `/api/chats/${id}/discard`, {});

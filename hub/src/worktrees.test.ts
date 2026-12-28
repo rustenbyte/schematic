@@ -278,6 +278,29 @@ chatsTest('the few words of its first message name its branch, and archiving put
   assert.equal(r.terminal.started.at(-1)!.cwd, chat.worktree)
 })
 
+chatsTest('many are archived at once: all leave the lists first, their worktrees go after, and one opened again meanwhile keeps its own', async () => {
+  const [first, second, changed] = [await r.chats.create({ projectPath: project }), await r.chats.create({ projectPath: project }), await r.chats.create({ projectPath: project })]
+  await writeFile(join(changed.worktree!, 'notes.txt'), 'not committed\n')
+  const { archived, failed, away } = await r.chats.archiveAll([first.id, 'nope', changed.id, second.id, first.id])
+  assert.deepEqual(archived, [first.id, changed.id, second.id])
+  assert.deepEqual(failed.map(({ id }) => id), ['nope'])
+  assert.deepEqual(r.chats.list(project), [])
+  assert.deepEqual(archived.map((id) => r.chats.get(id).status), ['stopped', 'stopped', 'stopped'])
+  // Opened again before its turn: its claude has its worktree.
+  await r.chats.start(second.id)
+  await away
+  assert.deepEqual([await exists(first.worktree!), await exists(changed.worktree!), await exists(second.worktree!)], [false, true, true])
+  assert.match(JSON.stringify(r.chats.events(first.id)), /worktree is put away/)
+  assert.match(JSON.stringify(r.chats.events(changed.id)), /worktree stays: it has changes that are not committed/)
+  assert.deepEqual(r.chats.list(project).map(({ id }) => id), [second.id])
+
+  // Opened again while its worktree is being put away: it waits for that, and gets it back.
+  const again = await r.chats.archiveAll([second.id])
+  await r.chats.start(second.id)
+  await again.away
+  assert.equal(await currentBranch(second.worktree!), second.branch)
+})
+
 chatsTest("a new workflow does not wait for the remote: its worktree catches up after, while nothing was sent in it", async () => {
   const quiet = await r.chats.create({ projectPath: project })
   assert.equal(git(quiet.worktree!, 'log', '-1', '--format=%s'), 'one')

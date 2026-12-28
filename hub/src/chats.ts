@@ -300,6 +300,8 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
   private readonly timers: NodeJS.Timeout[] = []
   /** New worktrees catching up with their remote, by chat: what moves or removes one waits for it, and so does closing. */
   private readonly catching = new Map<string, Promise<unknown>>()
+  /** Worktrees of archived chats being put away, by chat: starting the chat again waits for it, and so does closing. */
+  private readonly puttingAway = new Map<string, Promise<void>>()
   /** Closed with the hub: a timer left waiting does nothing more. */
   private closed = false
   private readonly store: Store
@@ -340,7 +342,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
       for (const given of runtime.given.values()) clearTimeout(given.timer)
       runtime.poll?.([])
     }
-    await Promise.all(this.catching.values())
+    await Promise.all([...this.catching.values(), ...this.puttingAway.values()])
   }
 
   private runtime(id: string): Runtime {
@@ -483,6 +485,7 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
 
   /** Starts the chat's claude in its terminal: a new session the first time, a resume after that. */
   async start(id: string): Promise<void> {
+    await this.puttingAway.get(id)
     const chat = this.record(id)
     const runtime = this.runtime(id)
     if (runtime.status !== 'stopped') return
@@ -583,20 +586,60 @@ export class Chats extends EventEmitter<{ hub: [HubEvent] }> {
     this.changed(id)
   }
 
+  /** Stops a chat and takes it out of the lists; its history stays, and its worktree is put away. */
   async archive(id: string): Promise<void> {
+    await this.shelve(id)
+    await this.putAway(id)
+  }
+
+  /**
+   * Archives many at once: they all stop and leave the lists first, which is quick. Their worktrees are put away after
+   * that (`away`), one by one, as a repository's worktrees and branches share git's locks. One that cannot be archived
+   * is told with why, and the rest go on.
+   */
+  async archiveAll(ids: readonly string[]): Promise<{ archived: string[]; failed: { id: string; error: string }[]; away: Promise<void> }> {
+    const archived: string[] = []
+    const failed: { id: string; error: string }[] = []
+    for (const id of new Set(ids)) {
+      try {
+        await this.shelve(id)
+        archived.push(id)
+      } catch (error) {
+        failed.push({ id, error: (error as Error).message })
+      }
+    }
+    const away = (async () => {
+      for (const id of archived) {
+        if (this.closed) return
+        await this.putAway(id)
+      }
+    })()
+    return { archived, failed, away }
+  }
+
+  private async shelve(id: string): Promise<void> {
     await this.stop(id)
     await this.catching.get(id)
     this.store.updateChat(id, { archived: true })
     this.changed(id)
-    const chat = this.record(id)
-    if (chat.worktree === null || chat.branch === null) return
-    try {
-      const done = await removeWorktree(chat.projectPath, chat.worktree, chat.branch, chat.base)
-      if (done === 'removed') this.notice(id, `Its worktree is put away. Opening the workflow again brings it back.`)
-      if (done === 'changed') this.notice(id, 'Its worktree stays: it has changes that are not committed.')
-    } catch (error) {
-      this.notice(id, `Its worktree stays: ${(error as Error).message.trim().split('\n').pop()}`, 'error')
-    }
+  }
+
+  /** Puts an archived chat's worktree away if nothing would be lost, and says so in the chat; one opened again since keeps it. */
+  private async putAway(id: string): Promise<void> {
+    const chat = this.store.chat(id)
+    if (chat === undefined || !chat.archived || chat.worktree === null || chat.branch === null) return
+    const { projectPath, worktree, branch, base } = chat
+    const putting = (async () => {
+      try {
+        const done = await removeWorktree(projectPath, worktree, branch, base)
+        if (done === 'removed') this.notice(id, `Its worktree is put away. Opening the workflow again brings it back.`)
+        if (done === 'changed') this.notice(id, 'Its worktree stays: it has changes that are not committed.')
+      } catch (error) {
+        this.notice(id, `Its worktree stays: ${(error as Error).message.trim().split('\n').pop()}`, 'error')
+      }
+    })().finally(() => this.puttingAway.delete(id))
+    this.puttingAway.set(id, putting)
+    await putting
   }
 
   /**

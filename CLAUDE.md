@@ -153,6 +153,8 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
     (in or out, moved, after which), how many at the same time, and the branch; Start chain. `pages/chain-order.ts`:
     the order's pure logic, and the rail that draws it as a git graph; `pages/chain-steps.ts`: that rail and "after …" as
     the lists show them. Nothing of a chain is anywhere else in the app: its steps are workflows as any.
+  - `pages/pick-workflows.ts`: Select, over a project's workflows and the phone's Workflows: ticking rows (`Picking`) and
+    the bar that archives them together (`POST /api/chats/archive`; what it asks first is in `chat-actions.ts`).
   - `pages/chat.ts`: the chat view.
   - `chat/*`: the chat's parts.
   - `files/*` and `pages/files.ts`: the code browser (tree, viewer, ⌘P, search), also the chat's Files panel.

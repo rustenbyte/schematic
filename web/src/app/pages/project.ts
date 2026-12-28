@@ -1,3 +1,4 @@
+import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked, viewChild } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { Api, type Chat } from '../api';
@@ -14,6 +15,7 @@ import { workflowLink } from '../workbench/views';
 import { Chains } from './chains';
 import { FilesPage } from './files';
 import { NewChain } from './new-chain';
+import { PickBar, Picking, PickRow, RowOf } from './pick-workflows';
 
 /**
  * A project (`/p/:projectId`, `…/schema`, `…/files`, `…/github`): its workflows and their chains, and its own schema,
@@ -22,7 +24,7 @@ import { NewChain } from './new-chain';
  */
 @Component({
   selector: 'app-project',
-  imports: [RouterLink, Limits, Icon, Workbench, MapPage, FilesPage, GitHubPage, Chains, NewChain],
+  imports: [RouterLink, Limits, Icon, Workbench, MapPage, FilesPage, GitHubPage, Chains, NewChain, NgTemplateOutlet, PickBar, PickRow, RowOf],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @switch (view()) {
@@ -67,37 +69,35 @@ import { NewChain } from './new-chain';
                 </div>
               </div>
               <app-chains [projectId]="projectId()" />
-              <div class="toolbar">
-                <div class="seg" role="group" aria-label="Which workflows">
-                  <button [class.on]="!archived()" [attr.aria-pressed]="!archived()" (click)="archived() && toggleArchived()">Current</button>
-                  <button [class.on]="archived()" [attr.aria-pressed]="archived()" (click)="!archived() && toggleArchived()"><app-icon name="archive" [size]="13" /> Archived</button>
+              @if (picking.on()) {
+                <app-pick-bar [picking]="picking" />
+              } @else {
+                <div class="toolbar">
+                  <div class="seg" role="group" aria-label="Which workflows">
+                    <button [class.on]="!archived()" [attr.aria-pressed]="!archived()" (click)="archived() && toggleArchived()">Current</button>
+                    <button [class.on]="archived()" [attr.aria-pressed]="archived()" (click)="!archived() && toggleArchived()"><app-icon name="archive" [size]="13" /> Archived</button>
+                  </div>
+                  <span class="n">{{ shown().length }} {{ shown().length === 1 ? 'workflow' : 'workflows' }}</span>
+                  @if (!archived() && shown().length) {
+                    <button type="button" class="btn small select" (click)="picking.start()" title="Select workflows to archive together">Select</button>
+                  }
                 </div>
-                <span class="n">{{ shown().length }} {{ shown().length === 1 ? 'workflow' : 'workflows' }}</span>
-              </div>
+              }
               @if (error() || workspace.startError()) {
                 <p class="error"><app-icon name="x-circle" [size]="15" /> {{ error() || 'The workflow did not start: ' + workspace.startError() }}</p>
               }
               @if (shown().length) {
                 <div class="rows">
-                  @for (chat of shown(); track chat.id) {
-                    <a class="row" [routerLink]="link(chat.id)">
-                      <span class="dot" [class]="chat.status" [class.waiting]="asksYou(chat)"></span>
-                      <span class="grow">
-                        <span class="name ellipsis">{{ chat.title || 'New workflow' }}</span>
-                        <span class="meta ellipsis">{{ plain(chat.lastText) || 'Nothing said yet' }}</span>
-                      </span>
-                      <span class="side">
-                        @if (needsYou(chat)) {
-                          <span class="badge waiting">Needs you</span>
-                        } @else {
-                          <span class="state" [class]="chat.status">{{ label[chat.status] }}</span>
-                        }
-                        @if (appRunning(chat.id)) {
-                          <span class="app-on"><app-icon name="monitor" [size]="12" /> App running</span>
-                        }
-                        <span class="when">{{ ago(chat.updatedAt) }}</span>
-                      </span>
-                    </a>
+                  @for (chat of picking.rows(); track chat.id) {
+                    @if (picking.on()) {
+                      <button appPickRow class="row" [picked]="picking.has(chat.id)" (pick)="picking.toggle(chat.id, $event)">
+                        <ng-container [ngTemplateOutlet]="row" [ngTemplateOutletContext]="{ $implicit: chat }" />
+                      </button>
+                    } @else {
+                      <a class="row" [routerLink]="link(chat.id)">
+                        <ng-container [ngTemplateOutlet]="row" [ngTemplateOutletContext]="{ $implicit: chat }" />
+                      </a>
+                    }
                   }
                 </div>
               } @else {
@@ -118,6 +118,24 @@ import { NewChain } from './new-chain';
         </app-workbench>
       }
     }
+    <ng-template #row appRowOf let-chat>
+      <span class="dot" [class]="chat.status" [class.waiting]="asksYou(chat)"></span>
+      <span class="grow">
+        <span class="name ellipsis">{{ chat.title || 'New workflow' }}</span>
+        <span class="meta ellipsis">{{ plain(chat.lastText) || 'Nothing said yet' }}</span>
+      </span>
+      <span class="side">
+        @if (needsYou(chat)) {
+          <span class="badge waiting">Needs you</span>
+        } @else {
+          <span class="state" [class]="chat.status">{{ label[chat.status] }}</span>
+        }
+        @if (appRunning(chat.id)) {
+          <span class="app-on"><app-icon name="monitor" [size]="12" /> App running</span>
+        }
+        <span class="when">{{ ago(chat.updatedAt) }}</span>
+      </span>
+    </ng-template>
     @if (addingChain()) {
       <app-new-chain [projectId]="projectId()" (started)="chains()?.added($event)" (closed)="addingChain.set(false)" />
     }
@@ -137,6 +155,7 @@ import { NewChain } from './new-chain';
     @media (max-width: 640px) { .page-head { flex-wrap: wrap; } .starts { width: 100%; } .starts .btn { flex: 1; } .page-head .folder { display: none; } }
     .toolbar { display: flex; align-items: center; gap: var(--s3); margin-bottom: var(--s3); }
     .toolbar .n { font-size: var(--fs-sm); color: var(--faint); }
+    .toolbar .select { margin-left: auto; padding: 0 10px; }
     .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
     .name { font-size: var(--fs-md); font-weight: 550; color: var(--text-strong); }
     .meta { font-size: var(--fs-sm); color: var(--muted); }
@@ -177,8 +196,15 @@ export class ProjectPage {
   protected readonly shown = computed(() =>
     this.archived() ? this.archivedChats() : this.workspace.chats().filter((chat) => chat.projectId === this.projectId()),
   );
+  /** The current workflows ticked, to archive together. */
+  protected readonly picking = new Picking(this.shown);
 
   constructor() {
+    // Another project's page is this one with another id: what was ticked is left behind.
+    effect(() => {
+      this.projectId();
+      untracked(() => this.picking.stop());
+    });
     effect(() => {
       const name = this.project()?.name;
       if (name && this.view() === null) document.title = name;
