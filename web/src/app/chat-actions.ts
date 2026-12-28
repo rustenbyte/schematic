@@ -16,6 +16,8 @@ export type ChatHere = {
   readonly rename: () => void;
   /** Takes the place of the plain switch: the chat's own page keeps in sight what was. */
   readonly verbose?: () => void;
+  /** Branches a side chat off from now, on the page that shows it beside. */
+  readonly branchOff?: () => void;
   /** The chat's own page (its ⋯ button), rather than a row standing for it elsewhere. */
   readonly page?: boolean;
 };
@@ -53,7 +55,19 @@ export class ChatActions {
   menu(chat: Chat, here: ChatHere): MenuEntry[] {
     const entries: MenuEntry[] = [];
     if (!here.page) entries.push({ label: 'Open in new tab', icon: 'open', run: () => this.openInTab(chat.id) }, 'separator');
-    entries.push(
+    if (here.branchOff !== undefined) entries.push({ label: 'Branch off a side chat', icon: 'branch', keys: '⌥B', disabled: !chat.launched, run: here.branchOff }, 'separator');
+    entries.push(...this.session(chat, here), 'separator', { label: 'Archive', icon: 'archive', danger: true, run: () => here.act(() => this.archive(chat)) });
+    return entries;
+  }
+
+  /** A side chat's menu, in its head: as a workflow's, without what is the workflow's alone. */
+  sideMenu(chat: Chat, here: ChatHere): MenuEntry[] {
+    return this.session(chat, here);
+  }
+
+  /** What any chat has: its session, its name, how it shows, and the ways to it in a terminal. */
+  private session(chat: Chat, here: ChatHere): MenuEntry[] {
+    return [
       chat.status === 'stopped'
         ? { label: 'Start session', icon: 'play', run: () => here.act(() => this.start(chat.id)) }
         : { label: 'Stop session', icon: 'power', run: () => here.act(() => this.stop(chat.id)) },
@@ -71,10 +85,7 @@ export class ChatActions {
       'separator',
       { label: 'Copy resume command', icon: 'copy', run: () => void copyText(`claude --resume ${chat.sessionId}`) },
       { label: 'Copy terminal attach command', icon: 'terminal', run: () => void copyText(`tmux -L schematic attach -t ci-${chat.id}`) },
-      'separator',
-      { label: 'Archive', icon: 'archive', danger: true, run: () => here.act(() => this.archive(chat)) },
-    );
-    return entries;
+    ];
   }
 
   openInTab(chatId: string): void {

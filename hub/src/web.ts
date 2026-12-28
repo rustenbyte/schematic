@@ -8,7 +8,7 @@ import { ATTACHMENT_LIMIT, Attachments, givenName } from './attachments.ts'
 import { access, fromApp, onThisMachine, ownRead } from './auth.ts'
 import { listBranches, switchBranch } from './branches.ts'
 import type { Chains, ChainView } from './chains.ts'
-import { type Chats, type ChatView, type HubEvent, UserError } from './chats.ts'
+import { type Chats, type ChatView, type HubEvent, UserError, waitsForPerson } from './chats.ts'
 import type { Config } from './config.ts'
 import { type DesktopCommand, desktopCommand, fileManager, launch, ownAddresses, runsWhenOpened, type Way } from './desktop.ts'
 import { ProjectFiles } from './files.ts'
@@ -21,7 +21,8 @@ import type { MapEvent, Maps } from './maps.ts'
 import { NewProjects, readProjectRequest } from './new-project.ts'
 import { type Project, scanProjects } from './projects.ts'
 import type { Push } from './push.ts'
-import type { Store } from './store.ts'
+import type { Sides } from './sides.ts'
+import type { ChatEvent, Store } from './store.ts'
 import { SPEECH_LIMIT, type Speech } from './speech.ts'
 import type { ShowEvent, Surfaces } from './surfaces.ts'
 
@@ -46,6 +47,8 @@ const TYPES: Record<string, string> = {
 
 /** How often the stream says it is there; the web app's `live.ts` takes a longer silence for a lost connection. */
 const PING_MS = 20_000
+/** The chats one page follows at once: the one open, and a side chat beside it. */
+const CHATS_AT_ONCE = 2
 
 const SECURITY_HEADERS = {
   'x-content-type-options': 'nosniff',
@@ -128,12 +131,13 @@ export class Web {
   private readonly chains: Chains | undefined
   /** schematic going live with its folder (Reload newest); none where the hub runs from no checkout of its own. */
   private readonly live: Live | undefined
+  private readonly sides: Sides | undefined
   /** Starts what opens a file on this machine (`desktop.ts`); the tests keep what it is given. */
   launch: (command: DesktopCommand) => Promise<void> = launch
   /** The app's streams open now: none, and nobody is looking at anything. */
   private streams = 0
 
-  constructor(chats: Chats, store: Store, config: Config, push: Push, maps: Maps, surfaces: Surfaces, github: GitHub, speech: Speech, apps: Apps, acceptance: Acceptance, chains?: Chains, live?: Live) {
+  constructor(chats: Chats, store: Store, config: Config, push: Push, maps: Maps, surfaces: Surfaces, github: GitHub, speech: Speech, apps: Apps, acceptance: Acceptance, chains?: Chains, live?: Live, sides?: Sides) {
     this.chats = chats
     this.store = store
     this.config = config
@@ -146,6 +150,7 @@ export class Web {
     this.acceptance = acceptance
     this.chains = chains
     this.live = live
+    this.sides = sides
     this.newProjects = new NewProjects(config)
     this.attachments = new Attachments(config.dataDir)
     // A chat gone: the files attached to it with it.
@@ -155,10 +160,12 @@ export class Web {
     this.define()
   }
 
-  /** An archived chat's files go with it: the pictures its markup came with, and what was attached to it. */
+  /** An archived chat's files go with it, and its side chats': the pictures its markup came with, and what was attached to it. */
   private async forgetFiles(chatId: string): Promise<void> {
-    await this.apps.markups?.forget(chatId)
-    await this.attachments.forget(chatId)
+    for (const id of [chatId, ...this.chats.get(chatId).sides.map((side) => side.id)]) {
+      await this.apps.markups?.forget(id)
+      await this.attachments.forget(id)
+    }
   }
 
   private route(method: string, path: string, handler: Handler): void {
@@ -237,8 +244,8 @@ export class Web {
           // Where the person put it among the projects, or null where they have not.
           place: place === -1 ? null : place,
           chats: own.length,
-          running: own.filter((chat) => chat.status !== 'stopped').length,
-          waiting: own.filter((chat) => chat.status === 'waiting' || chat.asks.length > 0 || chat.review !== null).length,
+          running: own.filter((chat) => chat.status !== 'stopped' || chat.sides.some((side) => side.status !== 'stopped')).length,
+          waiting: own.filter(waitsForPerson).length,
           updatedAt: Math.max(0, ...own.map((chat) => chat.updatedAt)),
         }
       })
@@ -349,7 +356,7 @@ export class Web {
       const project = await this.project(param(context, 0))
       const ref = text((await this.body(context)).ref, 'a branch')
       if (this.acceptance.runsHub(project.path)) throw new UserError(HUB_FOLDER)
-      const inFolder = chats.list(project.path).find((chat) => chat.worktree === null && chat.status !== 'stopped')
+      const inFolder = chats.list(project.path).find((chat) => chat.worktree === null && (chat.status !== 'stopped' || chat.sides.some((side) => side.status !== 'stopped')))
       if (inFolder !== undefined) throw new UserError(`“${inFolder.title || 'A workflow'}” works in this folder itself: stop it first`)
       if (this.maps.scanning(project.path)) throw new UserError('the schema is being scanned from this folder: switch once the scan is done')
       const switched = await switchBranch(project.path, ref)
@@ -520,8 +527,11 @@ export class Web {
       if (picture !== null && screenshot !== null) throw new UserError('a picture of the page or a screenshot, not both')
       const image = picture ?? screenshot
       if (image !== null && image.length > IMAGE_LIMIT) throw new UserError(`the ${picture === null ? 'screenshot' : 'picture'} is too large`)
+      // They are kept with the workflow, whose app it is; a side chat docked beside the app may be who they are told.
+      const to = typeof given.to === 'string' ? given.to : id
+      if (to !== id && chats.get(to).parent !== id) throw new UserError('the marks go to this workflow, or to a side chat of it')
       const sent = await markups.keep(id, markup, image, Date.now(), screenshot !== null)
-      await chats.send(id, tellMarkup(sent))
+      await chats.send(to, tellMarkup(sent))
       return chats.get(id)
     })
     this.route('POST', '/api/chats/:id/unqueue', async (context) => {
@@ -566,6 +576,22 @@ export class Web {
       for (const id of archived) await this.forgetFiles(id)
       return { archived: archived.map((id) => chats.get(id)), failed }
     })
+    // Side chats (sides.ts): one branched off at the end of a turn (`turn`, its event) or from now; or, with `move`, what
+    // followed that turn moved out of the main chat. Its conclusion drafted by its Claude, and the side chat closed,
+    // with the conclusion for the main chat or without one (its workflow is answered). A start opens it again.
+    const sides = this.sides
+    if (sides !== undefined) {
+      this.route('POST', '/api/chats/:id/sides', async (context) => {
+        const body = await this.body(context)
+        if (body.turn !== undefined && !Number.isInteger(body.turn)) throw new UserError('a turn is known by the number of its last event')
+        const turn = body.turn as number | undefined
+        if (body.move !== true) return sides.branchOff(param(context, 0), turn)
+        if (turn === undefined) throw new UserError('say after which turn to move out what follows')
+        return sides.moveOut(param(context, 0), turn)
+      })
+      this.route('POST', '/api/chats/:id/conclusion', async (context) => sides.draft(param(context, 0)))
+      this.route('POST', '/api/chats/:id/close', async (context) => sides.close(param(context, 0), (await this.body(context)).conclusion))
+    }
     // A new workflow the person left with nothing sent in it goes; one used in any way stays.
     this.route('POST', '/api/chats/:id/discard', async (context) => ({ discarded: await chats.discard(param(context, 0)) }))
     this.route('POST', '/api/chats/:id/asks/:ask', async (context) => {
@@ -725,13 +751,17 @@ export class Web {
   }
 
   /**
-   * Server-sent events: every chat's changes and the account's limits, and one chat's events when `chat` names it.
+   * Server-sent events: every chat's changes and the account's limits, and the events of the chats that `chat` names: the
+   * one open, and the side chat open beside it, each after its own `after` (in the same order). One that comes back
+   * goes on after the last event it had, whichever chat's: they are numbered together.
    * Each stream opens with where everything stands: what changed while a page had lost its stream is not told again.
    */
   private stream(request: IncomingMessage, response: ServerResponse, url: URL): void {
-    const chatId = url.searchParams.get('chat')
     const lastId = request.headers['last-event-id']
-    let sent = Number((Array.isArray(lastId) ? lastId[0] : lastId) ?? url.searchParams.get('after') ?? 0)
+    const resumed = Array.isArray(lastId) ? lastId[0] : lastId
+    const afters = url.searchParams.getAll('after')
+    /** The last event sent of each chat the page has open. */
+    const sent = new Map(url.searchParams.getAll('chat').slice(0, CHATS_AT_ONCE).map((id, index) => [id, Number(resumed ?? afters[index] ?? 0)]))
     response.writeHead(200, {
       'content-type': 'text/event-stream',
       'cache-control': 'no-store',
@@ -747,11 +777,12 @@ export class Web {
     let caughtUp = false
     const deliver = (hub: HubEvent) => {
       if (hub.kind === 'event') {
-        if (hub.event.chatId !== chatId || hub.event.seq <= sent) return
-        sent = hub.event.seq
+        const last = sent.get(hub.event.chatId)
+        if (last === undefined || hub.event.seq <= last) return
+        sent.set(hub.event.chatId, hub.event.seq)
         write('event', hub.event, hub.event.seq)
       } else if (hub.kind === 'delta') {
-        if (hub.chatId === chatId) write('delta', hub)
+        if (sent.has(hub.chatId)) write('delta', hub)
       } else {
         write(hub.kind, hub)
       }
@@ -773,25 +804,25 @@ export class Web {
     const limits = this.chats.limits()
     if (limits !== null) write('limits', limits)
     const chats = this.chats.list()
-    if (chatId !== null) {
+    const missed: ChatEvent[] = []
+    const failures: string[] = []
+    for (const [id, after] of sent) {
       try {
-        const open = this.chats.get(chatId)
-        if (open.archived) chats.push(open)
-      } catch {
-        // No such chat: its events below say so.
+        const open = this.chats.get(id)
+        // The lists hold neither one archived nor a side chat.
+        if (open.archived || open.parent !== null) chats.push(open)
+        missed.push(...this.chats.events(id, after))
+      } catch (error) {
+        failures.push((error as Error).message)
       }
     }
     write('chats', { chats })
-    if (chatId !== null) {
-      try {
-        for (const event of this.chats.events(chatId, sent)) deliver({ kind: 'event', event })
-      } catch (error) {
-        write('failure', { error: (error as Error).message })
-      }
-    }
+    // In the order they happened, so that the last one's number stands for all of them.
+    for (const event of missed.sort((a, b) => a.seq - b.seq)) deliver({ kind: 'event', event })
+    for (const error of failures) write('failure', { error })
     caughtUp = true
     for (const hub of held.splice(0)) deliver(hub)
-    write('ready', { chat: chatId, after: sent })
+    write('ready', { chats: [...sent.keys()] })
     // An event, not a comment: the page hears it, and takes a long silence for a connection lost without a word.
     const ping = setInterval(() => write('ping', {}), PING_MS)
     this.streams++

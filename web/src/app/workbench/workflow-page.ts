@@ -7,6 +7,7 @@ import { Live } from '../live';
 import { MapPage } from '../map/map-page';
 import { ChatPage } from '../pages/chat';
 import { FilesPage } from '../pages/files';
+import { SideChats } from '../side-chats';
 import { Workspace } from '../workspace';
 
 /** The views of a workflow beside its chat, by their part of the address. */
@@ -60,6 +61,9 @@ export class WorkflowPage {
   readonly chatId = input.required<string>();
   /** The view's part of the address: none for the chat. */
   readonly at = input<string | undefined>(undefined, { alias: 'view' });
+  /** A side chat to bring into sight (`?side=`), as a notification of it opens. */
+  readonly side = input<string | undefined>(undefined);
+  private readonly sides = inject(SideChats);
 
   protected readonly view = computed(() => {
     const at = this.at();
@@ -71,6 +75,22 @@ export class WorkflowPage {
   protected readonly chat = computed(() => this.workspace.chat(this.chatId()) ?? (this.fetched()?.id === this.chatId() ? this.fetched() : null));
 
   constructor() {
+    // A side chat has no page of its own: its address opens its workflow, with it in sight.
+    effect(() => {
+      const id = this.chatId();
+      const parent = this.chat()?.parent ?? null;
+      if (parent !== null) untracked(() => void this.router.navigate(['/c', parent], { queryParams: { side: id }, replaceUrl: true }));
+    });
+    effect(() => {
+      const side = this.side();
+      const workflow = this.chatId();
+      if (side === undefined) return;
+      untracked(() => {
+        if (this.view() === null) this.sides.show(workflow, side);
+        else this.sides.dock(workflow, side);
+        void this.router.navigate([], { queryParams: { side: null }, queryParamsHandling: 'merge', replaceUrl: true });
+      });
+    });
     // An address with a view it does not have opens the chat.
     effect(() => {
       const at = this.at();

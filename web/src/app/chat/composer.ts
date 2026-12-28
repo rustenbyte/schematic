@@ -482,6 +482,9 @@ export class Composer {
     return id ? { id, ...(MODES[id] ?? { glyph: '⏵⏵', label: id }) } : null;
   });
 
+  /** Whether the box takes the keyboard as its chat opens: not where another chat beside it has it. */
+  readonly focused = input(true);
+
   constructor() {
     // Another chat: its own draft, and its own commands.
     effect(() => {
@@ -492,7 +495,7 @@ export class Composer {
       this.commandsFor = '';
       queueMicrotask(() => {
         this.resize();
-        if (!this.layout.desktop()) return;
+        if (!this.layout.desktop() || !this.focused()) return;
         // A draft goes on where it ends, as after "Ask about this" on the map.
         const area = this.area().nativeElement;
         area.focus();

@@ -5,9 +5,9 @@ import { test } from 'node:test'
 import { toldAtStart } from './told.ts'
 
 /** The list the plugin's `classic.SessionStart` hook tells Claude, as its source makes it: told.ts follows any change. */
-const LIST = 'SHOWING_IMAGES, WEIGHING_OPTIONS, ...(project ? [inWorktree(project, gate, base, choose)] : []), ...(project && gate ? [PLANNING_PACKAGES] : [])'
+const LIST = 'side ? [SHOWING_IMAGES, WEIGHING_OPTIONS, SIDE_CHAT] : [SHOWING_IMAGES, WEIGHING_OPTIONS, ...(project ? [inWorktree(project, gate, base, choose)] : []), ...(project && gate ? [PLANNING_PACKAGES] : [])]'
 
-type Words = (project: string | null, gate: boolean, base: string, choose: boolean) => string[]
+type Words = (project: string | null, gate: boolean, base: string, choose: boolean, side?: boolean) => string[]
 
 /**
  * What the plugin tells Claude at a session's start, read from its source: its texts and the functions that word them,
@@ -17,7 +17,7 @@ type Words = (project: string | null, gate: boolean, base: string, choose: boole
 async function pluginsWords(): Promise<Words> {
   const source = (await readFile(resolve(import.meta.dirname, '../../plugin/hooks/register.ts'), 'utf8')).replaceAll('\r\n', '\n')
   const hook = /on\('classic\.SessionStart'[\s\S]+?\n {2}\}\)/.exec(source)?.[0] ?? ''
-  assert.equal(/\n {4}const told = \[(.+)\]\n/.exec(hook)?.[1], LIST, 'the hook tells what told.ts says, in its order')
+  assert.equal(/\n {4}const told = (.+)\n/.exec(hook)?.[1], LIST, 'the hook tells what told.ts says, in its order')
   const text = (name: string): string => {
     const found = new RegExp(`\\nconst ${name} =\\n((?: {2}.+\\n)+)`).exec(source)?.[1]
     assert.ok(found !== undefined, `the plugin defines ${name} as a text`)
@@ -32,8 +32,8 @@ async function pluginsWords(): Promise<Words> {
   }
   const chooseBase = words('chooseBase')
   const inWorktree = words('inWorktree', ['chooseBase', chooseBase])
-  const [images, options, packages] = [text('SHOWING_IMAGES'), text('WEIGHING_OPTIONS'), text('PLANNING_PACKAGES')]
-  return (project, gate, base, choose) => [images, options, ...(project ? [inWorktree(project, gate, base, choose)] : []), ...(project && gate ? [packages] : [])]
+  const [images, options, packages, sideChat] = [text('SHOWING_IMAGES'), text('WEIGHING_OPTIONS'), text('PLANNING_PACKAGES'), text('SIDE_CHAT')]
+  return (project, gate, base, choose, side) => side ? [images, options, sideChat] : [images, options, ...(project ? [inWorktree(project, gate, base, choose)] : []), ...(project && gate ? [packages] : [])]
 }
 
 test('what the hub tells Claude at the start on Windows is word for word what the plugin tells it elsewhere', async () => {
@@ -44,6 +44,7 @@ test('what the hub tells Claude at the start on Windows is word for word what th
       assert.deepEqual(toldAtStart('C:\\dev\\shop', gate, base, choose), plugin('C:\\dev\\shop', gate, base, choose))
     }
   }
+  assert.deepEqual(toldAtStart('C:\\dev\\shop', true, 'main', false, true), plugin('C:\\dev\\shop', true, 'main', false, true))
   assert.ok(plugin(null, false, '', false).length >= 2, 'the plugin tells every chat how images show and how to put a choice')
 })
 

@@ -9,6 +9,8 @@ import { IMAGE_LIMIT } from './images.ts'
 import type { Surfaces } from './surfaces.ts'
 
 const MAX_BODY = 8 * 1024 * 1024
+const NOT_IN_A_SIDE_CHAT =
+  "this is a side chat: finishing the workflow's work, choosing its branch and drafting chains are the main chat's to do. Say here what you would have it do, and the person takes it back in this side chat's conclusion."
 
 export async function readBytes(request: IncomingMessage, limit: number): Promise<Buffer> {
   let size = 0
@@ -87,16 +89,18 @@ async function handle(chats: Chats, surfaces: Surfaces, acceptance: Acceptance, 
   const secret = request.headers['x-ci-secret']
   const chat = chats.linked(id, Array.isArray(secret) ? secret[0] : secret)
   if (chat === undefined) return send(response, 403, { error: 'unknown chat or wrong secret' })
+  // What a side chat shows and asks of is its workflow's: the schema, the files, the app beside both.
+  const workflow = chat.parent ?? id
   // A surface of the chat's project: what Claude shows on it, and what the person has in sight there. Without a
   // surface it is the map, as the plugin a chat started with before the other surfaces may still ask.
   if (what === 'show' || what === 'sight') {
     const surface = named ?? 'map'
     try {
-      if (what === 'sight' && request.method === 'GET') return send(response, 200, surfaces.sight(chat.projectPath, surface, id, Object.fromEntries(url.searchParams)))
+      if (what === 'sight' && request.method === 'GET') return send(response, 200, surfaces.sight(chat.projectPath, surface, workflow, Object.fromEntries(url.searchParams)))
       if (what === 'show' && request.method === 'POST') {
         const asked = await readJson(request)
         if (typeof asked !== 'object' || asked === null || Array.isArray(asked)) throw new UserError('ask with an object')
-        return send(response, 200, await surfaces.show(chat.projectPath, id, surface, asked as Record<string, unknown>))
+        return send(response, 200, await surfaces.show(chat.projectPath, workflow, surface, asked as Record<string, unknown>))
       }
     } catch (error) {
       if (error instanceof UserError || error instanceof SyntaxError) return send(response, 400, { error: error.message })
@@ -128,6 +132,9 @@ async function handle(chats: Chats, surfaces: Surfaces, acceptance: Acceptance, 
     }
   }
   const body = await readJson(request)
+  // The same tools stand in a side chat (another list of them would lose what it shares with the main chat's cache),
+  // but the workflow's work is the main chat's to finish.
+  if (chat.parent !== null && (what === 'work' || what === 'base' || what === 'chain')) return send(response, 400, { error: NOT_IN_A_SIDE_CHAT })
   // Claude puts its finished work to the person (work_ready): what is not whole yet is refused, saying why.
   if (what === 'work') {
     try {

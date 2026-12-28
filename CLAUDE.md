@@ -83,6 +83,12 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
     GitHub as a surface (the items Claude lights, what the person has in sight). The person's changes are a short list
     (`GitHubEdit`: a Status, a milestone, open or closed), checked against what was read; keep it short. Claude changes
     GitHub with `gh` in Bash. The repository comes from the git remotes (`githubRepo` in `projects.ts`).
+  - `sides.ts`: side chats, a second conversation in the same workflow, any number of them: a chat with a `parent`, in
+    its worktree. Branched off a turn (claude's `--fork-session`, then its plugin goes back to that turn's row), or a
+    detour moved out (the main chat's plugin loads what was before it into a new session; the side chat takes the old
+    one and its events), and closed with a conclusion the person changes, which the main chat gets as their message.
+    `ChatView.sides` carries them; no list has one of its own. What it says about a side chat to its Claude is
+    `SIDE_CHAT`, in the plugin and `told.ts`.
   - `accept.ts`: the gate a chat's finished work passes (`work_ready`): checked to be whole (committed, pushed, an open
     PR at the same commit, into the branch the workflow builds on), kept with its base and head, compared on the map
     (`compareCommits` scans both commits), and accepted (the PR merged at the commit presented, the project folder
@@ -148,6 +154,11 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
   - `chat/composer.ts`: the message box. Files are attached there (paste, the paperclip; a drop on the chat reaches it
     from `pages/chat.ts`), sent to the hub at once and kept for the chat beside its draft; `chat/attached.ts` reads the
     `Attached:` lines back out of a message, and `chat/attached-files.ts` shows them under it.
+  - `side-chats.ts`: the side chats in this window: which is open beside each main chat, and `holder`, the chat the keys
+    are for where two are in sight (the one touched last): a chat's own keys ask it first. `chat/side-chats.ts`: the
+    dock's Side chats (the list, tabs between those open, one whole), also docked in the main chat's place;
+    `chat/conclusion-card.ts` closes one; `chat/side-note.ts` reads a conclusion back out of a message, by the hub's
+    words (`tellConclusion`: change the two together, and the plugin's `CONCLUSION`).
   - `chat/work-card.ts`: work to accept: Claude's summary, the PR and its checks, the change on the schema, Claude's
     walk, Accept changes (no key: a stray letter must never merge) and Send back (N).
   - `pages/chains.ts`: the chains in a project's Workflows: a draft to change (title, goal, steps, what each comes

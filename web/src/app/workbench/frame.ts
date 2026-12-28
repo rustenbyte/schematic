@@ -257,7 +257,7 @@ export class DockTabBody {
     .handle { position: absolute; top: 0; left: 50%; translate: -50% 0; display: grid; place-items: center; width: 72px; height: 14px; padding: 0; border: 0; background: none; touch-action: none; }
     .handle span { width: 36px; height: 4px; border-radius: 2px; background: var(--border-strong); }
     .sheet-head .seg { display: flex; width: 100%; }
-    .sheet-head .seg button { flex: 1; min-width: 0; height: 34px; padding: 0 6px; font-size: var(--fs-ui); }
+    .sheet-head .seg button { flex: 1 1 auto; min-width: 0; height: 34px; padding: 0 6px; font-size: var(--fs-ui); }
     .dock.phone-sheet .dock-body { overscroll-behavior: contain; border-top: 1px solid var(--border); }
     /* Typing in the view (the chat's box): the bar steps aside, rather than sit between the box and the keyboard. */
     .work.sheeted:has(> .surface :is(input, textarea, [contenteditable='true']):focus) > .dock.at-bar { display: none; }

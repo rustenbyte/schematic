@@ -601,12 +601,13 @@ a.card.row:hover {
   animation: ripple 1.6s var(--ease-out) infinite;
 }
 
-.dot.waiting {
-  background: var(--waiting);
-}
-
 .dot.idle {
   background: var(--idle);
+}
+
+/* Last: a workflow at rest waits too, with work to accept or a side chat that asks. */
+.dot.waiting {
+  background: var(--waiting);
 }
 
 @keyframes ripple {

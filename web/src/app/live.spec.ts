@@ -85,6 +85,24 @@ describe('Live', () => {
     expect([live.connected(), live.resumed(), heard]).toEqual([true, 1, [8, 9, 10]]);
   });
 
+  it('follows a workflow and a side chat beside it on one stream, each after its own last event, and tells each its own', () => {
+    const aside: number[] = [];
+    const beside = { onEvent: (one: ChatEvent) => aside.push(one.seq), onDelta: () => undefined };
+    live.open('c1', 7, listener);
+    live.open('s1', 3, beside);
+    const { query } = FakeSource.last;
+    expect([query.getAll('chat'), query.getAll('after')]).toEqual([['c1', 's1'], ['7', '3']]);
+    FakeSource.last.opens();
+    FakeSource.last.says('event', { ...event(8), chatId: 'c1' });
+    FakeSource.last.says('event', { ...event(9), chatId: 's1' });
+    expect([heard, aside]).toEqual([[8], [9]]);
+    // Another side chat in its place, and then none.
+    live.open('s2', 5, beside);
+    expect([FakeSource.last.query.getAll('chat'), FakeSource.last.query.getAll('after')]).toEqual([['c1', 's2'], ['8', '5']]);
+    live.leave(beside);
+    expect(FakeSource.last.query.getAll('chat')).toEqual(['c1']);
+  });
+
   it('leaves it to the browser where that tries again by itself', () => {
     live.open(null);
     FakeSource.last.opens();

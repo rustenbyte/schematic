@@ -1,5 +1,6 @@
 import type { AppShow, ChatEvent, Checkout, Delta, FilesShow, GitHubShow, GoingLive, MapShow, SurfaceName, WorkCommit, WorkFile, WorkMap } from './api';
 import { type AttachedFile, splitAttached } from './chat/attached';
+import { type SideConclusion, splitConclusion } from './chat/side-note';
 
 export type Hunk = { oldStart: number; oldLines: number; newStart: number; newLines: number; lines: string[] };
 
@@ -57,8 +58,11 @@ export type ToolItem = { kind: 'tool'; key: string; id: string; tool: string; in
 
 /** One thing the chat view shows. */
 export type Item =
-  /** The person's message: its own words, and the files it names as attached (their lines taken out of the words). */
-  | { kind: 'prompt'; key: string; text: string; command: boolean; origin: string; at: number; spoken: boolean; files: AttachedFile[] }
+  /**
+   * The person's message: its own words, the files it names as attached (their lines taken out of the words), and the
+   * conclusion of a side chat it brings.
+   */
+  | { kind: 'prompt'; key: string; text: string; command: boolean; origin: string; at: number; spoken: boolean; files: AttachedFile[]; conclusion: SideConclusion | null }
   | { kind: 'text'; key: string; text: string; streaming: boolean; agent: boolean }
   | { kind: 'thinking'; key: string; text: string; agent: boolean }
   | ToolItem
@@ -103,9 +107,35 @@ export type Item =
       agent: boolean;
     }
   | WorkItem
-  | { kind: 'end'; key: string; reason: string; durationMs: number; outputTokens: number }
-  | { kind: 'cleared'; key: string }
+  | {
+      /** A turn's end: a side chat may branch off there. */
+      kind: 'end';
+      key: string;
+      /** The turn's last event, which it is known by. */
+      seq: number;
+      reason: string;
+      durationMs: number;
+      outputTokens: number;
+      /** Claude can go back to it: the session still holds the conversation as it was then. */
+      holds: boolean;
+      /** The side chats that branched off here, or took what followed (`moved`, and how many turns that was). */
+      sides: readonly SideMark[];
+    }
+  /** Claude does not have what is above as it was: cleared, or gone on from a summary of it. */
+  | { kind: 'cleared'; key: string; summary: boolean }
   | { kind: 'notice'; key: string; text: string; level: string };
+
+/**
+ * A message's own words, without the marks Claude Code puts around a longer paste (`<pasted_content id="…">`): all the
+ * hub types comes in as a paste. The hub takes them off now; the messages it kept before have them still.
+ */
+export function unpasted(text: string): string {
+  const words = text.replace(/\n*<pasted_content id="([\w-]+)">\n([\s\S]*?)\n<\/pasted_content id="\1">\n*/g, (_, _id, pasted: string) => `\n\n${pasted}\n\n`);
+  return words === text ? text : words.trim();
+}
+
+/** A side chat at the turn it branched off, or that what followed was moved out after. */
+export type SideMark = { id: string; how: 'branched' | 'moved'; turns: number };
 
 /** Where a work Claude presented stands: waiting for the person, accepted (merged), sent back, or presented again. */
 export type WorkState = 'open' | 'accepted' | 'returned' | 'superseded';
@@ -333,13 +363,14 @@ export class ChatModel {
     const agent = data['agentId'] !== undefined && data['agentId'] !== null;
     switch (event.type) {
       case 'prompt': {
-        const text = str(data['text']);
+        const text = unpasted(str(data['text']));
         const origin = str((data['origin'] as { kind?: string } | null)?.kind) || 'composer';
         // Claude Code telling Claude that a background task ended, in a message of the person's: not theirs, and
         // nothing said to them.
         if (origin === 'task-notification') return;
-        const { text: words, files } = splitAttached(text);
-        list.push({ kind: 'prompt', key: `p${event.seq}`, text: words, command: text.startsWith('/'), origin, at: event.at, spoken: data['spoken'] === true, files });
+        const { text: words, conclusion } = splitConclusion(text);
+        const { text: said, files } = splitAttached(words);
+        list.push({ kind: 'prompt', key: `p${event.seq}`, text: said, command: text.startsWith('/'), origin, at: event.at, spoken: data['spoken'] === true, files, conclusion });
         return;
       }
       case 'text': {
@@ -427,11 +458,18 @@ export class ChatModel {
         list.push({
           kind: 'end',
           key: `end${event.seq}`,
+          seq: event.seq,
           reason: str(data['reason']),
           durationMs: Number(data['durationMs'] ?? 0),
           outputTokens: usage.output_tokens ?? 0,
+          holds: str(data['row']) !== '',
+          sides: [],
         });
         return;
+      }
+      case 'side': {
+        const mark: SideMark = { id: str(data['side']), how: data['how'] === 'moved' ? 'moved' : 'branched', turns: num(data['turns']) ?? 0 };
+        return this.update(list, `end${String(data['turn'])}`, (item) => (item.kind === 'end' ? { ...item, sides: [...item.sides, mark] } : item));
       }
       case 'work.ready':
         return this.presented(list, data);
@@ -460,7 +498,12 @@ export class ChatModel {
       case 'work.superseded':
         return this.update(list, `work:${str(data['workId'])}`, (item) => (item.kind === 'work' && item.state === 'open' ? { ...item, state: 'superseded' } : item));
       case 'cleared':
-        list.push({ kind: 'cleared', key: `c${event.seq}` });
+      case 'compacted':
+        for (let at = 0; at < list.length; at++) {
+          const item = list[at];
+          if (item.kind === 'end' && item.holds) list[at] = { ...item, holds: false };
+        }
+        list.push({ kind: 'cleared', key: `c${event.seq}`, summary: event.type === 'compacted' });
         return;
       case 'notice':
         list.push({ kind: 'notice', key: `n${event.seq}`, text: str(data['text']), level: str(data['level']) });

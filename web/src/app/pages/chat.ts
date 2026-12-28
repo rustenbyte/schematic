@@ -14,7 +14,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { Router } from '@angular/router';
-import { Api, type Answer, type Chat, type ChatEvent, type Delta } from '../api';
+import { Api, type Answer, type Chat, type ChatEvent, type Delta, type Side } from '../api';
 import { AskCard } from '../chat/ask-card';
 import { AttachedFiles } from '../chat/attached-files';
 import { QuestionCard } from '../chat/question-card';
@@ -31,22 +31,25 @@ import { TerminalWait } from '../chat/terminal-wait';
 import { Icon } from '../icon';
 import { ToolRow } from '../chat/tool-row';
 import { ShowCard } from '../chat/show-card';
+import { SideChatsPanel } from '../chat/side-chats';
+import { SideNoteCard } from '../chat/side-note-card';
 import { ChatModel, isShow, quiet, type Entry, type Item } from '../chat-model';
 import { ChatActions } from '../chat-actions';
-import { ContextMenu } from '../context-menu';
+import { ContextMenu, type MenuEntry } from '../context-menu';
 import { addToDraft, draftKey } from '../drafts';
 import { TitleEdit } from '../workbench/views';
 import type { DockIntro } from '../workbench/docked-chat';
 import { DockTabBody, Workbench, type DockTab } from '../workbench/frame';
-import { modelName, seconds, tokens } from '../format';
+import { modelName, openSides, seconds, sideState, tokens } from '../format';
 import { isDictateKey, isWriting } from '../keys';
 import { readFor, Voice } from '../voice';
 import { Layout } from '../layout';
 import { Live } from '../live';
 import { Markdown } from '../markdown';
+import { SideChats } from '../side-chats';
 import { Workspace } from '../workspace';
 
-type Panel = 'changes' | 'console';
+type Panel = 'changes' | 'side' | 'console';
 type EndItem = Extract<Item, { kind: 'end' }>;
 
 /** How many of a chat's latest events open with it; the rest on request. */
@@ -55,9 +58,15 @@ const FIRST_EVENTS = 800;
 
 @Component({
   selector: 'app-chat',
-  imports: [NgTemplateOutlet, Workbench, DockTabBody, Markdown, ToolRow, ShowCard, AskCard, QuestionCard, PlanCard, WorkCard, Composer, AttachedFiles, Changes, Console, StepsLine, TerminalWait, Icon],
+  imports: [NgTemplateOutlet, Workbench, DockTabBody, Markdown, ToolRow, ShowCard, AskCard, QuestionCard, PlanCard, WorkCard, Composer, AttachedFiles, SideNoteCard, SideChatsPanel, Changes, Console, StepsLine, TerminalWait, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { '(document:keydown)': 'onKey($event)', '(document:keyup)': 'onKeyUp($event)', '[class.embedded]': 'embedded()' },
+  host: {
+    '(document:keydown)': 'onKey($event)',
+    '(document:keyup)': 'onKeyUp($event)',
+    '(pointerdown)': 'touched($event)',
+    '(focusin)': 'touched($event)',
+    '[class.embedded]': 'embedded()',
+  },
   providers: [FileOpener],
   template: `
     @if (embedded()) {
@@ -104,6 +113,11 @@ const FIRST_EVENTS = 800;
       </ng-container>
       <ng-container [ngTemplateOutlet]="conversation" />
       <ng-template dockTab="changes"><app-changes [items]="items()" [root]="root()" /></ng-template>
+      <ng-template dockTab="side" fill>
+        @if (chat(); as workflow) {
+          <app-side-chats [chat]="workflow" />
+        }
+      </ng-template>
       <ng-template dockTab="console"><app-console [chatId]="chatId()" [running]="running()" /></ng-template>
     </app-workbench>
     }
@@ -133,6 +147,9 @@ const FIRST_EVENTS = 800;
                   } @else if (item.text) {
                     <div class="bubble">{{ item.text }}</div>
                   }
+                  @if (item.conclusion; as conclusion) {
+                    <app-side-note [conclusion]="conclusion" [known]="sideOf(conclusion.side) !== null" (opened)="showSideChat(conclusion.side)" />
+                  }
                   @if (item.files.length) {
                     <app-attached-files [chatId]="chatId()" [files]="item.files" />
                   }
@@ -157,11 +174,11 @@ const FIRST_EVENTS = 800;
                   <app-tool [item]="item" [root]="root()" />
                 }
               } @else if (item.kind === 'ask') {
-                <app-ask [item]="item" [root]="root()" [keys]="layout.desktop() && item.askId === openAsk()?.askId" [error]="answerError(item.askId)" (answer)="answer(item.askId, $event)" />
+                <app-ask [item]="item" [root]="root()" [keys]="keysHere() && item.askId === openAsk()?.askId" [error]="answerError(item.askId)" (answer)="answer(item.askId, $event)" />
               } @else if (item.kind === 'question') {
                 <app-question
                   [item]="item"
-                  [keys]="layout.desktop() && item.askId !== null && item.askId === openAsk()?.askId"
+                  [keys]="keysHere() && item.askId !== null && item.askId === openAsk()?.askId"
                   [error]="answerError(item.askId)"
                   (answer)="item.askId !== null && answer(item.askId, $event)"
                   (openConsole)="showConsole()"
@@ -170,7 +187,7 @@ const FIRST_EVENTS = 800;
                 <app-plan-card
                   [item]="item"
                   [projectId]="chat()?.projectId ?? ''"
-                  [keys]="layout.desktop() && item.askId !== null && item.askId === openAsk()?.askId"
+                  [keys]="keysHere() && item.askId !== null && item.askId === openAsk()?.askId"
                   [error]="answerError(item.askId)"
                   (answer)="item.askId !== null && answer(item.askId, $event)"
                 />
@@ -179,15 +196,35 @@ const FIRST_EVENTS = 800;
                   [item]="item"
                   [chatId]="chatId()"
                   [projectId]="chat()?.projectId ?? ''"
-                  [keys]="layout.desktop() && item.workId === openAsk()?.askId"
+                  [keys]="keysHere() && item.workId === openAsk()?.askId"
                 />
               } @else if (item.kind === 'end') {
-                <div class="end" [class.stopped]="item.reason === 'aborted'" [attr.data-anchor]="item.key">
+                <div class="end" [class.stopped]="item.reason === 'aborted'" [attr.data-anchor]="item.key" (contextmenu)="openTurnAt($event, item)">
                   <app-icon [name]="item.reason === 'aborted' ? 'stop' : 'check'" [size]="12" [stroke]="2.2" />
                   {{ endLabel(item) }}
+                  @if (item.holds && main()) {
+                    <button #turn type="button" class="turn-more" [class.on]="contextMenu.isFrom(turn)" (click)="openTurn(turn, item)" aria-label="Branch off here" title="Branch off here" aria-haspopup="menu" [attr.aria-expanded]="contextMenu.isFrom(turn)">
+                      <app-icon name="branch" [size]="13" />
+                    </button>
+                  }
                 </div>
+                @for (mark of item.sides; track mark.id) {
+                  @if (sideOf(mark.id); as side) {
+                    <button type="button" class="mark" (click)="showSideChat(side.id)">
+                      <app-icon name="branch" [size]="13" />
+                      <span class="ellipsis">
+                        @if (mark.how === 'moved') {
+                          {{ mark.turns }} {{ mark.turns === 1 ? 'turn' : 'turns' }} moved to the side chat <b>{{ side.title }}</b>
+                        } @else {
+                          Side chat <b>{{ side.title }}</b>
+                        }
+                      </span>&ngsp;
+                      <span class="mark-state" [class.waiting]="side.waiting">{{ sideState(side) }}</span>
+                    </button>
+                  }
+                }
               } @else if (item.kind === 'cleared') {
-                <div class="divider" role="separator"><span>Context cleared</span></div>
+                <div class="divider" role="separator"><span>{{ item.summary ? 'Summarized: Claude goes on from a summary of the above' : 'Context cleared' }}</span></div>
               } @else if (item.kind === 'notice') {
                 <div class="notice" [class.warn]="item.level === 'warning' || item.level === 'error'">
                   <app-icon [name]="item.level === 'warning' || item.level === 'error' ? 'alert' : 'info'" [size]="13" />
@@ -249,26 +286,29 @@ const FIRST_EVENTS = 800;
               <button class="icon-btn small-x" (click)="error.set('')" aria-label="Dismiss"><app-icon name="x" [size]="14" /></button>
             </div>
           }
-          <app-composer
-            [chatId]="chatId()"
-            [busy]="chat()?.status === 'busy'"
-            [queue]="chat()?.queue ?? []"
-            [placeholder]="chat()?.status === 'busy' ? 'Queue a message' : 'Message Claude'"
-            (send)="send($event.text, false, $event.files)"
-            (said)="send($event, true)"
-            [voiceMode]="voiceOn()"
-            (voiceOff)="voice.set(chatId(), false)"
-            [mode]="chat()?.permissionMode ?? null"
-            [engine]="engine()"
-            [branch]="chat()?.branch ?? null"
-            [base]="chat()?.baseChosen ? (chat()?.base ?? null) : null"
-            [projectId]="chat()?.projectId ?? null"
-            (failed)="error.set($event)"
-            (interrupt)="interrupt()"
-            (unqueue)="unqueue($event)"
-            (sendNow)="sendNow()"
-            (cycleMode)="cycleMode()"
-          />
+          @if (boxed()) {
+            <app-composer
+              [chatId]="chatId()"
+              [focused]="focused()"
+              [busy]="chat()?.status === 'busy'"
+              [queue]="chat()?.queue ?? []"
+              [placeholder]="chat()?.status === 'busy' ? 'Queue a message' : 'Message Claude'"
+              (send)="send($event.text, false, $event.files)"
+              (said)="send($event, true)"
+              [voiceMode]="voiceOn()"
+              (voiceOff)="voice.set(chatId(), false)"
+              [mode]="chat()?.permissionMode ?? null"
+              [engine]="engine()"
+              [branch]="main() ? (chat()?.branch ?? null) : null"
+              [base]="main() && chat()?.baseChosen ? (chat()?.base ?? null) : null"
+              [projectId]="chat()?.projectId ?? null"
+              (failed)="error.set($event)"
+              (interrupt)="interrupt()"
+              (unqueue)="unqueue($event)"
+              (sendNow)="sendNow()"
+              (cycleMode)="cycleMode()"
+            />
+          }
         </div>
       </section>
 
@@ -309,6 +349,18 @@ const FIRST_EVENTS = 800;
     .end { display: flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--faint); font-variant-numeric: tabular-nums; margin-top: calc(var(--s1) * -1); }
     .end app-icon { color: var(--idle); }
     .end.stopped app-icon { color: var(--faint); }
+    /* What branches off a turn's end: quiet until the pointer is there, and always there for a finger. */
+    .turn-more { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 22px; margin: -4px 0; padding: 0; border: 0; border-radius: var(--r-sm); background: none; cursor: pointer; opacity: 0; transition: opacity var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease); }
+    .turn-more app-icon, .end.stopped .turn-more app-icon { color: var(--muted); }
+    .end:hover .turn-more, .turn-more:focus-visible, .turn-more.on { opacity: 1; }
+    .turn-more:hover, .turn-more.on { background: var(--surface-2); }
+    @media (hover: none) { .turn-more { width: 36px; height: 32px; margin: -9px 0; opacity: 1; } }
+    .mark { align-self: flex-start; display: flex; align-items: center; gap: var(--s2); max-width: 100%; margin-top: calc(var(--s1) * -1); padding: 5px 10px; border: 1px solid var(--border); border-radius: var(--r); background: var(--surface); color: var(--muted); font: inherit; font-size: var(--fs-sm); line-height: 1.5; text-align: left; cursor: pointer; transition: background-color var(--t-fast) var(--ease); }
+    .mark:hover { background: var(--surface-2); }
+    .mark:focus-visible { outline: none; box-shadow: 0 0 0 1px var(--accent); }
+    .mark b { font-weight: 600; color: var(--text); }
+    .mark-state { flex: none; color: var(--faint); }
+    .mark-state.waiting { color: var(--waiting); }
     .divider { display: flex; align-items: center; gap: var(--s3); color: var(--faint); font-size: var(--fs-xs); font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; margin: var(--s3) 0; }
     .divider::before, .divider::after { content: ''; flex: 1; border-top: 1px dashed var(--border-strong); }
     /* What happened to the chat, said quietly between the turns; a warning gets a box of its own. */
@@ -347,12 +399,17 @@ export class ChatPage implements OnDestroy {
   readonly embedded = input(false);
   /** What the empty chat says when docked beside a surface. */
   readonly intro = input<DockIntro | null>(null);
+  /** Whether it has its box: not while a side chat is being closed, whose conclusion is in its place. */
+  readonly boxed = input(true);
+  /** Whether its box takes the keyboard as it opens. */
+  readonly focused = input(true);
   private readonly host: ElementRef<HTMLElement> = inject(ElementRef);
   protected readonly isShow = isShow;
   private readonly api = inject(Api);
   private readonly live = inject(Live);
   private readonly router = inject(Router);
   private readonly workspace = inject(Workspace);
+  protected readonly sides = inject(SideChats);
   private readonly actions = inject(ChatActions);
   protected readonly voice = inject(Voice);
   /** Voice mode, for this chat on this device. */
@@ -376,6 +433,7 @@ export class ChatPage implements OnDestroy {
   protected readonly unfolded = signal<ReadonlySet<string>>(new Set());
 
   private stick = true;
+  private sized: ResizeObserver | undefined;
   /** What was in sight when verbose mode was asked to change, to keep in sight once it has. */
   private anchor: { key: string; offset: number; verbose: boolean } | null = null;
   private pending: ChatEvent[] = [];
@@ -412,6 +470,7 @@ export class ChatPage implements OnDestroy {
   protected readonly changeCount = computed(() => fileChanges(this.items()).length);
   /** The dock beside the chat: what it did, its changes and its terminal. Its files are a view of their own. */
   protected readonly tabs = computed<DockTab[]>(() => [
+    { id: 'side', label: 'Side chats', icon: 'branch', count: openSides(this.chat()).length },
     { id: 'changes', label: 'Changes', icon: 'diff', count: this.changeCount() },
     { id: 'console', label: 'Console', icon: 'terminal' },
   ]);
@@ -427,6 +486,13 @@ export class ChatPage implements OnDestroy {
     }
     return null;
   });
+  protected readonly sideState = sideState;
+  /** A workflow's main chat, which side chats branch off; not a side chat itself. */
+  protected readonly main = computed(() => (this.chat()?.parent ?? null) === null);
+  /** The workflow this chat is of, whose views, files and app it shares. */
+  private readonly workflow = computed(() => this.chat()?.parent ?? this.chatId());
+  /** Whether the keys are for this chat: at a keyboard, and not for another chat in sight beside it. */
+  protected readonly keysHere = computed(() => this.layout.desktop() && this.sides.holder() === this.chatId());
   /** Why an answer did not go through, by its request: said on the request's card. */
   private readonly answerErrors = signal<ReadonlyMap<string, string>>(new Map());
 
@@ -474,6 +540,8 @@ export class ChatPage implements OnDestroy {
   protected readonly banner = computed<{ text: string; warn?: boolean; console?: boolean; start?: boolean } | null>(() => {
     const chat = this.chat();
     if (chat === null) return null;
+    if (this.sides.moving() === chat.id) return { text: 'Moving what followed to a side chat…' };
+    if (chat.status === 'stopped' && !this.main() && chat.archived) return { text: 'This side chat is closed. Your next message opens it again.' };
     if (chat.status === 'stopped') {
       return { text: `This chat is stopped. Your next message ${chat.launched ? 'resumes' : 'starts'} it.`, start: true };
     }
@@ -491,11 +559,24 @@ export class ChatPage implements OnDestroy {
       const chat = this.chat();
       const relative = chat === null ? null : inProject(path, chat.workdir);
       if (chat === null || relative === null) return;
-      void this.router.navigate(['/c', chat.id, 'files'], { queryParams: { path: relative, line, end } });
+      void this.router.navigate(['/c', this.workflow(), 'files'], { queryParams: { path: relative, line, end } });
     });
     effect(() => {
       const id = this.chatId();
-      untracked(() => void this.open(id));
+      untracked(() => {
+        this.sides.mount(this, id);
+        void this.open(id);
+      });
+    });
+    // A side chat branched off, or opened from elsewhere (a notification): the dock comes with it.
+    effect(() => {
+      const wanted = this.sides.wanted();
+      const bench = this.bench();
+      if (wanted === null || bench === undefined || wanted !== this.chatId()) return;
+      untracked(() => {
+        this.sides.brought();
+        bench.show('side', 'full');
+      });
     });
     effect(() => {
       const title = this.chat()?.title;
@@ -519,11 +600,23 @@ export class ChatPage implements OnDestroy {
       }
       if (this.stick) element.scrollTop = element.scrollHeight;
     });
+    // Less room for it (a side chat's conclusion opens under it, the window gets smaller): its end stays in sight.
+    effect(() => {
+      const element = this.scroller()?.nativeElement;
+      this.sized?.disconnect();
+      if (element === undefined || typeof ResizeObserver === 'undefined') return;
+      this.sized = new ResizeObserver(() => {
+        if (this.stick) element.scrollTop = element.scrollHeight;
+      });
+      this.sized.observe(element);
+    });
   }
 
   ngOnDestroy(): void {
+    this.sized?.disconnect();
     clearTimeout(this.flushTimer);
     this.live.leave(this.listener);
+    this.sides.unmount(this);
     this.voice.stop();
   }
 
@@ -556,6 +649,23 @@ export class ChatPage implements OnDestroy {
     }
   }
 
+  /** Reads the chat again in place: part of it was moved out to a side chat. */
+  private async again(): Promise<void> {
+    const id = this.chatId();
+    // What the stream brings while they are read is told once more after them.
+    this.streamed = [];
+    try {
+      const events = await this.api.events(id, this.partial() ? { last: FIRST_EVENTS } : {});
+      if (id !== this.chatId()) return;
+      this.model = new ChatModel();
+      this.pending = [];
+      this.model.apply(events);
+      this.items.set(this.model.apply(this.streamed));
+    } catch (error) {
+      this.error.set((error as Error).message);
+    }
+  }
+
   protected async loadAll(): Promise<void> {
     const streamed = this.streamed;
     await this.open(this.chatId(), true);
@@ -564,6 +674,7 @@ export class ChatPage implements OnDestroy {
 
   private onEvent(event: ChatEvent): void {
     if (event.chatId !== this.chatId()) return;
+    if (event.type === 'side' && event.data['how'] === 'moved') return void this.again();
     this.streamed.push(event);
     this.voiced(event);
     this.pending.push(event);
@@ -587,7 +698,20 @@ export class ChatPage implements OnDestroy {
     if (element !== undefined) this.stick = element.scrollHeight - element.scrollTop - element.clientHeight < 80;
   }
 
+  /** The person is in this chat: the keys are for it. A side chat within the page says so for itself. */
+  protected touched(event: Event): void {
+    const inside = (event.target as Element | null)?.closest?.('app-chat');
+    if (inside === this.host.nativeElement) this.sides.touch(this.chatId());
+  }
+
   protected onKey(event: KeyboardEvent): void {
+    // ⌥B branches a side chat off the main chat from now, wherever the keys are. By the key, as Option types a sign.
+    if (event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey && event.code === 'KeyB' && this.main()) {
+      event.preventDefault();
+      if (!event.repeat) this.branchOff();
+      return;
+    }
+    if (this.sides.holder() !== this.chatId() && !((isGoToFile(event) || isSearchFiles(event)) && !this.embedded())) return;
     // ⌘P goes to a file, ⇧⌘F searches the files: in the workflow's Files view, opened for it. They work while typing.
     // Docked beside another view, that view has the keys.
     if ((isGoToFile(event) || isSearchFiles(event)) && !this.embedded()) {
@@ -669,6 +793,7 @@ export class ChatPage implements OnDestroy {
       page: true,
       act: (action) => void this.act(action),
       rename: () => this.titleEdit.start(chat.id),
+      branchOff: () => this.branchOff(),
       verbose: () => this.toggleVerbose(),
     });
     this.contextMenu.toggle(items, button);
@@ -683,6 +808,48 @@ export class ChatPage implements OnDestroy {
     this.stick = true;
     this.workspace.sending(this.chatId());
     await this.act(() => this.api.send(this.chatId(), text, spoken, files));
+  }
+
+  /** The side chat of the workflow with this id, while there is one. */
+  protected sideOf(id: string): Side | null {
+    const workflow = this.main() ? this.chat() : this.workspace.chat(this.workflow());
+    return workflow?.sides?.find((side) => side.id === id) ?? null;
+  }
+
+  /** Brings a side chat into sight: beside the main chat, or in its place where that is docked beside a view. */
+  protected showSideChat(id: string): void {
+    if (this.embedded()) this.sides.dock(this.workflow(), id);
+    else this.sides.show(this.workflow(), id);
+  }
+
+  /** Branches a side chat off at the end of a turn, or from now; docked beside a view it takes the main chat's place. */
+  protected branchOff(turn?: number): void {
+    void this.act(async () => this.showSideChat((await this.sides.branchOff(this.chatId(), turn)).id));
+  }
+
+  private moveOut(turn: number): void {
+    void this.act(async () => this.showSideChat((await this.sides.moveOut(this.chatId(), turn)).id));
+  }
+
+  /** What can be done at a turn's end: a side chat from there, or what followed moved to one. */
+  private turnMenu(item: EndItem): MenuEntry[] {
+    const items = this.items();
+    const followed = items.slice(items.indexOf(item) + 1).some((one) => one.kind === 'prompt');
+    const last = !items.slice(items.indexOf(item) + 1).some((one) => one.kind === 'end');
+    return [
+      { label: 'Branch off here', icon: 'branch', ...(last ? { keys: '⌥B' } : {}), run: () => this.branchOff(item.seq) },
+      { label: 'Move what follows to a side chat', icon: 'goto', disabled: !followed || this.chat()?.status === 'busy', run: () => this.moveOut(item.seq) },
+    ];
+  }
+
+  protected openTurn(button: HTMLElement, item: EndItem): void {
+    this.contextMenu.toggle(this.turnMenu(item), button);
+  }
+
+  protected openTurnAt(event: MouseEvent, item: EndItem): void {
+    if (!item.holds || !this.main()) return;
+    event.preventDefault();
+    this.contextMenu.open(this.turnMenu(item), { x: event.clientX, y: event.clientY });
   }
 
   /** Files dragged over the conversation: dropped anywhere on it, they are attached to the message in the box. */

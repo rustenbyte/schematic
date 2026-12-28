@@ -194,6 +194,16 @@ test("Send types the marks into the chat as the person's message; Claude reads t
   assert.equal((await stat(file)).isFile(), true)
   assert.equal(file.startsWith(shotsFolder(r.dir, chat.id)), true)
 
+  // A side chat docked beside the app gets them in the main chat's place; the picture stays with the workflow. No other chat does.
+  r.store.updateChat(chat.id, { launched: true })
+  const side = r.chats.addSide(chat.id, { title: 'Aside', sessionId: 'aside', launched: true, forkSession: null, forkPoint: null })
+  const aside = await call('POST', `/api/chats/${chat.id}/markup`, { path: '/cart', title: 'Cart', frame: null, marks, picture, to: side.id })
+  assert.equal(aside.status, 200)
+  assert.deepEqual([r.chats.get(chat.id).queue.length, r.chats.get(side.id).queue.length], [1, 1])
+  assert.ok(r.chats.get(side.id).queue[0]?.includes(shotsFolder(r.dir, chat.id)))
+  const other = await r.chats.create({ projectPath: path })
+  assert.equal((await call('POST', `/api/chats/${chat.id}/markup`, { path: '/cart', title: 'Cart', frame: null, marks, to: other.id })).status, 400)
+
   // Where the browser takes no picture, a screenshot of the person's own goes instead (not both).
   const both = await call('POST', `/api/chats/${chat.id}/markup`, { path: '/cart', title: 'Cart', frame: null, marks, picture, screenshot: picture })
   assert.equal(both.status, 400)

@@ -19,7 +19,7 @@ let web: Server
 let link: Server
 beforeEach(async () => {
   r = await rig()
-  hub = new Web(r.chats, r.store, r.config, r.push, r.maps, r.surfaces, r.github, r.speech, r.apps, r.acceptance)
+  hub = new Web(r.chats, r.store, r.config, r.push, r.maps, r.surfaces, r.github, r.speech, r.apps, r.acceptance, undefined, undefined, r.sides)
   web = await hub.listen()
   link = await serveLink(r.chats, r.surfaces, r.acceptance)
 })
@@ -720,4 +720,68 @@ test('a stream opens with every current chat as it stands, and the one it names 
   // A chat it does not know is a failure said on the stream, which still tells the rest.
   const unknown = await opened('/api/stream?chat=nope&after=0')
   assert.deepEqual(unknown.map((message) => message.event).filter((event) => event !== 'limits'), ['chats', 'failure', 'ready'])
+})
+
+test('a side chat is branched off and closed over the API, its stream carried beside its workflow’s, and its tools are the workflow’s', async () => {
+  const [alpha] = (await call({ path: '/api/projects' })).body as { id: string }[]
+  type Told = { id: string; parent: string | null; workdirId: string; queue: string[]; sides: { id: string; closed: boolean }[] }
+  const main = (await call({ method: 'POST', path: `/api/projects/${alpha!.id}/chats`, headers: app, body: { title: 'Shop' } })).body as Told
+  const post = (path: string, body: object = {}) => call({ method: 'POST', path, headers: app, body })
+  const say = (id: string, text: string) =>
+    r.chats.receive(id, [{ type: 'hello', sessionId: r.chats.get(id).sessionId, state: { status: 'idle' } }, { type: 'prompt', text }, { type: 'turn.start', turnId: text }, { type: 'turn.end', turnId: text, answer: `${text}!`, row: text }])
+  say(main.id, 'one')
+  assert.equal((await post(`/api/chats/${main.id}/sides`, { turn: 'x' })).status, 400)
+  assert.match(JSON.stringify((await post(`/api/chats/${main.id}/sides`, { move: true })).body), /after which turn/)
+  const side = (await post(`/api/chats/${main.id}/sides`)).body as Told
+  assert.equal(side.parent, main.id)
+  // It is in no list of its own: its workflow carries it, and the projects count the workflow.
+  assert.deepEqual(((await call({ path: '/api/chats' })).body as Told[]).map((chat) => [chat.id, chat.sides.map((each) => each.id)]), [[main.id, [side.id]]])
+  assert.equal(((await call({ path: '/api/projects' })).body as { chats: number }[])[0]!.chats, 1)
+  say(side.id, 'two')
+  say(main.id, 'three')
+
+  // Both chats' events on one stream, in the order they happened, each after its own last; and what comes after.
+  const heard: { event: string; id: number; data: { chatId: string; type: string; data: { text?: string }; chats?: Told[] } }[] = []
+  const after = r.chats.events(main.id).find((event) => event.type === 'turn.end')!.seq
+  const stream = (path: string, headers: Record<string, string>, enough: string) =>
+    new Promise<void>((resolve, reject) => {
+      const sent = request({ host: '127.0.0.1', port: r.config.port, path, headers }, (response) => {
+        let text = ''
+        response.on('data', (chunk) => {
+          text += chunk
+          if (text.includes('event: ready') && !text.includes(enough)) say(side.id, 'four')
+          if (!text.includes(enough)) return
+          sent.destroy()
+          heard.splice(0, heard.length, ...[...text.matchAll(/(?:id: (\d+)\n)?event: (.*)\ndata: (.*)\n\n/g)].map(([, id, event, data]) => ({ event: event!, id: Number(id), data: JSON.parse(data!) })))
+          resolve()
+        })
+        response.on('error', () => undefined)
+      })
+      sent.on('error', reject)
+      sent.end()
+    })
+  const said = () => heard.filter((message) => message.event === 'event' && message.data.type === 'prompt').map((message) => [message.data.chatId, message.data.data.text])
+  await stream(`/api/stream?chat=${main.id}&after=${after}&chat=${side.id}&after=0`, {}, 'four!')
+  assert.deepEqual(said(), [[side.id, 'two'], [main.id, 'three'], [side.id, 'four']])
+  assert.ok(heard.find((message) => message.event === 'chats')!.data.chats!.some((chat) => chat.id === side.id), 'the stream says how the side chat stands')
+  // Come back after the last it had: what either missed, and nothing twice.
+  const last = heard.filter((message) => message.event === 'event').at(-1)!.id
+  say(main.id, 'five')
+  await stream(`/api/stream?chat=${main.id}&after=${after}&chat=${side.id}&after=0`, { 'last-event-id': String(last) }, 'five!')
+  assert.deepEqual(said(), [[main.id, 'five']])
+
+  // Its Claude shows on the workflow's own surfaces, and leaves the workflow's work to the main chat.
+  const secret = (id: string) => ({ ...linkOf(r.chats.socketPath), headers: { 'x-ci-secret': r.store.chat(id)!.secret } })
+  await writeFile(join(r.dir, 'projects', 'alpha', 'a.txt'), 'one\n')
+  const shows: ShowEvent[] = []
+  r.surfaces.on('show', (event) => shows.push(event))
+  assert.equal((await call({ ...secret(side.id), method: 'POST', path: `/link/${side.id}/files/show`, body: { path: 'a.txt' } })).status, 200)
+  assert.equal((shows[0]?.show as { chatId: string }).chatId, main.id)
+  for (const what of ['work', 'base', 'chain']) {
+    const refused = await call({ ...secret(side.id), method: 'POST', path: `/link/${side.id}/${what}`, body: { title: 'x', summary: 'y', branch: 'main' } })
+    assert.deepEqual([refused.status, /this is a side chat/.test(JSON.stringify(refused.body))], [400, true])
+  }
+
+  const closed = (await post(`/api/chats/${side.id}/close`, { conclusion: 'We take two.' })).body as Told
+  assert.deepEqual([closed.id, closed.sides.map((each) => each.closed)], [main.id, [true]])
 })

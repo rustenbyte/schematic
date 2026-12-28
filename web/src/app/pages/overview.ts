@@ -104,7 +104,7 @@ import { ProjectList } from './projects';
         <span class="meta"><span class="proj ellipsis">{{ projectName(chat.projectId) }}</span><span class="ellipsis">{{ plain(chat.lastText) || 'Nothing said yet' }}</span></span>
       </span>
       <span class="side">
-        <span class="state" [class]="chat.status">{{ label[chat.status] }}</span>
+        <span class="state" [class]="needsYou(chat) ? 'waiting' : chat.status">{{ label[needsYou(chat) ? 'waiting' : chat.status] }}</span>
         <span class="when">{{ ago(chat.updatedAt) }}</span>
       </span>
     </ng-template>
@@ -147,6 +147,7 @@ export class OverviewPage {
   protected readonly ago = ago;
   protected readonly plain = plain;
   protected readonly asksYou = asksYou;
+  protected readonly needsYou = needsYou;
   protected readonly waitsFor = waitsFor;
   protected readonly label = STATUS_LABEL;
 

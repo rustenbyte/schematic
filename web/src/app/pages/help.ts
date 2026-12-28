@@ -10,6 +10,7 @@ export const SECTIONS: readonly { id: string; title: string }[] = [
   { id: 'start', title: 'Getting started' },
   { id: 'workflows', title: 'Workflows' },
   { id: 'chats', title: 'The chat' },
+  { id: 'side-chats', title: 'Side chats' },
   { id: 'answers', title: 'Answering Claude' },
   { id: 'speech', title: 'Speaking instead of typing' },
   { id: 'workbench', title: 'The workbench' },
@@ -86,6 +87,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
       { keys: ['Shift+Tab'], what: 'The next permission mode, in the message box' },
       { keys: ['/'], what: 'Claude Code’s commands, at the start of a message: ↑ ↓ choose, Tab completes, Esc hides them' },
       { keys: ['⌘V'], what: 'In the message box, a screenshot or files copied are attached to the message; text pastes as text. In Marks, where the browser takes no picture, a screenshot goes with the marks' },
+      { keys: ['⌥B'], what: 'Branch a side chat off the main chat, from now; while typing too' },
       { keys: ['Ctrl+O'], what: 'Verbose mode on or off' },
       { keys: ['Ctrl+M'], what: 'Dictate into the message box (in voice mode: speak to Claude): hold it while you talk, or tap it to start and again (or Enter) to stop. Esc cancels' },
       { keys: ['Y', 'A', 'N'], what: 'Allow, always allow, or deny the newest permission request, while the message box is empty' },
@@ -95,6 +97,13 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
       { keys: ['⌘P'], what: 'Go to a file, in the Files view' },
       { keys: ['⇧⌘F'], what: 'Search the workflow’s files' },
       { keys: ['←', '→'], what: 'The screenshots shown full size, one by one. Esc closes them' },
+    ],
+  },
+  {
+    title: 'Closing a side chat',
+    rows: [
+      { keys: ['⌘Enter', 'Ctrl+Enter'], what: 'Bring the conclusion back to the main chat, and close the side chat' },
+      { keys: ['Esc'], what: 'Keep going in it: your conclusion stays while nothing more is said there' },
     ],
   },
   {
@@ -359,6 +368,48 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
             <li>
               <strong>Context and cost</strong>: the meter in the top bar is how much of the context window the chat has used. The amount beside it is
               what the session would cost on the API; your subscription covers it.
+            </li>
+          </ul>
+        </section>
+
+        <section id="side-chats" aria-labelledby="side-chats-title">
+          <h2 id="side-chats-title">Side chats</h2>
+          <p>
+            A side chat is a second conversation in the same workflow, for what would take the main chat off its path. It starts with all that Claude
+            knew at the point you pick, neither chat reads the other, and it closes with a conclusion for the main chat. A workflow can have several
+            open at once, each with a Claude of its own at work.
+          </p>
+          <ul>
+            <li>
+              <strong>Branch off</strong>: <kbd>⌥B</kbd> branches off from now. To go from an earlier point, use the
+              <app-icon class="inline" name="branch" [size]="13" /> button on the line that ends a turn (or right-click that line) and choose Branch off
+              here. The main chat keeps all it has.
+            </li>
+            <li>
+              <strong>Move a detour out</strong>: Move what follows to a side chat, in the same menu, takes what came after that turn out of the main
+              chat. Its Claude goes on from that turn as if the rest was never said, and the side chat has it whole. Files changed meanwhile stay
+              changed, and Claude is told which. It waits until Claude is done and nothing is queued.
+            </li>
+            <li>
+              <strong>Side chats</strong>, in the dock beside the chat, lists them. With more than one open, tabs go between them. Beside App, Schema,
+              Files and GitHub the same tabs, with the main chat first, choose which chat is docked there. The keys are for the chat you clicked or typed
+              in last.
+            </li>
+            <li>
+              <strong>Close side chat</strong>: Claude drafts what was decided, why, and what is still open. Change it as you like, then
+              <strong>Bring back to main</strong> sends it to the main chat as your message, with the files the side chat edited named under it.
+              <strong>Close without</strong> sends nothing. A closed side chat stays to be read, and opens again with Open again or a message.
+            </li>
+            <li>
+              All of them work in the workflow's one folder, on its branch: two chats that change the same file see each other's changes. Work to
+              accept is put to you from the main chat only.
+            </li>
+            <li>
+              A side chat that needs you marks its workflow as waiting in every list. The number beside a workflow in the sidebar is how many are open.
+            </li>
+            <li>
+              Not possible: a side chat of a side chat, and branching off from before a <code>/clear</code>, a summary of the conversation, or a turn of
+              before schematic had side chats.
             </li>
           </ul>
         </section>
@@ -687,7 +738,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               Projects. Under the top bar a row holds the views.
             </li>
             <li>
-              The dock is a sheet at the foot of the view. Its bar holds its tabs (the chat, and the view's own: Changes and Console; Sheets,
+              The dock is a sheet at the foot of the view. Its bar holds its tabs (the chat, and the view's own: Side chats, Changes and Console; Sheets,
               Details and Flows; the Item; Marks, Element and Log): tap one to raise the sheet halfway, tap it again to lower it. Drag the handle to
               raise it all the way, or down to the bar. While you type in the chat, the bar steps aside.
             </li>

@@ -29,6 +29,28 @@ describe('ChatModel', () => {
     expect(item?.kind === 'prompt' && { text: item.text, files: item.files }).toEqual({ text: 'Why grey?', files: [{ name: '20261217-101530-123-shot.png', label: 'shot.png', image: true }] });
   });
 
+  it('marks the turns a side chat can branch off, those it did, and what was moved out', () => {
+    const model = new ChatModel();
+    model.apply([event('prompt', { text: 'a', origin: { kind: 'composer' } }), event('turn.end', { turnId: 't0', reason: 'end_turn' })]);
+    const first = event('turn.end', { turnId: 't1', reason: 'end_turn', row: 'r1' });
+    const items = model.apply([first, event('side', { side: 's1', turn: first.seq, how: 'branched' }), event('side', { side: 's2', turn: first.seq, how: 'moved', turns: 3 })]);
+    expect(items.flatMap((item) => (item.kind === 'end' ? [{ holds: item.holds, sides: item.sides }] : []))).toEqual([
+      { holds: false, sides: [] },
+      { holds: true, sides: [{ id: 's1', how: 'branched', turns: 0 }, { id: 's2', how: 'moved', turns: 3 }] },
+    ]);
+    // Summarized, Claude has none of it as it was.
+    const after = model.apply([event('compacted', {}), event('turn.end', { turnId: 't2', reason: 'end_turn', row: 'r2' })]);
+    expect(after.filter((item) => item.kind === 'cleared')).toMatchObject([{ summary: true }]);
+    expect(after.flatMap((item) => (item.kind === 'end' ? [item.holds] : []))).toEqual([false, false, true]);
+  });
+
+  it('shows a longer message as the person wrote it, not as Claude Code marks a paste', () => {
+    const pasted = '\n\n<pasted_content id="a952">\nConclusion of the side chat “A” (s1):\n\nWe take it.\n</pasted_content id="a952">\n';
+    const [item, other] = new ChatModel().apply([event('prompt', { text: pasted, origin: { kind: 'composer' } }), event('prompt', { text: 'Look: <pasted_content id="1">', origin: { kind: 'composer' } })]);
+    expect(item?.kind === 'prompt' && [item.text, item.conclusion?.text]).toEqual(['', 'We take it.']);
+    expect(other).toMatchObject({ text: 'Look: <pasted_content id="1">' });
+  });
+
   it('leaves out Claude Code telling Claude that a background task ended: the person never said it', () => {
     const items = new ChatModel().apply([
       event('prompt', { text: 'install the dependencies', origin: { kind: 'composer' } }),

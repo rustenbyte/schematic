@@ -24,6 +24,7 @@ import { Shows } from '../map/shows';
 import { DockedChat, type DockIntro } from '../workbench/docked-chat';
 import { DockTabBody, Workbench, type DockTab } from '../workbench/frame';
 import { Sight } from '../workbench/sight';
+import { SideChats } from '../side-chats';
 import { Workspace } from '../workspace';
 import { base64, canCapture, capture } from './capture';
 import { AppElement } from './element';
@@ -365,6 +366,7 @@ export class AppPage implements OnDestroy {
   private readonly live = inject(Live);
   private readonly router = inject(Router);
   private readonly workspace = inject(Workspace);
+  private readonly sides = inject(SideChats);
   private readonly shows = inject(Shows);
   private readonly sight = inject(Sight);
   private readonly injector = inject(Injector);
@@ -1122,7 +1124,9 @@ export class AppPage implements OnDestroy {
       }
       this.workspace.sending(chatId);
       const image = picture !== undefined ? { picture } : shot !== null ? { screenshot: screenshotBase64(shot) } : {};
-      await this.api.sendMarkup(chatId, { path: this.path(), title: this.title(), frame: this.frameSize(), marks, ...image });
+      // They go to the chat docked here: the main chat, or the side chat in its place.
+      const side = this.sides.docked(this.workspace.chat(chatId));
+      await this.api.sendMarkup(chatId, { path: this.path(), title: this.title(), frame: this.frameSize(), marks, ...image }, ...(side === null ? [] : [side.id]));
       if (this.chatId() !== chatId) return;
       markup.markSent(marks);
       if (without !== '') markup.fault.set(`Sent without a picture: ${without}`);
