@@ -263,7 +263,7 @@ const CHAIN_TOOL = {
       },
       steps: {
         type: 'array',
-        description: 'The steps, each after those it builds on: at most 20.',
+        description: 'The steps, each after those it builds on.',
         items: {
           type: 'object',
           properties: {

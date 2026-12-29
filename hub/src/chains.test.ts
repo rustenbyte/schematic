@@ -182,9 +182,14 @@ test('a step is told it runs unattended, the goal, what the steps before it did,
   assert.match(told, /run it in the background: its end wakes you, and the chain waits for it/)
 })
 
+test('a chain has as many steps as its work needs', () => {
+  const steps = stepsOf(Array.from({ length: 60 }, (_, at) => ({ title: `Step ${at + 1}`, brief: 'Do it.' })))
+  assert.equal(steps.length, 60)
+  assert.deepEqual(steps[59]?.after, [59])
+})
+
 test("Claude's draft is checked and a new one takes its place; the person changes a draft, and nothing once it runs", async () => {
   await assert.rejects(draft({ steps: [] }), /give the chain its steps/)
-  await assert.rejects(draft({ steps: Array.from({ length: 21 }, () => STEPS[0]) }), /at most 20 steps/)
   await assert.rejects(draft({ steps: [{ title: 'x', brief: '' }] }), /give step 1 a brief/)
   await assert.rejects(draft({ goal: ' ' }), /give the goal/)
   await assert.rejects(draft({ base: 'release/9' }), /origin has no branch release\/9/)

@@ -52,7 +52,6 @@ import { remoteOf } from './worktrees.ts'
 const exec = promisify(execFile)
 
 const KEY = 'chains'
-const STEPS_LIMIT = 20
 /** How many steps run at the same time unless the person says, and at most: each is a claude and its checks on this machine. */
 const AT_ONCE = 3
 const AT_ONCE_LIMIT = 6
@@ -372,7 +371,6 @@ const newStep = (step: Pick<ChainStep, 'title' | 'brief' | 'after' | 'issue'>): 
  */
 export function stepsOf(value: unknown): ChainStep[] {
   if (!Array.isArray(value) || value.length === 0) throw new UserError('give the chain its steps, in order')
-  if (value.length > STEPS_LIMIT) throw new UserError(`a chain has at most ${STEPS_LIMIT} steps: cut the work into fewer, or plan two chains`)
   return value.map((item: unknown, at) => {
     const step = (item ?? {}) as { title?: unknown; brief?: unknown; after?: unknown }
     return newStep({ title: text(step.title, `step ${at + 1} a title`, TITLE_LIMIT), brief: text(step.brief, `step ${at + 1} a brief`, TEXT_LIMIT), after: afterFrom(step.after, at) })
@@ -565,7 +563,6 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
     if (typeof number !== 'number' || !Number.isInteger(number) || number < 1) throw new UserError('a milestone is known by its number')
     if (!Array.isArray(asked.steps) || asked.steps.length === 0) throw new UserError("choose the milestone's issues the chain does, in order")
     const chosen = asked.steps.map((step: unknown) => (step ?? {}) as { issue?: unknown; after?: unknown })
-    if (chosen.length > STEPS_LIMIT) throw new UserError(`a chain has at most ${STEPS_LIMIT} steps: run the rest in a chain after it`)
     const places = new Map(chosen.map((step, at) => [step.issue, at + 1]))
     if (places.size !== chosen.length) throw new UserError('each issue is one step: choose it once')
     if (typeof asked.base !== 'string' || asked.base.trim() === '') throw new UserError('choose the branch every step builds on and goes into')
