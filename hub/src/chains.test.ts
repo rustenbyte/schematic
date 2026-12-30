@@ -22,6 +22,9 @@ let remote: string
 let project: string
 let r: Rig
 let chains: Chains
+/** What the steps' claudes were asked to judge, and what they answer. */
+let judged: string[]
+let judgement: string
 let notices: Notice[]
 /** The workflow Claude drafts the chain in. */
 let planner: ChatView
@@ -71,6 +74,15 @@ beforeEach(async () => {
   git(project, 'remote', 'set-url', 'origin', 'https://github.com/acme/shop.git')
   git(project, 'config', `url.${remote}.insteadOf`, 'https://github.com/acme/shop.git')
   r = await rig({ worktrees: true, roots: [roots], ghBin: await fakePullGh(dir, remote) })
+  // Each step's claude says how demanding its work is: nothing to say, unless a test has it say more.
+  judged = []
+  judgement = 'unclear'
+  const request = r.chats.request.bind(r.chats)
+  r.chats.request = async (id, message, ms) => {
+    if (message.type !== 'judge') return request(id, message, ms)
+    judged.push(String(message.text))
+    return { work: judgement }
+  }
   notices = []
   milestone = {
     number: 1,
@@ -334,6 +346,16 @@ async function packagesStarted(): Promise<string> {
   return chain().id
 }
 
+test("a package runs on what its issue asks for: the plugin is asked by its number, and told what the issue says", async () => {
+  r.chats.readIssue = async (_path, number) => `m1-b${number} Passkeys\nSign in with a passkey.`
+  await chains.run(project, { milestone: 1, steps: [{ issue: 11 }], base: 'release/1' })
+  await until('its workflow', () => chain().steps[0]?.chatId !== null)
+  connect(stepChat(0))
+  await until('its brief', () => typed(stepChat(0)).length === 1)
+  assert.deepEqual(judged, ['Do #11', 'Do #11\n\nIssue #11, which it names:\nm1-b11 Passkeys\nSign in with a passkey.'])
+  assert.match(typed(stepChat(0))[0] ?? '', /Do issue #11 on GitHub/)
+})
+
 test("a package's issue closes once its work is merged into the chain's branch, before what waits for it starts", async () => {
   await packagesStarted()
   assert.deepEqual(closed, [])
@@ -499,6 +521,20 @@ test("a step is a workflow on the chain's branch, in auto mode, told its brief; 
   void r.chats.ask(stepId, { tool: 'AskUserQuestion', input: question, canAlways: false }, signal)
   await new Promise((resolve) => setTimeout(resolve, 20))
   assert.equal(r.chats.get(stepId).asks.length, 2)
+})
+
+test("a step runs on what its own work asks for, not the chain's, and is told its brief once claude runs on that", async () => {
+  judgement = 'hard'
+  await started()
+  const stepId = stepChat(0)
+  await until('its model', () => r.chats.get(stepId).model !== null && r.chats.get(stepId).status === 'starting')
+  assert.deepEqual([r.chats.get(stepId).model, r.chats.get(stepId).effort], ['opus', 'high'])
+  assert.deepEqual(judged, [`${STEPS[0]!.title}\n\n${STEPS[0]!.brief}`])
+  assert.deepEqual(typed(stepId), [])
+  connect(stepId)
+  await until('its brief', () => typed(stepId).length === 1)
+  assert.equal(chain().steps[0]?.state, 'working')
+  assert.equal(chain().state, 'running')
 })
 
 test("a step's work is accepted into the chain's branch once its checks pass, and the next step starts with what it did", async () => {

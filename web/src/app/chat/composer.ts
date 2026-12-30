@@ -49,6 +49,7 @@ const VALUES: Record<string, { value: string; description: string }[]> = {
     { value: 'fable', description: 'Fable, as Claude Code picks it' },
     { value: 'claude-fable-5-2', description: 'Fable 5.2' },
     { value: 'default', description: 'Your default model' },
+    { value: 'auto', description: 'Model and effort by your first message' },
   ],
   effort: [
     { value: 'low', description: 'Least thinking, fastest' },
@@ -57,6 +58,7 @@ const VALUES: Record<string, { value: string; description: string }[]> = {
     { value: 'xhigh', description: 'Much more thinking' },
     { value: 'max', description: 'The most thinking, slowest' },
     { value: 'default', description: 'Your default effort' },
+    { value: 'auto', description: 'Model and effort by your first message' },
   ],
 };
 
@@ -78,7 +80,7 @@ export function engineOf(chat: Pick<Chat, 'auto' | 'model' | 'effort' | 'reporte
       model: chat.queue.length > 0 ? 'Choosing the model…' : 'Model: auto',
       effort: null,
       own: false,
-      title: 'Your first message chooses the model and effort, by the work it asks for. /model and /effort set them yourself.',
+      title: 'Your first message chooses the model and effort, by the work it asks for. Click to set them yourself.',
     };
   }
   const model = chat.reported?.model ?? chat.model;
@@ -87,7 +89,7 @@ export function engineOf(chat: Pick<Chat, 'auto' | 'model' | 'effort' | 'reporte
     model: model ? modelName(model) : 'Default model',
     effort: chat.reported?.effort ?? chat.effort,
     own,
-    title: `${own ? 'Set for this chat' : 'Your defaults'}. /model and /effort change them for this chat alone.`,
+    title: `${own ? 'Set for this chat' : 'Your defaults'}. Click to change them for this chat alone.`,
   };
 }
 
@@ -267,9 +269,10 @@ function keepFiles(chatId: string, files: readonly KeptFile[]): void {
                   type="button"
                   class="engine"
                   [class.own]="e.own"
-                  (click)="insert('/model ')"
+                  (click)="pickEngine.emit($any($event.currentTarget))"
+                  aria-haspopup="menu"
                   [title]="e.title"
-                  [attr.aria-label]="'Model ' + e.model + (e.effort ? ', ' + e.effort + ' effort' : '') + '. Change it with /model or /effort'"
+                  [attr.aria-label]="'Model ' + e.model + (e.effort ? ', ' + e.effort + ' effort' : '') + '. Change it'"
                 >
                   {{ e.model }}@if (e.effort) {<span class="effort"> · {{ e.effort }}</span>}
                 </button>
@@ -355,7 +358,7 @@ function keepFiles(chatId: string, files: readonly KeptFile[]): void {
     /* The mode on its own line under the box, as in the terminal, so the box keeps its place as the mode changes. */
     .foot { display: flex; flex-direction: column; align-items: stretch; gap: var(--s1); padding: var(--s1) var(--s2) 0; }
     .line { display: flex; align-items: center; gap: var(--s3); min-width: 0; }
-    /* What the chat runs on, at the line's end: a click puts /model in the box with its values listed. It stays whole; the mode's hint gives way. */
+    /* What the chat runs on, at the line's end: a click opens the menu to change it. It stays whole; the mode's hint gives way. */
     .engine { flex: none; margin-left: auto; padding: 2px 0; border: 0; background: none; font-family: var(--mono); font-size: var(--fs-sm); line-height: 1.5; color: var(--muted); white-space: nowrap; cursor: pointer; transition: color var(--t-fast) var(--ease); }
     .engine.own { color: var(--text); }
     .engine .effort { color: var(--faint); }
@@ -425,6 +428,8 @@ export class Composer {
   readonly unqueue = output<number>();
   /** Send now, or Enter in an empty box while messages wait: Claude stops, and what is queued goes to it at once. */
   readonly sendNow = output<void>();
+  /** What the chat runs on, clicked: its menu opens there. What is in the box stays. */
+  readonly pickEngine = output<HTMLElement>();
   /** Shift+Tab, or a click on the mode line: the next permission mode, as at the terminal. */
   readonly cycleMode = output<void>();
 

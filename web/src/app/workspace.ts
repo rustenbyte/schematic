@@ -161,11 +161,10 @@ export class Workspace {
   /**
    * Starts a chat in the project with `draft` in its box to go on from, and opens it unless `open` is false (as
    * beside the map, where it opens in the panel): the chat, or null when it could not start. Its first message names
-   * it, and `/model` and `/effort` set what it runs on; Claude starts while that is written. Beside the project's own
-   * app more is settled: `base` is the branch it builds on, and with `auto` its first message chooses its model and
-   * effort.
+   * it and chooses its model and effort; Claude starts while that is written. Beside the project's own app `base` is
+   * settled too: the branch it builds on.
    */
-  async newChat(projectId: string, draft = '', open = true, settled: { base?: string; auto?: boolean } = {}): Promise<Chat | null> {
+  async newChat(projectId: string, draft = '', open = true, settled: { base?: string } = {}): Promise<Chat | null> {
     if (this.starting() !== null) return null;
     this.starting.set(projectId);
     this.startError.set('');

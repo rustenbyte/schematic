@@ -674,7 +674,8 @@ const JUDGING =
   '- `hardest`: rare. A whole system to design or rewrite, or a change through nearly all of the code: hours ' +
   'of work.\n' +
   '- `unclear`: the message does not say what the work is, so nothing can be judged: it only names an issue, a ' +
-  'package, a milestone or a step to do, or asks what is next.\n' +
+  'package, a milestone or a step to do, or asks what is next. Where what the issue says is given under the ' +
+  'message, judge the work it asks for instead, or the part of it that the message asks for.\n' +
   'Judge the work, not the length, the tone or the urgency of the message, and not how easy its writer thinks ' +
   'it is. A mark on a page ("Marked up on the app") is as demanding as what its note asks. In doubt between ' +
   'two, answer the more demanding one.'

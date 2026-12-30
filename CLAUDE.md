@@ -54,9 +54,11 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
 - `hub/`: Node 24 runs the `.ts` files directly (type stripping, so erasable syntax only: no parameter properties or
   enums). It uses `node:http` and `node:sqlite` with no framework.
   - `chats.ts`: chat lifecycle and the events coming from the plugin.
-  - `auto-model.ts`: the model and effort of a workflow started beside a project's own app (`auto`), chosen from its
-    first message before that is typed (`Chats.choose`): the plugin's `JUDGING` says how demanding the work is, and
-    `RUNS_ON` what that runs on (change it as new models come out). Once only: a change later loses the prompt cache.
+  - `auto-model.ts`: the model and effort of every new workflow (`auto`), chosen from its first message before that is
+    typed (`Chats.choose`): the plugin's `JUDGING` says how demanding the work is (of a message that only names an issue,
+    by what the issue says; of a chain's step, by its own brief), and `RUNS_ON` what that runs on (change it as new models
+    come out). Once only: a change later loses the prompt cache. The person changes it at any time, in the menu under the
+    message box (`chat/engine-menu.ts`) or with `/model` and `/effort`.
   - `web.ts`: the REST API and SSE, and the web app's files with their content policy (`contentPolicy`): a page runs
     the hub's own files only, so no inline script or handler in `index.html`, and no `eval`.
   - `link.ts`: the plugin's Unix socket. On Windows, which has none a plugin reaches, a port of 127.0.0.1 (`linkPort`).

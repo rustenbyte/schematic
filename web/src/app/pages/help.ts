@@ -345,17 +345,18 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               <code>/login</code> and <code>/logout</code> are refused: use a terminal on the Mac for those.
             </li>
             <li>
-              <strong>Model and effort</strong>: the end of the line under the box shows what the chat runs on, and a click there starts
-              <code>/model</code>. <code>/model opus</code> or <code>/effort high</code> changes it for this workflow alone, and <code>default</code> goes
+              <strong>Model and effort</strong>: the end of the line under the box shows what the chat runs on, and a click there opens a menu
+              to change it, for this workflow alone. <code>/model opus</code> or <code>/effort high</code> does the same, and <code>default</code> goes
               back to your defaults. <code>opus</code> is the Opus Claude Code picks, which can stay a version behind a new release; the list
               also has each family's newest version in full, such as <code>claude-opus-5-6</code>. Claude restarts on the new setting and the conversation goes on. <code>/model</code> on its own says what the
               chat runs on.
             </li>
             <li>
-              <strong>Model: auto</strong>: a workflow started in a project's App, by New workflow or by marks for a new one, chooses its model and
-              effort from your first message. Small, exact work runs on Sonnet at medium effort, ordinary work on Opus at medium, hard work on Opus at
-              high or xhigh, and a message that does not say what the work is on your defaults. The chat says which and why. It is chosen once, and <code>/model</code> or <code>/effort</code> always goes first.
-              Fable is never chosen for you.
+              <strong>Model: auto</strong>: every new workflow chooses its model and effort from your first message. Small, exact work runs on Sonnet
+              at medium effort, ordinary work on Opus at medium, hard work on Opus at high or xhigh. A message that only names an issue (“Do #12”) is
+              judged by what the issue says, a chain's step by its own work. A message that does not say what the work is, or a slash command, runs on
+              your defaults. The chat says which and why. It is chosen once, and what you pick yourself always goes first: before your first message or
+              after it. Until that is sent, Auto in the menu leaves it to the message again. Fable is never chosen for you.
             </li>
             <li>
               <strong>Permission mode</strong>: the line under the box shows it, as the terminal's footer does. <kbd>Shift+Tab</kbd> in the box, or a
@@ -691,7 +692,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
             <li>
               <strong>Several workflows</strong>: in the project's App, the <strong>Workflows</strong> tab (Chats on a phone) switches between the
               chats of the workflows in it, also with <kbd>J</kbd> and <kbd>K</kbd>. <strong>All</strong> lists the project's workflows, to put in
-              or leave out; New workflow starts one that is in it at once, on a model and effort that suit its first message. A workflow's menu has <strong>Open in the project's app</strong>. With
+              or leave out; New workflow starts one that is in it at once. A workflow's menu has <strong>Open in the project's app</strong>. With
               none in it, the app is its branch as it is.
             </li>
             <li>

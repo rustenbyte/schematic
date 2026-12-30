@@ -38,6 +38,11 @@ surfaces.register(mapSurface(maps))
 surfaces.register(filesSurface(new ProjectFiles()))
 const github = new GitHub(config)
 surfaces.register(githubSurface(github))
+// A first message that only names an issue ("Do #12") is judged by what that says.
+chats.readIssue = async (path, number) => {
+  const { title, body } = await github.detail(path, number)
+  return `${title}\n${body}`
+}
 // Each chat's app, run in its worktree and shown on a port of its own (never the hub's origin).
 // A project has one of its own too, of several workflows' changes together, in a worktree nobody works in.
 const together = new Together(chats, store)
