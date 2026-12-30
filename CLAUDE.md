@@ -209,7 +209,8 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
     (Workflows, Projects, Usage, Settings: the `pages/` of those names, the first `overview.ts`); a project and a
     workflow open over them with a Back.
   - `home-beneath.ts`: the phone's history, kept two deep (home, and the page over it), so that the swipe from the left
-    edge goes home from anywhere. Never call `history.pushState` past it on a phone.
+    edge goes home from anywhere. Never call `history.pushState` past it on a phone. WebKit's Back passes over entries
+    made without a tap, and Chromium's tests do not show it: try a change here in a `WKWebView` (`goBack()`).
   - `context-menu.ts`: the app's one menu (right-click, the menu key, a ⋯ button); `chat-actions.ts` is a chat's.
   - `pages/skills.ts` and `pages/skills-add.ts`: Skills, what the person has and what they could add, by moment; its
     pure logic in `pages/skills-model.ts`.
