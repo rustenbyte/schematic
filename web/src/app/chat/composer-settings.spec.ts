@@ -3,7 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import { describe, expect, it } from 'vitest';
 import { Api, type Command } from '../api';
 import { Layout } from '../layout';
-import { Composer } from './composer';
+import { Composer, engineOf } from './composer';
 
 async function mount(commands: Command[] = []) {
   TestBed.configureTestingModule({
@@ -106,6 +106,14 @@ describe('Composer: what the chat runs on', () => {
     const line = element.querySelector('.foot .line');
     expect(line?.querySelector('.mode')?.textContent).toContain('plan mode on');
     expect(line?.querySelector('.engine')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('Opus 5.5 · high');
+  });
+
+  it('is chosen by the first message where the chat has it so, until it is', () => {
+    const chat = { auto: true, model: null, effort: null, queue: [] as string[], reported: { model: 'claude-opus-5-6' } };
+    expect(engineOf(chat).model).toBe('Model: auto');
+    expect(engineOf({ ...chat, queue: ['Make the footer say 2027'] }).model).toBe('Choosing the model…');
+    expect(engineOf({ ...chat, auto: false, model: 'sonnet', effort: 'medium', reported: {} })).toMatchObject({ model: 'Sonnet', effort: 'medium', own: true });
+    expect(engineOf({ ...chat, auto: false })).toMatchObject({ model: 'Opus 5.6', effort: null, own: false });
   });
 
   it('says the branch under it, on the line of the keys', async () => {

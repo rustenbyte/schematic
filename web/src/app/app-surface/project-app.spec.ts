@@ -136,7 +136,7 @@ function world(members: InApp[], chats: Chat[], sendMarkup: (chatId: string) => 
     left: vi.fn(),
     starting: signal(null),
     startError: signal(''),
-    newChat: vi.fn(async (_project: string, _draft: string, _open: boolean, _base?: string) => {
+    newChat: vi.fn(async (_project: string, _draft: string, _open: boolean, _settled?: { base?: string; auto?: boolean }) => {
       const one = chat(`n${++made}`, '');
       known.update((all) => new Map(all).set(one.id, one));
       return one;
@@ -215,7 +215,7 @@ describe('the Workflows tab', () => {
     expect(text('.strip')).toEqual([]);
     expect(text('.how')).toEqual(['Not in the app']);
     await press('New workflow');
-    expect(workspace.newChat).toHaveBeenCalledWith('p1', '', false, 'main');
+    expect(workspace.newChat).toHaveBeenCalledWith('p1', '', false, { base: 'main', auto: true });
     expect(api.setAppWorkflows).toHaveBeenLastCalledWith('p1', { workflows: ['n1'] });
     expect(text('app-docked-chat')).toEqual(['chat of n1']);
   });
@@ -340,7 +340,7 @@ describe("the project's own app", () => {
     expect(calls[0]?.[1].marks[0]).not.toHaveProperty('to');
     // Each to its workflow's main chat, as no side chat is docked in its place.
     expect((calls as unknown as [string, unknown, string][]).map(([, , into]) => into)).toEqual(['c1', 'c2', 'n1', 'n2']);
-    expect(workspace.newChat).toHaveBeenCalledWith('p1', '', false, 'main');
+    expect(workspace.newChat).toHaveBeenCalledWith('p1', '', false, { base: 'main', auto: true });
     expect(page.markup.drafts()).toEqual([]);
     expect(page.markup.sent().map((one) => one.to)).toEqual(['c1', 'c2', 'c2', 'n1', 'n2']);
     expect(together.chats('p1').map((one) => one.id)).toEqual(['c1', 'c2', 'n1', 'n2']);
@@ -371,7 +371,7 @@ describe("the project's own app", () => {
     const { page, workspace, fixture } = await mount([member('c1', { state: 'out', chosen: false })], [chat('c1', 'Cart')]);
     page.draft('About the button');
     await fixture.whenStable();
-    expect(workspace.newChat).toHaveBeenCalledWith('p1', 'About the button', false, 'main');
+    expect(workspace.newChat).toHaveBeenCalledWith('p1', 'About the button', false, { base: 'main', auto: true });
     // Left again, it is the one looked at: those that were there already are not touched.
     fixture.destroy();
     expect(workspace.left.mock.calls).toEqual([['n1']]);

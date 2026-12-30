@@ -56,7 +56,7 @@ function world(
   const ran: string[][] = []
   const fetched: string[] = []
   const sockets: (string | undefined)[] = []
-  const completions: { model: string; system?: unknown; prompt: unknown }[] = []
+  const completions: { model: string; system?: unknown; prompt: unknown; effort?: unknown }[] = []
   const env: Record<string, string> = options.linked === false ? {} : { CI_SOCKET: options.socket ?? '/tmp/ci-test.sock', CI_CHAT: 'chat1', CI_SECRET: 'secret1' }
   if (options.schematic !== undefined) env['CI_SCHEMATIC'] = options.schematic
   if (options.github !== undefined) env['CI_GITHUB'] = options.github
@@ -160,7 +160,7 @@ function world(
     return { value: { status: 200, ok: true, headers: {}, text } }
   })
   on('model.complete', (_$, e) => {
-    completions.push({ model: e.model, system: e.system, prompt: e.prompt })
+    completions.push({ model: e.model, system: e.system, prompt: e.prompt, effort: e.effort })
     const usage = { input_tokens: 1, output_tokens: 1 }
     return { value: (options.reply === undefined ? { isAnswered: false, reason: 'empty-reply', usage } : { isAnswered: true, text: options.reply, usage, model: e.model }) as never }
   })
@@ -582,6 +582,29 @@ test('when the small model gives no words, the hub hears so and keeps the first 
   await $.session.start(start)
   await w.clock.advance(1)
   expect(w.posted.find((event) => event.type === 'title')).toEqual({ type: 'title', provisional: 'Fix the toolbar', title: null })
+})
+
+test('a first message is judged for the hub to choose a model by', async ($, on) => {
+  const w = world(on, { inbox: [{ type: 'judge', ask: 'a1', text: 'Make the footer say 2027' }], reply: '{"work":"small"}' })
+  await $.session.start(start)
+  await w.clock.advance(1)
+  expect(w.completions).toHaveLength(1)
+  expect(w.completions[0]).toMatchObject({ model: 'sonnet', effort: 'low', prompt: '<message>\nMake the footer say 2027\n</message>' })
+  expect(w.posted.find((event) => event.type === 'answered')).toEqual({ type: 'answered', ask: 'a1', work: 'small' })
+})
+
+test('without an answer to judge by, the hub hears so at once', async ($, on) => {
+  const w = world(on, { inbox: [{ type: 'judge', ask: 'a1', text: 'Make the footer say 2027' }] })
+  await $.session.start(start)
+  await w.clock.advance(1)
+  expect(w.posted.find((event) => event.type === 'answered')).toEqual({ type: 'answered', ask: 'a1' })
+})
+
+test('an answer that is not the JSON asked for judges nothing', async ($, on) => {
+  const w = world(on, { inbox: [{ type: 'judge', ask: 'a1', text: 'Make the footer say 2027' }], reply: 'small, I think' })
+  await $.session.start(start)
+  await w.clock.advance(1)
+  expect(w.posted.find((event) => event.type === 'answered')).toEqual({ type: 'answered', ask: 'a1' })
 })
 
 test('skills are said to a person in a line each by a small model, whose answer goes to the hub as it is', async ($, on) => {

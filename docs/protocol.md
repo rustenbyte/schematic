@@ -36,7 +36,7 @@ The body is one event or a list of events, in order. The plugin posts:
 | `session.end` | `session.end` | `reason` (`clear` means `/clear`; the session goes on with a new id) |
 | `session` | after `/clear` | `sessionId`, the new id |
 | `compacted` | after `session.compact` replaced the conversation by a summary | none |
-| `answered` | on `branch` and `conclude` | `ask` (the message's), and `sessionId` (the session it is in now) or `text` (the draft), or `error`: why not |
+| `answered` | on `branch`, `conclude` and `judge` | `ask` (the message's), and `sessionId` (the session it is in now) or `text` (the draft), or `error`: why not; for `judge`, `work`? |
 | `title` | on `title` | `for`? (as the hub sent it: the chat it names, where that is another), `provisional` (as the hub sent it), `title` (a few words, or `null` when the model gave none) |
 
 The hub stores what the web app needs. Every chat event has a `seq` that increases across all chats. Besides the
@@ -107,6 +107,9 @@ A long poll. It answers within 25 s with `[]` or a list of messages:
   plugin asks Haiku with `$.model.complete`, held to a JSON schema, for a line each (when to use it, the moment it is
   for, an example) and posts `skills`. Descriptions are other people's words: the hub takes a line only for a number it
   asked about, with a group of its own list, on one line and cut to length.
+- `{type:'judge', ask, text}`: the first message of a chat whose model and effort are chosen from it (`auto`, below).
+  The plugin asks Sonnet with `$.model.complete`, held to a JSON schema, how demanding the work is, and posts
+  `answered` with `work` (`small`, `usual`, `hard`, `hardest` or `unclear`; absent when no answer came).
 - `{type:'title', text, provisional, for?}`: an untitled chat's first message, named for now by its first line
   (`provisional`). The plugin says the message in a few words with `$.model.complete` (Haiku, through the session's own
   client) and posts `title`. The hub puts those words in place of the first line while that still stands, and names
@@ -322,8 +325,14 @@ Some commands are the hub's own and never typed in:
   its claude with `--model` and `--effort`, resuming the conversation. Claude Code's own `/model` and `/effort` would
   save the value as the default of every session. While claude works or other messages wait, the command waits its turn
   in the queue; on a stopped chat it applies at the next start. Alone, either one only posts a `notice` saying what the
-  chat runs on.
+  chat runs on. On a chat that is `auto` either one, `default` too, ends that.
 - `/login` and `/logout` are refused.
+
+A chat that is `auto` holds its first message with words in the queue until its plugin has judged it (`judge`, 15 s at
+most). `small` is Sonnet at `medium`, `usual` Opus at `medium`, `hard` Opus at `high`, `hardest` Opus at `xhigh`;
+`unclear`, or no answer, the person's defaults. The hub stores that as the chat's `model` and `effort`, posts a
+`notice` with it, restarts claude where it is not the defaults, and then types the message. A slash command goes as it
+is, and a turn it starts ends `auto`.
 
 Claude Code marks a longer paste (`<pasted_content id="…">`), so the hub's longer messages come back in `prompt` with
 those marks: the hub takes them off.
@@ -369,7 +378,7 @@ All routes live under `/api`. Every request that changes something needs `X-CI: 
 | `GET /api/projects/new/repos` | the person's repositories on GitHub (`gh api user/repos`, their own, those they work on and their organizations', at most 100, pushed to last first): `{repos: [{name, description, private, archived, pushedAt, project}]}`, `project` the id of the project that is its clone here already, else null |
 | `POST /api/projects` | a new project, answered once it is whole (a clone may take minutes; 15 at most): `{from: 'github', repo, root?}` clones `repo` (`owner/name` or its GitHub address) with `gh repo clone`; `{from: 'new', name, description?, github?, root?}` makes a repository with a README committed on `init.defaultBranch` (else `main`), and with `github: true` a private one on GitHub (`gh repo create --source --push`). `root` is the place of a root in `roots`, 0 by default; the folder is the repository's name in it, and one there already is refused. Made in a hidden folder beside it and moved there once whole. Answers the project |
 | `PUT /api/projects/order` | the person's order of the projects `{ids}`, first to last (at most 500, each `[\w-]`): kept in the store (`projects.order`), the same on every device; any project not in it comes after |
-| `GET /api/projects/:id/chats?archived=1`, `POST` the same path | list, create `{title?, model?, effort?, permissionMode?}` (the app sends `{}`) |
+| `GET /api/projects/:id/chats?archived=1`, `POST` the same path | list, create `{title?, model?, effort?, auto?, permissionMode?, base?}` (the app sends `{}`; beside a project's own app `{base, auto: true}`: on the branch that app is on, with its model and effort chosen from its first message) |
 | `GET /api/chats?archived=1` | every workflow: a side chat is in its workflow's `sides` (`[{id, title, status, closed, waiting, waitingFor?, asking, lastText, createdAt, updatedAt}]`) |
 | `GET` and `PATCH /api/chats/:id` | a chat; change `{title?, verbose?}` (rename, or every step shown) |
 | `GET /api/chats/:id/events?after=&last=` | stored events, oldest first |
