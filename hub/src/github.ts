@@ -313,6 +313,15 @@ const PULL_FOR_QUERY = `query($owner: String!, $name: String!, $branch: String!)
 const PULL_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) { pullRequest(number: $number) { ${PULL_FIELDS} } }
 }`
+/** What tells whether a repository checks its pull requests: workflows of GitHub Actions, or checks of any kind lately. */
+const RUNS_CHECKS_QUERY = `query($owner: String!, $name: String!, $head: GitObjectID!, $into: String!, $headFlows: String!, $intoFlows: String!) {
+  repository(owner: $owner, name: $name) {
+    head: object(oid: $head) { ... on Commit { checkSuites(first: 1) { totalCount } } }
+    into: ref(qualifiedName: $into) { target { ... on Commit { history(first: 10) { nodes { statusCheckRollup { state } } } } } }
+    headFlows: object(expression: $headFlows) { __typename }
+    intoFlows: object(expression: $intoFlows) { __typename }
+  }
+}`
 const ISSUE_STATE_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) { issue(number: $number) { state } }
 }`
@@ -330,6 +339,14 @@ type RawPull = {
   mergeable: string
   mergeCommit: { oid: string } | null
   commits: { nodes: { commit: { statusCheckRollup: { state: string } | null } }[] }
+}
+
+/** What RUNS_CHECKS_QUERY answers: null for what GitHub does not have. */
+type RawRunsChecks = {
+  head: { checkSuites?: { totalCount: number } } | null
+  into: { target: { history?: { nodes: { statusCheckRollup: { state: string } | null }[] } } | null } | null
+  headFlows: object | null
+  intoFlows: object | null
 }
 
 function pullState(raw: RawPull): PullState {
@@ -571,6 +588,28 @@ export class GitHub extends EventEmitter<{ github: [GitHubEvent] }> {
     const data = await this.graphql<{ repository: { pullRequest: RawPull | null } }>(PULL_QUERY, { owner, name, number })
     if (data.repository.pullRequest === null) throw new UserError(`#${number} is not a pull request of ${owner}/${name}`)
     return pullState(data.repository.pullRequest)
+  }
+
+  /**
+   * Whether checks may come for a pull request that has none yet, its branch at `head`: the branch or the one it goes
+   * into has workflows of GitHub Actions, an app of GitHub's took the commit up, or the last commits of the branch it
+   * goes into had checks (another CI, which GitHub knows only by what it reports). What GitHub does not know may come.
+   */
+  async runsChecks(projectPath: string, head: string, into: string): Promise<boolean> {
+    const [owner, name] = await this.repoOf(projectPath)
+    const branch = `refs/heads/${into}`
+    const { repository } = await this.graphql<{ repository: RawRunsChecks }>(RUNS_CHECKS_QUERY, {
+      owner,
+      name,
+      head,
+      into: branch,
+      headFlows: `${head}:.github/workflows`,
+      intoFlows: `${branch}:.github/workflows`,
+    })
+    const suites = repository.head?.checkSuites?.totalCount
+    const before = repository.into?.target?.history?.nodes
+    if (suites === undefined || before === undefined) return true
+    return repository.headFlows !== null || repository.intoFlows !== null || suites > 0 || before.some((commit) => commit.statusCheckRollup !== null)
   }
 
   /**

@@ -7,7 +7,7 @@ import { type Chats, type HubEvent, type PermissionAnswer, UserError } from './c
 import type { GitHub, MilestoneIssue, MilestoneIssues } from './github.ts'
 import { projectId } from './projects.ts'
 import type { Notice } from './push.ts'
-import type { Store } from './store.ts'
+import type { Store, WorkRecord } from './store.ts'
 import { remoteOf } from './worktrees.ts'
 
 /**
@@ -26,7 +26,8 @@ import { remoteOf } from './worktrees.ts'
  * questions take the option Claude marked (Recommended), or the first, and its plan is approved; any other request waits
  * for the person, who is told. Its work, presented as any (`work_ready`), is accepted once its pull request's checks
  * pass, which merges it into the branch and starts what waited for it; failing checks and conflicts go back to it, a few
- * times.
+ * times. A pull request without checks waits a little for them to start (`due`); where the repository runs none, it is
+ * accepted as the step's turn ends.
  *
  * A package's issue closes as its work is merged into the chain's branch. GitHub closes an issue itself only for a pull
  * request into the default branch, and a step cannot: its part ends before the merge. The milestone stays the person's to
@@ -109,18 +110,18 @@ export type Chain = {
   at: number
 }
 
-/** Where a step stands, as the app shows it. */
-export type StepState = 'waiting' | 'working' | 'asking' | 'presented' | 'paused' | 'accepted' | 'dropped'
+/** Where a step stands, as the app shows it; `due`: presented without checks, and accepted shortly unless some start. */
+export type StepState = 'waiting' | 'working' | 'asking' | 'presented' | 'due' | 'paused' | 'accepted' | 'dropped'
 export type ChainView = Omit<Chain, 'steps'> & { projectId: string; steps: (ChainStep & { state: StepState })[] }
 
 export type ChainsOptions = {
-  /** Where a milestone's packages are read, and closed once merged. */
-  github?: Pick<GitHub, 'milestoneIssues' | 'closeIssue'>
+  /** Where a milestone's packages are read, and closed once merged; and whether a repository runs checks at all. */
+  github?: Pick<GitHub, 'milestoneIssues' | 'closeIssue' | 'runsChecks'>
   /** Tells the person's devices: a chain that needs them, paused, or done. */
   notify?: (notice: Notice) => void
   /** Between two looks at a running chain. */
   everyMs?: number
-  /** How long a pull request with no checks waits before it is accepted: its checks may not have started yet. */
+  /** How long a pull request with no checks waits before it is accepted, where some may still start. */
   quietMs?: number
   /** After a step's turn ends, before the chain looks whether it presented its work. */
   settleMs?: number
@@ -437,7 +438,7 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
   private readonly store: Store
   private readonly chats: Chats
   private readonly acceptance: Acceptance
-  private readonly github: Pick<GitHub, 'milestoneIssues' | 'closeIssue'> | undefined
+  private readonly github: Pick<GitHub, 'milestoneIssues' | 'closeIssue' | 'runsChecks'> | undefined
   private readonly notify: (notice: Notice) => void
   private readonly everyMs: number
   private readonly quietMs: number
@@ -447,6 +448,8 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
   private kept: Chain[] | undefined
   /** Each chain's line: one look at a time, in order. */
   private readonly lines = new Map<string, Promise<unknown>>()
+  /** The works presented without checks that are accepted shortly, unless some start: told by the last look at each. */
+  private readonly due = new Set<string>()
   private timer: NodeJS.Timeout | undefined
   private closed = false
 
@@ -715,7 +718,8 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
     if (step.reason !== null && chain.state !== 'stopped') return 'paused'
     if (step.chatId === null || this.store.chat(step.chatId) === undefined) return chain.state === 'stopped' ? 'dropped' : 'waiting'
     if (!runs(chain)) return 'working'
-    if (this.store.openWork(step.chatId) !== undefined) return 'presented'
+    const work = this.store.openWork(step.chatId)
+    if (work !== undefined) return chain.state === 'running' && this.due.has(work.id) ? 'due' : 'presented'
     return this.chats.get(step.chatId).asks.length > 0 ? 'asking' : 'working'
   }
 
@@ -977,11 +981,34 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
       await this.acceptance.sendBack(chatId, work.id, back)
       return false
     }
-    if (open && (status.moved || status.checks === 'running' || status.mergeable === 'unknown' || (status.checks === 'none' && Date.now() - work.at < this.quietMs))) return false
+    const unchecked = open && !status.moved && status.checks === 'none'
+    if (open && (status.moved || status.checks === 'running' || status.mergeable === 'unknown' || (unchecked && (await this.mayBeChecked(chain, chatId, work))))) {
+      this.tellDue(id, work.id, unchecked)
+      return false
+    }
+    this.due.delete(work.id)
     return this.acceptance.accept(chatId, work.id).then(
       () => true,
       (error: unknown) => halt(`the work of step ${index + 1} could not be accepted: ${said(error)}`),
     )
+  }
+
+  /**
+   * Whether work presented without checks still waits for some to start: for a while, where the repository runs checks
+   * or GitHub does not say. Where it runs none, only until the step's turn ends, so that its claude finishes what it says.
+   */
+  private async mayBeChecked(chain: Chain, chatId: string, work: WorkRecord): Promise<boolean> {
+    if (Date.now() - work.at >= this.quietMs) return false
+    if (!this.resting(chatId) || this.github === undefined) return true
+    return this.github.runsChecks(chain.projectPath, work.head, work.into).catch(() => true)
+  }
+
+  /** Keeps whether a work is accepted shortly, and tells the app where that changed. */
+  private tellDue(id: string, workId: string, due: boolean): void {
+    if (this.due.has(workId) === due) return
+    if (due) this.due.add(workId)
+    else this.due.delete(workId)
+    this.emit('chain', this.view(this.find(id)))
   }
 
   /**

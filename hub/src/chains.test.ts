@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
@@ -46,7 +46,7 @@ let milestone: MilestoneIssues
 /** The issues closed on GitHub, in order; and those it refuses to close. */
 let closed: number[]
 let refused: Set<number>
-let github: Pick<GitHub, 'milestoneIssues' | 'closeIssue'>
+let github: Pick<GitHub, 'milestoneIssues' | 'closeIssue' | 'runsChecks'>
 
 const STEPS = [
   { title: 'Passkeys', brief: 'Sign in with a passkey: add passkeys.py with sign_in().' },
@@ -104,6 +104,7 @@ beforeEach(async () => {
       if (refused.has(number)) throw new UserError('GitHub refused it: Resource not accessible by integration')
       closed.push(number)
     },
+    runsChecks: (path, head, into) => r.github.runsChecks(path, head, into),
   }
   chains = new Chains(r.store, r.chats, r.acceptance, { github, notify: (notice) => notices.push(notice), everyMs: 60_000, quietMs: 0, settleMs: 10 })
   chains.open()
@@ -555,6 +556,76 @@ test("a step's work is accepted into the chain's branch once its checks pass, an
   await finish(second, 8, 'settings.py', 'SUCCESS')
   await until('the chain done', () => chain().state === 'done')
   assert.match(notices.at(-1)?.body ?? '', /Done: its 2 steps are merged into release\/1/)
+})
+
+/** The chain with the wait for checks to start that it has in the app, looking often. */
+async function patient(): Promise<void> {
+  await chains.close()
+  chains = new Chains(r.store, r.chats, r.acceptance, { github, everyMs: 20, quietMs: 60_000, settleMs: 10 })
+  chains.open()
+}
+
+/** A step's turn, as its claude starts it, and as it ends once the work is presented. */
+const turnStart = (chatId: string) => r.chats.receive(chatId, [{ type: 'state', status: 'busy' }, { type: 'turn.start', turnId: 'present' }])
+const turnEnd = (chatId: string) =>
+  r.chats.receive(chatId, [
+    { type: 'turn.end', turnId: 'present', reason: 'answer', answer: 'Ready to accept.' },
+    { type: 'state', status: 'idle' },
+  ])
+
+test('where the repository runs no checks, work is accepted as its turn ends, without waiting for some to start', async () => {
+  await patient()
+  await started()
+  const stepId = stepChat(0)
+  await until('its brief', () => typed(stepId).length === 1)
+  turnStart(stepId)
+  await finish(stepId, 7, 'passkeys.py', '')
+  await until('said to be accepted shortly', () => chain().steps[0]?.state === 'due')
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  assert.equal(chain().steps[0]?.state, 'due', 'its claude still says its last words')
+  turnEnd(stepId)
+  await until('step 2', () => chain().steps[1]?.chatId !== null)
+  assert.deepEqual(accepted(0), { pull: 7, summary: 'Adds **passkeys.py**.' })
+})
+
+test('where the repository has workflows, work without checks waits for them to start, and then for them to pass', async () => {
+  const seed = join(dir, 'seed')
+  await mkdir(join(seed, '.github', 'workflows'), { recursive: true })
+  await writeFile(join(seed, '.github', 'workflows', 'ci.yml'), 'on: pull_request\n')
+  git(seed, 'add', '.')
+  git(seed, 'commit', '-q', '-m', 'CI')
+  git(seed, 'push', '-q', remote, 'release/1')
+  await patient()
+  await started()
+  const stepId = stepChat(0)
+  await until('its brief', () => typed(stepId).length === 1)
+  turnStart(stepId)
+  await finish(stepId, 7, 'passkeys.py', '')
+  turnEnd(stepId)
+  await until('said to be accepted shortly', () => chain().steps[0]?.state === 'due')
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  assert.equal(chain().steps[0]?.state, 'due', 'its checks may still start')
+
+  const checked = async (checks: string) => pulls((JSON.parse(await readFile(join(dir, 'pulls.json'), 'utf8')) as object[]).map((pull) => ({ ...pull, checks })))
+  await checked('PENDING')
+  await until('waiting on its checks', () => chain().steps[0]?.state === 'presented')
+  await checked('SUCCESS')
+  await until('step 2', () => chain().steps[1]?.chatId !== null)
+  assert.equal(accepted(0).pull, 7)
+})
+
+test('a repository runs checks where it has workflows, an app took the commit up, or its last work had some; one GitHub does not know may', async () => {
+  const head = git(project, 'rev-parse', 'origin/release/1')
+  const listed = { number: 7, branch: 'release/1', into: 'main', title: 'Release 1' }
+  const runs = (into = 'main') => r.github.runsChecks(project, head, into)
+  await pulls([listed])
+  assert.equal(await runs(), false)
+  assert.equal(await runs('gone'), true, 'a branch GitHub does not have says nothing')
+  await pulls([{ ...listed, suites: 1 }])
+  assert.equal(await runs(), true)
+  await pulls([listed, { number: 6, branch: 'before', into: 'main', title: 'Before', state: 'MERGED', checks: 'SUCCESS' }])
+  assert.equal(await runs(), true)
+  assert.equal(await runs('release/1'), false, 'checks of what went into another branch')
 })
 
 test('failing checks go back to the step a few times; then the chain pauses for the person', async () => {

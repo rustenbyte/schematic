@@ -122,7 +122,8 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
     workflow asked to drafts one of other work (`chain_plan`), which the person starts in the project's Workflows. The
     plugin tells every Claude on GitHub the notation (`PLANNING_PACKAGES`): change the two together. A step's questions
     take the recommended option and its plan is approved (it hears `permission.ask` and answers through `Chats.answer`);
-    its work is accepted once its checks pass, one step at a time and never without what went in beside it (`lacking`: it
+    its work is accepted once its checks pass (as its turn ends where the repository runs none, `runsChecks`; else after
+    90 seconds without any), one step at a time and never without what went in beside it (`lacking`: it
     goes back to merge that in and check again); failing checks and conflicts go back to it (the gate's `sendBack`). Its
     issue closes once its work is merged, a stopped chain's too (`GitHub.closeIssue`); the milestone is the person's. A
     step that stops without its work, or a request auto mode leaves, waits for the person, and the rest goes on. Kept in
