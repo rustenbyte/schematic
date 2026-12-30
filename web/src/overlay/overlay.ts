@@ -110,6 +110,8 @@ export type FromOverlay =
   | { source: 'schematic'; kind: 'chose'; id: string }
   /** A key of the workbench's, pressed in the page. */
   | { source: 'schematic'; kind: 'key'; key: MarkupKey }
+  /** One of the workbench's ⌥ keys (`CHORD`), pressed in the page, by its place on the keyboard. */
+  | { source: 'schematic'; kind: 'chord'; code: string }
   | { source: 'schematic'; kind: 'measured'; boxes: Record<string, Box | null>; viewport: { width: number; height: number } }
   | { source: 'schematic'; kind: 'palette'; swatches: Swatch[] };
 
@@ -133,6 +135,13 @@ export type ToOverlay =
   | { source: 'schematic'; kind: 'measure' }
   /** A mark brought into sight. */
   | { source: 'schematic'; kind: 'focus'; id: string };
+
+/**
+ * The workbench's keys that work while the app has the keyboard, also while typing in it: with ⌥, F (full screen), M
+ * (Mark up), ] (the dock) and 1 to 9 (the views). The workbench takes no others (`readOverlayMessage`: change the two
+ * together), so a page of the app can press nothing there that starts or sends something.
+ */
+export const CHORD = /^(?:KeyF|KeyM|BracketRight|Digit[1-9])$/;
 
 /** The address the overlay is served at, Mark up's, and where the overlay sends console errors. */
 export const OVERLAY_PATH = '/__schematic/overlay.js';
@@ -551,6 +560,23 @@ export function start(win: Window & typeof globalThis, load: MarkupLoader = from
   reportConsole(win);
   if (win.parent === win) return; // opened on its own: only its console is told
 
+  let parentOrigin: string | null = null;
+  const post = (message: Unsourced<FromOverlay>) => {
+    if (parentOrigin !== null) win.parent.postMessage({ source: 'schematic', ...message }, parentOrigin);
+  };
+
+  // The workbench's ⌥ keys, before Mark up's and the app's own. AltGr, which is Ctrl and Alt, types a character.
+  win.addEventListener(
+    'keydown',
+    (event) => {
+      if (parentOrigin === null || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !CHORD.test(event.code)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (!event.repeat) post({ kind: 'chord', code: event.code });
+    },
+    { capture: true },
+  );
+
   // Mark up hears the pointer and the keys at the window before anything of the app's (this script runs before the
   // app's own): once it is on, the app hears none of its tools. Until it is loaded, each event only passes by.
   let markup: Markup | null = null;
@@ -578,12 +604,8 @@ export function start(win: Window & typeof globalThis, load: MarkupLoader = from
   const outlines = [hover, selected, shown];
   doc.documentElement.append(holder);
 
-  let parentOrigin: string | null = null;
   let picking = false;
   let options: HTMLStyleElement | null = null;
-  const post = (message: Unsourced<FromOverlay>) => {
-    if (parentOrigin !== null) win.parent.postMessage({ source: 'schematic', ...message }, parentOrigin);
-  };
   const place = (one: Outline) => {
     const target = one.target;
     if (target === null || !target.isConnected) {

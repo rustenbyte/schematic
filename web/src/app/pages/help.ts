@@ -37,7 +37,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
       { keys: ['⌘K'], what: 'Find a project or workflow, in the sidebar' },
       { keys: ['?'], what: 'This help, at its keys' },
       { keys: ['['], what: 'Fold the sidebar away, or show it again' },
-      { keys: [']'], what: 'Show or hide the dock beside the view in the middle' },
+      { keys: [']'], what: 'Show or hide the dock beside the view in the middle; ⌥] does while typing too' },
       { keys: ['⌥1–⌥5'], what: 'The views of a workflow (Chat, App, Schema, Files, GitHub) or of a project, in the order of its top bar; while typing too' },
       { keys: ['Right-click', 'Shift+F10', 'Menu key'], what: 'The menu of a workflow, a project, a message or an answer in the main chat (right-click), a side chat in its list, a file or folder in the files, a part of the schema, or what Claude showed you on the app' },
       { keys: ['Shift+right-click'], what: 'The browser’s own menu instead' },
@@ -150,6 +150,8 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
       { keys: ['Alt+click'], what: 'Select it: Claude sees it, and Element shows its components and their files' },
       { keys: ['A'], what: 'Ask the workflow’s chat about the selected element' },
       { keys: ['J', 'K'], what: 'On a project’s own app: the chat of the next workflow in it, or of the one before' },
+      { keys: ['⌥F'], what: 'Full screen: the app takes the whole window, or gives it back; while the app has the keyboard and while typing too' },
+      { keys: ['⌥]', '⌥M', '⌥1–⌥5'], what: 'The dock, Mark up and the views, while the app has the keyboard: once you click in it, the keys without ⌥ are its own' },
       { keys: ['Esc'], what: 'Clear the selection' },
     ],
   },
@@ -718,6 +720,13 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
             <li>
               Commands you have not started in the project before, a new launch file or one whose commands changed, are shown to you first and run
               when you press Start. Until then nothing starts them: not opening the App, and not Claude showing you something on it.
+            </li>
+            <li>
+              <strong>Full screen</strong> (<kbd>⌥F</kbd>, on a wide screen) gives the app the whole window, for its desktop layout. A small pill over
+              it says whether Claude works, needs you or finished, and opens the chat, which slides over the app until you close it
+              (<kbd>⌥]</kbd>). Mark up is in the pill too, with Properties for what you select; what Claude shows you waits there, marked. The page to go
+              to, Reload and the servers are in its ⋯. Drag the pill to where the app has nothing: its place is kept for the project, and whether a
+              workflow is in full screen for that workflow, on this device.
             </li>
             <li>
               A workflow's app stops when its workflow stops or is archived, and with the hub. Start, Restart and Stop are in the row above it (in its ⋯ while Mark

@@ -195,4 +195,36 @@ describe('start', () => {
     win.dispatchEvent(new win.MessageEvent('message', { data: { source: 'schematic', kind: 'outline', selector: 'body', note: '' }, origin: 'http://hub.test', source: parent }));
     expect(told).not.toHaveBeenCalled();
   });
+
+  it('passes on the workbench’s ⌥ keys, which the app never hears, once the workbench said hello, and no others', () => {
+    const frame = document.createElement('iframe');
+    document.body.append(frame);
+    const win = frame.contentWindow as Window & typeof globalThis;
+    win.document.body.innerHTML = '<input id="name" />';
+    const field = win.document.querySelector('input') as HTMLInputElement;
+    const heard = vi.fn();
+    field.addEventListener('keydown', (event) => heard(event.code));
+    const parent = win.parent;
+    const told = vi.spyOn(parent, 'postMessage').mockImplementation(() => undefined);
+    start(win);
+    const press = (code: string, init: KeyboardEventInit = {}) => {
+      const event = new win.KeyboardEvent('keydown', { code, key: 'ƒ', altKey: true, bubbles: true, cancelable: true, ...init });
+      field.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(press('KeyF')).toBe(false);
+    expect(told).not.toHaveBeenCalled();
+
+    win.dispatchEvent(new win.MessageEvent('message', { data: { source: 'schematic', kind: 'hello' }, origin: 'http://hub.test', source: parent }));
+    heard.mockClear();
+    told.mockClear();
+    for (const code of ['KeyF', 'KeyM', 'BracketRight', 'Digit2']) expect(press(code)).toBe(true);
+    expect(heard).not.toHaveBeenCalled();
+    expect(told.mock.calls.map(([message]) => (message as { code: string }).code)).toEqual(['KeyF', 'KeyM', 'BracketRight', 'Digit2']);
+
+    // A side chat's ⌥B, AltGr (Ctrl and Alt) and the keys without ⌥ are the app's.
+    expect([press('KeyB'), press('KeyF', { ctrlKey: true }), press('KeyF', { altKey: false })]).toEqual([false, false, false]);
+    expect(heard).toHaveBeenCalledTimes(3);
+    expect(told).toHaveBeenCalledTimes(4);
+  });
 });

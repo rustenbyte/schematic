@@ -1,3 +1,4 @@
+import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, CUSTOM_ELEMENTS_SCHEMA, input, output, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
@@ -150,7 +151,7 @@ function world(members: InApp[], chats: Chat[], sendMarkup: (chatId: string) => 
       { provide: Live, useValue: live },
       { provide: Workspace, useValue: workspace },
       { provide: Sight, useValue: sight },
-      { provide: Layout, useValue: { wide: signal(true), desktop: signal(true) } },
+      { provide: Layout, useValue: { wide: signal(true), desktop: signal(true), full: signal(null), bare: signal(false) } },
     ],
   });
   TestBed.overrideComponent(Beside, { set: { imports: [Icon, DockedStub], schemas: [CUSTOM_ELEMENTS_SCHEMA] } });
@@ -235,7 +236,7 @@ describe("the project's own app", () => {
 
   async function mount(members: InApp[], chats: Chat[], sendMarkup?: (chatId: string) => Promise<unknown>) {
     const hub = world(members, chats, sendMarkup);
-    TestBed.overrideComponent(AppPage, { set: { imports: [Icon, MenuTrigger], schemas: [CUSTOM_ELEMENTS_SCHEMA] } });
+    TestBed.overrideComponent(AppPage, { set: { imports: [NgTemplateOutlet, Icon, MenuTrigger], schemas: [CUSTOM_ELEMENTS_SCHEMA] } });
     const fixture = TestBed.createComponent(AppPage);
     fixture.componentRef.setInput('projectId', 'p1');
     const page = fixture.componentInstance as unknown as Inner;

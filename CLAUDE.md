@@ -225,10 +225,14 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
     Properties `properties.ts` (a design tool's words, not CSS's), the picture of a drawing `capture.ts` (the browser
     shares the tab, cropped to the frame). On a project's own app (no `chatId`): `beside.ts` the Workflows tab (the
     strip of chats, All to put them in or leave out), `together.ts` which are in it and whose chat is open,
-    `recipients.ts` who each mark is for. A show takes the page only from the workflow whose chat is open.
+    `recipients.ts` who each mark is for. A show takes the page only from the workflow whose chat is open. Full screen
+    (`Layout.full`, wide screens only) gives the app the window: the frame's `full` hides the bars and lays the dock over
+    the view, and `pill.ts` holds the controls there. Nothing opens over the app by itself, the frame never moves in the
+    page (it would load anew), and what lies over it goes out of sight for a picture (`Layout.bare`).
   - `../overlay/overlay.ts`: the script the slots add to the app's pages, plain TypeScript with no imports (the hub
     serves it with its types stripped): Alt+click selects an element with its Angular components, Claude's outlines and
-    options show there. It talks to the workbench only, by `postMessage`, after its hello. `../overlay/markup.ts` is
+    options show there. It talks to the workbench only, by `postMessage`, after its hello, and passes on the workbench's
+    ⌥ keys (`CHORD`: none that starts or sends something, as any script in the app's page could post them). `../overlay/markup.ts` is
     Mark up's tools on the page (Select, Note, Text, Pen, Arrow), loaded by the overlay the first time it is wanted and
     lent its helpers, so it imports nothing either; it stays light (no timer at rest, one frame per move, a few nodes).
   - `notify.ts` (this device's push subscription, the Off/On switch) and `presence.ts` (tells the hub which chat

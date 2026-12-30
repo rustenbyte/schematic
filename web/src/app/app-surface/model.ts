@@ -1,5 +1,6 @@
 import type { Box, FromOverlay, Mark, MarkChanges, MarkupKey, OverlayComponent, OverlaySelection, Swatch } from '../../overlay/overlay';
-import type { AppRun, AppServer, AppShow, AppView, MapElement, MapShow } from '../api';
+import type { AppRun, AppServer, AppShow, AppView, Chat, MapElement, MapShow } from '../api';
+import { needsYou, STATUS_LABEL, waitsFor } from '../format';
 
 /** The letters Claude's options go by. */
 export const LETTERS = 'ABCD';
@@ -170,6 +171,10 @@ export function readOverlayMessage(data: unknown): FromOverlay | null {
       const key = readKey(given['key']);
       return key === null ? null : { source: 'schematic', kind: 'key', key };
     }
+    case 'chord': {
+      const code = text(given['code'], 20);
+      return CHORD.test(code) ? { source: 'schematic', kind: 'chord', code } : null;
+    }
     case 'measured': {
       const boxes: Record<string, Box | null> = {};
       for (const [id, box] of Object.entries((given['boxes'] ?? {}) as Record<string, unknown>).slice(0, 40)) {
@@ -191,6 +196,9 @@ export function readOverlayMessage(data: unknown): FromOverlay | null {
       return null;
   }
 }
+
+/** The workbench's ⌥ keys a page of the app may pass on (the overlay's `CHORD`: change the two together). */
+const CHORD = /^(?:KeyF|KeyM|BracketRight|Digit[1-9])$/;
 
 /** A key the page passed on, checked. */
 function readKey(value: unknown): MarkupKey | null {
@@ -266,6 +274,24 @@ export function serverState(server: AppServer): string {
     default:
       return server.code === null || server.code === 0 ? 'Stopped' : `Stopped (exit ${server.code})`;
   }
+}
+
+/** Where a workflow's app, or a project's own, keeps that it was left in full screen: `of` is the workflow, or the project. */
+export function fullKey(of: string): string {
+  return `ci.full.${of}`;
+}
+
+/**
+ * What the pill over the app in full screen says of Claude: that one of the app's workflows needs the person (which is
+ * named in the title where there are several), else what the one talked to does, else that its turn ended out of sight.
+ * Null where there is nothing to say.
+ */
+export function pillState(chats: readonly Chat[], talking: string | null, finished: boolean): { label: string; dot: string; title: string } | null {
+  const asking = chats.find(needsYou);
+  if (asking !== undefined) return { label: 'Needs you', dot: 'waiting', title: chats.length > 1 ? `“${asking.title}”: ${waitsFor(asking)}` : waitsFor(asking) };
+  const status = chats.find((chat) => chat.id === talking)?.status;
+  if (status === 'busy' || status === 'starting') return { label: STATUS_LABEL[status], dot: status, title: 'Claude works' };
+  return finished ? { label: 'Finished', dot: 'idle', title: 'Claude finished: see its answer' } : null;
 }
 
 /** Whether any of an app's servers is still at work: installing, starting or running. */

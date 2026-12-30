@@ -1,3 +1,4 @@
+import { NgTemplateOutlet } from '@angular/common';
 import {
   afterNextRender,
   ChangeDetectionStrategy,
@@ -33,6 +34,7 @@ import { AppElement } from './element';
 import { AppLog } from './log';
 import { briefMark, Markup, screenshotBase64, TOOLS } from './marks';
 import { MarksList } from './marks-list';
+import { Pill } from './pill';
 import { Properties } from './properties';
 import { byRecipient, FIRST_NEW, isNew, recipientOf, recipients } from './recipients';
 import { Together } from './together';
@@ -41,11 +43,13 @@ import {
   buildOption,
   commentOn,
   elementName,
+  fullKey,
   inProject,
   commandsToConfirm,
   isRunning,
   LETTERS,
   mapShowOf,
+  pillState,
   type Pointing,
   type Reaction,
   reactTo,
@@ -75,13 +79,13 @@ export const WRITE_LAUNCH =
  */
 @Component({
   selector: 'app-app-page',
-  imports: [Icon, Workbench, DockTabBody, DockedChat, Beside, AppElement, AppLog, MarksList, Properties, MenuTrigger],
+  imports: [NgTemplateOutlet, Icon, Workbench, Pill, DockTabBody, DockedChat, Beside, AppElement, AppLog, MarksList, Properties, MenuTrigger],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'onKey($event)', '(window:message)': 'onMessage($event)' },
   template: `
-    <app-workbench surface="app" surfaceLabel="App" surfaceIcon="monitor" initial="chat" [projectId]="projectId()" [chatId]="chatId()" [tabs]="tabs()" [back]="['/p', projectId()]">
+    <app-workbench surface="app" surfaceLabel="App" surfaceIcon="monitor" initial="chat" [full]="full()" [projectId]="projectId()" [chatId]="chatId()" [tabs]="tabs()" [back]="['/p', projectId()]">
       <ng-container ngProjectAs="[surfaceBar]">
-        @if (view(); as v) {
+        @if (full() ? null : view(); as v) {
           @if (layout.wide() && v.together?.remote) {
             <button
               type="button"
@@ -115,49 +119,9 @@ export const WRITE_LAUNCH =
             <button type="button" class="icon-btn" (click)="reload()" title="Reload the page" aria-label="Reload the page"><app-icon name="refresh" [size]="15" /></button>
             @if (layout.wide()) {
               <a class="icon-btn" [href]="origin() + path()" target="_blank" rel="noopener" title="Open the page in a tab of its own" aria-label="Open in a new tab"><app-icon name="open" [size]="15" /></a>
+              <button type="button" class="icon-btn" (click)="setFull(true)" title="Full screen: the app takes the whole window, the chat and Mark up in a pill over it (⌥F)" aria-label="Full screen"><app-icon name="expand" [size]="15" /></button>
             }
-            @if (!layout.desktop() && !markup.on()) {
-              <button type="button" class="btn small" [class.on]="picking()" [attr.aria-pressed]="picking()" (click)="setPicking(!picking())" title="The next tap selects an element">Select</button>
-            }
-            <button
-              type="button"
-              class="btn small markup-toggle"
-              [class.on]="markup.on()"
-              [attr.aria-pressed]="markup.on()"
-              (click)="setMarkup(!markup.on())"
-              title="Mark up the page: notes, moves, new text, drawings, sent to Claude in one message (M)"
-            >
-              <app-icon name="markup" [size]="14" /> Mark up
-              @if (layout.desktop()) {
-                <kbd>M</kbd>
-              }
-            </button>
-            @if (markup.on()) {
-              <div class="seg tools" role="radiogroup" aria-label="Mark up's tool">
-                @for (t of tools; track t.tool) {
-                  <button
-                    type="button"
-                    role="radio"
-                    [class.on]="markup.tool() === t.tool"
-                    [attr.aria-checked]="markup.tool() === t.tool"
-                    (click)="setTool(t.tool)"
-                    [title]="t.title + (layout.desktop() ? ' (' + t.key + ')' : '')"
-                    [attr.aria-label]="t.label"
-                  >
-                    <app-icon [name]="toolIcons[t.tool]" [size]="14" />
-                  </button>
-                }
-              </div>
-              @if (layout.wide()) {
-                <button type="button" class="icon-btn" [disabled]="!markup.canUndo()" (click)="undo()" title="Undo (⌘Z)" aria-label="Undo"><app-icon name="undo" [size]="15" /></button>
-                <button type="button" class="icon-btn" [disabled]="!markup.canRedo()" (click)="redo()" title="Redo (⇧⌘Z)" aria-label="Redo"><app-icon name="redo" [size]="15" /></button>
-              }
-            }
-            @if (markup.drafts().length) {
-              <button type="button" class="btn small primary" [disabled]="markup.sending()" (click)="sendMarks()" [title]="(own() ? 'Send each mark to its workflow' : 'Send the marks to the workflow') + '’s chat as your message (⌘Enter)'">
-                <app-icon name="send" [size]="13" /> Send {{ markup.drafts().length }}
-              </button>
-            }
+            <ng-container [ngTemplateOutlet]="marking" />
           }
           <!-- With Mark up's tools in the row, Restart and Stop are in its ⋯, so the row stays one line. -->
           @if (layout.wide() && !markup.on()) {
@@ -191,70 +155,8 @@ export const WRITE_LAUNCH =
             <button type="button" class="btn small" (click)="confirming.set(true)">See the commands</button>
           </div>
         }
-        @if (pointer(); as p) {
-          <!-- Right-click (or its ⋯) to like it, dislike it or comment on it. -->
-          <div class="pointer" role="status" [appMenu]="shownMenu()">
-            <span class="pointer-mark" aria-hidden="true"><app-icon name="monitor" [size]="14" /></span>
-            <div class="pointer-text">
-              <span class="pointer-from">
-                Claude showed you this{{ p.from ? ' in ' + p.from : '' }}{{ outlineMissing() ? ': the element is not on this page' : '' }}
-                @if (reactionOf(null); as r) {
-                  · <span class="reacted" [class]="r"><app-icon [name]="r === 'like' ? 'thumbs-up' : 'thumbs-down'" [size]="12" [stroke]="2" /></span>
-                  {{ r === 'like' ? 'You liked it' : 'You disliked it' }}
-                }
-              </span>
-              @if (p.note) {
-                <span class="pointer-note">{{ p.note }}</span>
-              }
-              @if (p.what) {
-                <span class="pointer-what">{{ p.what }}</span>
-              }
-              @if (unsent()) {
-                <span class="pointer-fault">{{ unsent() }}</span>
-              }
-            </div>
-            <button
-              #react
-              type="button"
-              class="icon-btn"
-              [class.on]="contextMenu.isFrom(react)"
-              (click)="contextMenu.toggle(shownMenu(), react)"
-              title="Like, dislike or comment"
-              aria-label="Like, dislike or comment"
-              aria-haspopup="menu"
-              [attr.aria-expanded]="contextMenu.isFrom(react)"
-            >
-              <app-icon name="more" [size]="14" />
-            </button>
-            <button type="button" class="icon-btn" (click)="clearShown()" title="Clear what Claude showed" aria-label="Clear what Claude showed">
-              <app-icon name="x" [size]="14" />
-            </button>
-          </div>
-        }
-        @if (options().length) {
-          <div class="options" role="group" aria-label="Claude's options">
-            <span class="options-label">Try</span>
-            <div class="seg">
-              @for (option of options(); track $index) {
-                <button
-                  type="button"
-                  [class.on]="chosen() === $index"
-                  [attr.aria-pressed]="chosen() === $index"
-                  (click)="choose($index)"
-                  [title]="option.label"
-                  [appMenu]="optionMenus()[$index] ?? []"
-                >
-                  {{ letters[$index] }} <span class="option-name">{{ option.label }}</span>
-                  @if (reactionOf($index); as r) {
-                    <span class="reacted" [class]="r"><app-icon [name]="r === 'like' ? 'thumbs-up' : 'thumbs-down'" [size]="12" [stroke]="2" /></span>
-                    <span class="sr">{{ r === 'like' ? ', you liked it' : ', you disliked it' }}</span>
-                  }
-                </button>
-              }
-              <button type="button" [class.on]="chosen() === null" [attr.aria-pressed]="chosen() === null" (click)="choose(null)" title="The page as it is">Off</button>
-            </div>
-            <button type="button" class="btn small primary" [disabled]="chosen() === null" (click)="build()">Build this</button>
-          </div>
+        @if (!full()) {
+          <ng-container [ngTemplateOutlet]="shownCard" />
         }
         @if (failure()) {
           <div class="state empty-state">
@@ -328,6 +230,62 @@ export const WRITE_LAUNCH =
             <button type="button" class="btn primary" (click)="start()"><app-icon name="play" [size]="14" /> Start</button>
           </div>
         }
+        @if (full()) {
+          <app-pill [projectId]="projectId()" [covered]="bench().coverRight()" [card]="cardOpen()">
+            @if (pageAsked()) {
+              <form class="address" (submit)="$event.preventDefault(); go(page.value); askPage(false)">
+                <input #page class="input" [value]="path()" (keydown.escape)="askPage(false); $event.stopPropagation()" aria-label="The page of the app to go to" spellcheck="false" autocomplete="off" />
+              </form>
+              <button type="button" class="icon-btn" (click)="askPage(false)" title="Not now (Esc)" aria-label="Not now"><app-icon name="x" [size]="15" /></button>
+            } @else {
+              <button
+                type="button"
+                class="btn small ghost"
+                [class.on]="dockTab() === 'chat'"
+                [attr.aria-pressed]="dockTab() === 'chat'"
+                (click)="bench().toggle('chat')"
+                [title]="(pill()?.title ?? (own() ? 'The chats of the workflows in the app' : 'The workflow’s chat')) + ' (⌥])'"
+              >
+                @if (pill(); as state) {
+                  <span class="dot" [class]="state.dot" aria-hidden="true"></span> {{ state.label }}
+                } @else {
+                  <app-icon name="chat" [size]="14" /> {{ own() ? 'Chats' : 'Chat' }}
+                }
+                @if (offers().size) {
+                  <span class="count">{{ offers().size }}</span>
+                }
+              </button>
+              @if (pointer()) {
+                <button type="button" class="btn small ghost" [class.on]="cardOpen()" [attr.aria-expanded]="cardOpen()" (click)="toggleCard()" title="What Claude showed you here">
+                  @if (cardUnseen()) {
+                    <span class="unseen" aria-hidden="true"></span>
+                  }
+                  {{ options().length ? options().length + ' options' : 'Claude’s note' }}
+                </button>
+              }
+              @if (origin()) {
+                <ng-container [ngTemplateOutlet]="marking" />
+              }
+              <button
+                #pillMore
+                type="button"
+                class="icon-btn"
+                [class.on]="contextMenu.isFrom(pillMore)"
+                (click)="openMore(pillMore)"
+                title="The page, reload, and the app's servers"
+                aria-label="More"
+                aria-haspopup="menu"
+                [attr.aria-expanded]="contextMenu.isFrom(pillMore)"
+              >
+                <app-icon name="more" [size]="16" />
+              </button>
+              <button type="button" class="icon-btn" (click)="setFull(false)" title="Leave full screen (⌥F)" aria-label="Leave full screen"><app-icon name="shrink" [size]="15" /></button>
+            }
+            <div pillCard>
+              <ng-container [ngTemplateOutlet]="shownCard" />
+            </div>
+          </app-pill>
+        }
       </div>
       <ng-template dockTab="chat" fill>
         @if (own()) {
@@ -352,6 +310,126 @@ export const WRITE_LAUNCH =
         <app-app-log [run]="view()?.run ?? null" />
       </ng-template>
     </app-workbench>
+
+    <!-- In the row over the app, or in full screen in the pill: pointing at the page and marking it up. -->
+    <ng-template #marking>
+      @if (!layout.desktop() && !markup.on()) {
+        <button type="button" class="btn small" [class.on]="picking()" [attr.aria-pressed]="picking()" (click)="setPicking(!picking())" title="The next tap selects an element">Select</button>
+      }
+      <button
+        type="button"
+        class="btn small markup-toggle"
+        [class.on]="markup.on()"
+        [attr.aria-pressed]="markup.on()"
+        (click)="setMarkup(!markup.on())"
+        [title]="'Mark up the page: notes, moves, new text, drawings, sent to Claude in one message (' + markupHint() + ')'"
+      >
+        <app-icon name="markup" [size]="14" /> Mark up
+        @if (layout.desktop()) {
+          <kbd>{{ markupHint() }}</kbd>
+        }
+      </button>
+      @if (markup.on()) {
+        <div class="seg tools" role="radiogroup" aria-label="Mark up's tool">
+          @for (t of tools; track t.tool) {
+            <button
+              type="button"
+              role="radio"
+              [class.on]="markup.tool() === t.tool"
+              [attr.aria-checked]="markup.tool() === t.tool"
+              (click)="setTool(t.tool)"
+              [title]="t.title + (layout.desktop() ? ' (' + t.key + ')' : '')"
+              [attr.aria-label]="t.label"
+            >
+              <app-icon [name]="toolIcons[t.tool]" [size]="14" />
+            </button>
+          }
+        </div>
+        @if (layout.wide()) {
+          <button type="button" class="icon-btn" [disabled]="!markup.canUndo()" (click)="undo()" title="Undo (⌘Z)" aria-label="Undo"><app-icon name="undo" [size]="15" /></button>
+          <button type="button" class="icon-btn" [disabled]="!markup.canRedo()" (click)="redo()" title="Redo (⇧⌘Z)" aria-label="Redo"><app-icon name="redo" [size]="15" /></button>
+        }
+      }
+      @if (full() && markup.on() && markup.picked().length) {
+        <button type="button" class="btn small" [class.on]="dockTab() === 'element'" [attr.aria-pressed]="dockTab() === 'element'" (click)="bench().toggle('element')" title="The properties of what is selected, to change here">
+          Properties
+        </button>
+      }
+      @if (markup.drafts().length) {
+        <button type="button" class="btn small primary" [disabled]="markup.sending()" (click)="sendMarks()" [title]="(own() ? 'Send each mark to its workflow' : 'Send the marks to the workflow') + '’s chat as your message (⌘Enter)'">
+          <app-icon name="send" [size]="13" /> Send {{ markup.drafts().length }}
+        </button>
+      }
+    </ng-template>
+
+    <!-- What Claude showed and its options: over the app, or in full screen at the pill. -->
+    <ng-template #shownCard>
+      @if (pointer(); as p) {
+        <!-- Right-click (or its ⋯) to like it, dislike it or comment on it. -->
+        <div class="pointer" role="status" [appMenu]="shownMenu()">
+          <span class="pointer-mark" aria-hidden="true"><app-icon name="monitor" [size]="14" /></span>
+          <div class="pointer-text">
+            <span class="pointer-from">
+              Claude showed you this{{ p.from ? ' in ' + p.from : '' }}{{ outlineMissing() ? ': the element is not on this page' : '' }}
+              @if (reactionOf(null); as r) {
+                · <span class="reacted" [class]="r"><app-icon [name]="r === 'like' ? 'thumbs-up' : 'thumbs-down'" [size]="12" [stroke]="2" /></span>
+                {{ r === 'like' ? 'You liked it' : 'You disliked it' }}
+              }
+            </span>
+            @if (p.note) {
+              <span class="pointer-note">{{ p.note }}</span>
+            }
+            @if (p.what) {
+              <span class="pointer-what">{{ p.what }}</span>
+            }
+            @if (unsent()) {
+              <span class="pointer-fault">{{ unsent() }}</span>
+            }
+          </div>
+          <button
+            #react
+            type="button"
+            class="icon-btn"
+            [class.on]="contextMenu.isFrom(react)"
+            (click)="contextMenu.toggle(shownMenu(), react)"
+            title="Like, dislike or comment"
+            aria-label="Like, dislike or comment"
+            aria-haspopup="menu"
+            [attr.aria-expanded]="contextMenu.isFrom(react)"
+          >
+            <app-icon name="more" [size]="14" />
+          </button>
+          <button type="button" class="icon-btn" (click)="clearShown()" title="Clear what Claude showed" aria-label="Clear what Claude showed">
+            <app-icon name="x" [size]="14" />
+          </button>
+        </div>
+      }
+      @if (options().length) {
+        <div class="options" role="group" aria-label="Claude's options">
+          <span class="options-label">Try</span>
+          <div class="seg">
+            @for (option of options(); track $index) {
+              <button
+                type="button"
+                [class.on]="chosen() === $index"
+                [attr.aria-pressed]="chosen() === $index"
+                (click)="choose($index)"
+                [title]="option.label"
+                [appMenu]="optionMenus()[$index] ?? []"
+              >
+                {{ letters[$index] }} <span class="option-name">{{ option.label }}</span>
+                @if (reactionOf($index); as r) {
+                  <span class="reacted" [class]="r"><app-icon [name]="r === 'like' ? 'thumbs-up' : 'thumbs-down'" [size]="12" [stroke]="2" /></span>
+                  <span class="sr">{{ r === 'like' ? ', you liked it' : ', you disliked it' }}</span>
+                }
+              </button>
+            }
+            <button type="button" [class.on]="chosen() === null" [attr.aria-pressed]="chosen() === null" (click)="choose(null)" title="The page as it is">Off</button>
+          </div>
+          <button type="button" class="btn small primary" [disabled]="chosen() === null" (click)="build()">Build this</button>
+        </div>
+      }
+    </ng-template>
   `,
   styles: `
     :host { display: flex; flex-direction: column; height: 100dvh; }
@@ -370,7 +448,7 @@ export const WRITE_LAUNCH =
     .changed { display: flex; align-items: center; gap: var(--s2); flex: none; padding: 6px var(--s2) 6px var(--s3); border-bottom: 1px solid var(--border); background: var(--surface); color: var(--muted); font-size: var(--fs-sm); }
     .changed span { flex: 1; min-width: 0; }
     .btn.on { background: var(--surface-2); border-color: var(--accent); color: var(--text); }
-    .app-surface { display: flex; flex-direction: column; min-width: 0; min-height: 0; outline: none; }
+    .app-surface { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; outline: none; }
     .frame { flex: 1; min-height: 0; width: 100%; border: 0; background: #fff; }
     .state { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s3); padding: var(--s5); color: var(--muted); font-size: var(--fs-ui); }
     .state-line { display: flex; align-items: center; gap: var(--s2); margin: 0; color: var(--text); }
@@ -397,6 +475,11 @@ export const WRITE_LAUNCH =
     .options-label { color: var(--muted); font-size: var(--fs-sm); }
     .option-name { max-width: 12rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
     .seg button.on .option-name { color: inherit; }
+    /* At the pill it is a card of its own: its edge ends it. */
+    [pillCard] > :last-child { border-bottom: 0; }
+    app-pill .address { width: 22rem; max-width: 60vw; }
+    app-pill .icon-btn { width: 28px; height: 28px; }
+    .unseen { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
     .notice { margin: 0 var(--s3) var(--s3); color: var(--muted); font-size: var(--fs-sm); }
     .markup-toggle kbd { margin-left: 2px; }
     .tools button { display: grid; place-items: center; padding-inline: 6px; }
@@ -419,7 +502,7 @@ export class AppPage implements OnDestroy {
   private readonly injector = inject(Injector);
   protected readonly layout = inject(Layout);
   protected readonly contextMenu = inject(ContextMenu);
-  private readonly bench = viewChild.required(Workbench);
+  protected readonly bench = viewChild.required(Workbench);
   private readonly dockedChat = viewChild(DockedChat);
   private readonly beside = viewChild(Beside);
   /** The chat docked beside the app, of the workflow or of the one open among several. */
@@ -541,6 +624,30 @@ export class AppPage implements OnDestroy {
     ];
   });
 
+  /** Whose app this is, as what is kept of it is named: the workflow, or the project. */
+  private readonly of = computed(() => this.chatId() ?? `project.${this.projectId()}`);
+  /** The app has the whole window, the pill and the dock over it. A phone has no full screen yet. */
+  protected readonly full = computed(() => this.layout.wide() && this.layout.full() === this.of());
+  /** The dock's tab open over the app in full screen. */
+  protected readonly dockTab = computed(() => (this.full() ? this.bench().shown() : null));
+  /** In full screen, what Claude showed waits in the pill: whether its card is open, and whether it was since the show. */
+  protected readonly cardOpen = signal(false);
+  protected readonly cardUnseen = signal(false);
+  /** The pill is where the page to go to is typed. */
+  protected readonly pageAsked = signal(false);
+  /** The turn of the workflow talked to ended while its chat was out of sight in full screen. */
+  private readonly finished = signal(false);
+  /** The workflows this app is of. */
+  private readonly inApp = computed(() => {
+    const chatId = this.chatId();
+    if (chatId === null) return this.together.chats(this.projectId());
+    const chat = this.workspace.chat(chatId);
+    return chat === undefined ? [] : [chat];
+  });
+  protected readonly pill = computed(() => pillState(this.inApp(), this.talking(), this.finished()));
+  /** Mark up's key: with ⌥ in full screen, where the app has the keyboard. */
+  protected readonly markupHint = computed(() => (this.full() ? '⌥M' : 'M'));
+
   /** The last show the stream told of: the one before the page opened is not shown again. */
   private lastTold: object | null = inject(Live).shown()?.show ?? null;
   /** The workflows and projects whose app this page started, once each: Stop is not undone by the page itself. */
@@ -561,8 +668,31 @@ export class AppPage implements OnDestroy {
       const chatId = this.chatId();
       untracked(() => {
         this.reset();
-        this.markup.load(chatId ?? `project.${projectId}`);
+        this.markup.load(this.of());
+        // In full screen again where it was left so.
+        this.layout.full.set(localStorage.getItem(fullKey(this.of())) === '1' ? this.of() : null);
         void this.load(projectId, chatId);
+      });
+    });
+    // The dock slid away again: the app under it has the keyboard back.
+    let over: string | null = null;
+    effect(() => {
+      const open = this.dockTab();
+      const full = this.full();
+      untracked(() => {
+        if (full && over !== null && open === null) this.frame()?.nativeElement.focus();
+        over = open;
+      });
+    });
+    // A turn that ends with its chat out of sight is said on the pill, until the chat is opened or works again.
+    let was: { id: string; status: string } | null = null;
+    effect(() => {
+      const chat = this.inApp().find((one) => one.id === this.talking());
+      const unseen = this.full() && this.dockTab() !== 'chat';
+      untracked(() => {
+        if (!unseen || chat === undefined || was?.id !== chat.id || chat.status === 'busy') this.finished.set(false);
+        else if (was.status === 'busy') this.finished.set(true);
+        was = chat === undefined ? null : { id: chat.id, status: chat.status };
       });
     });
     // Mark up's tool and marks, drawn on the page as they change.
@@ -618,6 +748,7 @@ export class AppPage implements OnDestroy {
           if (chatId === null) this.together.open(projectId, show.chatId);
           this.bench().showSurface();
           this.apply(show);
+          this.openCard();
         }
       });
     });
@@ -661,6 +792,7 @@ export class AppPage implements OnDestroy {
 
   ngOnDestroy(): void {
     clearInterval(this.greeting);
+    if (this.layout.full() === this.of()) this.layout.full.set(null);
     this.together.leave();
     if (this.told !== null) this.sight.publish(this.told, 'app', null);
   }
@@ -701,6 +833,7 @@ export class AppPage implements OnDestroy {
     this.talkTo(chatId);
     this.bench().showSurface();
     this.apply(show);
+    this.openCard();
   }
 
   /** Opens a workflow's chat beside the project's own app. */
@@ -724,6 +857,9 @@ export class AppPage implements OnDestroy {
     this.path.set('/');
     this.title.set('');
     this.wanted = '/';
+    this.cardOpen.set(false);
+    this.cardUnseen.set(false);
+    this.pageAsked.set(false);
     this.markup.on.set(false);
     this.markup.tool.set('select');
     this.measuring?.({ boxes: {} });
@@ -810,13 +946,19 @@ export class AppPage implements OnDestroy {
     void this.act((projectId, chatId) => this.api.showServer(projectId, chatId, name));
   }
 
-  /** On a phone, or while Mark up's tools fill the row, the ⋯ button: which server to see, the page in a tab of its own, and Start, Restart or Stop. */
+  /**
+   * On a phone, in full screen, or while Mark up's tools fill the row, the ⋯ button: which server to see, the page in a
+   * tab of its own, and Start, Restart or Stop; in full screen also the page to go to, and Reload.
+   */
   protected openMore(button: HTMLElement): void {
     const view = this.view();
     if (view === null) return;
     const shown = view.run?.shown ?? null;
     const items: MenuEntry[] = [];
-    if (view.together?.remote && !this.layout.wide()) {
+    if (this.full() && this.origin() !== '') {
+      items.push({ label: 'Go to a page…', icon: 'globe', run: () => this.askPage(true) }, { label: 'Reload the page', icon: 'refresh', run: () => this.reload() }, 'separator');
+    }
+    if (view.together?.remote && (this.full() || !this.layout.wide())) {
       items.push({ label: `On ${this.branchName()}: choose another`, icon: 'branch', run: () => this.pickBranch() });
       if (view.servers.length > 0) items.push('separator');
     }
@@ -832,6 +974,37 @@ export class AppPage implements OnDestroy {
       items.push({ label: 'Start', icon: 'play', run: () => this.start() });
     }
     this.contextMenu.toggle(items, button);
+  }
+
+  /** Gives the app the whole window, or takes it back: kept for this workflow (or project), on this device. */
+  protected setFull(on: boolean): void {
+    if (on === this.full() || (on && (!this.layout.wide() || this.origin() === ''))) return;
+    if (on) localStorage.setItem(fullKey(this.of()), '1');
+    else localStorage.removeItem(fullKey(this.of()));
+    this.cardOpen.set(false);
+    this.pageAsked.set(false);
+    this.layout.full.set(on ? this.of() : null);
+    // The button pressed is gone: the app has the keyboard in full screen, the page has it back after.
+    if (on) this.frame()?.nativeElement.focus();
+    else this.surface()?.nativeElement.focus();
+  }
+
+  /** The pill's field for the page to go to, instead of its buttons. */
+  protected askPage(on: boolean): void {
+    this.pageAsked.set(on);
+    if (on) afterNextRender(() => this.surface()?.nativeElement.querySelector<HTMLInputElement>('app-pill .address input')?.select(), { injector: this.injector });
+    else this.frame()?.nativeElement.focus();
+  }
+
+  /** Opens what Claude showed at the pill: it is seen then. */
+  private openCard(): void {
+    this.cardOpen.set(true);
+    this.cardUnseen.set(false);
+  }
+
+  protected toggleCard(): void {
+    if (this.cardOpen()) this.cardOpen.set(false);
+    else this.openCard();
   }
 
   /** Opens a page of the app in the frame. */
@@ -914,8 +1087,9 @@ export class AppPage implements OnDestroy {
         this.pinChosen = null;
         this.markup.settle();
         this.selection.set(picked[0] ?? null);
-        // Properties, beside the page, as a design tool has them; a phone's sheet is not raised for it.
-        if (picked.length > 0 && this.layout.desktop()) this.bench().show('element');
+        // Properties, beside the page, as a design tool has them; a phone's sheet is not raised for it, and in full
+        // screen, where the dock would cover the page, the pill offers them.
+        if (picked.length > 0 && this.layout.desktop() && !this.full()) this.bench().show('element');
         break;
       }
       case 'mark':
@@ -941,6 +1115,10 @@ export class AppPage implements OnDestroy {
         break;
       case 'key':
         if (!this.markupKey(message.key) && message.key.key === 'Escape' && this.selection() !== null) this.clearSelection();
+        break;
+      case 'chord':
+        // As if it were pressed here: each of these keys is answered in one place.
+        document.dispatchEvent(new KeyboardEvent('keydown', { code: message.code, altKey: true, bubbles: true, cancelable: true }));
         break;
       case 'measured':
         this.measuring?.({ boxes: message.boxes });
@@ -975,7 +1153,10 @@ export class AppPage implements OnDestroy {
 
   /** Shows what Claude showed: its page, its element outlined, its options with the first one on. */
   private apply(show: AppShow): void {
-    if (this.shown() !== show) this.unsent.set('');
+    if (this.shown() !== show) {
+      this.unsent.set('');
+      this.cardUnseen.set(!this.cardOpen());
+    }
     this.shown.set(show);
     this.outlineMissing.set(false);
     this.chosen.set(show.options.length > 0 ? 0 : null);
@@ -989,6 +1170,8 @@ export class AppPage implements OnDestroy {
 
   protected clearShown(): void {
     this.shown.set(null);
+    this.cardOpen.set(false);
+    this.cardUnseen.set(false);
     this.markup.claude.set([]);
     this.unsent.set('');
     this.chosen.set(null);
@@ -1146,6 +1329,10 @@ export class AppPage implements OnDestroy {
   }
 
   protected onKey(event: KeyboardEvent): void {
+    if (this.chordKey(event)) {
+      event.preventDefault();
+      return;
+    }
     if (this.docked()?.wantsKey(event)) return;
     if (typing(event.target)) return;
     const key: MarkupKey = { key: event.key, shift: event.shiftKey, alt: event.altKey, meta: event.metaKey || event.ctrlKey };
@@ -1164,6 +1351,23 @@ export class AppPage implements OnDestroy {
       event.preventDefault();
       this.clearSelection();
     }
+  }
+
+  /**
+   * ⌥F takes and gives back the whole window, and ⌥M is Mark up's M: while typing too, and passed on by the app's page,
+   * which has the keyboard once it is clicked. A Mac types a character for them, so they go by the key.
+   */
+  private chordKey(event: KeyboardEvent): boolean {
+    if (!event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || event.defaultPrevented) return false;
+    if (event.code === 'KeyF' && this.layout.wide() && (this.full() || this.origin() !== '')) {
+      this.setFull(!this.full());
+      return true;
+    }
+    if (event.code === 'KeyM' && this.origin() !== '') {
+      this.setMarkup(!this.markup.on());
+      return true;
+    }
+    return false;
   }
 
   /** The chat of the next workflow in the project's own app, or of the one before. */
@@ -1315,7 +1519,7 @@ export class AppPage implements OnDestroy {
       const shot = this.canPicture ? null : markup.screenshot();
       if (wanted && frame !== undefined && this.canPicture) {
         try {
-          picture = await base64(await capture(frame));
+          picture = await base64(await capture(frame, window, (on) => this.layout.bare.set(on)));
         } catch (error) {
           without = error instanceof DOMException && error.name === 'NotAllowedError' ? 'the tab was not shared.' : error instanceof Error ? error.message : String(error);
         }
@@ -1337,7 +1541,9 @@ export class AppPage implements OnDestroy {
         }
       }
       if (without !== '') markup.fault.set(`Sent without a picture: ${without}`);
-      this.bench().show(without === '' ? 'chat' : 'marks');
+      // In full screen the app stays clear: the pill says that Claude works on them.
+      if (without !== '') this.bench().show('marks');
+      else if (!this.full()) this.bench().show('chat');
     } catch (error) {
       if (here()) {
         markup.fault.set(`Not sent: ${error instanceof Error ? error.message : String(error)}`);

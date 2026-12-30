@@ -27,7 +27,7 @@ import { Workspace } from './workspace';
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'onKey($event)' },
   template: `
-    <div class="shell" [class.wide]="layout.wide()" [class.folded]="layout.folded()" [class.tabbed]="tabbed()">
+    <div class="shell" [class.wide]="layout.wide()" [class.folded]="layout.folded() || layout.full() !== null" [class.tabbed]="tabbed()">
       @if (layout.wide()) {
         <app-sidebar />
       }
@@ -43,7 +43,7 @@ import { Workspace } from './workspace';
     @if (workspace.addingProject()) {
       <app-new-project (closed)="workspace.addingProject.set(false)" />
     }
-    @if (updates.ready()) {
+    @if (updates.ready() && !layout.bare()) {
       <div class="update" [class.wide]="layout.wide()" role="status">
         <span>schematic was updated.</span>
         <button type="button" class="btn small" (click)="updates.reload()">Reload</button>
@@ -103,11 +103,11 @@ export class App implements OnInit {
     );
   }
 
-  /** `?` opens the help at its keys, and `[` folds the sidebar away or back, from anywhere but a text field. */
+  /** `?` opens the help at its keys, and `[` folds the sidebar away or back (in full screen there is none), from anywhere but a text field. */
   protected onKey(event: KeyboardEvent): void {
     if (event.key === '[' && !event.metaKey && !event.ctrlKey && !event.altKey && !event.defaultPrevented && !isTyping(event.target) && this.layout.wide()) {
       event.preventDefault();
-      this.layout.fold();
+      if (this.layout.full() === null) this.layout.fold();
       return;
     }
     if (!isHelpKey(event)) return;

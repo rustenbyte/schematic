@@ -506,7 +506,9 @@ console errors to `POST /__schematic/log` (same origin only); the slot keeps the
 (400 and up, or no answer) as the app's `problems`, the last 50. The workbench and the overlay talk with `postMessage`,
 each to the other's origin only, and the overlay only after the workbench's `hello`: `{source: 'schematic', kind}` with
 `hello`, `outline {selector, note}`, `clear`, `css {css, component}` and `pick {on}` one way, and `ready {path, title}`,
-`route {path, title}`, `select {selection}`, `outlined {found}` and `cleared` the other.
+`route {path, title}`, `select {selection}`, `outlined {found}`, `cleared` and `chord {code}` the other: one of the
+workbench's ⌥ keys pressed in the page (`KeyF` full screen, `KeyM` Mark up, `BracketRight` the dock, `Digit1` to `Digit9`
+the views), which the app does not hear. The workbench takes no other code, and none of these starts or sends anything.
 
 Mark up is a second script, `/__schematic/markup.js` (`web/src/overlay/markup.ts`, served the same way), which the
 overlay loads with `import()` the first time it is wanted and lends its own helpers to, so it imports nothing. The
