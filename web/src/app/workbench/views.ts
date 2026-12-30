@@ -92,6 +92,11 @@ export class Unseen {
     :host { display: contents; }
     .seg { flex: none; }
     .unseen { width: 6px; height: 6px; margin-left: -2px; border-radius: 50%; background: var(--accent); }
+    /* On a phone the views share the row's width, so that all of them are in sight; the narrowest have no room for icons. */
+    .seg:not(.wide) { display: flex; container-type: inline-size; }
+    .seg:not(.wide) a { position: relative; flex: 1 1 auto; justify-content: center; gap: 4px; height: 32px; padding: 0 2px; font-size: var(--fs-ui); }
+    .seg:not(.wide) .unseen { position: absolute; top: 3px; right: 3px; margin: 0; }
+    @container (max-width: 340px) { .seg:not(.wide) app-icon { display: none; } }
   `,
 })
 export class ViewsBar {
