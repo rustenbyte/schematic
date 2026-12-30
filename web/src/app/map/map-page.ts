@@ -1153,7 +1153,7 @@ export class MapPage implements OnDestroy {
     // A plan is drawn into the sheet: a show with one, or one after it, draws the sheet again.
     const redraw = this.proposing || proposalOf(show) !== null;
     if (target !== this.sheet()?.id || level !== this.level() || redraw) {
-      history.pushState(history.state, '', location.href);
+      this.step();
       this.level.set(level);
       await this.open(target);
     } else {
@@ -1183,7 +1183,7 @@ export class MapPage implements OnDestroy {
     this.head.set(comparison.head);
     this.base.set(comparison.base);
     await this.loadIndex();
-    history.pushState(history.state, '', location.href);
+    this.step();
     await this.open(nearestSheet(this.nodes(), comparison.sheet));
     this.closeBeside();
   }
@@ -1408,7 +1408,14 @@ export class MapPage implements OnDestroy {
     }
   }
 
+  /** A step in the browser's history before another sheet opens. None on a phone: Back goes home there (`home-beneath.ts`). */
+  private step(): void {
+    if (this.layout.wide()) history.pushState(history.state, '', location.href);
+  }
+
   protected popped(): void {
+    // Back left the schema: the page is about to go, and must not write its sheet into another's address.
+    if (!location.pathname.endsWith('/schema')) return;
     if (this.phase() !== 'ready') return;
     const hash = new URLSearchParams(location.hash.slice(1));
     this.go(
@@ -1420,7 +1427,7 @@ export class MapPage implements OnDestroy {
   protected async navigate(sheetId: string): Promise<void> {
     const target = nearestSheet(this.nodes(), sheetId);
     if (target === this.sheet()?.id) return;
-    history.pushState(history.state, '', location.href);
+    this.step();
     await this.open(target);
   }
 
@@ -1881,7 +1888,7 @@ export class MapPage implements OnDestroy {
   protected async zoom(level: Level): Promise<void> {
     const open = this.sheet();
     if (open === null || level === this.level()) return;
-    history.pushState(history.state, '', location.href);
+    this.step();
     this.level.set(level);
     await this.open(open.id);
   }
@@ -1955,7 +1962,7 @@ export class MapPage implements OnDestroy {
     }
     // On a phone the sheet goes down, to show the sheet gone to.
     if (!this.layout.wide()) this.bench().showSurface();
-    history.pushState(history.state, '', location.href);
+    this.step();
     this.level.set(target.level);
     await this.open(target.sheet);
   }
@@ -1971,7 +1978,7 @@ export class MapPage implements OnDestroy {
     if (pane === 'side') {
       const besideDrawn = this.side?.drawn ?? null;
       const pick = besideDrawn === null ? null : pickPart(besideDrawn.drawing, index);
-      history.pushState(history.state, '', location.href);
+      this.step();
       this.level.set(from.level);
       await this.open(from.sheet);
       this.select('main', pick);
