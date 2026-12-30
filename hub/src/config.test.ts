@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { loadConfig } from './config.ts'
+import { loadConfig, useClaudeConfigDir } from './config.ts'
 
 const repo = resolve(import.meta.dirname, '../..')
 let dir: string
@@ -41,6 +41,7 @@ test('on the Mac the settings are what they were before the hub also ran on Wind
     // Read on Windows only.
     linkPort: 4399,
     pythonBin: '',
+    claudeConfigDir: '',
   })
 })
 
@@ -65,4 +66,19 @@ test('what config.json says stands over the defaults, on each platform', async (
     assert.deepEqual([config.port, config.claudeBin, config.ghBin, config.linkPort], [4500, join(homedir(), 'tools/claude'), '', 4390])
   }
   assert.equal(loadConfig({ CI_DATA_DIR: dir, CI_PORT: '4455' }, 'darwin').port, 4455)
+})
+
+test('on Windows claude gets the folder config.json names, whatever the variable says or lacks', async () => {
+  await writeFile(join(dir, 'config.json'), JSON.stringify({ claudeConfigDir: '~/tools/.claude' }))
+  const config = loadConfig({ CI_DATA_DIR: dir }, 'win32')
+  const named = join(homedir(), 'tools/.claude')
+  for (const env of [{}, { CLAUDE_CONFIG_DIR: 'C:\\other' }] as NodeJS.ProcessEnv[]) {
+    useClaudeConfigDir(config, env, 'win32')
+    assert.equal(env.CLAUDE_CONFIG_DIR, named)
+  }
+  // Not named, the variable stays as it is; on the Mac it is never touched.
+  const kept: NodeJS.ProcessEnv = { CLAUDE_CONFIG_DIR: 'C:\\other' }
+  useClaudeConfigDir({ claudeConfigDir: '' }, kept, 'win32')
+  useClaudeConfigDir(config, kept, 'darwin')
+  assert.deepEqual(kept, { CLAUDE_CONFIG_DIR: 'C:\\other' })
 })
