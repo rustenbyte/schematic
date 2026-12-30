@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { OverlaySelection } from '../../overlay/overlay';
-import type { AppRun, AppShow } from '../api';
+import type { AppRun, AppShow, Chat } from '../api';
 import {
   aboutElement,
   buildOption,
@@ -10,6 +10,7 @@ import {
   commandsToConfirm,
   isRunning,
   mapShowOf,
+  pillState,
   reactTo,
   readOverlayMessage,
   readSelection,
@@ -59,6 +60,12 @@ describe('slotOrigin', () => {
 });
 
 describe('readOverlayMessage', () => {
+  it('takes the workbench’s own ⌥ keys from the page, and no other', () => {
+    const chord = (code: unknown) => readOverlayMessage({ source: 'schematic', kind: 'chord', code });
+    for (const code of ['KeyF', 'KeyM', 'BracketRight', 'Digit1', 'Digit9']) expect(chord(code)).toEqual({ source: 'schematic', kind: 'chord', code });
+    for (const code of ['KeyB', 'Enter', 'Digit0', 'KeyFF', '', 5]) expect(chord(code)).toBeNull();
+  });
+
   it('takes what the overlay says, checked and cut to size', () => {
     expect(readOverlayMessage({ source: 'schematic', kind: 'route', path: '/cart', title: 'Cart' })).toEqual({ source: 'schematic', kind: 'route', path: '/cart', title: 'Cart' });
     expect(readOverlayMessage({ source: 'schematic', kind: 'ready', path: '', title: 5 })).toEqual({ source: 'schematic', kind: 'ready', path: '/', title: '' });
@@ -172,5 +179,23 @@ describe('mapShowOf', () => {
     const pointing = { sheet: 'web', level: 'component', found: [{ ...(element as object), name: 'src/cart.ts' }], unknown: [] } as never;
     expect(mapShowOf(pointing, 'working', 'c1', 5)).toEqual({ chatId: 'c1', state: 'working', sheet: 'web', level: 'component', parts: ['web.cart'], wires: [], note: '', elements: [element], at: 5 });
     expect(mapShowOf({ sheet: 'web', level: 'component', found: [], unknown: [] }, 'working', 'c1')).toBeNull();
+  });
+});
+
+describe('pillState', () => {
+  const chat = (id: string, more: Partial<Chat> = {}) => ({ id, title: id, status: 'idle', asks: [], sides: [], ...more }) as unknown as Chat;
+
+  it('says first that a workflow in the app needs the person, and which, where there are several', () => {
+    const chats = [chat('Cart', { status: 'busy' }), chat('Search', { asks: ['k'] as never })];
+    expect(pillState(chats, 'Cart', true)).toEqual({ label: 'Needs you', dot: 'waiting', title: '“Search”: Wants your permission' });
+    expect(pillState([chat('Cart', { review: {} as never })], 'Cart', false)?.title).toBe('Work to accept');
+  });
+
+  it('says what the workflow talked to does, or that it finished out of sight, and nothing at rest', () => {
+    const chats = [chat('Cart', { status: 'busy' }), chat('Search')];
+    expect(pillState(chats, 'Cart', false)?.label).toBe('Working');
+    expect(pillState(chats, 'Search', true)?.label).toBe('Finished');
+    expect(pillState(chats, 'Search', false)).toBeNull();
+    expect(pillState([], null, false)).toBeNull();
   });
 });

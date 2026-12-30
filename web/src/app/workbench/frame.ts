@@ -95,12 +95,15 @@ export class DockTabBody {
  *
  * On a phone the views are in a row under the top bar, and the dock is a sheet over the view (`sheet.ts`): at rest only
  * its bar of tabs shows; a tab opens it to half the height, or all of it for a chat. Its head drags it between them.
+ *
+ * In full screen (`full`, on a wide screen) the view has all of it: the bars are out of sight, and the dock slides over
+ * the view, closed until it is asked for. The view stays where it is in the page: moved, a frame in it would load anew.
  */
 @Component({
   selector: 'app-workbench',
   imports: [NgTemplateOutlet, RouterLink, Icon, SidebarToggle, ScopeTitle, ViewsBar],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { '(document:keydown)': 'onKey($event)' },
+  host: { '(document:keydown)': 'onKey($event)', '[class.full]': 'full()', '[class.bare]': 'layout.bare()' },
   template: `
     <header class="topbar" [class.wide]="layout.wide()" [class.split]="layout.wide() && shown() !== null" [style.--dock-width.px]="width()">
       <div class="start">
@@ -132,7 +135,7 @@ export class DockTabBody {
     <div
       class="work"
       #work
-      [class.split]="layout.wide() && shown() !== null"
+      [class.split]="layout.wide() && !full() && shown() !== null"
       [class.sheeted]="sheeted()"
       [style.--dock-width.px]="width()"
       [style.--sheet-bar.px]="sheeted() ? barHeight() : null"
@@ -159,7 +162,7 @@ export class DockTabBody {
             @if (wideTabs().length > 1) {
               <div class="seg" role="group" aria-label="Dock">
                 @for (tab of wideTabs(); track tab.id) {
-                  <button type="button" [class.on]="open() === tab.id" [attr.aria-pressed]="open() === tab.id" (click)="show(tab.id)" [title]="tab.title ?? ''">
+                  <button type="button" [class.on]="shown() === tab.id" [attr.aria-pressed]="shown() === tab.id" (click)="show(tab.id)" [title]="tab.title ?? ''">
                     <app-icon [name]="tab.icon" [size]="14" /> {{ tab.label }}
                     @if (tab.count) {
                       <span class="count">{{ tab.count }}</span>
@@ -246,6 +249,12 @@ export class DockTabBody {
     .resize { position: absolute; left: -4px; top: 0; bottom: 0; width: 8px; cursor: col-resize; z-index: 4; }
     .resize::after { content: ''; position: absolute; left: 3px; top: 0; bottom: 0; width: 2px; background: transparent; transition: background-color var(--t) var(--ease); }
     .resize:hover::after { background: var(--accent); }
+    /* In full screen: no bars, and the dock over the view's right side. */
+    :host(.full) > .topbar, :host(.full) .surface-bar { display: none; }
+    :host(.full) .work { position: relative; }
+    :host(.full) .dock { position: absolute; top: 0; right: 0; bottom: 0; z-index: 20; width: min(var(--dock-width, 440px), 100%); box-shadow: var(--shadow-lg); animation: slide-in var(--t-slow) var(--ease-out); }
+    :host(.full.bare) .dock { visibility: hidden; }
+    @keyframes slide-in { from { translate: 100% 0; } }
     /* On a phone: the dock is a sheet over the view, whose bar of tabs rests along the bottom. */
     .work.sheeted { position: relative; }
     .work.sheeted > .surface { padding-bottom: var(--sheet-bar, 0px); }
@@ -264,6 +273,7 @@ export class DockTabBody {
     .work.sheeted:has(> .surface :is(input, textarea, [contenteditable='true']):focus) > .surface { padding-bottom: 0; }
     @media (prefers-reduced-motion: reduce) {
       .dock.phone-sheet.measured { transition: none; }
+      :host(.full) .dock { animation: none; }
     }
   `,
 })
@@ -282,6 +292,8 @@ export class Workbench {
   readonly defaultWidth = input(440);
   /** Where the phone's back button leads. */
   readonly back = input<readonly unknown[] | null>(null);
+  /** The view has the whole window, the dock over it: for a wide screen only. */
+  readonly full = input(false);
   /** The tab a phone's sheet opens at when it is dragged up from its bar, before any was open. */
   readonly phoneInitial = input<string | null>(null);
 
@@ -297,12 +309,17 @@ export class Workbench {
       return openTab(kept, this.wideTabs().map((tab) => tab.id), this.initial() ?? this.wideTabs()[0]?.id ?? null);
     });
   });
+  /** The tab open over the view in full screen, which starts with none: not kept, so the dock beside it stays as it was. */
+  private readonly over = linkedSignal<string | null>(() => {
+    this.full();
+    return null;
+  });
   /** The tab open in the phone's sheet; null while the sheet rests at its bar. */
   readonly phoneView = signal<string | null>(null);
   /** How high the phone's sheet stands while a tab is open in it. */
   readonly phoneHeight = signal<'half' | 'full'>('half');
-  /** The tab in sight: open beside the surface, or on a phone in the sheet over it. */
-  readonly shown = computed(() => (this.layout.wide() ? this.open() : this.phoneView()));
+  /** The tab in sight: open beside the surface, over it in full screen, or on a phone in the sheet over it. */
+  readonly shown = computed(() => (!this.layout.wide() ? this.phoneView() : this.full() ? this.over() : this.open()));
   /** Whether the dock is the phone's sheet: a narrow screen, and a view with tabs. */
   protected readonly sheeted = computed(() => !this.layout.wide() && this.tabs().length > 0);
   protected readonly detent = computed<Detent>(() => (this.phoneView() === null ? 'bar' : this.phoneHeight()));
@@ -314,6 +331,8 @@ export class Workbench {
   protected readonly sheetPx = computed(() => this.dragHeight() ?? sheetHeight(this.detent(), this.area(), this.barHeight()));
   /** How much of the view the phone's sheet covers above its bar, in px: what a view keeps what it selects clear of. */
   readonly cover = computed(() => (this.sheeted() ? coverOf(this.detent(), this.area(), this.barHeight()) : 0));
+  /** How much of the view's right side the dock covers in full screen, in px. */
+  readonly coverRight = computed(() => (this.full() && this.layout.wide() && this.shown() !== null ? this.width() : 0));
   private readonly workBox = viewChild<ElementRef<HTMLElement>>('work');
   private readonly dockBox = viewChild<ElementRef<HTMLElement>>('dock');
   /** The last tab open in the phone's sheet, for the sheet to open at again. */
@@ -461,23 +480,30 @@ export class Workbench {
 
   /** Opens a tab in the dock, or hides the dock when it is the one open. */
   toggle(tab: string): void {
-    this.setOpen(this.open() === tab ? null : tab);
+    this.setOpen(this.shown() === tab ? null : tab);
   }
 
-  /** Shows the dock with the tab last open, or hides it. */
+  /** Shows the dock with the tab last open (in full screen always the first one, as its key says: the chat), or hides it. */
   toggleDock(): void {
     const tabs = this.wideTabs().map((tab) => tab.id);
-    this.setOpen(this.open() !== null ? null : this.last !== null && tabs.includes(this.last) ? this.last : (this.initial() ?? tabs[0] ?? null));
+    const last = this.full() ? null : this.last;
+    this.setOpen(this.shown() !== null ? null : last !== null && tabs.includes(last) ? last : (this.initial() ?? tabs[0] ?? null));
   }
 
   private setOpen(tab: string | null): void {
-    if (this.open() !== null) this.last = this.open();
+    if (this.shown() !== null) this.last = this.shown();
+    if (this.full()) {
+      this.over.set(tab);
+      return;
+    }
     this.open.set(tab);
     localStorage.setItem(dockKey(this.surface()), tab ?? 'none');
   }
 
+  /** `]` shows or hides the dock, and ⌥] does while typing too. A Mac types a character for it, so that goes by the key. */
   protected onKey(event: KeyboardEvent): void {
-    if (event.key !== ']' || event.metaKey || event.ctrlKey || event.altKey || typing(event.target) || !this.layout.wide()) return;
+    if (event.metaKey || event.ctrlKey || event.defaultPrevented || !this.layout.wide()) return;
+    if (event.altKey ? event.code !== 'BracketRight' || event.shiftKey : event.key !== ']' || typing(event.target)) return;
     event.preventDefault();
     this.toggleDock();
   }

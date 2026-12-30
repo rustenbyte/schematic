@@ -1,17 +1,20 @@
-import { CUSTOM_ELEMENTS_SCHEMA, signal } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
+import { Component, CUSTOM_ELEMENTS_SCHEMA, forwardRef, signal, type Type } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Api, type AppShow, type AppView, type Shown } from '../api';
 import { ContextMenuHost, MenuTrigger } from '../context-menu';
 import { Icon } from '../icon';
 import { Layout } from '../layout';
 import { Live } from '../live';
+import { Workbench } from '../workbench/frame';
 import { Sight } from '../workbench/sight';
 import { Workspace } from '../workspace';
 import type { Mark } from '../../overlay/overlay';
 import { AppPage } from './app-page';
 import type { Markup } from './marks';
+import { Pill } from './pill';
 
 const show: AppShow = {
   chatId: 'c1',
@@ -30,8 +33,8 @@ const view: AppView = { chatId: 'c1', workdir: '/w/c1', servers: [], error: 'No 
  * The App view with what Claude showed on it. The workbench's frame, the docked chat and the dock's tabs are left
  * out: only the card and its options are looked at, with the app's one menu drawn beside them.
  */
-async function mount(send: () => Promise<unknown> = () => Promise.resolve({}), shownNow: AppShow = show) {
-  const api = { app: vi.fn(() => Promise.resolve(view)), send: vi.fn(send), sendMarkup: vi.fn(send) };
+async function mount(send: () => Promise<unknown> = () => Promise.resolve({}), shownNow: AppShow = show, drawn: Type<unknown>[] = [], chat = signal<object>({ id: 'c1', title: 'Cart' }), app: AppView = view) {
+  const api = { app: vi.fn(() => Promise.resolve(app)), send: vi.fn(send), sendMarkup: vi.fn(send) };
   const sight = { publish: vi.fn() };
   const shown = signal<Shown | null>(null);
   TestBed.configureTestingModule({
@@ -39,12 +42,12 @@ async function mount(send: () => Promise<unknown> = () => Promise.resolve({}), s
       provideRouter([]),
       { provide: Api, useValue: api },
       { provide: Live, useValue: { apps: signal(new Map()), shown } },
-      { provide: Workspace, useValue: { project: () => ({ id: 'p1', name: 'Shop', path: '/p/shop' }), chat: () => ({ id: 'c1', title: 'Cart' }), sending: vi.fn() } },
+      { provide: Workspace, useValue: { project: () => ({ id: 'p1', name: 'Shop', path: '/p/shop' }), chat: () => chat(), sending: vi.fn() } },
       { provide: Sight, useValue: sight },
-      { provide: Layout, useValue: { wide: signal(true), desktop: signal(true) } },
+      { provide: Layout, useValue: { wide: signal(true), desktop: signal(true), full: signal(null), bare: signal(false) } },
     ],
   });
-  TestBed.overrideComponent(AppPage, { set: { imports: [Icon, MenuTrigger], schemas: [CUSTOM_ELEMENTS_SCHEMA] } });
+  TestBed.overrideComponent(AppPage, { set: { imports: [NgTemplateOutlet, Icon, MenuTrigger, ...drawn], schemas: [CUSTOM_ELEMENTS_SCHEMA] } });
   const fixture = TestBed.createComponent(AppPage);
   fixture.componentRef.setInput('projectId', 'p1');
   fixture.componentRef.setInput('chatId', 'c1');
@@ -233,5 +236,160 @@ describe('Mark up on the app', () => {
     expect(markup.drafts().length).toBe(1);
     expect(markup.fault()).toBe('Not sent: The hub could not be reached');
     expect(bench.show).toHaveBeenCalledWith('marks');
+  });
+});
+
+/** The workbench as the page asks it: which tab is open over the app, and no more. */
+@Component({
+  selector: 'app-workbench',
+  template: '<ng-content select="[surfaceBar]" /><ng-content />',
+  providers: [{ provide: Workbench, useExisting: forwardRef(() => BenchStub) }],
+})
+class BenchStub {
+  readonly shown = signal<string | null>(null);
+  readonly coverRight = signal(0);
+  readonly show = vi.fn((tab: string) => this.shown.set(tab));
+  readonly toggle = vi.fn((tab: string) => this.shown.set(this.shown() === tab ? null : tab));
+  readonly showSurface = vi.fn();
+}
+
+describe('the app in full screen', () => {
+  type Inner = {
+    full: () => boolean;
+    setFull: (on: boolean) => void;
+    origin: () => string;
+    bench: () => BenchStub;
+    markup: Markup;
+    apply: (show: AppShow) => void;
+    sendMarks: () => Promise<void>;
+    onMessage: (event: MessageEvent) => void;
+    onKey: (event: KeyboardEvent) => void;
+    frame: () => { nativeElement: HTMLIFrameElement } | undefined;
+  };
+  const runs = {
+    ...view,
+    error: null,
+    servers: ['web'],
+    run: { shown: 'web', slot: 4410, problems: [], servers: [{ name: 'web', cwd: '/w/c1', state: 'running', port: 5000, code: null, output: [] }] },
+  } as unknown as AppView;
+  const working = { id: 'c1', title: 'Cart', status: 'busy', asks: [], review: null, sides: [] };
+
+  beforeEach(() => vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} }));
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  /** The page with its pill and its app running, left in full screen before. */
+  const fullScreen = async (send?: () => Promise<unknown>, chat = signal<object>({ ...working, status: 'idle' })) => {
+    localStorage.setItem('ci.full.c1', '1');
+    const mounted = await mount(send, show, [BenchStub, Pill], chat, runs);
+    const inner = mounted.page as unknown as Inner;
+    const frame = inner.frame()!.nativeElement;
+    const told = async (data: object) => {
+      inner.onMessage({ source: frame.contentWindow, origin: inner.origin(), data: { source: 'schematic', ...data } } as unknown as MessageEvent);
+      await mounted.stable();
+    };
+    const element = mounted.fixture.nativeElement as HTMLElement;
+    const pill = () => element.querySelector<HTMLElement>('app-pill');
+    const button = (label: string) => [...(pill()?.querySelectorAll('button') ?? [])].find((one) => one.textContent?.replace(/\s+/g, ' ').trim() === label);
+    return { ...mounted, inner, bench: inner.bench(), told, frame, element, pill, button };
+  };
+
+  it('opens as it was left on this device, leaves with ⌥F, and gives the window back as the page is left', async () => {
+    const { inner, page, pill, stable } = await fullScreen();
+    const layout = TestBed.inject(Layout);
+    expect([inner.full(), layout.full()]).toEqual([true, 'c1']);
+    expect(pill()).not.toBeNull();
+    inner.onKey(new KeyboardEvent('keydown', { code: 'KeyF', key: 'ƒ', altKey: true }));
+    await stable();
+    expect([inner.full(), layout.full(), localStorage.getItem('ci.full.c1')]).toEqual([false, null, null]);
+    expect(pill()).toBeNull();
+
+    inner.setFull(true);
+    expect(localStorage.getItem('ci.full.c1')).toBe('1');
+    page.ngOnDestroy();
+    expect(layout.full()).toBeNull();
+    expect(localStorage.getItem('ci.full.c1')).toBe('1');
+  });
+
+  it('is not another workflow’s', async () => {
+    localStorage.setItem('ci.full.c2', '1');
+    const { page } = await mount(undefined, show, [BenchStub], undefined, runs);
+    expect((page as unknown as Inner).full()).toBe(false);
+  });
+
+  it('says on the pill what Claude does, and that it finished until its chat is opened', async () => {
+    const chat = signal<object>(working);
+    const { button, stable, bench } = await fullScreen(undefined, chat);
+    expect(button('Working')).toBeDefined();
+    chat.set({ ...working, status: 'idle' });
+    await stable();
+    expect(button('Finished')).toBeDefined();
+    button('Finished')!.click();
+    await stable();
+    expect(bench.toggle).toHaveBeenCalledExactlyOnceWith('chat');
+    expect(button('Chat')).toBeDefined();
+    chat.set({ ...working, status: 'busy', asks: ['k'] });
+    await stable();
+    expect(button('Needs you')).toBeDefined();
+  });
+
+  it('keeps the page clear: what is selected in Mark up offers its Properties, and what is sent opens no chat', async () => {
+    const { inner, bench, told, button, stable, api } = await fullScreen();
+    inner.markup.on.set(true);
+    await told({ kind: 'picked', selection: mark.targets, design: {} });
+    expect(bench.show).not.toHaveBeenCalled();
+    button('Properties')!.click();
+    await stable();
+    expect(bench.shown()).toBe('element');
+    inner.markup.add(mark);
+    await inner.sendMarks();
+    expect(api.sendMarkup).toHaveBeenCalledTimes(1);
+    expect(bench.show).not.toHaveBeenCalled();
+  });
+
+  it('opens Marks where the marks were not sent, which says why', async () => {
+    const { inner, bench } = await fullScreen(() => Promise.reject(new Error('The hub could not be reached')));
+    inner.markup.add(mark);
+    await inner.sendMarks();
+    expect(bench.show).toHaveBeenCalledExactlyOnceWith('marks');
+  });
+
+  it('holds what Claude shows in the pill, marked until it is looked at, and never over the app by itself', async () => {
+    const { inner, card, button, pill, stable } = await fullScreen();
+    expect(card()).toBeNull();
+    expect(pill()!.querySelector('.unseen')).not.toBeNull();
+    button('2 options')!.click();
+    await stable();
+    expect(card().textContent).toContain('The button moves');
+    expect(pill()!.querySelector('.unseen')).toBeNull();
+    button('2 options')!.click();
+    inner.apply({ ...show, options: [], at: 8 });
+    await stable();
+    expect(card()).toBeNull();
+    expect(button('Claude’s note')!.querySelector('.unseen')).not.toBeNull();
+  });
+
+  it('answers the ⌥ keys the app’s page passes on as if they were pressed here, and no others', async () => {
+    const { told } = await fullScreen();
+    const heard: string[] = [];
+    const listen = (event: KeyboardEvent) => heard.push(`${event.altKey ? '⌥' : ''}${event.code}`);
+    document.addEventListener('keydown', listen);
+    await told({ kind: 'chord', code: 'BracketRight' });
+    await told({ kind: 'chord', code: 'KeyB' });
+    document.removeEventListener('keydown', listen);
+    expect(heard).toEqual(['⌥BracketRight']);
+  });
+
+  it('gives the app the keyboard back as the dock slides away', async () => {
+    const { bench, frame, stable } = await fullScreen();
+    const focus = vi.spyOn(frame, 'focus');
+    bench.shown.set('chat');
+    await stable();
+    expect(focus).not.toHaveBeenCalled();
+    bench.shown.set(null);
+    await stable();
+    expect(focus).toHaveBeenCalledTimes(1);
   });
 });

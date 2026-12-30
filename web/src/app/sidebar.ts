@@ -335,7 +335,7 @@ export class Sidebar {
     );
   }
 
-  /** ⌘K (Ctrl+K elsewhere) finds a project or chat, showing a folded sidebar first. */
+  /** ⌘K (Ctrl+K elsewhere) finds a project or chat, showing a folded sidebar first, and leaving full screen for it. */
   protected onKey(event: KeyboardEvent): void {
     if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'k') {
       event.preventDefault();
@@ -343,8 +343,9 @@ export class Sidebar {
         this.search().nativeElement.focus();
         this.search().nativeElement.select();
       };
-      if (!this.layout.folded()) return find();
-      this.layout.fold(false);
+      if (!this.layout.folded() && this.layout.full() === null) return find();
+      this.layout.full.set(null);
+      if (this.layout.folded()) this.layout.fold(false);
       afterNextRender(find, { injector: this.injector });
     }
   }

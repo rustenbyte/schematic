@@ -16,6 +16,7 @@ function browser(given: { share?: boolean; crop?: boolean; refuse?: boolean } = 
     navigator: { mediaDevices: given.share === false ? {} : { getDisplayMedia } },
     ...(given.crop === false && given.share !== false ? {} : { CropTarget: { fromElement } }),
     document,
+    requestAnimationFrame: (draw: () => void) => setTimeout(draw),
   } as unknown as Window;
   return { win, stop, cropTo, getDisplayMedia, fromElement };
 }
@@ -47,6 +48,25 @@ describe('capture', () => {
     expect(shared.fromElement).toHaveBeenCalledWith(frame);
     expect(shared.cropTo).toHaveBeenCalled();
     expect(shared.stop).toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  it('has what lies over the app out of sight before the crop, only once the tab is shared, and back whatever happens', async () => {
+    const seen: string[] = [];
+    const bare = (on: boolean) => seen.push(on ? 'bare' : 'back');
+    await expect(capture(document.createElement('iframe'), browser({ refuse: true }).win, bare)).rejects.toMatchObject({ name: 'NotAllowedError' });
+    expect(seen).not.toContain('bare');
+
+    seen.length = 0;
+    const shared = browser();
+    shared.getDisplayMedia.mockImplementationOnce(async () => {
+      seen.push('shared');
+      return { getVideoTracks: () => [{ stop: shared.stop, cropTo: async () => seen.push('cropped') }], getTracks: () => [] } as never;
+    });
+    vi.stubGlobal('MediaStream', class {});
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockRejectedValue(new Error('no video here'));
+    await expect(capture(document.createElement('iframe'), shared.win, bare)).rejects.toThrow(/no video here/);
+    expect(seen).toEqual(['shared', 'bare', 'cropped', 'back']);
     vi.unstubAllGlobals();
   });
 

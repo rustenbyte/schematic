@@ -58,6 +58,9 @@ const ICONS: Record<IconName, readonly string[]> = {
   board: ['M3.5 4.5h17v15h-17z', 'M9.25 4.5v15', 'M14.75 4.5v15', 'M5.5 8h1.75', 'M11 8h1.75', 'M16.5 8h1.75', 'M5.5 11h1.75', 'M11 11h1.75'],
   open: ['M14 4h6v6', 'M20 4l-9 9', 'M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5'],
   gauge: ['M4 20V10', 'M10 20V4', 'M16 20v-7', 'M22 20H2'],
+  /** The view takes the whole window, and gives it back. */
+  expand: ['M14 4h6v6', 'M20 4l-7 7', 'M10 20H4v-6', 'M4 20l7-7'],
+  shrink: ['M19 10h-5V5', 'M14 10l6-6', 'M5 14h5v5', 'M10 14l-6 6'],
   copy: ['M9 9h11v11H9z', 'M5 15H4V4h11v1'],
   archive: ['M3 4h18v4H3z', 'M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8', 'M10 12h4'],
   play: ['M7 4l13 8-13 8z'],
@@ -95,7 +98,8 @@ export type IconName =
   | 'info' | 'x-circle' | 'check-circle' | 'question' | 'folder' | 'branch' | 'chat' | 'thumbs-up' | 'thumbs-down' | 'grid' | 'gauge' | 'copy' | 'archive'
   | 'play' | 'power' | 'stop' | 'pause' | 'logo' | 'panel' | 'sun' | 'moon' | 'monitor' | 'folder-open' | 'code' | 'goto'
   | 'refresh' | 'sheet' | 'open' | 'issue' | 'pull' | 'milestone' | 'board' | 'mic' | 'pointer' | 'sidebar' | 'settings'
-  | 'landscape' | 'portrait' | 'markup' | 'pin' | 'type' | 'pen' | 'arrow' | 'undo' | 'redo' | 'camera' | 'send' | 'lock' | 'paperclip';
+  | 'landscape' | 'portrait' | 'markup' | 'pin' | 'type' | 'pen' | 'arrow' | 'undo' | 'redo' | 'camera' | 'send' | 'lock' | 'paperclip'
+  | 'expand' | 'shrink';
 
 /** Which icon each of Claude's tools gets in a tool row. */
 export function toolIcon(tool: string): IconName {

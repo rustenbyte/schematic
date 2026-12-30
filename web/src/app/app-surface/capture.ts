@@ -43,17 +43,30 @@ async function grab(track: MediaStreamTrack, doc: Document): Promise<ImageBitmap
   return bitmap;
 }
 
+/** Waits until what changed is on the screen: a frame drawn with it, and the next one begun. A tab not drawn waits a moment. */
+function painted(win: Window): Promise<void> {
+  return new Promise((done) => {
+    win.requestAnimationFrame(() => win.requestAnimationFrame(() => done()));
+    setTimeout(done, 300);
+  });
+}
+
 /**
  * Takes a picture of `frame` as it is on the screen, WebP where the browser makes it (else PNG). It asks the person to
- * share this tab first; a refusal, or a browser that cannot, is an error that says so.
+ * share this tab first; a refusal, or a browser that cannot, is an error that says so. The picture is a crop of the tab,
+ * so what lies over the frame would be in it: `bare` puts that out of sight once the tab is shared, and back after.
  */
-export async function capture(frame: HTMLIFrameElement, win: Window = window): Promise<Blob> {
+export async function capture(frame: HTMLIFrameElement, win: Window = window, bare?: (on: boolean) => void): Promise<Blob> {
   if (!canCapture(win)) throw new Error('This browser cannot take a picture of the app: Chrome or Edge on a computer can.');
   const options = { video: { displaySurface: 'browser' }, audio: false, preferCurrentTab: true, selfBrowserSurface: 'include', surfaceSwitching: 'exclude' };
   const stream = await win.navigator.mediaDevices.getDisplayMedia(options as DisplayMediaStreamOptions);
   try {
     const track = stream.getVideoTracks()[0] as CroppableTrack | undefined;
     if (track === undefined || typeof track.cropTo !== 'function') throw new Error('The shared screen cannot be cropped to the app.');
+    if (bare !== undefined) {
+      bare(true);
+      await painted(win);
+    }
     const target = await (win as unknown as { CropTarget: Cropping }).CropTarget.fromElement(frame);
     // Refused for any tab but this one: what is in the picture is the app, and nothing else.
     await track.cropTo(target);
@@ -68,6 +81,7 @@ export async function capture(frame: HTMLIFrameElement, win: Window = window): P
     bitmap.close();
     return await new Promise<Blob>((done, fail) => canvas.toBlob((blob) => (blob === null ? fail(new Error('The picture could not be made.')) : done(blob)), 'image/webp', 0.85));
   } finally {
+    bare?.(false);
     for (const track of stream.getTracks()) track.stop();
   }
 }
