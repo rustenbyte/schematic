@@ -1615,6 +1615,7 @@ export class Chats extends EventEmitter<{
             cacheReadTokens: num(usage.cache_read_input_tokens),
             cacheCreationTokens: num(usage.cache_creation_input_tokens),
             durationMs: num(event.durationMs),
+            agent: event.agentId !== undefined,
           })
         }
         const answer = str(event.answer)

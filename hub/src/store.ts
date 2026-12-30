@@ -68,7 +68,35 @@ export type TurnUsage = {
   cacheReadTokens: number
   cacheCreationTokens: number
   durationMs: number
+  /** Whether a subagent took it, beside the turn that started it. */
+  agent: boolean
 }
+
+/**
+ * What turns add up to. `turns` and `durationMs` leave out subagents', which run within a turn; the tokens are
+ * everyone's. `durationMs` is the time Claude had: what a turn waited for the person's answer is not in it.
+ */
+export type UsageSums = { turns: number; durationMs: number; outputTokens: number }
+
+/** One project's turns on one day (local time) with one model. */
+export type UsageDay = UsageSums & {
+  day: string
+  projectPath: string
+  model: string
+  inputTokens: number
+  cacheReadTokens: number
+  cacheCreationTokens: number
+  agentTurns: number
+  agentOutputTokens: number
+}
+
+/** The turns that started in one hour of one day of the week (0 is Sunday), local time. */
+export type UsageHour = UsageSums & { weekday: number; hour: number }
+
+/** A workflow's turns, its side chats' among them. */
+export type UsageWorkflow = UsageSums & { id: string; title: string; projectPath: string }
+
+export type UsageTotals = UsageSums & { waitedMs: number; workflows: number; accepted: number }
 
 const SCHEMA = `
 create table if not exists chats (
@@ -114,6 +142,8 @@ create table if not exists turns (
   cache_read_tokens integer not null,
   cache_creation_tokens integer not null,
   duration_ms integer not null,
+  agent integer not null default 0,
+  waited_ms integer not null default 0,
   primary key (chat_id, turn_id)
 );
 create table if not exists kv (key text primary key, value text not null);
@@ -145,6 +175,32 @@ create table if not exists works (
 );
 create index if not exists works_chat on works (chat_id, at);
 `
+
+/** Turns in a time and a project (`:since`, `:until`, `:project`; null is every project), and what they add up to. */
+const TURNS = `(select * from turns where at >= :since and at < :until) t
+  join chats c on c.id = t.chat_id and (:project is null or c.project_path = :project)`
+const SUMS = `sum(1 - t.agent) as turns, sum(iif(t.agent, 0, t.duration_ms - t.waited_ms)) as duration_ms, sum(t.output_tokens) as output_tokens`
+/** The workflow a turn counts for: a side chat's is the one it is beside. */
+const WORKFLOW = 'coalesce((select p.id from chats p where p.id = c.parent), c.id)'
+const FOREVER = Number.MAX_SAFE_INTEGER
+
+type Wait = { from: number; to: number | null }
+
+/** How long of a turn some request waited: those that waited at the same time count once. */
+function waitedIn(waits: readonly Wait[], start: number, end: number): number {
+  let waited = 0
+  let counted = start
+  for (const { from, to } of waits) {
+    const until = Math.min(end, to ?? end)
+    waited += Math.max(0, until - Math.max(counted, from))
+    counted = Math.max(counted, until)
+  }
+  return waited
+}
+
+function sumsOf(row: Row): UsageSums {
+  return { turns: Number(row.turns ?? 0), durationMs: Number(row.duration_ms ?? 0), outputTokens: Number(row.output_tokens ?? 0) }
+}
 
 /** Where a chat's work stands at the gate: waiting for the person, accepted (merged), sent back, or presented again. */
 export type WorkState = 'open' | 'accepted' | 'returned' | 'superseded'
@@ -287,6 +343,22 @@ export class Store {
     if (!columns.has('auto')) this.db.exec('alter table chats add column auto integer not null default 0')
     for (const column of ['parent', 'fork_session', 'fork_point']) if (!columns.has(column)) this.db.exec(`alter table chats add column ${column} text`)
     this.db.exec('create index if not exists chats_parent on chats (parent, created_at)')
+    // Turns kept before a subagent's were told apart, and their waiting: their events say whose they were, and the requests.
+    if (!(this.db.prepare('pragma table_info(turns)').all() as Row[]).some((row) => row.name === 'agent')) {
+      this.db.exec(`begin;
+        alter table turns add column agent integer not null default 0;
+        alter table turns add column waited_ms integer not null default 0;
+        update turns set agent = 1 where (chat_id, turn_id) in (
+          select chat_id, json_extract(data, '$.turnId') from events where type = 'turn.end' and json_extract(data, '$.agentId') is not null);`)
+      const set = this.db.prepare('update turns set waited_ms = ? where chat_id = ? and turn_id = ?')
+      const asked = this.db.prepare(`select distinct chat_id from events where type = 'permission.ask'`).all() as Row[]
+      for (const { chat_id: chatId } of asked) {
+        const waits = this.waitsOf(String(chatId))
+        const turns = this.db.prepare('select turn_id, at, duration_ms from turns where chat_id = ? and agent = 0').all(chatId ?? null) as Row[]
+        for (const turn of turns) set.run(waitedIn(waits, Number(turn.at) - Number(turn.duration_ms), Number(turn.at)), chatId ?? null, turn.turn_id ?? null)
+      }
+      this.db.exec('commit')
+    }
   }
 
   close(): void {
@@ -435,11 +507,23 @@ export class Store {
     return rows.map(eventOf)
   }
 
+  /** When a chat's requests waited for the person, oldest first: from each asked to what settled it (null: nothing yet). */
+  private waitsOf(chatId: string): Wait[] {
+    const waits = new Map<unknown, Wait>()
+    for (const { type, at, data } of this.eventsOf(chatId, ['permission.ask', 'permission.answer', 'permission.closed', 'permission.expired'])) {
+      const wait = waits.get(data.askId)
+      if (type === 'permission.ask') waits.set(data.askId, { from: at, to: null })
+      else if (wait !== undefined) wait.to ??= at
+    }
+    return [...waits.values()]
+  }
+
   addTurn(turn: TurnUsage): void {
+    const waited = turn.agent ? 0 : waitedIn(this.waitsOf(turn.chatId), turn.at - turn.durationMs, turn.at)
     this.db
       .prepare(
         `insert or replace into turns (chat_id, turn_id, at, model, input_tokens, output_tokens, cache_read_tokens,
-           cache_creation_tokens, duration_ms) values (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           cache_creation_tokens, duration_ms, agent, waited_ms) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         turn.chatId,
@@ -451,28 +535,83 @@ export class Store {
         turn.cacheReadTokens,
         turn.cacheCreationTokens,
         turn.durationMs,
+        turn.agent ? 1 : 0,
+        waited,
       )
   }
 
-  /** Tokens and turns per day (local time) and project since `since`. */
-  usageByDay(since: number): { day: string; projectPath: string; turns: number; inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheCreationTokens: number }[] {
+  /** The turns since `since`, of one project or all: by day, project and model. */
+  usageByDay(since: number, projectPath: string | null = null): UsageDay[] {
     const rows = this.db
       .prepare(
-        `select date(t.at / 1000, 'unixepoch', 'localtime') as day, c.project_path as project_path, count(*) as turns,
-           sum(t.input_tokens) as input_tokens, sum(t.output_tokens) as output_tokens,
-           sum(t.cache_read_tokens) as cache_read_tokens, sum(t.cache_creation_tokens) as cache_creation_tokens
-         from turns t join chats c on c.id = t.chat_id where t.at >= ? group by day, c.project_path order by day`,
+        `select date(t.at / 1000, 'unixepoch', 'localtime') as day, c.project_path as project_path, t.model as model, ${SUMS},
+           sum(t.input_tokens) as input_tokens, sum(t.cache_read_tokens) as cache_read_tokens,
+           sum(t.cache_creation_tokens) as cache_creation_tokens, sum(t.agent) as agent_turns,
+           sum(iif(t.agent, t.output_tokens, 0)) as agent_output_tokens
+         from ${TURNS} group by day, c.project_path, t.model order by day`,
       )
-      .all(since) as Row[]
+      .all({ since, until: FOREVER, project: projectPath }) as Row[]
     return rows.map((row) => ({
       day: String(row.day),
       projectPath: String(row.project_path),
-      turns: Number(row.turns),
+      model: String(row.model),
+      ...sumsOf(row),
       inputTokens: Number(row.input_tokens),
-      outputTokens: Number(row.output_tokens),
       cacheReadTokens: Number(row.cache_read_tokens),
       cacheCreationTokens: Number(row.cache_creation_tokens),
+      agentTurns: Number(row.agent_turns),
+      agentOutputTokens: Number(row.agent_output_tokens),
     }))
+  }
+
+  /** The same turns by the hour of the week they started in. */
+  usageByHour(since: number, projectPath: string | null = null): UsageHour[] {
+    const start = `(t.at - t.duration_ms) / 1000, 'unixepoch', 'localtime'`
+    const rows = this.db
+      .prepare(
+        `select cast(strftime('%w', ${start}) as integer) as weekday, cast(strftime('%H', ${start}) as integer) as hour, ${SUMS}
+         from ${TURNS} group by weekday, hour order by weekday, hour`,
+      )
+      .all({ since, until: FOREVER, project: projectPath }) as Row[]
+    return rows.map((row) => ({ weekday: Number(row.weekday), hour: Number(row.hour), ...sumsOf(row) }))
+  }
+
+  /** The workflows that took the most: the first `count` by each of the sums, so the page can order them by any. */
+  usageByWorkflow(since: number, projectPath: string | null = null, count = 10): UsageWorkflow[] {
+    const rows = this.db
+      .prepare(
+        `select w.id as id, w.title as title, w.project_path as project_path, ${SUMS}
+         from ${TURNS} join chats w on w.id = ${WORKFLOW} group by w.id`,
+      )
+      .all({ since, until: FOREVER, project: projectPath }) as Row[]
+    const all = rows.map((row) => ({ id: String(row.id), title: String(row.title), projectPath: String(row.project_path), ...sumsOf(row) }))
+    const most = (by: keyof UsageSums) => all.toSorted((a, b) => b[by] - a[by]).slice(0, count)
+    return [...new Set([...most('outputTokens'), ...most('turns'), ...most('durationMs')])]
+  }
+
+  /** What the turns from `since` up to `until` add up to, with the work accepted then. */
+  usageTotals(since: number, until: number, projectPath: string | null = null): UsageTotals {
+    const during = { since, until, project: projectPath }
+    const row = this.db.prepare(`select ${SUMS}, sum(t.waited_ms) as waited_ms, count(distinct ${WORKFLOW}) as workflows from ${TURNS}`).get(during) as Row
+    const accepted = this.db
+      .prepare(
+        `select count(*) as n from works w join chats c on c.id = w.chat_id
+         where w.state = 'accepted' and w.at >= :since and w.at < :until and (:project is null or c.project_path = :project)`,
+      )
+      .get(during) as Row
+    return { ...sumsOf(row), waitedMs: Number(row.waited_ms ?? 0), workflows: Number(row.workflows), accepted: Number(accepted.n) }
+  }
+
+  /** The projects with turns since `since`. */
+  usageProjects(since: number): string[] {
+    const rows = this.db.prepare(`select distinct c.project_path as path from ${TURNS} order by path`).all({ since, until: FOREVER, project: null }) as Row[]
+    return rows.map((row) => String(row.path))
+  }
+
+  /** When the first turn kept ended; null without any. */
+  firstTurnAt(): number | null {
+    const at = (this.db.prepare('select min(at) as at from turns').get() as Row).at
+    return at === null ? null : Number(at)
   }
 
   /** The devices that get notifications: each browser's push subscription. */

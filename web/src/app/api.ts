@@ -212,14 +212,35 @@ export type PluginContents = {
 
 export type Limits = { rateLimits: RateLimit[]; at: number };
 
-export type UsageDay = {
+/** What turns add up to; `turns` and `durationMs` leave out subagents', the tokens are everyone's. `durationMs` has no waiting for the person in it. */
+export type UsageSums = { turns: number; durationMs: number; outputTokens: number };
+
+export type UsageDay = UsageSums & {
   day: string;
   projectPath: string;
-  turns: number;
+  model: string;
   inputTokens: number;
-  outputTokens: number;
   cacheReadTokens: number;
   cacheCreationTokens: number;
+  agentTurns: number;
+  agentOutputTokens: number;
+};
+
+/** The turns that started in one hour of one day of the week (0 is Sunday). */
+export type UsageHour = UsageSums & { weekday: number; hour: number };
+export type UsageWorkflow = UsageSums & { id: string; title: string; projectPath: string };
+export type UsageTotals = UsageSums & { waitedMs: number; workflows: number; accepted: number };
+
+export type UsageReport = {
+  limits: Limits | null;
+  dates: string[];
+  days: UsageDay[];
+  hours: UsageHour[];
+  workflows: UsageWorkflow[];
+  totals: UsageTotals;
+  /** The same number of days before; null where not all of them were kept. */
+  before: UsageTotals | null;
+  projects: string[];
 };
 
 export type TreeEntry = { name: string; kind: 'dir' | 'file'; link?: true; ignored?: true };
@@ -911,8 +932,9 @@ export class Api {
     if (options.at) search.set('at', options.at);
     return this.call<{ matches: GrepMatch[]; truncated?: true }>('GET', `/api/projects/${projectId}/grep?${search}`, undefined, signal);
   }
-  usage(days = 14) {
-    return this.call<{ limits: Limits | null; days: UsageDay[] }>('GET', `/api/usage?days=${days}`);
+  /** The turns of the last days, of one project (by its path) or of all. */
+  usage(days: number, project: string | null = null) {
+    return this.call<UsageReport>('GET', `/api/usage?days=${days}${project === null ? '' : `&project=${encodeURIComponent(project)}`}`);
   }
   /** The hub's key, which a push subscription is made with (VAPID). */
   pushKey() {

@@ -236,7 +236,9 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               Every workflow's chat is an ordinary <code>claude</code> in its own terminal on the Mac, on your own subscription. What you send reaches
               it as if you had typed it there.
             </li>
-            <li><strong>Overview</strong> shows what needs you, the latest workflows and every project. <strong>Usage</strong> shows your subscription limits and tokens per day.</li>
+            <li><strong>Overview</strong> shows what needs you, the latest workflows and every project. <strong>Usage</strong> shows your subscription limits
+              and where they go at this pace, and what the last 7, 30 or 90 days add up to, of every project or one: output, turns and Claude's time by day, model,
+              project, workflow and hour of the week. Point at a day or an hour (on the phone, tap it) to read it out.</li>
             <li>
               The projects are in your own order once you set one: drag a project's card to another place on the Overview, or choose Move earlier or
               Move later in its menu (right-click it, or the menu key), there or in the sidebar. The order is the same everywhere and on every device;

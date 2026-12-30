@@ -149,6 +149,7 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
   - `attachments.ts`: the files the person attaches to a message (a screenshot pasted, a file dropped or picked): kept
     in the chat's `shots/<chat>/attached` folder, which its claude may read by the same rule as markup's pictures, and
     named in the message, a line each (`Attached: <file>`). Its newest 50, gone with the chat.
+  - `usage.ts`: the Usage page's numbers, added up from the store's `turns` (one row a turn, a subagent's marked `agent`).
   - `skills.ts`: the skills the person has and when to use each: the list as running claudes say it (`commands`), a
     project's own by its folder, and a line each (`SKILL_GROUPS`: the moments) that a running session's model writes
     through the plugin (`plainLines`), for new and changed ones only. Descriptions are other people's text: `readLines`
@@ -210,6 +211,9 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
   - `context-menu.ts`: the app's one menu (right-click, the menu key, a ⋯ button); `chat-actions.ts` is a chat's.
   - `pages/skills.ts` and `pages/skills-add.ts`: Skills, what the person has and what they could add, by moment; its
     pure logic in `pages/skills-model.ts`.
+  - `pages/usage.ts`: Usage: the limits, and the turns by day (`usage-chart.ts`), model, project, workflow and hour of the
+    week (`usage-week.ts`); its pure logic in `pages/usage-model.ts`. A model family's colour is `[data-family]` in
+    `styles.css`: chosen to be told apart by colour-blind eyes, so check a new one.
   - `pages/help.ts`: the in-app help, for the person using the app. Change it with any feature or key it describes:
     its `SHORTCUTS` must list every key the app answers.
   - `workbench/*`: the frame every page in the middle is built on (`frame.ts`): a view in the middle with the dock
