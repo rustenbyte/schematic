@@ -770,12 +770,16 @@ export class Api {
   send(id: string, text: string, spoken = false, files: readonly string[] = []) {
     return this.call<Chat>('POST', `/api/chats/${id}/send`, { text, ...(spoken ? { spoken } : {}), ...(files.length > 0 ? { files } : {}) });
   }
-  /** Attaches a file to the chat, for a message to name: the hub keeps it where the chat's Claude may read it. */
+  /**
+   * Attaches a file to the chat, for a message to name: the hub keeps it where the chat's Claude may read it. Its bytes
+   * are read here and go past Angular's service worker: a worker is handed a picked file by reference, which a phone's
+   * may not be able to read, and it answers any failure with a bare 504.
+   */
   async attach(id: string, file: Blob, name: string): Promise<Attached> {
-    const response = await fetch(`/api/chats/${id}/attached?name=${encodeURIComponent(name)}`, {
+    const response = await fetch(`/api/chats/${id}/attached?name=${encodeURIComponent(name)}&ngsw-bypass=1`, {
       method: 'POST',
       headers: { 'content-type': 'application/octet-stream', 'x-ci': '1' },
-      body: file,
+      body: await file.arrayBuffer(),
     });
     const text = await response.text();
     const parsed = (text ? JSON.parse(text) : null) as (Attached & { error?: string }) | null;
