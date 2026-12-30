@@ -1,6 +1,7 @@
 import { afterNextRender, ChangeDetectionStrategy, Component, computed, Directive, ElementRef, inject, Injector, input, output, signal, type Signal } from '@angular/core';
 import type { Chat } from '../api';
 import { ChatActions } from '../chat-actions';
+import { isDone } from '../format';
 import { Icon } from '../icon';
 import { isTyping } from '../keys';
 
@@ -68,6 +69,44 @@ export class Picking {
   clear(): void {
     this.picked.set(new Set());
     this.last = null;
+  }
+}
+
+/** Archives every workflow of a list that is done, once confirmed: beside `Select`, and only there while one is. */
+@Component({
+  selector: 'app-archive-done',
+  imports: [Icon],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    @if (done().length) {
+      <button type="button" class="btn small" [disabled]="busy()" (click)="archive()" title="Archive the workflows whose work is accepted">
+        <app-icon name="archive" [size]="14" /> {{ busy() ? 'Archiving…' : 'Archive ' + done().length + ' done' }}
+      </button>
+    }
+  `,
+  styles: `
+    :host { display: contents; }
+    .btn { padding: 0 10px; white-space: nowrap; }
+  `,
+})
+export class ArchiveDone {
+  readonly chats = input.required<readonly Chat[]>();
+  /** Why some could not be archived; empty as it starts again. */
+  readonly failed = output<string>();
+  private readonly actions = inject(ChatActions);
+  protected readonly busy = signal(false);
+  protected readonly done = computed(() => this.chats().filter(isDone));
+
+  protected async archive(): Promise<void> {
+    this.busy.set(true);
+    this.failed.emit('');
+    try {
+      await this.actions.archiveMany(this.done());
+    } catch (error) {
+      this.failed.emit((error as Error).message);
+    } finally {
+      this.busy.set(false);
+    }
   }
 }
 

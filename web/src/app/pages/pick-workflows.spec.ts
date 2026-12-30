@@ -85,9 +85,9 @@ describe('what archiving asks', () => {
 });
 
 describe('Select, in the phone’s Workflows', () => {
-  async function mount(archiveMany: (ids: string[]) => Promise<unknown>) {
+  async function mount(archiveMany: (ids: string[]) => Promise<unknown>, list = [chat('a'), chat('b'), chat('c')]) {
     vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => undefined }));
-    const chats = signal([chat('a'), chat('b'), chat('c')]);
+    const chats = signal(list);
     const live = { remember: (gone: Chat) => chats.update((all) => all.filter((one) => one.id !== gone.id)), limits: signal(null) };
     const workspace = { chats, projects: signal([]), project: () => undefined, starting: signal(null), error: signal(''), ready: signal(true), refresh: async () => undefined };
     TestBed.configureTestingModule({
@@ -128,6 +128,28 @@ describe('Select, in the phone’s Workflows', () => {
     await click(button('Archive 2'));
     expect(archiveMany).toHaveBeenCalledWith(['a', 'c']);
     expect([...element.querySelectorAll('a.row .name')].map((name) => name.textContent)).toEqual(['Work b']);
+  });
+
+  it('archives every one that is done at once, and offers it only while one is', async () => {
+    const archiveMany = vi.fn(async (asked: string[]) => ({ archived: asked.slice(0, 1).map((id) => chat(id, { archived: true })), failed: asked.slice(1).map((id) => ({ id, error: 'tmux did not answer' })) }));
+    const working = [{ id: 's', title: 'Side', status: 'busy', phase: 'working', waiting: false, updatedAt: 0, closed: false }] as unknown as NonNullable<Chat['sides']>;
+    const { element, button, click } = await mount(archiveMany, [
+      chat('a', { phase: 'done' }),
+      chat('b', { phase: 'answered' }),
+      chat('c', { phase: 'done', status: 'stopped' }),
+      // Accepted, but Claude still works in a side chat of it.
+      chat('d', { phase: 'done', sides: working }),
+    ]);
+    vi.stubGlobal('confirm', vi.fn(() => false));
+    await click(button('Archive 2 done'));
+    expect(archiveMany).not.toHaveBeenCalled();
+    vi.stubGlobal('confirm', vi.fn(() => true));
+    await click(button('Archive 2 done'));
+    expect(archiveMany).toHaveBeenCalledWith(['a', 'c']);
+    expect(element.querySelector('[role=alert]')?.textContent?.trim()).toBe('Not archived: "Work c". tmux did not answer');
+    await click(button('Archive 1 done'));
+    expect(element.querySelector('[role=alert]')).toBeNull();
+    expect(button('Archive 1 done')).toBeUndefined();
   });
 
   it('keeps what could not be archived ticked, and says why', async () => {

@@ -195,7 +195,8 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
     that rail and "after …" as the lists show them. Nothing of a chain is anywhere else in the app: its steps are
     workflows as any.
   - `pages/pick-workflows.ts`: Select, over a project's workflows and the phone's Workflows: ticking rows (`Picking`) and
-    the bar that archives them together (`POST /api/chats/archive`; what it asks first is in `chat-actions.ts`).
+    the bar that archives them together (`POST /api/chats/archive`; what it asks first is in `chat-actions.ts`). `ArchiveDone`, beside Select:
+    every one that is done (`isDone` in `format.ts`) at once.
   - `pages/chat.ts`: the chat view.
   - `chat/*`: the chat's parts.
   - `files/*` and `pages/files.ts`: the code browser (tree, viewer, ⌘P, search), also the chat's Files panel.

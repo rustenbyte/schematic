@@ -324,8 +324,9 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               it or sending it a message brings it back.
             </li>
             <li>
-              To archive several at once, press <strong>Select</strong> over the workflows on the project's page (on a phone, in Workflows too, for
-              every project), tick them and press <strong>Archive</strong>. It asks first, and names those with work you have not accepted, a
+              Over the workflows on the project's page (on a phone, in Workflows too, for every project), <strong>Archive … done</strong> archives
+              every one that says Done, whose work you accepted; the button shows how many. To archive others together, press
+              <strong>Select</strong>, tick them and press <strong>Archive</strong>. Both ask first, and Select names those with work you have not accepted, a
               question for you, or Claude still at work.
             </li>
             <li>

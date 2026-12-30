@@ -16,7 +16,7 @@ import { workflowLink } from '../workbench/views';
 import { Chains } from './chains';
 import { FilesPage } from './files';
 import { NewChain } from './new-chain';
-import { PickBar, Picking, PickRow, RowOf } from './pick-workflows';
+import { ArchiveDone, PickBar, Picking, PickRow, RowOf } from './pick-workflows';
 
 /**
  * A project (`/p/:projectId`, `…/app`, `…/schema`, `…/files`, `…/github`): its workflows and their chains, its own app
@@ -25,7 +25,7 @@ import { PickBar, Picking, PickRow, RowOf } from './pick-workflows';
  */
 @Component({
   selector: 'app-project',
-  imports: [RouterLink, Limits, Icon, Workbench, AppPage, MapPage, FilesPage, GitHubPage, Chains, NewChain, NgTemplateOutlet, PickBar, PickRow, RowOf],
+  imports: [RouterLink, Limits, Icon, Workbench, AppPage, MapPage, FilesPage, GitHubPage, Chains, NewChain, NgTemplateOutlet, ArchiveDone, PickBar, PickRow, RowOf],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @switch (view()) {
@@ -83,7 +83,10 @@ import { PickBar, Picking, PickRow, RowOf } from './pick-workflows';
                   </div>
                   <span class="n">{{ shown().length }} {{ shown().length === 1 ? 'workflow' : 'workflows' }}</span>
                   @if (!archived() && shown().length) {
-                    <button type="button" class="btn small select" (click)="picking.start()" title="Select workflows to archive together">Select</button>
+                    <span class="tidy">
+                      <app-archive-done [chats]="shown()" (failed)="error.set($event)" />
+                      <button type="button" class="btn small select" (click)="picking.start()" title="Select workflows to archive together">Select</button>
+                    </span>
                   }
                 </div>
               }
@@ -163,7 +166,9 @@ import { PickBar, Picking, PickRow, RowOf } from './pick-workflows';
     @media (max-width: 640px) { .page-head { flex-wrap: wrap; } .starts { width: 100%; } .starts .btn { flex: 1; } .page-head .folder { display: none; } }
     .toolbar { display: flex; align-items: center; gap: var(--s3); margin-bottom: var(--s3); }
     .toolbar .n { font-size: var(--fs-sm); color: var(--faint); }
-    .toolbar .select { margin-left: auto; padding: 0 10px; }
+    .toolbar .tidy { display: flex; gap: var(--s2); margin-left: auto; }
+    .toolbar .select { padding: 0 10px; }
+    @media (max-width: 640px) { .toolbar { flex-wrap: wrap; } }
     .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
     .name { font-size: var(--fs-md); font-weight: 550; color: var(--text-strong); }
     .meta { font-size: var(--fs-sm); color: var(--muted); }
