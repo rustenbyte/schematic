@@ -295,7 +295,8 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               Each step of a chain starts on its branch as it stands, in auto mode, told its brief (a package: do its issue as it says), what the steps
               before it did and which run beside it. Its questions take the option Claude recommends and its plan is approved; its work is accepted
               once its pull request's checks pass, one step at a time, and the package's issue closes as it is merged; the milestone is yours to
-              close, once the branch is released. A step whose branch lacks what went in beside it merges that in and checks
+              close, once the branch is released. Where the repository runs no checks it is accepted at once; where it does and none have started,
+              the step says <strong>Accepted in about a minute</strong>, and goes in then unless some start. A step whose branch lacks what went in beside it merges that in and checks
               again first; failing checks or conflicts go back to it. A step that waits on what it runs in the background, a long gate say, is woken
               by it, and the chain waits.
             </li>

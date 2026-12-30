@@ -353,7 +353,9 @@ if (args[0] === 'engine') {
  * A stand-in for gh's pull requests, over a git remote on disk (`remote`, a bare repository): the pull requests are
  * those `pulls.json` in `dir` lists (`[{number, branch, into, title, draft?, mergeable?, checks?}]`), their branch's
  * head read from the remote. Merging (`api -X PUT …/pulls/N/merge`) merges for real: a merge commit pushed to the
- * remote's `into`, refused when `sha` is not the branch's head. Each call goes to `gh.log` in `dir`, one JSON line.
+ * remote's `into`, refused when `sha` is not the branch's head. Whether checks may come is read from the remote too: its
+ * `.github/workflows`, the check `suites` a listed pull request has, and the checks of those merged. Each call goes to
+ * `gh.log` in `dir`, one JSON line.
  */
 export async function fakePullGh(dir: string, remote: string): Promise<string> {
   const path = join(dir, standIn('gh'))
@@ -415,6 +417,14 @@ if (/markPullRequestReadyForReview/.test(query)) {
   for (const pull of pulls) if ('PR_' + pull.number === vars.id) pull.draft = false
   save()
   process.stdout.write(JSON.stringify({ data: { markPullRequestReadyForReview: { pullRequest: { id: vars.id } } } }))
+} else if (/checkSuites/.test(query)) {
+  log({ kind: 'runsChecks', ...vars })
+  const at = (expression) => { try { git('-C', remote, 'rev-parse', '--verify', '-q', expression); return { __typename: 'Tree' } } catch { return null } }
+  const nodes = pulls.filter((pull) => pull.state === 'MERGED' && 'refs/heads/' + pull.into === vars.into).map((pull) => ({ statusCheckRollup: pull.checks ? { state: pull.checks } : null }))
+  const suites = pulls.find((pull) => headOf(pull.branch) === vars.head)?.suites ?? 0
+  process.stdout.write(JSON.stringify({ data: { repository: {
+    head: { checkSuites: { totalCount: suites } }, into: at(vars.into) && { target: { history: { nodes } } }, headFlows: at(vars.headFlows), intoFlows: at(vars.intoFlows),
+  } } }))
 } else if (/pullRequests\\(headRefName/.test(query)) {
   log({ kind: 'pullFor', ...vars })
   const nodes = pulls.filter((pull) => pull.branch === vars.branch && (pull.state ?? 'OPEN') === 'OPEN').map(raw)

@@ -28,6 +28,7 @@ export function stepStatus(step: Pick<ChainStep, 'state' | 'accepted'>, chain: C
     paused: { label: 'Paused here', dot: 'waiting' },
     asking: { label: 'Needs you', dot: 'waiting' },
     presented: { label: 'Waiting on its checks', dot: 'busy' },
+    due: { label: 'Accepted in about a minute', dot: 'busy' },
     accepted: { label: step.accepted === null ? 'Accepted' : `Accepted #${step.accepted.pull}`, dot: 'idle' },
     dropped: { label: 'Dropped', dot: '' },
   };
