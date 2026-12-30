@@ -288,13 +288,17 @@ the steps after it. While the chain runs, the step's `AskUserQuestion` is answer
 `(Recommended)`, or the first, and its `ExitPlanMode` approved; any other request waits for the person, who is notified,
 and its turns notify nobody.
 
-Work a step presents is accepted (as `…/works/:work/accept`), one step at a time, once its pull request is open, mergeable
-and its checks pass, or there are none after 90 seconds, and its head has the merge commit of every step accepted that it
-does not come after (`git merge-base --is-ancestor`). Lacking one, it is sent back (as `…/return`) to merge `base` in,
-check the two together and present it again: once for each merge, which counts as no failure. Failing checks, conflicts, a
-branch moved with Claude at rest, and a merge it was told of and still lacks are sent back three times at most. A step
-whose turn ends on what it left running (`turn.end`'s `waits`: a gate in the background, say) is woken by it, and the
-chain waits; the idle stop leaves that step running.
+Work a step presents is accepted (as `…/works/:work/accept`), one step at a time, once its pull request is open,
+mergeable and its checks pass, and its head has the merge commit of every step accepted that it does not come after
+(`git merge-base --is-ancestor`). One without checks is accepted after 90 seconds, as they may not have started yet; or,
+where the repository runs none, once the step's turn ends: neither the pull request's head nor `base` has
+`.github/workflows`, no app of GitHub's has a check suite on that head, and none of the last 10 commits of `base` had
+checks (GitHub is asked at each look; where it does not answer, the 90 seconds hold). Until then the step reads as
+`due`. Lacking a merge, it is sent back (as `…/return`) to merge `base` in, check the two together and present it again:
+once for each merge, which counts as no failure. Failing checks, conflicts, a branch moved with Claude at rest, and a
+merge it was told of and still lacks are sent back three times at most. A step whose turn ends on what it left running
+(`turn.end`'s `waits`: a gate in the background, say) is woken by it, and the chain waits; the idle stop leaves that
+step running.
 
 A step whose turn ends without its work and with nothing left running, or that waited two hours on what it left running
 with nothing waking it, a pull request closed, a failed accept or a step that cannot start pause that step with a
@@ -395,7 +399,7 @@ All routes live under `/api`. Every request that changes something needs `X-CI: 
 | `GET /api/chats/:id/works/:work` | where the work's pull request stands now: `{state: open\|closed\|merged, checks: passing\|failing\|running\|none, mergeable: yes\|conflicts\|unknown, draft, moved}` |
 | `POST /api/chats/:id/works/:work/accept` | `{}`: accepts the open work, answering the chat (below) |
 | `POST /api/chats/:id/works/:work/return` | `{note}` (required): sends it back, typing `Not accepted yet: <note>` into the chat as the person's message |
-| `GET /api/projects/:id/chains[?archived=1]` | the project's chains, newest first, without those archived; or those alone: `{id, projectId, chatId, title, goal, base, state: draft\|running\|paused\|done\|stopped, atOnce, steps: [{title, brief, issue?, after: [number], chatId, accepted: {pull, summary, merged}\|null, returned, told, reason, state: waiting\|working\|asking\|presented\|paused\|accepted\|dropped}], archived, at}` (`chatId`: the workflow that drafted it, null for a milestone's; `issue`: the issue a milestone's step does; `after`: the steps it comes after, by number; `atOnce`: how many run at the same time, at most; `reason`: why the step paused by itself; `told`: the steps accepted beside it that it was told to merge in) |
+| `GET /api/projects/:id/chains[?archived=1]` | the project's chains, newest first, without those archived; or those alone: `{id, projectId, chatId, title, goal, base, state: draft\|running\|paused\|done\|stopped, atOnce, steps: [{title, brief, issue?, after: [number], chatId, accepted: {pull, summary, merged}\|null, returned, told, reason, state: waiting\|working\|asking\|presented\|due\|paused\|accepted\|dropped}], archived, at}` (`chatId`: the workflow that drafted it, null for a milestone's; `issue`: the issue a milestone's step does; `after`: the steps it comes after, by number; `atOnce`: how many run at the same time, at most; `due`: presented without checks, accepted shortly unless some start; `reason`: why the step paused by itself; `told`: the steps accepted beside it that it was told to merge in) |
 | `GET /api/projects/:id/chains/milestones/:number` | New chain: `{milestone: {number, title}, packages: [{number, name, title, url, labels, after: [{number, name, open}], says, picked}]}`, the milestone's open issues (of its first 100) in order: each after the issues of the milestone it names on a line `After:`, `Depends on:`, `Blocked by:` or `Requires:` (by `#12` or by their `name`, the first word of their title where that is one, as `m3.2-b3`; not those the line says it goes before, nor its own parts that "wait for" one) or GitHub's issue dependencies name; `After: every other package` is all open ones offered but those after it. `says`: whether it says so at all, `After: nothing` included; one that does not is put after the step before it; of those ready, the one with the longest line after it first, then the one after the issue before it, then by name. `picked`: offered, where no `question` label and, where the milestone names its issues so, a name |
 | `POST /api/projects/:id/chains` | New chain: `{milestone, steps: [{issue, after?: [issue]}], atOnce?, base}`: the milestone's issues, read again, each open and of it, as the steps in that order (title: the issue's; brief: do issue #N as it says), each after the issues named, which stand before it (without `after`, the one before it), at most `atOnce` at the same time (1 to 6; 3), onto `base` (checked as `chain_plan`'s), running at once; the goal is the milestone's description. Refused while a chain runs or is paused onto that branch in the project. Answers the chain as listed above |
 | `PATCH /api/chains/:id` | `{title?, goal?, steps?: [{title, brief, after?}], atOnce?}`: a draft's changes; of a chain running or paused, `atOnce` alone. Answers the chain |

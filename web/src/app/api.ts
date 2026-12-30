@@ -504,8 +504,11 @@ export type Answer = { allow: boolean; always?: boolean; answers?: string[]; mes
  */
 export type ChainState = 'draft' | 'running' | 'paused' | 'done' | 'stopped';
 export type ChainAction = 'start' | 'pause' | 'resume' | 'stop' | 'archive' | 'restore' | 'discard';
-/** Where a step stands: not started, at work, asking the person, its work presented, paused by itself, accepted, or left out. */
-export type ChainStepState = 'waiting' | 'working' | 'asking' | 'presented' | 'paused' | 'accepted' | 'dropped';
+/**
+ * Where a step stands: not started, at work, asking the person, its work presented, presented without checks and accepted
+ * shortly unless some start (`due`), paused by itself, accepted, or left out.
+ */
+export type ChainStepState = 'waiting' | 'working' | 'asking' | 'presented' | 'due' | 'paused' | 'accepted' | 'dropped';
 export type ChainStep = {
   title: string;
   brief: string;

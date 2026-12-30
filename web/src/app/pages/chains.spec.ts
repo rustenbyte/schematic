@@ -27,6 +27,7 @@ describe('a chain’s words', () => {
     expect(stepStatus({ state: 'accepted', accepted: { pull: 7, summary: '' } }).label).toBe('Accepted #7');
     expect(stepStatus({ state: 'asking', accepted: null })).toEqual({ label: 'Needs you', dot: 'waiting' });
     expect(stepStatus({ state: 'presented', accepted: null }).label).toBe('Waiting on its checks');
+    expect(stepStatus({ state: 'due', accepted: null })).toEqual({ label: 'Accepted in about a minute', dot: 'busy' });
     expect(stepStatus({ state: 'working', accepted: null }, 'paused')).toEqual({ label: 'Paused', dot: 'waiting' });
     expect(stepStatus({ state: 'paused', accepted: null })).toEqual({ label: 'Paused here', dot: 'waiting' });
     expect(stepStatus({ state: 'waiting', accepted: null }, 'running', [2, 3]).label).toBe('After 2 and 3');
