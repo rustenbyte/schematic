@@ -27,6 +27,7 @@ import type { ChatEvent, Store } from './store.ts'
 import { SPEECH_LIMIT, type Speech } from './speech.ts'
 import type { ShowEvent, Surfaces } from './surfaces.ts'
 import { Skills } from './skills.ts'
+import { usageReport } from './usage.ts'
 
 /** When this hub started: Reload newest knows the hub launchd starts again by another. */
 const STARTED = Math.round(performance.timeOrigin)
@@ -697,9 +698,10 @@ export class Web {
       return { ...(await this.live.refresh()), started: STARTED }
     })
     this.route('GET', '/api/usage', async (context) => {
-      const days = Math.min(90, Math.max(1, Number(context.url.searchParams.get('days') ?? 14)))
-      const since = Date.now() - days * 86_400_000
-      return { limits: chats.limits(), days: this.store.usageByDay(since) }
+      const asked = Math.round(Number(context.url.searchParams.get('days') ?? 14))
+      const days = Math.min(90, Math.max(1, Number.isNaN(asked) ? 14 : asked))
+      const project = context.url.searchParams.get('project') || null
+      return { limits: chats.limits(), ...usageReport(this.store, days, project) }
     })
   }
 

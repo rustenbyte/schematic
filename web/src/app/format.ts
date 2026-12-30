@@ -22,6 +22,7 @@ export function until(iso: string | undefined, now = Date.now()): string {
 }
 
 export function tokens(count: number): string {
+  if (count >= 1_000_000_000) return `${(count / 1_000_000_000).toFixed(1)}B`;
   if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(1)}M`;
   if (count >= 1000) return `${(count / 1000).toFixed(1)}k`;
   return String(count);
@@ -29,6 +30,15 @@ export function tokens(count: number): string {
 
 export function seconds(ms: number): string {
   return ms < 60_000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`;
+}
+
+/** A long time, by the minute: `<1 min`, `42 min`, `3 h 5 min`, `186 h`. */
+export function hours(ms: number): string {
+  const minutes = Math.round(ms / 60_000);
+  if (minutes === 0 && ms > 0) return '<1 min';
+  if (minutes < 60) return `${minutes} min`;
+  if (minutes >= 6000) return `${Math.round(minutes / 60).toLocaleString('en')} h`;
+  return minutes % 60 === 0 ? `${minutes / 60} h` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
 
 /** A line of markdown as plain text, for a list. */

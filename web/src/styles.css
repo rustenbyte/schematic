@@ -784,6 +784,27 @@ textarea::placeholder {
   color: var(--faint);
 }
 
+/* A model family's mark in Usage: each keeps its colour, told apart by colour-blind eyes too, in both themes. */
+[data-family] {
+  background: var(--faint);
+}
+
+[data-family='Opus'] {
+  background: light-dark(#257de0, #338ced);
+}
+
+[data-family='Sonnet'] {
+  background: light-dark(#f47230, #e76624);
+}
+
+[data-family='Haiku'] {
+  background: light-dark(#00b894, #00a888);
+}
+
+[data-family='Fable'] {
+  background: light-dark(#f2a600, #d28e05);
+}
+
 /* A search box with its icon inside. */
 .search-box {
   position: relative;

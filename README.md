@@ -3,7 +3,8 @@
 A private web app for Claude Code on your own Mac, for the desktop and the phone. It has projects, each with a schema
 of its architecture (a map of it, drawn) and several separate workflows: a chat with Claude in a worktree and branch of
 its own, with its own running app. Replies stream in, each edit shows as a diff, and permission requests are
-answered with a tap. Slash commands such as `/clear` work, and the app shows your usage and subscription limits.
+answered with a tap. Slash commands such as `/clear` work, and the app shows your subscription limits
+and your usage by day, model, project, workflow and hour.
 
 It is made for the Mac, which this page describes. It also runs on [Windows](#on-windows), for the desktop.
 
