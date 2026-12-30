@@ -1,5 +1,5 @@
 import { NgTemplateOutlet } from '@angular/common';
-import { ChangeDetectionStrategy, Component, computed, effect, inject, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { ContextMenu, type MenuEntry } from '../context-menu';
 import { ago, needsYou, plain, stateOf, waitsFor } from '../format';
@@ -8,7 +8,7 @@ import { Layout } from '../layout';
 import { Limits } from '../limits';
 import { SidebarToggle } from '../sidebar-toggle';
 import { Workspace } from '../workspace';
-import { PickBar, Picking, PickRow, RowOf } from './pick-workflows';
+import { ArchiveDone, PickBar, Picking, PickRow, RowOf } from './pick-workflows';
 import { ProjectList } from './projects';
 
 /**
@@ -17,7 +17,7 @@ import { ProjectList } from './projects';
  */
 @Component({
   selector: 'app-overview',
-  imports: [RouterLink, Limits, Icon, SidebarToggle, ProjectList, NgTemplateOutlet, PickBar, PickRow, RowOf],
+  imports: [RouterLink, Limits, Icon, SidebarToggle, ProjectList, NgTemplateOutlet, ArchiveDone, PickBar, PickRow, RowOf],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <header class="topbar">
@@ -70,7 +70,13 @@ import { ProjectList } from './projects';
               }
             </button>
           }
+          @if (!layout.wide()) {
+            <app-archive-done [chats]="workflows()" (failed)="error.set($event)" />
+          }
         </div>
+        @if (error()) {
+          <p class="error" role="alert"><app-icon name="x-circle" [size]="15" /> {{ error() }}</p>
+        }
       }
       @if (workflows().length) {
         <div class="rows">
@@ -117,7 +123,7 @@ import { ProjectList } from './projects';
     .mark { display: inline-flex; flex: none; }
     .brand .title { font-weight: 760; font-stretch: expanded; letter-spacing: -0.015em; }
     .section-title app-icon { color: var(--waiting); }
-    .workflows-head { display: flex; align-items: center; gap: var(--s3); margin: var(--s8) 0 var(--s3); }
+    .workflows-head { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: var(--s3); margin: var(--s8) 0 var(--s3); }
     .workflows-head:first-child { margin-top: 0; }
     .workflows-head .section-title { flex: 1; margin: 0; }
     .select { padding: 0 10px; }
@@ -146,6 +152,8 @@ export class OverviewPage {
   protected readonly workspace = inject(Workspace);
   protected readonly layout = inject(Layout);
   private readonly menu = inject(ContextMenu);
+  /** Why some of the done workflows could not be archived. */
+  protected readonly error = signal('');
   protected readonly ago = ago;
   protected readonly plain = plain;
   protected readonly stateOf = stateOf;

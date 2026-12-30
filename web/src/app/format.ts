@@ -131,6 +131,11 @@ export function stateOf(chat: Pick<Chat, 'status' | 'phase' | 'asks' | 'asking' 
   return PHASES[phase];
 }
 
+/** Whether a workflow is done: its work accepted, nothing asked since, and nothing going on in its side chats. */
+export function isDone(chat: Parameters<typeof stateOf>[0]): boolean {
+  return stateOf(chat) === PHASES.done;
+}
+
 /** Where a side chat stands; one closed is archived. */
 export function sideState(side: Side): State {
   if (side.closed) return { label: 'Archived', dot: 'stopped', title: 'Archived: a message brings it back' };
