@@ -3,7 +3,7 @@ import { ChangeDetectionStrategy, Component, computed, effect, inject, input, si
 import { Router, RouterLink } from '@angular/router';
 import { Api, type Chat } from '../api';
 import { AppPage } from '../app-surface/app-page';
-import { ago, asksYou, needsYou, plain, STATUS_LABEL } from '../format';
+import { ago, needsYou, plain, stateOf } from '../format';
 import { Icon } from '../icon';
 import { Layout } from '../layout';
 import { Limits } from '../limits';
@@ -126,16 +126,17 @@ import { PickBar, Picking, PickRow, RowOf } from './pick-workflows';
       }
     }
     <ng-template #row appRowOf let-chat>
-      <span class="dot" [class]="chat.status" [class.waiting]="asksYou(chat)"></span>
+      @let state = stateOf(chat);
+      <span class="dot" [class]="state.dot"></span>
       <span class="grow">
         <span class="name ellipsis">{{ chat.title || 'New workflow' }}</span>
         <span class="meta ellipsis">{{ plain(chat.lastText) || 'Nothing said yet' }}</span>
       </span>
       <span class="side">
         @if (needsYou(chat)) {
-          <span class="badge waiting">Needs you</span>
+          <span class="badge waiting" [title]="state.title">{{ state.label }}</span>
         } @else {
-          <span class="state" [class]="chat.status">{{ label[chat.status] }}</span>
+          <span class="state" [class]="state.dot" [title]="state.title">{{ state.label }}</span>
         }
         @if (appRunning(chat.id)) {
           <span class="app-on"><app-icon name="monitor" [size]="12" /> App running</span>
@@ -168,7 +169,8 @@ import { PickBar, Picking, PickRow, RowOf } from './pick-workflows';
     .meta { font-size: var(--fs-sm); color: var(--muted); }
     .side { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex: none; font-size: var(--fs-sm); }
     .state { color: var(--muted); }
-    .state.busy, .state.starting { color: var(--accent); }
+    .state.busy, .state.starting, .state.background { color: var(--accent); }
+    .state.failed { color: var(--danger); }
     .state.idle { color: var(--idle); }
     .when { color: var(--faint); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
     .empty-state .btn { margin-top: var(--s3); }
@@ -189,10 +191,9 @@ export class ProjectPage {
   protected readonly addingChain = signal(false);
   protected readonly chains = viewChild(Chains);
   protected readonly error = signal('');
-  protected readonly label = STATUS_LABEL;
   protected readonly ago = ago;
   protected readonly plain = plain;
-  protected readonly asksYou = asksYou;
+  protected readonly stateOf = stateOf;
   protected readonly needsYou = needsYou;
 
   private readonly live = inject(Live);

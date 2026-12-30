@@ -1,6 +1,6 @@
 import type { Box, FromOverlay, Mark, MarkChanges, MarkupKey, OverlayComponent, OverlaySelection, Swatch } from '../../overlay/overlay';
 import type { AppRun, AppServer, AppShow, AppView, Chat, MapElement, MapShow } from '../api';
-import { needsYou, STATUS_LABEL, waitsFor } from '../format';
+import { needsYou, stateOf, waitsFor } from '../format';
 
 /** The letters Claude's options go by. */
 export const LETTERS = 'ABCD';
@@ -288,10 +288,12 @@ export function fullKey(of: string): string {
  */
 export function pillState(chats: readonly Chat[], talking: string | null, finished: boolean): { label: string; dot: string; title: string } | null {
   const asking = chats.find(needsYou);
-  if (asking !== undefined) return { label: 'Needs you', dot: 'waiting', title: chats.length > 1 ? `“${asking.title}”: ${waitsFor(asking)}` : waitsFor(asking) };
-  const status = chats.find((chat) => chat.id === talking)?.status;
-  if (status === 'busy' || status === 'starting') return { label: STATUS_LABEL[status], dot: status, title: 'Claude works' };
-  return finished ? { label: 'Finished', dot: 'idle', title: 'Claude finished: see its answer' } : null;
+  if (asking !== undefined) return { ...stateOf(asking), title: chats.length > 1 ? `“${asking.title}”: ${waitsFor(asking)}` : waitsFor(asking) };
+  const talked = chats.find((chat) => chat.id === talking);
+  if (talked === undefined) return null;
+  const state = stateOf(talked);
+  if (state.dot === 'busy' || state.dot === 'starting') return state;
+  return finished ? state : null;
 }
 
 /** Whether any of an app's servers is still at work: installing, starting or running. */

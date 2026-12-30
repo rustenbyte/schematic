@@ -195,7 +195,7 @@ const FIRST_EVENTS = 800;
                 />
               } @else if (item.kind === 'end') {
                 <div class="end" [class.stopped]="item.reason === 'aborted'" [attr.data-anchor]="item.key" [attr.data-item]="item.key">
-                  <app-icon [name]="item.reason === 'aborted' ? 'stop' : 'check'" [size]="12" [stroke]="2.2" />
+                  <app-icon [name]="item.reason === 'aborted' ? 'stop' : item.reason === 'answer' ? 'check' : 'x-circle'" [size]="12" [stroke]="2.2" />
                   {{ endLabel(item) }}
                   @if (item.holds && main()) {
                     <button #turn type="button" class="turn-more" [class.on]="contextMenu.isFrom(turn)" (click)="openTurn(turn, item)" aria-label="Branch off here" title="Branch off here" aria-haspopup="menu" [attr.aria-expanded]="contextMenu.isFrom(turn)">
@@ -214,7 +214,7 @@ const FIRST_EVENTS = 800;
                           Side chat <b>{{ side.title }}</b>
                         }
                       </span>&ngsp;
-                      <span class="mark-state" [class.waiting]="side.waiting">{{ sideState(side) }}</span>
+                      <span class="mark-state" [class.waiting]="side.waiting">{{ sideState(side).label }}</span>
                     </button>
                   }
                 }
@@ -1001,7 +1001,7 @@ export class ChatPage implements OnDestroy {
   }
 
   protected endLabel(item: EndItem): string {
-    const parts = [item.reason === 'aborted' ? 'Stopped' : item.reason === 'answer' ? 'Done' : item.reason];
+    const parts = [item.reason === 'aborted' ? 'Interrupted' : item.reason === 'answer' ? 'Answered' : item.reason === 'error' ? 'Failed' : item.reason];
     if (item.durationMs) parts.push(seconds(item.durationMs));
     if (item.outputTokens) parts.push(`${tokens(item.outputTokens)} tokens out`);
     return parts.join(' · ');

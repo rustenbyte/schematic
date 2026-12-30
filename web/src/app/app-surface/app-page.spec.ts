@@ -325,8 +325,8 @@ describe('the app in full screen', () => {
     expect(button('Working')).toBeDefined();
     chat.set({ ...working, status: 'idle' });
     await stable();
-    expect(button('Finished')).toBeDefined();
-    button('Finished')!.click();
+    expect(button('Answered')).toBeDefined();
+    button('Answered')!.click();
     await stable();
     expect(bench.toggle).toHaveBeenCalledExactlyOnceWith('chat');
     expect(button('Chat')).toBeDefined();

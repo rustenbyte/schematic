@@ -329,7 +329,15 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               question for you, or Claude still at work.
             </li>
             <li>
-              <strong>Stopped</strong>: a workflow left alone for an hour stops its Claude, to save memory, and its app with it. Your next message
+              Its <strong>state</strong> says where the work stands. <strong>Working</strong>: Claude is at it. <strong>In background</strong>: Claude
+              answered and left something running, such as tests, which wakes it when it ends. <strong>Needs you</strong>: a question, a permission or
+              a plan waits for your answer. <strong>Work to accept</strong>: the work is finished, for you to accept or send back.
+              <strong>Answered</strong>: Claude answered, and the next word is yours. <strong>Done</strong>: you accepted its work, and asked nothing
+              since. <strong>Interrupted</strong>: the last turn was stopped halfway. <strong>Failed</strong>: it ended on an error, or Claude did not
+              start. <strong>New</strong>: nothing asked yet.
+            </li>
+            <li>
+              A workflow left alone for an hour stops its Claude, to save memory, and its app with it. Its state stays as it was. Your next message
               resumes it, or Start session in its menu does.
             </li>
           </ul>
@@ -726,7 +734,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
             </li>
             <li>
               <strong>Full screen</strong> (<kbd>⌥F</kbd>, on a wide screen) gives the app the whole window, for its desktop layout. A small pill over
-              it says whether Claude works, needs you or finished, and opens the chat, which slides over the app until you close it
+              it says whether Claude works, needs you or answered, and opens the chat, which slides over the app until you close it
               (<kbd>⌥]</kbd>). Mark up is in the pill too, with Properties for what you select; what Claude shows you waits there, marked. The page to go
               to, Reload and the servers are in its ⋯. Drag the pill to where the app has nothing: its place is kept for the project, and whether a
               workflow is in full screen for that workflow, on this device.

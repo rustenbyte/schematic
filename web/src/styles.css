@@ -605,6 +605,38 @@ a.card.row:hover {
   background: var(--idle);
 }
 
+.dot.failed {
+  background: var(--danger);
+}
+
+/* Not at work itself, but not at rest either: the ring without the ripple. */
+.dot.background {
+  background: none;
+  box-shadow: inset 0 0 0 2px var(--busy);
+}
+
+.dot.blank {
+  background: none;
+  box-shadow: inset 0 0 0 1.5px var(--stopped);
+}
+
+/* Settled: a tick, told from an answer to read by its shape as well as its colour. */
+.dot.done {
+  background: none;
+}
+
+.dot.done::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 42%;
+  width: 4px;
+  height: 8px;
+  border: solid var(--idle);
+  border-width: 0 1.5px 1.5px 0;
+  transform: translate(-50%, -50%) rotate(42deg);
+}
+
 /* Last: a workflow at rest waits too, with work to accept or a side chat that asks. */
 .dot.waiting {
   background: var(--waiting);

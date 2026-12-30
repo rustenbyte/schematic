@@ -6,7 +6,7 @@ import { Api, type Chat } from './api';
 import { ChatActions } from './chat-actions';
 import { copyText } from './clipboard';
 import { MenuTrigger, type MenuEntry } from './context-menu';
-import { ago, asksYou, needsYou, openSides } from './format';
+import { ago, needsYou, openSides, stateOf } from './format';
 import { Icon } from './icon';
 import { Layout } from './layout';
 import { Limits } from './limits';
@@ -74,7 +74,7 @@ const OPEN_KEY = 'ci.sidebar.open';
             @if (project.waiting) {
               <span class="badge waiting" [title]="project.waiting + ' waiting for you'">{{ project.waiting }}</span>
             } @else if (project.running) {
-              <span class="dot busy" [title]="project.running + ' running'"></span>
+              <span class="dot busy" [title]="project.running + ' working'"></span>
             }
             <button type="button" class="new" [class.busy]="workspace.starting() === project.id" (click)="workspace.newChat(project.id)" title="New workflow" [attr.aria-label]="'New workflow in ' + project.name">
               <app-icon name="plus" [size]="14" />
@@ -85,7 +85,7 @@ const OPEN_KEY = 'ci.sidebar.open';
               @for (chat of project.recent.slice(0, 12); track chat.id) {
                 @if (renaming() === chat.id) {
                   <div class="chat-row renaming">
-                    <span class="dot" [class]="chat.status" [class.waiting]="asksYou(chat)"></span>
+                    <span class="dot" [class]="stateOf(chat).dot" role="img" [attr.aria-label]="stateOf(chat).label" [title]="stateOf(chat).label + ': ' + stateOf(chat).title"></span>
                     <input
                       #rename
                       class="row-rename"
@@ -105,7 +105,7 @@ const OPEN_KEY = 'ci.sidebar.open';
                     [attr.data-chat]="chat.id"
                     [appMenu]="chatMenu(chat)"
                   >
-                    <span class="dot" [class]="chat.status" [class.waiting]="asksYou(chat)"></span>
+                    <span class="dot" [class]="stateOf(chat).dot" role="img" [attr.aria-label]="stateOf(chat).label" [title]="stateOf(chat).label + ': ' + stateOf(chat).title"></span>
                     <span class="chat-title ellipsis">{{ chat.title }}</span>
                     @if (openSides(chat).length; as open) {
                       <span class="sides" [title]="open === 1 ? '1 side chat open' : open + ' side chats open'"><app-icon name="branch" [size]="12" />{{ open }}</span>
@@ -239,7 +239,7 @@ export class Sidebar {
   private readonly search = viewChild.required<ElementRef<HTMLInputElement>>('search');
   protected readonly query = signal('');
   protected readonly ago = ago;
-  protected readonly asksYou = asksYou;
+  protected readonly stateOf = stateOf;
   protected readonly openSides = openSides;
   protected readonly connLabel = computed(() => (this.live.connected() ? 'Connected to the hub' : 'Reconnecting to the hub…'));
   protected readonly waitingCount = computed(() => this.workspace.chats().filter(needsYou).length);
