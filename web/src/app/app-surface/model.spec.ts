@@ -191,10 +191,10 @@ describe('pillState', () => {
     expect(pillState([chat('Cart', { review: {} as never })], 'Cart', false)?.title).toBe('Work to accept');
   });
 
-  it('says what the workflow talked to does, or that it finished out of sight, and nothing at rest', () => {
+  it('says what the workflow talked to does, or how its turn ended out of sight, and nothing at rest', () => {
     const chats = [chat('Cart', { status: 'busy' }), chat('Search')];
     expect(pillState(chats, 'Cart', false)?.label).toBe('Working');
-    expect(pillState(chats, 'Search', true)?.label).toBe('Finished');
+    expect(pillState(chats, 'Search', true)?.label).toBe('Answered');
     expect(pillState(chats, 'Search', false)).toBeNull();
     expect(pillState([], null, false)).toBeNull();
   });

@@ -1,4 +1,4 @@
-import type { Chat, ChatStatus, RateLimit, Side } from './api';
+import type { Chat, Phase, RateLimit, Side } from './api';
 
 export function ago(at: number, now = Date.now()): string {
   if (!at) return '';
@@ -60,14 +60,27 @@ export function openSides(chat: Pick<Chat, 'sides'> | null | undefined): Side[] 
   return (chat?.sides ?? []).filter((side) => !side.closed);
 }
 
-/** Whether a workflow waits for the person: an answer to a request, the terminal, work to accept, or a side chat that does. */
-export function needsYou(chat: Pick<Chat, 'status' | 'asks' | 'review' | 'sides'>): boolean {
-  return chat.status === 'waiting' || chat.asks.length > 0 || (chat.review ?? null) !== null || openSides(chat).some((side) => side.waiting);
+type Standing = Pick<Chat, 'status' | 'phase'> & Partial<Pick<Chat, 'asks' | 'review' | 'lastText'>>;
+
+/** Where a chat stands, as the hub says it; of a hub from before it did, as near as its status tells. */
+export function phaseOf(chat: Standing): Phase {
+  if (chat.phase !== undefined) return chat.phase;
+  if (chat.status === 'waiting' || chat.asks?.length) return 'asking';
+  if (chat.status === 'starting') return 'starting';
+  if (chat.status === 'busy') return 'working';
+  if ((chat.review ?? null) !== null) return 'presented';
+  return chat.lastText === '' ? 'new' : 'answered';
 }
 
-/** Whether a workflow waits for the person here, in the app: a request to answer, or work to accept (not the terminal). */
-export function asksYou(chat: Pick<Chat, 'asks' | 'review' | 'sides'>): boolean {
-  return chat.asks.length > 0 || (chat.review ?? null) !== null || openSides(chat).some((side) => side.asking !== null);
+/** Whether a workflow waits for the person: an answer to a request, the terminal, work to accept, or a side chat that does. */
+export function needsYou(chat: Pick<Chat, 'status' | 'phase' | 'asks' | 'review' | 'sides'>): boolean {
+  const phase = phaseOf(chat);
+  return phase === 'asking' || phase === 'presented' || openSides(chat).some((side) => side.waiting);
+}
+
+/** Whether Claude is at work in a workflow or a side chat of it, or left something running that it goes on after. */
+export function atWork(chat: Pick<Chat, 'status' | 'phase' | 'asks' | 'review' | 'sides'>): boolean {
+  return [chat, ...openSides(chat)].some((one) => ['starting', 'working', 'background'].includes(phaseOf(one)));
 }
 
 /** What a request asks of the person, in words; nothing where there is none. */
@@ -78,30 +91,51 @@ function askedIn(asking: Chat['asking']): string {
   return tool === 'ExitPlanMode' ? 'A plan to approve' : `Wants to use ${tool}`;
 }
 
-/** What a side chat is doing, in a word or two: archived (closed), or as any chat. */
-export function sideState(side: Side): string {
-  if (side.closed) return 'Archived';
-  return side.waiting ? 'Needs you' : STATUS_LABEL[side.status];
-}
-
 /** What a chat waits for from the person, in words: Claude's question, a tool it wants to use, work to accept, or the terminal. */
-export function waitsFor(chat: Pick<Chat, 'asks' | 'asking' | 'waitingFor' | 'review' | 'sides'> & { status?: ChatStatus }): string {
+export function waitsFor(chat: Pick<Chat, 'asks' | 'asking' | 'waitingFor' | 'review' | 'sides'> & Partial<Pick<Chat, 'status' | 'phase'>>): string {
   const asked = askedIn(chat.asking);
   if (asked !== '') return asked;
   if (chat.asks.length > 0) return 'Wants your permission';
-  if ((chat.review ?? null) !== null) return 'Work to accept';
+  // Claude at work again, on what the person wrote since, has them wait: only a side chat can need them then.
+  if ((chat.review ?? null) !== null && chat.status !== 'busy') return 'Work to accept';
+  if (chat.status === 'starting' && chat.phase === 'asking') return 'Asks whether to trust its folder';
   const side = chat.status === 'waiting' ? undefined : openSides(chat).find((one) => one.waiting);
   if (side !== undefined) return `In a side chat: ${askedIn(side.asking) || (side.waitingFor ?? 'waiting in the terminal')}`;
   return chat.waitingFor ?? 'Waiting in the terminal';
 }
 
-export const STATUS_LABEL: Record<ChatStatus, string> = {
-  stopped: 'Stopped',
-  starting: 'Starting',
-  idle: 'Ready',
-  busy: 'Working',
-  waiting: 'Needs you',
+/** Each phase in a word or two, the look of its dot (`.dot` in styles.css), and what it means. */
+export const PHASES: Record<Phase, { label: string; dot: string; title: string }> = {
+  asking: { label: 'Needs you', dot: 'waiting', title: 'Claude waits for your answer' },
+  presented: { label: 'Work to accept', dot: 'waiting', title: 'Claude finished the work: accept it or send it back' },
+  starting: { label: 'Starting', dot: 'starting', title: 'Claude is starting' },
+  working: { label: 'Working', dot: 'busy', title: 'Claude is working' },
+  background: { label: 'In background', dot: 'background', title: 'Claude answered and left something running, which wakes it when it ends' },
+  answered: { label: 'Answered', dot: 'idle', title: 'Claude answered: the next word is yours' },
+  interrupted: { label: 'Interrupted', dot: 'stopped', title: 'The last turn was stopped before Claude was done' },
+  failed: { label: 'Failed', dot: 'failed', title: 'The last turn ended on an error, or Claude did not start' },
+  done: { label: 'Done', dot: 'done', title: 'Its work is accepted, and nothing was asked since' },
+  new: { label: 'New', dot: 'blank', title: 'Nothing asked yet' },
 };
+
+export type State = { label: string; dot: string; title: string };
+
+/** Where a workflow stands, its side chats with it: one that needs the person, or that Claude works in, goes first. */
+export function stateOf(chat: Pick<Chat, 'status' | 'phase' | 'asks' | 'asking' | 'waitingFor' | 'review' | 'sides' | 'background'> & Partial<Pick<Chat, 'lastText'>>): State {
+  const phase = phaseOf(chat);
+  if (phase === 'presented') return PHASES.presented;
+  if (needsYou(chat)) return { ...PHASES.asking, title: waitsFor(chat) };
+  if (phase === 'starting' || phase === 'working') return PHASES[phase];
+  if (openSides(chat).some((side) => phaseOf(side) === 'working')) return { ...PHASES.working, title: 'Claude is working in a side chat' };
+  if (phase === 'background' && chat.background?.length) return { ...PHASES.background, title: `Claude answered, and left running: ${chat.background.join('; ')}` };
+  return PHASES[phase];
+}
+
+/** Where a side chat stands; one closed is archived. */
+export function sideState(side: Side): State {
+  if (side.closed) return { label: 'Archived', dot: 'stopped', title: 'Archived: a message brings it back' };
+  return side.waiting ? PHASES.asking : PHASES[phaseOf(side)];
+}
 
 export const LIMIT_LABEL: Record<string, string> = {
   five_hour: '5-hour limit',

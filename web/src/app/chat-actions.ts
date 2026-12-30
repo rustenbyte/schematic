@@ -4,7 +4,7 @@ import { Api, type Chat } from './api';
 import { Together } from './app-surface/together';
 import { copyText } from './clipboard';
 import type { MenuEntry } from './context-menu';
-import { needsYou } from './format';
+import { atWork, needsYou } from './format';
 import { Live } from './live';
 import { inWords } from './pages/chain-order';
 import { Voice } from './voice';
@@ -36,7 +36,7 @@ export function archiveQuestion(chats: readonly Chat[]): string {
   if (only !== undefined && chats.length === 1) return `Archive "${only.title}"? Its claude session and its app stop; the history stays.`;
   const presented = chats.filter((chat) => (chat.review ?? null) !== null);
   const asking = chats.filter((chat) => needsYou(chat) && !presented.includes(chat));
-  const working = chats.filter((chat) => (chat.status === 'busy' || chat.status === 'starting') && !needsYou(chat));
+  const working = chats.filter((chat) => atWork(chat) && !needsYou(chat));
   return [
     `Archive ${chats.length} workflows? Their claude sessions and apps stop; the history stays.`,
     ...(presented.length > 0 ? [`With work you have not accepted: ${named(presented)}.`] : []),

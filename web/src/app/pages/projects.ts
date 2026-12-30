@@ -59,7 +59,7 @@ export function dropSlot(cards: readonly { top: number; bottom: number; left: nu
             @if (project.waiting) {
               <span class="badge waiting">{{ project.waiting }} waiting</span>
             } @else if (project.running) {
-              <span class="badge accent">{{ project.running }} running</span>
+              <span class="badge accent">{{ project.running }} working</span>
             }
             @if (project.chats) {
               <span class="chats">{{ project.chats }} {{ project.chats === 1 ? 'workflow' : 'workflows' }}</span>

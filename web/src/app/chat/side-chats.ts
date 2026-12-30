@@ -29,8 +29,8 @@ import { ContextMeter } from './context-meter';
         </button>
       }
       @for (side of listed(); track side.id) {
-        <button type="button" [class.on]="current() === side.id" [attr.aria-pressed]="current() === side.id" (click)="chosen.emit(side.id)" [title]="side.title + ' · ' + stateOf(side)">
-          <span class="dot" [class]="side.closed ? 'stopped' : side.status" [class.waiting]="side.waiting"></span>
+        <button type="button" [class.on]="current() === side.id" [attr.aria-pressed]="current() === side.id" (click)="chosen.emit(side.id)" [title]="side.title + ' · ' + stateOf(side).label">
+          <span class="dot" [class]="stateOf(side).dot"></span>
           <span class="ellipsis">{{ side.title }}</span>
         </button>
       }
@@ -260,7 +260,7 @@ export class SideChatView {
     <ng-template #row let-one>
       <div class="item" [appMenu]="rowMenu(one)">
         <button type="button" class="row" (click)="sides.show(chat().id, one.id)">
-          <span class="dot" [class]="one.closed ? 'stopped' : one.status" [class.waiting]="one.waiting"></span>
+          <span class="dot" [class]="stateOf(one).dot"></span>
           <span class="grow">
             <span class="ellipsis what">{{ one.title }}</span>
             <span class="ellipsis said">{{ plain(one.lastText) || 'Nothing said yet' }}</span>
@@ -269,7 +269,7 @@ export class SideChatView {
             @if (one.waiting) {
               <span class="badge waiting">Needs you</span>
             } @else if (!one.closed) {
-              <span class="state">{{ stateOf(one) }}</span>
+              <span class="state">{{ stateOf(one).label }}</span>
             }
             <span class="when">{{ ago(one.updatedAt) }}</span>
           </span>

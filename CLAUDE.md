@@ -54,6 +54,9 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
 - `hub/`: Node 24 runs the `.ts` files directly (type stripping, so erasable syntax only: no parameter properties or
   enums). It uses `node:http` and `node:sqlite` with no framework.
   - `chats.ts`: chat lifecycle and the events coming from the plugin.
+  - `phase.ts`: where a chat stands (`phase`: answered, done, interrupted, …), which every list says, apart from whether
+    its claude runs (`status`). The web app's words and dots for each are `PHASES` in `web/src/app/format.ts`: show a
+    workflow's state by `stateOf` there, never by its `status`.
   - `auto-model.ts`: the model and effort of every new workflow (`auto`), chosen from its first message before that is
     typed (`Chats.choose`): the plugin's `JUDGING` says how demanding the work is (of a message that only names an issue,
     by what the issue says; of a chain's step, by its own brief), and `RUNS_ON` what that runs on (change it as new models

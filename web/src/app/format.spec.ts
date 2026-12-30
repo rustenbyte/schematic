@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { asksYou, modelName, needsYou, waitsFor } from './format';
+import { atWork, modelName, needsYou, sideState, stateOf, waitsFor } from './format';
 
 describe('modelName', () => {
   it('names a model as people say it', () => {
@@ -38,9 +38,42 @@ describe('waitsFor', () => {
 
   it('counts a workflow as waiting while a side chat of it is, and says where', () => {
     const side = { id: 's', title: 'S', status: 'waiting', closed: false, waiting: true, asking: { tool: 'Bash', questions: 0 }, lastText: '', createdAt: 0, updatedAt: 0 } as const;
-    expect([needsYou({ status: 'idle', asks: [], sides: [side] }), asksYou({ asks: [], sides: [side] })]).toEqual([true, true]);
+    expect(needsYou({ status: 'idle', asks: [], sides: [side] })).toBe(true);
     expect(waitsFor({ status: 'idle', asks: [], sides: [side] })).toBe('In a side chat: Wants to use Bash');
     expect(waitsFor({ status: 'idle', asks: [], sides: [{ ...side, asking: null, waitingFor: 'Trust this folder?' }] })).toBe('In a side chat: Trust this folder?');
     expect(needsYou({ status: 'idle', asks: [], sides: [{ ...side, closed: true, waiting: false }] })).toBe(false);
+  });
+});
+
+describe('stateOf', () => {
+  const side = { id: 's', title: 'S', status: 'busy', phase: 'working', closed: false, waiting: false, asking: null, lastText: '', createdAt: 0, updatedAt: 0 } as const;
+  const label = (chat: Parameters<typeof stateOf>[0]) => stateOf(chat).label;
+
+  it('says where the work stands, not whether its claude runs', () => {
+    for (const status of ['idle', 'stopped'] as const) {
+      expect(label({ status, phase: 'done', asks: [] })).toBe('Done');
+      expect(label({ status, phase: 'answered', asks: [] })).toBe('Answered');
+      expect(label({ status, phase: 'interrupted', asks: [] })).toBe('Interrupted');
+    }
+    expect(stateOf({ status: 'idle', phase: 'background', background: ['shell: npm test'], asks: [] }).title).toContain('shell: npm test');
+  });
+
+  it('puts a side chat that asks or works before a main chat at rest', () => {
+    expect(stateOf({ status: 'idle', phase: 'done', asks: [], sides: [side] })).toMatchObject({ label: 'Working', title: 'Claude is working in a side chat' });
+    expect(label({ status: 'busy', phase: 'working', asks: [], sides: [{ ...side, phase: 'asking', waiting: true }] })).toBe('Needs you');
+    expect(atWork({ status: 'stopped', phase: 'done', asks: [], sides: [side] })).toBe(true);
+    expect(atWork({ status: 'idle', phase: 'answered', asks: [], sides: [{ ...side, closed: true }] })).toBe(false);
+  });
+
+  it('has work to accept wait while Claude is at work on what was written since', () => {
+    const review = { workId: 'w1', title: 'Passkeys', at: 1 };
+    expect(label({ status: 'idle', phase: 'presented', asks: [], review })).toBe('Work to accept');
+    expect(needsYou({ status: 'busy', phase: 'working', asks: [], review })).toBe(false);
+  });
+
+  it('reads a hub from before phases by its status', () => {
+    expect(label({ status: 'stopped', asks: [], lastText: 'Hi' })).toBe('Answered');
+    expect(label({ status: 'stopped', asks: [], lastText: '' })).toBe('New');
+    expect(sideState({ ...side, closed: true }).label).toBe('Archived');
   });
 });

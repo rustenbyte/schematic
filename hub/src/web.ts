@@ -8,7 +8,7 @@ import { ATTACHMENT_LIMIT, Attachments, givenName } from './attachments.ts'
 import { access, fromApp, onThisMachine, ownRead } from './auth.ts'
 import { listBranches, switchBranch } from './branches.ts'
 import type { Chains, ChainView } from './chains.ts'
-import { type Chats, type ChatView, type HubEvent, UserError, waitsForPerson } from './chats.ts'
+import { atWork, type Chats, type ChatView, type HubEvent, UserError, waitsForPerson } from './chats.ts'
 import type { Config } from './config.ts'
 import { type DesktopCommand, desktopCommand, fileManager, launch, ownAddresses, runsWhenOpened, type Way } from './desktop.ts'
 import { ProjectFiles } from './files.ts'
@@ -253,7 +253,7 @@ export class Web {
           // Where the person put it among the projects, or null where they have not.
           place: place === -1 ? null : place,
           chats: own.length,
-          running: own.filter((chat) => chat.status !== 'stopped' || chat.sides.some((side) => side.status !== 'stopped')).length,
+          running: own.filter(atWork).length,
           waiting: own.filter(waitsForPerson).length,
           updatedAt: Math.max(0, ...own.map((chat) => chat.updatedAt)),
         }

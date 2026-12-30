@@ -66,7 +66,7 @@ describe('the side chats beside a main chat', () => {
   it('lists as many as are open, says which need the person, and folds those archived away', async () => {
     const { texts, click } = await panel(workflow(side('a', { closed: true, updatedAt: 9 }), side('b'), side('c', { waiting: true, updatedAt: 3 }), side('d', { status: 'busy', updatedAt: 2 })));
     expect(texts('.what')).toEqual(['Side c', 'Side d', 'Side b']);
-    expect(texts('.end > :first-child')).toEqual(['Needs you', 'Working', 'Ready']);
+    expect(texts('.end > :first-child')).toEqual(['Needs you', 'Working', 'Answered']);
     expect(texts('.fold')).toEqual(['Archived 1']);
     await click('.fold', 'Archived');
     expect(texts('.what')).toEqual(['Side c', 'Side d', 'Side b', 'Side a']);

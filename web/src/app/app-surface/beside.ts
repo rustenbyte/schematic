@@ -1,6 +1,6 @@
 import { afterRenderEffect, ChangeDetectionStrategy, Component, computed, type ElementRef, inject, input, output, signal, viewChild } from '@angular/core';
 import type { AppShow, Chat, InApp } from '../api';
-import { asksYou, needsYou } from '../format';
+import { needsYou, stateOf } from '../format';
 import { Icon } from '../icon';
 import { Layout } from '../layout';
 import { DockedChat, type DockIntro } from '../workbench/docked-chat';
@@ -30,10 +30,10 @@ import { chosenIn, insteadOf, memberWords, Together } from './together';
               (click)="pick(one.chat.id)"
               [title]="(one.chat.title || 'New workflow') + ': ' + words(one.member)"
             >
-              <span class="dot" [class]="one.chat.status" [class.waiting]="asksYou(one.chat)"></span>
+              <span class="dot" [class]="stateOf(one.chat).dot"></span>
               <span class="ellipsis">{{ one.chat.title || 'New workflow' }}</span>&ngsp;
               @if (needsYou(one.chat)) {
-                <span class="needs">Needs you</span>
+                <span class="needs">{{ stateOf(one.chat).label }}</span>
               } @else if (one.member.state !== 'in') {
                 <span class="out">left out</span>
               }
@@ -167,7 +167,7 @@ export class Beside {
   /** The chat docked here, for the page to put words into. */
   readonly docked = viewChild(DockedChat);
   private readonly strip = viewChild<ElementRef<HTMLElement>>('strip');
-  protected readonly asksYou = asksYou;
+  protected readonly stateOf = stateOf;
   protected readonly needsYou = needsYou;
   /** Whether All is open in the chat's place. */
   readonly listing = signal(false);

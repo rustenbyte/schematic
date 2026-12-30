@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 import type { Image, ImageType } from './images.ts'
+import type { LastTurn } from './phase.ts'
 
 /** A chat as kept: one claude conversation in one project folder. */
 export type ChatRecord = {
@@ -505,6 +506,31 @@ export class Store {
       .prepare(`select * from events where chat_id = ? and seq > ? and type in (${types.map(() => '?').join(', ')}) order by seq`)
       .all(chatId, after, ...types) as Row[]
     return rows.map(eventOf)
+  }
+
+  /** The main loop's last turn in a chat, and how it ended; none before its first. A subagent's are not it. */
+  lastTurn(chatId: string): LastTurn | undefined {
+    const row = this.db
+      .prepare(
+        `select seq, at, type, json_extract(data, '$.reason') as reason, json_extract(data, '$.waits') as waits from events
+         where chat_id = ? and type in ('turn.start', 'turn.end') and json_extract(data, '$.agentId') is null order by seq desc limit 1`,
+      )
+      .get(chatId) as Row | undefined
+    if (row === undefined) return undefined
+    const ended = row.type === 'turn.end' ? String(row.reason ?? 'answer') : null
+    const waits: unknown = row.waits === null ? [] : JSON.parse(String(row.waits))
+    return { seq: Number(row.seq), at: Number(row.at), ended, waits: Array.isArray(waits) ? waits.filter((line): line is string => typeof line === 'string') : [] }
+  }
+
+  /** Whether a chat's work was accepted and no message came after: Claude Code's word of a background task is none. */
+  acceptedLast(chatId: string): boolean {
+    const row = this.db
+      .prepare(
+        `select type from events where chat_id = ? and (type = 'work.accepted' or (type = 'prompt'
+           and coalesce(json_extract(data, '$.origin.kind'), '') <> 'task-notification')) order by seq desc limit 1`,
+      )
+      .get(chatId) as Row | undefined
+    return row?.type === 'work.accepted'
   }
 
   /** When a chat's requests waited for the person, oldest first: from each asked to what settled it (null: nothing yet). */

@@ -2,6 +2,8 @@ import { Injectable } from '@angular/core';
 import type { ClaudeMark, Mark, OverlaySelection } from '../overlay/overlay';
 
 export type ChatStatus = 'stopped' | 'starting' | 'idle' | 'busy' | 'waiting';
+/** Where a chat stands, whether or not its claude runs (the hub's `phase.ts` says what each means). */
+export type Phase = 'new' | 'starting' | 'working' | 'background' | 'asking' | 'presented' | 'answered' | 'interrupted' | 'failed' | 'done';
 
 export type RateLimit = { kind: string; percentUsed: number; resetsAt?: string };
 
@@ -31,7 +33,12 @@ export type Chat = {
   archived: boolean;
   /** Shows every step of a turn; otherwise they fold into one line each and only what Claude says stays. */
   verbose: boolean;
+  /** Whether its claude runs, and what it does. */
   status: ChatStatus;
+  /** Where it stands, which the lists say; a hub from before it says none. */
+  phase?: Phase;
+  /** What its last turn left running that wakes it again, a few words each. */
+  background?: string[];
   waitingFor?: string;
   hint?: string;
   queue: string[];
@@ -66,6 +73,7 @@ export type Side = {
   id: string;
   title: string;
   status: ChatStatus;
+  phase?: Phase;
   /** Closed, so archived: it stays to be read, and a message or a start opens it again. */
   closed: boolean;
   /** It waits for the person: a request to answer, or its terminal. */

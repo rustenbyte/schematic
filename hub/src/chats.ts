@@ -7,6 +7,7 @@ import { engineFor, issuesNamed, readWork, type Work } from './auto-model.ts'
 import { type Config, shotsFolder } from './config.ts'
 import { imageOf } from './images.ts'
 import { githubRepo, projectId } from './projects.ts'
+import { type Phase, phaseOf } from './phase.ts'
 import type { ChatEvent, ChatRecord, Store } from './store.ts'
 import type { Terminal } from './tmux.ts'
 import { canBranch, catchUp, currentBranch, makeWorktree, moveWorktree, nameBranch, removeWorktree, restoreWorktree, type Worktree } from './worktrees.ts'
@@ -30,7 +31,12 @@ export type LinesRequest = { ask: string; groups: { id: string; means: string }[
 export type ChatView = Omit<ChatRecord, 'secret'> & {
   /** The project's id, as the projects list has it. */
   projectId: string
+  /** Whether its claude runs, and what it does. */
   status: ChatStatus
+  /** Where the chat stands, which the lists say (phase.ts). */
+  phase: Phase
+  /** What its last turn left running that wakes it again, a few words each, while it does. */
+  background: string[]
   waitingFor?: string
   /** What the terminal shows while claude waits there before the plugin connects (a trust dialog). */
   hint?: string
@@ -56,6 +62,7 @@ export type SideView = {
   id: string
   title: string
   status: ChatStatus
+  phase: Phase
   /** Closed: it stays to be read, and a message or a start opens it again. */
   closed: boolean
   /** It waits for the person: a request of its own, or its terminal. */
@@ -69,7 +76,12 @@ export type SideView = {
 
 /** Whether a workflow waits for the person: itself, its work to accept, or a side chat of it. */
 export function waitsForPerson(chat: ChatView): boolean {
-  return chat.status === 'waiting' || chat.asks.length > 0 || chat.review !== null || chat.sides.some((side) => side.waiting)
+  return chat.phase === 'asking' || chat.phase === 'presented' || chat.sides.some((side) => side.waiting)
+}
+
+/** Whether Claude is at work in a workflow, or in a side chat of it. */
+export function atWork(chat: ChatView): boolean {
+  return [chat, ...chat.sides].some(({ phase }) => phase === 'working' || phase === 'starting' || phase === 'background')
 }
 
 /** What the web app hears. */
@@ -470,6 +482,8 @@ export class Chats extends EventEmitter<{
       workdir,
       workdirId: projectId(workdir),
       status: runtime.status,
+      phase: this.phase(chat.id, work !== undefined),
+      background: runtime.waits?.on ?? [],
       waitingFor: runtime.waitingFor,
       hint: runtime.hint,
       queue: [...runtime.queue],
@@ -482,10 +496,25 @@ export class Chats extends EventEmitter<{
     }
   }
 
+  private phase(id: string, presented: boolean): Phase {
+    const { status, asks, hint, queue, typedAt, waits } = this.runtime(id)
+    return phaseOf({
+      status,
+      asks: asks.size,
+      hint,
+      sending: queue.length > 0 || typedAt !== undefined,
+      waits: waits !== undefined,
+      presented,
+      accepted: this.store.acceptedLast(id),
+      turn: this.store.lastTurn(id),
+    })
+  }
+
   private sideView(side: ChatRecord): SideView {
     const { status, waitingFor, asks } = this.runtime(side.id)
     const { id, title, archived: closed, lastText, createdAt, updatedAt } = side
-    return { id, title, status, closed, waiting: status === 'waiting' || asks.size > 0, waitingFor, asking: firstAsk(asks), lastText, createdAt, updatedAt }
+    const phase = this.phase(id, false)
+    return { id, title, status, phase, closed, waiting: phase === 'asking', waitingFor, asking: firstAsk(asks), lastText, createdAt, updatedAt }
   }
 
   list(projectPath?: string, archived = false): ChatView[] {
@@ -1321,6 +1350,7 @@ export class Chats extends EventEmitter<{
     setTimeout(() => {
       if (!this.closed && runtime.typedAt !== undefined && Date.now() - runtime.typedAt >= TYPED_TIMEOUT_MS) {
         runtime.typedAt = undefined
+        this.changed(id)
         void this.pump(id)
       }
     }, TYPED_TIMEOUT_MS + 50)
@@ -1414,7 +1444,7 @@ export class Chats extends EventEmitter<{
     if (!runtime.connected && runtime.ended !== true) {
       // A chat that was running before the hub restarted: have the plugin say where it stands.
       runtime.inbox.push({ type: 'sync' })
-      if (runtime.status === 'stopped') Object.assign(runtime, { status: 'starting', startedAt: Date.now() })
+      if (runtime.status === 'stopped') Object.assign(runtime, { status: 'starting', startedAt: Date.now(), waits: this.stillRunning(id) })
     }
     if (runtime.inbox.length > 0) return Promise.resolve(runtime.inbox.splice(0))
     runtime.poll?.([])
@@ -1715,7 +1745,7 @@ export class Chats extends EventEmitter<{
       if (runtime.status !== 'stopped' && !running.has(name)) {
         this.stopped(chat.id, 'Claude exited.')
       } else if (runtime.status === 'stopped' && running.has(name)) {
-        Object.assign(runtime, { status: 'starting', startedAt: Date.now(), ended: false })
+        Object.assign(runtime, { status: 'starting', startedAt: Date.now(), waits: runtime.ended === true ? undefined : this.stillRunning(chat.id), ended: false })
         this.changed(chat.id)
       } else if (runtime.status === 'starting' && !runtime.connected) {
         // A chat's own worktree is read from the start, so that its trust question is answered before the app shows it.
@@ -1765,6 +1795,14 @@ export class Chats extends EventEmitter<{
    */
   waiting(id: string): { on: string[]; since: number } | undefined {
     return this.runtimes.get(id)?.waits
+  }
+
+  /** What a claude that outlived the hub before this one still waits on: its last turn said, and it was not started again since. */
+  private stillRunning(id: string): { on: string[]; since: number } | undefined {
+    const turn = this.store.lastTurn(id)
+    if (turn === undefined || turn.waits.length === 0) return undefined
+    const again = this.store.eventsOf(id, ['notice'], turn.seq).some((event) => event.data.text === 'Resumed.')
+    return again ? undefined : { on: turn.waits, since: turn.at }
   }
 
   /**

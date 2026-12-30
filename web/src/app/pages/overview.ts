@@ -2,7 +2,7 @@ import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, untracked } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { ContextMenu, type MenuEntry } from '../context-menu';
-import { ago, asksYou, needsYou, plain, STATUS_LABEL, waitsFor } from '../format';
+import { ago, needsYou, plain, stateOf, waitsFor } from '../format';
 import { Icon } from '../icon';
 import { Layout } from '../layout';
 import { Limits } from '../limits';
@@ -43,7 +43,7 @@ import { ProjectList } from './projects';
                 <span class="name ellipsis">{{ chat.title }}</span>
                 <span class="meta"><span class="ellipsis">{{ projectName(chat.projectId) }} · {{ waitsFor(chat) }}</span></span>
               </span>
-              <span class="go">Answer <app-icon name="chevron-right" [size]="14" /></span>
+              <span class="go">{{ stateOf(chat).label === 'Work to accept' ? 'Review' : 'Answer' }} <app-icon name="chevron-right" [size]="14" /></span>
             </a>
           }
         </div>
@@ -98,13 +98,14 @@ import { ProjectList } from './projects';
       }
     </main>
     <ng-template #row appRowOf let-chat>
-      <span class="dot" [class]="chat.status" [class.waiting]="asksYou(chat)"></span>
+      @let state = stateOf(chat);
+      <span class="dot" [class]="state.dot"></span>
       <span class="grow">
         <span class="name ellipsis">{{ chat.title }}</span>
         <span class="meta"><span class="proj ellipsis">{{ projectName(chat.projectId) }}</span><span class="ellipsis">{{ plain(chat.lastText) || 'Nothing said yet' }}</span></span>
       </span>
       <span class="side">
-        <span class="state" [class]="needsYou(chat) ? 'waiting' : chat.status">{{ label[needsYou(chat) ? 'waiting' : chat.status] }}</span>
+        <span class="state" [class]="state.dot" [title]="state.title">{{ state.label }}</span>
         <span class="when">{{ ago(chat.updatedAt) }}</span>
       </span>
     </ng-template>
@@ -130,7 +131,8 @@ import { ProjectList } from './projects';
     .proj { flex: none; max-width: 40%; padding: 0 6px; border-radius: 4px; background: var(--surface-2); color: var(--muted); font-size: var(--fs-xs); font-weight: 500; line-height: 18px; }
     .side { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex: none; font-size: var(--fs-sm); }
     .state { color: var(--muted); }
-    .state.busy, .state.starting { color: var(--accent); }
+    .state.busy, .state.starting, .state.background { color: var(--accent); }
+    .state.failed { color: var(--danger); }
     .state.waiting { color: var(--waiting); }
     .state.idle { color: var(--idle); }
     .when { color: var(--faint); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
@@ -146,10 +148,8 @@ export class OverviewPage {
   private readonly menu = inject(ContextMenu);
   protected readonly ago = ago;
   protected readonly plain = plain;
-  protected readonly asksYou = asksYou;
-  protected readonly needsYou = needsYou;
+  protected readonly stateOf = stateOf;
   protected readonly waitsFor = waitsFor;
-  protected readonly label = STATUS_LABEL;
 
   protected readonly waiting = computed(() => this.workspace.chats().filter(needsYou));
   /** The latest few beside the projects on a wide screen; every one on a phone, where this is their section. */
