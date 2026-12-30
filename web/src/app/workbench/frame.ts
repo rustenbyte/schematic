@@ -227,9 +227,7 @@ export class DockTabBody {
     .topbar.wide .start { min-width: auto; max-width: max(20cqi, 100cqi - 600px); }
     .topbar.wide .end { grid-column: -2; justify-self: end; }
     .spacer { flex: 1; }
-    .tabs { display: flex; align-items: center; gap: var(--s2); padding: var(--s2) var(--s3); overflow-x: auto; border-bottom: 1px solid var(--border); background: var(--bg); scrollbar-width: none; }
-    .tabs .seg { flex: none; }
-    .tabs .seg :is(button, a) { height: 32px; font-size: var(--fs-ui); }
+    .tabs { padding: var(--s2) var(--s3); border-bottom: 1px solid var(--border); background: var(--bg); }
     .work { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; }
     .work.split { grid-template-columns: minmax(0, 1fr) var(--dock-width, 440px); }
     .work > [hidden] { display: none; }
