@@ -22,6 +22,8 @@ export type Chat = {
   /** The chat's own model and effort (`/model`, `/effort`); null takes the user's default. */
   model: string | null;
   effort: string | null;
+  /** Whether they are chosen from its first message, which is still to come. */
+  auto?: boolean;
   permissionMode: string | null;
   createdAt: number;
   updatedAt: number;
@@ -702,7 +704,7 @@ export class Api {
   chats(projectId: string, archived = false) {
     return this.call<Chat[]>('GET', `/api/projects/${projectId}/chats${archived ? '?archived=1' : ''}`);
   }
-  createChat(projectId: string, input: { title?: string; model?: string; effort?: string; permissionMode?: string; base?: string } = {}) {
+  createChat(projectId: string, input: { title?: string; model?: string; effort?: string; auto?: boolean; permissionMode?: string; base?: string } = {}) {
     return this.call<Chat>('POST', `/api/projects/${projectId}/chats`, input);
   }
   allChats(archived = false) {

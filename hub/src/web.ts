@@ -387,6 +387,7 @@ export class Web {
         title: typeof body.title === 'string' ? body.title : undefined,
         model: typeof body.model === 'string' ? body.model : undefined,
         effort: typeof body.effort === 'string' ? body.effort : undefined,
+        auto: body.auto === true,
         permissionMode: typeof body.permissionMode === 'string' ? body.permissionMode : undefined,
       })
     })

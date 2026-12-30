@@ -13,6 +13,8 @@ export type ChatRecord = {
   /** The chat's own model and effort, passed at launch (`--model`, `--effort`); null takes the user's default. */
   model: string | null
   effort: string | null
+  /** Whether they are chosen from its first message (auto-model.ts), which is still to come; the person's own settle it. */
+  auto: boolean
   permissionMode: string | null
   /** The plugin's key for this chat's link. */
   secret: string
@@ -90,7 +92,8 @@ create table if not exists chats (
   base_chosen integer not null default 1,
   parent text,
   fork_session text,
-  fork_point text
+  fork_point text,
+  auto integer not null default 0
 );
 create index if not exists chats_project on chats (project_path, updated_at);
 create table if not exists events (
@@ -202,6 +205,7 @@ function chatOf(row: Row): ChatRecord {
     launched: row.launched === 1,
     model: row.model === null ? null : String(row.model),
     effort: row.effort === null || row.effort === undefined ? null : String(row.effort),
+    auto: row.auto === 1,
     permissionMode: row.permission_mode === null ? null : String(row.permission_mode),
     secret: String(row.secret),
     createdAt: Number(row.created_at),
@@ -241,6 +245,7 @@ const COLUMNS: Record<keyof Omit<ChatRecord, 'id'>, string> = {
   launched: 'launched',
   model: 'model',
   effort: 'effort',
+  auto: 'auto',
   permissionMode: 'permission_mode',
   secret: 'secret',
   createdAt: 'created_at',
@@ -279,6 +284,7 @@ export class Store {
     // Chats from before workflows chose their base build on the remote's default branch, as chosen.
     if (!columns.has('base')) this.db.exec('alter table chats add column base text')
     if (!columns.has('base_chosen')) this.db.exec('alter table chats add column base_chosen integer not null default 1')
+    if (!columns.has('auto')) this.db.exec('alter table chats add column auto integer not null default 0')
     for (const column of ['parent', 'fork_session', 'fork_point']) if (!columns.has(column)) this.db.exec(`alter table chats add column ${column} text`)
     this.db.exec('create index if not exists chats_parent on chats (parent, created_at)')
   }
@@ -292,8 +298,8 @@ export class Store {
       .prepare(
         `insert into chats (id, project_path, title, session_id, launched, model, effort, permission_mode, secret,
            created_at, updated_at, last_text, archived, verbose, worktree, branch, base, base_chosen,
-           parent, fork_session, fork_point)
-           values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           parent, fork_session, fork_point, auto)
+           values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         chat.id,
@@ -317,6 +323,7 @@ export class Store {
         chat.parent,
         chat.forkSession,
         chat.forkPoint,
+        chat.auto ? 1 : 0,
       )
   }
 

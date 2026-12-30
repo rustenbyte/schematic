@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events'
 import { writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { givenName, tellAttached } from './attachments.ts'
+import { engineFor, readWork, type Work } from './auto-model.ts'
 import { type Config, shotsFolder } from './config.ts'
 import { imageOf } from './images.ts'
 import { githubRepo, projectId } from './projects.ts'
@@ -184,8 +185,13 @@ type Runtime = {
   trustTried?: boolean
   /** What the main loop's last turn left running that wakes it again (background work, timers), and when it ended. */
   waits?: { on: string[]; since: number }
-  /** Nothing is typed meanwhile: its conversation is being cut, to branch it off or to move part of it out (sides.ts). */
+  /**
+   * Nothing is typed meanwhile: its conversation is being cut, to branch it off or to move part of it out (sides.ts), or
+   * what it runs on is being chosen.
+   */
   held?: boolean
+  /** What its plugin was asked to name it by, until it answers: a claude started again meanwhile is asked again. */
+  naming?: Record<string, unknown>
   /** Whether its plugin knows how to take the conversation back to a turn, as it says in its hello. */
   goesBack?: boolean
 }
@@ -282,6 +288,9 @@ export function titleFrom(text: string, limit = 60): string {
 
 /** The most of a first message the plugin is sent to name the chat by: its gist is at the start. */
 const NAMING_TEXT_LIMIT = 4000
+/** The most of a first message the plugin is sent to judge the work by, and how long the first message waits for it. */
+const JUDGING_TEXT_LIMIT = 6000
+const JUDGING_MS = 15_000
 
 /**
  * A chat's title from what the plugin's model made of its first message: its first line without quotes, a label or a
@@ -557,9 +566,10 @@ export class Chats extends EventEmitter<{
 
   /**
    * A new chat, its claude starting at once. Without a title its first message names it. With a base (a chain's step)
-   * its worktree starts from that branch, settled.
+   * its worktree starts from that branch, settled. With `auto` its first message chooses its model and effort
+   * (auto-model.ts), unless they are given.
    */
-  async create(input: { projectPath: string; title?: string; model?: string; effort?: string; permissionMode?: string; base?: string }): Promise<ChatView> {
+  async create(input: { projectPath: string; title?: string; model?: string; effort?: string; auto?: boolean; permissionMode?: string; base?: string }): Promise<ChatView> {
     const model = input.model ? setting(`/model ${input.model}`) : undefined
     const effort = input.effort ? setting(`/effort ${input.effort}`) : undefined
     const now = Date.now()
@@ -571,6 +581,7 @@ export class Chats extends EventEmitter<{
       launched: false,
       model: model?.value ?? null,
       effort: effort?.value ?? null,
+      auto: input.auto === true && model === undefined && effort === undefined,
       permissionMode: input.permissionMode || null,
       secret: randomBytes(24).toString('base64url'),
       createdAt: now,
@@ -630,6 +641,7 @@ export class Chats extends EventEmitter<{
       updatedAt: now,
       lastText: side.lastText ?? '',
       archived: false,
+      auto: false,
       baseChosen: true,
       parent: id,
       forkSession: side.forkSession,
@@ -1042,7 +1054,9 @@ export class Chats extends EventEmitter<{
     const title = titleFrom(message)
     if (!title) return
     this.store.updateChat(id, { title })
-    this.tell(id, { type: 'title', text: message.slice(0, NAMING_TEXT_LIMIT), provisional: title })
+    const naming = { type: 'title', text: message.slice(0, NAMING_TEXT_LIMIT), provisional: title }
+    this.runtime(id).naming = naming
+    this.tell(id, naming)
   }
 
   /**
@@ -1105,6 +1119,7 @@ export class Chats extends EventEmitter<{
   private describe(id: string, key: 'model' | 'effort'): string {
     const chosen = this.record(id)[key]
     const reported = this.runtime(id)[key]
+    if (this.record(id).auto) return `${key === 'model' ? 'Model' : 'Effort'}: chosen from your first message. /${key} with a name, or default, sets it yourself.`
     const now = chosen ?? `your default${reported ? ` (${reported})` : ''}`
     return key === 'model'
       ? `Model: ${now}. /model opus, sonnet, haiku or default changes it for this chat alone.`
@@ -1115,6 +1130,13 @@ export class Chats extends EventEmitter<{
   private async apply(id: string, key: 'model' | 'effort', value: string | null): Promise<void> {
     const chat = this.record(id)
     const label = key === 'model' ? 'Model' : 'Effort'
+    // The person's own choice, their defaults too: nothing is chosen for them any more.
+    if (chat.auto) this.store.updateChat(id, { auto: false })
+    if (chat.auto && value === null) {
+      this.notice(id, 'Runs on your defaults: its first message does not choose its model and effort.')
+      this.changed(id)
+      return
+    }
     if (chat[key] === value) {
       this.notice(id, `${label} is already ${value ?? 'your default'} in this chat.`)
       return
@@ -1130,6 +1152,46 @@ export class Chats extends EventEmitter<{
     await this.terminal.kill(this.terminalName(id))
     this.stopped(id, `${said}. Restarting Claude with it.`)
     await this.start(id)
+  }
+
+  /**
+   * Chooses what a chat runs on from its first message, which waits in the queue meanwhile: its plugin's model says how
+   * demanding the work is, and claude starts again on the model and effort for that (auto-model.ts). Where no answer
+   * comes, or the message does not say what the work is, it goes on as it runs, on the person's defaults.
+   */
+  private async choose(id: string): Promise<void> {
+    const runtime = this.runtime(id)
+    const message = runtime.queue[0] as string
+    let work: Work | undefined
+    runtime.held = true
+    try {
+      const answer = await this.request(id, { type: 'judge', text: message.slice(0, JUDGING_TEXT_LIMIT) }, JUDGING_MS)
+      work = readWork(answer.work)
+    } catch {
+      // Too late, or its claude stopped: said below, or asked again at its next start.
+    } finally {
+      runtime.held = false
+    }
+    const chat = this.closed ? undefined : this.store.chat(id)
+    if (chat === undefined || runtime.status === 'stopped') return
+    // Taken back meanwhile: the next message chooses. Or a turn began, at its terminal: that settled it.
+    if (runtime.queue[0] !== message || !chat.auto) return this.pump(id)
+    const { model, effort, said } = engineFor(work)
+    this.store.updateChat(id, { auto: false, model, effort })
+    if (model === null && effort === null) {
+      this.notice(id, said)
+      this.changed(id)
+      return this.pump(id)
+    }
+    try {
+      await this.terminal.kill(this.terminalName(id))
+      this.stopped(id, said)
+      await this.start(id)
+      // The claude that stopped may not have named the chat yet.
+      if (runtime.naming !== undefined) this.tell(id, runtime.naming)
+    } catch (error) {
+      this.notice(id, `Claude did not start again: ${(error as Error).message}`, 'error')
+    }
   }
 
   /** Takes a queued message back. */
@@ -1181,6 +1243,11 @@ export class Chats extends EventEmitter<{
     const runtime = this.runtime(id)
     if (!runtime.connected || runtime.status !== 'idle' || runtime.queue.length === 0 || runtime.held === true) return
     if (runtime.typedAt !== undefined && Date.now() - runtime.typedAt < TYPED_TIMEOUT_MS) return
+    // Its first message with words: what it runs on is chosen from it. A slash command goes as it is.
+    if (this.record(id).auto && !runtime.queue[0]?.startsWith('/')) {
+      void this.choose(id)
+      return
+    }
     const text = runtime.queue.shift() as string
     const spoken = runtime.spokenQueue.shift() ?? false
     const asked = setting(text)
@@ -1450,7 +1517,8 @@ export class Chats extends EventEmitter<{
       case 'turn.start':
         // The session has a conversation now, which the next start resumes. Until its first turn there is none to
         // resume: such a chat starts a new session (`start`).
-        if (event.agentId === undefined && !this.record(id).launched) this.store.updateChat(id, { launched: true })
+        // What it runs on is settled with it.
+        if (event.agentId === undefined && !this.record(id).launched) this.store.updateChat(id, { launched: true, auto: false })
         if (event.agentId === undefined) runtime.waits = undefined
         this.add(id, type, this.data(event))
         return
@@ -1542,6 +1610,7 @@ export class Chats extends EventEmitter<{
         return
       }
       case 'title':
+        if (typeof event.for !== 'string') runtime.naming = undefined
         // A side chat moved out is named by its main chat's plugin: its own claude is not running yet.
         this.named(typeof event.for === 'string' && this.store.chat(event.for)?.parent === id ? event.for : id, str(event.provisional), shortTitle(event.title))
         return

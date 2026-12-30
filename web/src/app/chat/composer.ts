@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, effect, ElementRef, inject, input, output, signal, viewChild } from '@angular/core';
 import { Router } from '@angular/router';
-import { Api, type Attached, type Command } from '../api';
+import { Api, type Attached, type Chat, type Command } from '../api';
+import { modelName } from '../format';
 import { Icon } from '../icon';
 import { Layout } from '../layout';
 import { attachedKey, draftKey } from '../drafts';
@@ -66,6 +67,29 @@ const SKILLS_PAGE: Suggestion = { key: '?', label: 'What to use when', descripti
 
 /** The model and effort a chat runs on, in words, and whether the chat set them itself or runs on the defaults. */
 export type Engine = { model: string; effort: string | null; own: boolean; title: string };
+
+/**
+ * What a chat runs on: as claude reports it, else as the chat sets it, else the defaults; or that its first message is
+ * yet to choose it.
+ */
+export function engineOf(chat: Pick<Chat, 'auto' | 'model' | 'effort' | 'reported' | 'queue'>): Engine {
+  if (chat.auto) {
+    return {
+      model: chat.queue.length > 0 ? 'Choosing the model…' : 'Model: auto',
+      effort: null,
+      own: false,
+      title: 'Your first message chooses the model and effort, by the work it asks for. /model and /effort set them yourself.',
+    };
+  }
+  const model = chat.reported?.model ?? chat.model;
+  const own = chat.model !== null || chat.effort !== null;
+  return {
+    model: model ? modelName(model) : 'Default model',
+    effort: chat.reported?.effort ?? chat.effort,
+    own,
+    title: `${own ? 'Set for this chat' : 'Your defaults'}. /model and /effort change them for this chat alone.`,
+  };
+}
 
 /** A message to send: its words, and the names on the hub of the files attached to it. */
 export type Outgoing = { text: string; files: string[] };

@@ -112,7 +112,8 @@ hub ─ 127.0.0.1:4410…4419  a port of its own for each chat's running app (it
   menu, and for the whole folder.
 - **Several workflows in one app**: a project's own App view runs the changes of the workflows you put in it together,
   committed or not, with their chats beside it (`J` and `K` go through them). Each mark goes to the workflow you choose,
-  or starts a new one, and one Send gives each its own. Two that change the same lines cannot both be in it: the later
+  or starts a new one, and one Send gives each its own. A workflow started here gets the model and effort its first
+  message asks for. Two that change the same lines cannot both be in it: the later
   one is left out, says with which it conflicts, and can be shown instead. The branch in its toolbar puts it on any
   other of the remote's. It runs in a worktree of its own and on free ports only, so no workflow's files or app are
   touched.
@@ -344,6 +345,14 @@ those words become the workflow's name and its branch's. The chat shows the mode
 and effort it runs on. `/model opus` or `/effort high` (or `default`) changes them for that chat alone: the hub restarts
 its claude with `--model` and `--effort`, and the conversation goes on. The app never types Claude Code's own `/model`
 or `/effort` into a chat, because they would save the value as your default for every new session.
+
+A workflow started beside a project's own App (New workflow there, or marks for a new one) has its model and effort
+chosen from its first message: the line under the box says "Model: auto" until then. Sonnet, through your subscription,
+says how demanding the work is, which takes a second or two, and the chat says what was chosen and why. Small, exact
+work (a text, a colour, a name) runs on Sonnet at medium effort, ordinary work on Opus at medium, hard work on Opus at
+high and the hardest at xhigh. Your defaults are for a message that does not say what the work is (`Do #12`). It is
+chosen once, as a change later costs the conversation its prompt cache; `/model` and `/effort` go first at any time.
+Fable is never chosen for you, as it can cost usage credits.
 
 ## Privacy and security
 

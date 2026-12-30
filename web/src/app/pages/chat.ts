@@ -21,7 +21,7 @@ import { QuestionCard } from '../chat/question-card';
 import { PlanCard } from '../chat/plan-card';
 import { WorkCard } from '../chat/work-card';
 import { Changes, fileChanges } from '../chat/changes';
-import { Composer, type Engine } from '../chat/composer';
+import { Composer, type Engine, engineOf } from '../chat/composer';
 import { Console } from '../chat/console';
 import { isGoToFile, isSearchFiles } from '../files/browser';
 import { FileOpener } from '../files/opener';
@@ -42,7 +42,7 @@ import { addToDraft, draftKey } from '../drafts';
 import { TitleEdit } from '../workbench/views';
 import type { DockIntro } from '../workbench/docked-chat';
 import { DockTabBody, Workbench, type DockTab } from '../workbench/frame';
-import { modelName, openSides, seconds, sideState, tokens } from '../format';
+import { openSides, seconds, sideState, tokens } from '../format';
 import { isDictateKey, isWriting } from '../keys';
 import { readFor, Voice } from '../voice';
 import { Layout } from '../layout';
@@ -443,19 +443,9 @@ export class ChatPage implements OnDestroy {
     return chat === null ? '' : (this.workspace.project(chat.projectId)?.name ?? chat.projectPath.split('/').pop() ?? '');
   });
   protected readonly running = computed(() => (this.chat()?.status ?? 'stopped') !== 'stopped');
-  /** The model and effort the chat runs on: as claude reports them, else as the chat sets them, else the defaults. */
   protected readonly engine = computed<Engine | null>(() => {
     const chat = this.chat();
-    if (chat === null) return null;
-    const model = chat.reported?.model ?? chat.model;
-    const effort = chat.reported?.effort ?? chat.effort;
-    const own = chat.model !== null || chat.effort !== null;
-    return {
-      model: model ? modelName(model) : 'Default model',
-      effort,
-      own,
-      title: `${own ? 'Set for this chat' : 'Your defaults'}. /model and /effort change them for this chat alone.`,
-    };
+    return chat === null ? null : engineOf(chat);
   });
   protected readonly changeCount = computed(() => fileChanges(this.items()).length);
   /** The dock beside the chat: what it did, its changes and its terminal. Its files are a view of their own. */

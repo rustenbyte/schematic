@@ -351,6 +351,12 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               chat runs on.
             </li>
             <li>
+              <strong>Model: auto</strong>: a workflow started in a project's App, by New workflow or by marks for a new one, chooses its model and
+              effort from your first message. Small, exact work runs on Sonnet at medium effort, ordinary work on Opus at medium, hard work on Opus at
+              high or xhigh, and a message that does not say what the work is on your defaults. The chat says which and why. It is chosen once, and <code>/model</code> or <code>/effort</code> always goes first.
+              Fable is never chosen for you.
+            </li>
+            <li>
               <strong>Permission mode</strong>: the line under the box shows it, as the terminal's footer does. <kbd>Shift+Tab</kbd> in the box, or a
               click on the line, goes to the next one: manual, accept edits, plan, auto. A workflow keeps its mode when it stops and starts again.
             </li>
@@ -684,7 +690,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
             <li>
               <strong>Several workflows</strong>: in the project's App, the <strong>Workflows</strong> tab (Chats on a phone) switches between the
               chats of the workflows in it, also with <kbd>J</kbd> and <kbd>K</kbd>. <strong>All</strong> lists the project's workflows, to put in
-              or leave out; New workflow starts one that is in it at once. A workflow's menu has <strong>Open in the project's app</strong>. With
+              or leave out; New workflow starts one that is in it at once, on a model and effort that suit its first message. A workflow's menu has <strong>Open in the project's app</strong>. With
               none in it, the app is its branch as it is.
             </li>
             <li>
