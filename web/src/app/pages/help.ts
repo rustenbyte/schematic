@@ -598,7 +598,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               Show methods, and Ask about this.
             </li>
             <li>
-              <kbd>Backspace</kbd> opens the folder above. The browser's Back and Forward walk the sheets you saw, and the address keeps the view, so a
+              <kbd>Backspace</kbd> opens the folder above. The browser's Back and Forward walk the sheets you saw (on a phone, Back goes home), and the address keeps the view, so a
               link to it shows the same.
             </li>
             <li>
@@ -815,8 +815,8 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               connection, Reload newest, Skills and this help).
             </li>
             <li>
-              A project and a workflow open as pages of their own over the tabs: Back goes from a workflow to its project, and from a project to
-              Projects. Under the top bar a row holds the views.
+              A project and a workflow open as pages of their own over the tabs: the Back button goes from a workflow to its project, and from a
+              project to Projects. A swipe from the left edge goes home, to Workflows, from anywhere. Under the top bar a row holds the views.
             </li>
             <li>
               The dock is a sheet at the foot of the view. Its bar holds its tabs (the chat, and the view's own: Side chats, Changes and Console; Sheets,
