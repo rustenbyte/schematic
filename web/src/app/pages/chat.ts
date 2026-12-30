@@ -22,6 +22,7 @@ import { PlanCard } from '../chat/plan-card';
 import { WorkCard } from '../chat/work-card';
 import { Changes, fileChanges } from '../chat/changes';
 import { Composer, type Engine, engineOf } from '../chat/composer';
+import { engineMenu } from '../chat/engine-menu';
 import { Console } from '../chat/console';
 import { isGoToFile, isSearchFiles } from '../files/browser';
 import { FileOpener } from '../files/opener';
@@ -240,7 +241,7 @@ const FIRST_EVENTS = 800;
                   <span class="glyph"><app-icon name="chat" [size]="20" /></span>
                   <h2>New workflow in {{ projectName() }}</h2>
                   <p>Its own claude session, in <code>{{ root() }}</code>.</p>
-                  <p class="hint">Your first message names the workflow. Its worktree, branch and app are its own. <code>/model</code> and <code>/effort</code> set its model and effort; <kbd>/</kbd> lists every command.</p>
+                  <p class="hint">Your first message names the workflow. It also chooses the model and effort, by the work it asks for: change them under the box. Its worktree, branch and app are its own. <kbd>/</kbd> lists every command.</p>
                 </div>
               } @else {
                 <div class="skeleton" aria-hidden="true">
@@ -293,6 +294,7 @@ const FIRST_EVENTS = 800;
               (voiceOff)="voice.set(chatId(), false)"
               [mode]="chat()?.permissionMode ?? null"
               [engine]="engine()"
+              (pickEngine)="engineMenu($event)"
               [branch]="main() ? (chat()?.branch ?? null) : null"
               [base]="main() && chat()?.baseChosen ? (chat()?.base ?? null) : null"
               [projectId]="chat()?.projectId ?? null"
@@ -782,6 +784,14 @@ export class ChatPage implements OnDestroy {
     this.stick = true;
     this.workspace.sending(this.chatId());
     await this.act(() => this.api.send(this.chatId(), text, spoken, files));
+  }
+
+  /** Opens the menu of what the chat runs on, on its line under the box. A pick is no message: it sends the hub's command. */
+  protected engineMenu(button: HTMLElement): void {
+    const chat = this.chat();
+    if (chat === null) return;
+    const run = (command: string) => void this.act(() => this.api.send(chat.id, command));
+    this.contextMenu.toggle(engineMenu(chat, run), button);
   }
 
   /** The side chat of the workflow with this id, while there is one. */

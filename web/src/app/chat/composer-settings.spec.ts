@@ -34,7 +34,7 @@ async function mount(commands: Command[] = []) {
   return { fixture, element, area, sent, type, press, listed };
 }
 
-const MODELS = ['opus', 'claude-opus-5-6', 'sonnet', 'claude-sonnet-5-6', 'haiku', 'claude-haiku-5-5', 'fable', 'claude-fable-5-2', 'default'];
+const MODELS = ['opus', 'claude-opus-5-6', 'sonnet', 'claude-sonnet-5-6', 'haiku', 'claude-haiku-5-5', 'fable', 'claude-fable-5-2', 'default', 'auto'];
 
 describe('Composer: /model and /effort', () => {
   it('lists them before claude has said its commands, as this chat’s own', async () => {
@@ -93,7 +93,7 @@ describe('Composer: /model and /effort', () => {
     fixture.componentInstance.insert('/effort ');
     await fixture.whenStable();
     expect(area.value).toBe('/effort ');
-    expect(listed()).toEqual(['low', 'medium', 'high', 'xhigh', 'max', 'default']);
+    expect(listed()).toEqual(['low', 'medium', 'high', 'xhigh', 'max', 'default', 'auto']);
   });
 });
 
@@ -127,13 +127,17 @@ describe('Composer: what the chat runs on', () => {
     expect(lines[1]?.querySelector('.branch')?.textContent?.trim()).toBe('chat/fix-the-header');
   });
 
-  it('a click on it puts /model in the box with its values listed', async () => {
-    const { fixture, element, area, listed } = await mount();
+  it('a click on it asks for its menu, and leaves what is typed', async () => {
+    const { fixture, element, area, type } = await mount();
+    await type('Make the footer say 2027');
     fixture.componentRef.setInput('engine', { model: 'Default model', effort: null, own: false, title: 'Your defaults' });
     await fixture.whenStable();
-    (element.querySelector('.engine') as HTMLButtonElement).click();
+    const asked: HTMLElement[] = [];
+    fixture.componentInstance.pickEngine.subscribe((button) => asked.push(button));
+    const button = element.querySelector('.engine') as HTMLButtonElement;
+    button.click();
     await fixture.whenStable();
-    expect(area.value).toBe('/model ');
-    expect(listed()).toEqual(MODELS);
+    expect(asked).toEqual([button]);
+    expect(area.value).toBe('Make the footer say 2027');
   });
 });

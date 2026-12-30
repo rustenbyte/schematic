@@ -103,12 +103,11 @@ export class Together {
   }
 
   /**
-   * Starts a workflow on the app's branch, with `draft` in its box, and puts it in. Its first message chooses its model
-   * and effort: what is asked beside an app goes from a word to change to a feature, several at once.
+   * Starts a workflow on the app's branch, with `draft` in its box, and puts it in.
    */
   async start(projectId: string, draft = ''): Promise<Chat> {
     const base = this.view(projectId)?.base;
-    const chat = await this.workspace.newChat(projectId, draft, false, { ...(base ? { base } : {}), auto: true });
+    const chat = await this.workspace.newChat(projectId, draft, false, base ? { base } : {});
     if (chat === null) throw new Error(this.workspace.startError() || 'The workflow could not start.');
     this.fresh.add(chat.id);
     await this.take(projectId, chat.id);

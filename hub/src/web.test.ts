@@ -680,9 +680,18 @@ test('a recording from the app comes back as what was said, told the project; an
   assert.deepEqual(JSON.parse(long.body.toString()), { error: 'the recording is too long: five minutes at most' })
 })
 
+test('a new workflow has its model and effort chosen from its first message, unless it is made with its own or on the defaults', async () => {
+  const [alpha] = (await call({ path: '/api/projects' })).body as { id: string }[]
+  const made = async (body: Record<string, unknown>) => ((await call({ method: 'POST', path: `/api/projects/${alpha!.id}/chats`, headers: app, body })).body as { auto: boolean }).auto
+  assert.equal(await made({}), true)
+  assert.equal(await made({ model: 'opus' }), false)
+  assert.equal(await made({ effort: 'high' }), false)
+  assert.equal(await made({ auto: false }), false)
+})
+
 test('the app sends a spoken message as spoken, and the plugin asks whether the prompt it submits was', async () => {
   const [alpha] = (await call({ path: '/api/projects' })).body as { id: string }[]
-  const chat = (await call({ method: 'POST', path: `/api/projects/${alpha!.id}/chats`, headers: app, body: {} })).body as { id: string; sessionId: string }
+  const chat = (await call({ method: 'POST', path: `/api/projects/${alpha!.id}/chats`, headers: app, body: { auto: false } })).body as { id: string; sessionId: string }
   const link = { socketPath: r.chats.socketPath, headers: { 'x-ci-secret': r.store.chat(chat.id)!.secret } }
   assert.equal((await call({ method: 'POST', path: `/api/chats/${chat.id}/send`, headers: app, body: { text: 'Wat doet de hub?', spoken: true } })).status, 200)
   r.chats.receive(chat.id, [{ type: 'hello', sessionId: chat.sessionId, state: { status: 'idle' } }])

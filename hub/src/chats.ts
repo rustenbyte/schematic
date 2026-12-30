@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events'
 import { writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { givenName, tellAttached } from './attachments.ts'
-import { engineFor, readWork, type Work } from './auto-model.ts'
+import { engineFor, issuesNamed, readWork, type Work } from './auto-model.ts'
 import { type Config, shotsFolder } from './config.ts'
 import { imageOf } from './images.ts'
 import { githubRepo, projectId } from './projects.ts'
@@ -192,6 +192,8 @@ type Runtime = {
   held?: boolean
   /** What its plugin was asked to name it by, until it answers: a claude started again meanwhile is asked again. */
   naming?: Record<string, unknown>
+  /** What a first message is judged by where its own words are not it (a chain's step), and that message. */
+  judgedBy?: { message: string; work: string }
   /** Whether its plugin knows how to take the conversation back to a turn, as it says in its hello. */
   goesBack?: boolean
 }
@@ -224,13 +226,16 @@ const UNNAMED = new Set([UNTITLED, UNTITLED_BEFORE, UNTITLED_SIDE])
 
 /** `--effort`'s levels. */
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
+/** What `/model` and `/effort` take to have the first message choose both (again), before there was one. */
+const AUTO = 'auto'
 
 /** What `/model` and `/effort` set, as typed: claude's own would save it as the default of every session. */
 type Setting = { key: 'model' | 'effort'; value: string | null } | { key: 'model' | 'effort'; value?: undefined }
 
 /**
  * Reads `/model [name]` or `/effort [level]`: the hub's to handle, for this chat alone (`--model`, `--effort` at its
- * next launch). `default` goes back to the user's own. Without an argument it only asks which is in use.
+ * next launch). `default` goes back to the user's own, `auto` to what the first message chooses. Without an argument it
+ * only asks which is in use.
  */
 export function setting(message: string): Setting | undefined {
   const match = /^\/(model|effort)(?:\s+(.*))?$/s.exec(message.trim())
@@ -239,12 +244,13 @@ export function setting(message: string): Setting | undefined {
   const argument = match[2]?.trim()
   if (!argument) return { key }
   if (argument === 'default') return { key, value: null }
+  if (argument === AUTO) return { key, value: AUTO }
   if (key === 'effort') {
-    if (!EFFORTS.includes(argument)) throw new UserError(`/effort takes ${EFFORTS.join(', ')} or default`)
+    if (!EFFORTS.includes(argument)) throw new UserError(`/effort takes ${EFFORTS.join(', ')}, default or auto`)
     return { key, value: argument }
   }
   // An alias (`opus`, `sonnet[1m]`) or a full name (`claude-opus-5-5`).
-  if (!/^[\w.-]+(\[\w+\])?$/.test(argument)) throw new UserError('/model takes one name, such as opus, sonnet, haiku or default')
+  if (!/^[\w.-]+(\[\w+\])?$/.test(argument)) throw new UserError('/model takes one name, such as opus, sonnet, haiku, default or auto')
   return { key, value: argument }
 }
 
@@ -291,6 +297,8 @@ const NAMING_TEXT_LIMIT = 4000
 /** The most of a first message the plugin is sent to judge the work by, and how long the first message waits for it. */
 const JUDGING_TEXT_LIMIT = 6000
 const JUDGING_MS = 15_000
+/** How long it waits for GitHub to say what the issues it names are about. */
+const ISSUE_MS = 5000
 
 /**
  * A chat's title from what the plugin's model made of its first message: its first line without quotes, a label or a
@@ -1012,9 +1020,10 @@ export class Chats extends EventEmitter<{
 
   /**
    * Queues a message (or a slash command) for the chat, starting its claude if it is stopped. `/model` and `/effort`
-   * are the hub's: they apply at once unless claude is busy or messages wait, and then in their turn.
+   * are the hub's: they apply at once unless claude is busy or messages wait, and then in their turn. `work` is what a
+   * first message is judged by, where its own words are not it (a chain's step).
    */
-  async send(id: string, text: string, spoken = false, attached: readonly string[] = []): Promise<void> {
+  async send(id: string, text: string, spoken = false, attached: readonly string[] = [], work?: string): Promise<void> {
     const chat = this.record(id)
     const words = text.trim()
     if (attached.length > 0 && words.startsWith('/')) throw new UserError('files go with a message, not with a command')
@@ -1034,10 +1043,13 @@ export class Chats extends EventEmitter<{
     if (asked === undefined) this.name(id, chat, words || attached.map((file) => givenName(basename(file))).join(', '))
     runtime.lastActivity = Date.now()
     const later = runtime.status === 'busy' || runtime.status === 'waiting' || runtime.queue.length > 0 || runtime.typedAt !== undefined || runtime.held === true
-    if (asked !== undefined && !later) {
+    // Where the first message is yet to choose what it runs on, the person's choice goes before those that wait for it.
+    const first = chat.auto && runtime.status !== 'busy' && runtime.status !== 'waiting' && runtime.typedAt === undefined
+    if (asked !== undefined && (!later || first)) {
       await this.apply(id, asked.key, asked.value ?? null)
       return
     }
+    if (work !== undefined) runtime.judgedBy = { message, work }
     runtime.queue.push(message)
     runtime.spokenQueue.push(spoken)
     this.changed(id)
@@ -1130,6 +1142,7 @@ export class Chats extends EventEmitter<{
   private async apply(id: string, key: 'model' | 'effort', value: string | null): Promise<void> {
     const chat = this.record(id)
     const label = key === 'model' ? 'Model' : 'Effort'
+    if (value === AUTO) return this.chooseAgain(id)
     // The person's own choice, their defaults too: nothing is chosen for them any more.
     if (chat.auto) this.store.updateChat(id, { auto: false })
     if (chat.auto && value === null) {
@@ -1142,16 +1155,63 @@ export class Chats extends EventEmitter<{
       return
     }
     this.store.updateChat(id, { [key]: value })
-    const said = `${label} ${value === null ? 'back to your default' : `set to ${value}`} for this chat`
-    const runtime = this.runtime(id)
-    if (runtime.status === 'stopped') {
+    await this.runWith(id, `${label} ${value === null ? 'back to your default' : `set to ${value}`} for this chat`)
+  }
+
+  /** Starts a chat's claude again on the model and effort it has now, as `said`; one that is stopped, when it starts. */
+  private async runWith(id: string, said: string, restarting = 'Restarting Claude with it.'): Promise<void> {
+    if (this.runtime(id).status === 'stopped') {
       this.notice(id, `${said}. It applies when the chat starts.`)
       this.changed(id)
       return
     }
     await this.terminal.kill(this.terminalName(id))
-    this.stopped(id, `${said}. Restarting Claude with it.`)
+    this.stopped(id, `${said}. ${restarting}`)
     await this.start(id)
+  }
+
+  /** Leaves a chat's model and effort to its first message (`auto`), after the person set them; once there was one, no more. */
+  private async chooseAgain(id: string): Promise<void> {
+    const chat = this.record(id)
+    if (chat.launched || chat.parent !== null) {
+      this.notice(id, "Model and effort are chosen once, from a workflow's first message. /model and /effort with a name change them here.")
+      return
+    }
+    if (chat.auto) {
+      this.notice(id, 'Its first message chooses its model and effort already.')
+      return
+    }
+    this.store.updateChat(id, { auto: true, model: null, effort: null })
+    const said = 'Its first message chooses its model and effort'
+    if (chat.model !== null || chat.effort !== null) return this.runWith(id, said, 'Restarting Claude on your defaults until then.')
+    this.notice(id, `${said}.`)
+    this.changed(id)
+  }
+
+  /**
+   * What an issue or pull request of a chat's project says, for a first message that only names it to be judged by
+   * (`main.ts`); undefined where it cannot be read.
+   */
+  readIssue: (projectPath: string, number: number) => Promise<string | undefined> = async () => undefined
+
+  /**
+   * How demanding the work is that a first message asks for, as its plugin's model says it. One that only names an issue
+   * says too little: that is judged again with what the issue says.
+   */
+  private async judge(id: string, message: string): Promise<Work | undefined> {
+    const ask = async (text: string) => readWork((await this.request(id, { type: 'judge', text: text.slice(0, JUDGING_TEXT_LIMIT) }, JUDGING_MS)).work)
+    const { judgedBy } = this.runtime(id)
+    const text = judgedBy?.message === message ? judgedBy.work : message
+    const work = await ask(text)
+    const named = work === 'unclear' ? issuesNamed(text) : []
+    if (named.length === 0 || this.closed) return work
+    const { projectPath } = this.record(id)
+    const late = new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), ISSUE_MS).unref())
+    const said = await Promise.all(named.map((number) => Promise.race([this.readIssue(projectPath, number).catch(() => undefined), late])))
+    const issues = said.flatMap((issue, at) => (issue === undefined ? [] : [`Issue #${named[at]}, which it names:\n${issue}`]))
+    // Taken back or settled meanwhile: nothing is left to judge.
+    if (issues.length === 0 || this.closed || this.runtime(id).queue[0] !== message || !this.record(id).auto) return work
+    return (await ask([text.slice(0, JUDGING_TEXT_LIMIT / 3), ...issues].join('\n\n'))) ?? work
   }
 
   /**
@@ -1165,8 +1225,7 @@ export class Chats extends EventEmitter<{
     let work: Work | undefined
     runtime.held = true
     try {
-      const answer = await this.request(id, { type: 'judge', text: message.slice(0, JUDGING_TEXT_LIMIT) }, JUDGING_MS)
-      work = readWork(answer.work)
+      work = await this.judge(id, message)
     } catch {
       // Too late, or its claude stopped: said below, or asked again at its next start.
     } finally {

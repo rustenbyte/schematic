@@ -356,6 +356,14 @@ export function stepPrompt(chain: Pick<Chain, 'title' | 'goal' | 'base' | 'steps
   return lines.join('\n')
 }
 
+/**
+ * What a step's model and effort are chosen by (`Chats.judge`): its own work, not the chain's. A package is only named:
+ * then its issue is read, and says it.
+ */
+function workOf(step: Pick<ChainStep, 'title' | 'brief' | 'issue'>): string {
+  return step.issue === undefined ? `${step.title}\n\n${step.brief}` : `Do #${step.issue}`
+}
+
 function text(value: unknown, what: string, limit: number): string {
   if (typeof value !== 'string' || value.trim() === '') throw new UserError(`give ${what}`)
   if (value.trim().length > limit) throw new UserError(`${what} may have at most ${limit} characters`)
@@ -940,7 +948,7 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
       }
       // Made just before the hub stopped, its brief may not have reached it.
       if (!this.store.hasEvent(chatId, 'prompt') && this.resting(chatId) && Date.now() - this.chats.get(chatId).createdAt > 2 * this.everyMs) {
-        await this.chats.send(chatId, stepPrompt(chain, index))
+        await this.chats.send(chatId, stepPrompt(chain, index), false, [], workOf(step))
       }
       return false
     }
@@ -995,10 +1003,10 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
     return found
   }
 
-  /** Starts a step: its workflow on the chain's branch, in auto mode, told its brief. */
+  /** Starts a step: its workflow on the chain's branch, in auto mode, on what its work asks for, told its brief. */
   private async begin(chain: Chain, index: number): Promise<void> {
     const step = chain.steps[index] as ChainStep
-    const chat = await this.chats.create({ projectPath: chain.projectPath, title: step.title, permissionMode: 'auto', base: chain.base }).catch((error: unknown) => {
+    const chat = await this.chats.create({ projectPath: chain.projectPath, title: step.title, auto: true, permissionMode: 'auto', base: chain.base }).catch((error: unknown) => {
       this.halt(chain.id, index, `step ${index + 1} could not start: ${said(error)}`)
       return undefined
     })
@@ -1009,7 +1017,7 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
       return this.halt(chain.id, index, `step ${index + 1} got no worktree of its own on ${chain.base}`)
     }
     const begun = this.updateStep(chain.id, index, { chatId: chat.id })
-    await this.chats.send(chat.id, stepPrompt(begun, index)).catch((error: unknown) => this.halt(chain.id, index, `step ${index + 1} could not be told its brief: ${said(error)}`))
+    await this.chats.send(chat.id, stepPrompt(begun, index), false, [], workOf(step)).catch((error: unknown) => this.halt(chain.id, index, `step ${index + 1} could not be told its brief: ${said(error)}`))
   }
 
   /** A workflow's accepted work: its pull request, and Claude's summary as it presented it. */
