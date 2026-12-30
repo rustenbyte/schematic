@@ -6,7 +6,7 @@ import { Apps, appSurface, ownInSight } from './apps.ts'
 import { Markups } from './markup.ts'
 import { Chains } from './chains.ts'
 import { Chats } from './chats.ts'
-import { loadConfig } from './config.ts'
+import { loadConfig, useClaudeConfigDir } from './config.ts'
 import { filesSurface, ProjectFiles } from './files.ts'
 import { GitHub, githubSurface } from './github.ts'
 import { serveLink } from './link.ts'
@@ -23,6 +23,8 @@ import { Together } from './together.ts'
 import { Web } from './web.ts'
 
 const config = loadConfig()
+// Before anything starts a claude, or reads its folder.
+useClaudeConfigDir(config)
 await mkdir(join(config.dataDir, 'run'), { recursive: true, mode: 0o700 })
 const store = new Store(join(config.dataDir, 'hub.db'))
 // Windows has no tmux: there each chat's terminal is a pseudoconsole. Its code is loaded there only.

@@ -333,6 +333,7 @@ All settings live in `~/.schematic/config.json`. Everything is optional:
 | `overlayFile` | `web/src/overlay/overlay.ts` of this repository | the script added to the app's pages, to point at its elements |
 | `linkPort` | `4399` | Windows only: the port the plugin reaches the hub on, on 127.0.0.1 |
 | `pythonBin` | the Python of `schematic/.venv` of this repository | Windows only: the Python that runs each workflow's terminal; any Python 3.11 or later |
+| `claudeConfigDir` | `""` | Windows only: Claude Code's own folder, where it is not `~/.claude`. It stands over `CLAUDE_CONFIG_DIR`, which a managed desktop may drop at each sign-in; claude then says it is not logged in |
 
 On Windows, `claudeBin` is `~/.local/bin/claude.exe` or the `claude.exe` on your PATH, `ghBin` the `gh.exe` on your
 PATH (none: GitHub is off), `schematicBin` is `schematic/.venv/Scripts/schematic.exe`, and `tmuxBin` and

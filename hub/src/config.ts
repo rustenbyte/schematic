@@ -63,6 +63,12 @@ export type Config = {
   linkPort: number
   /** Windows only, where there is no tmux: the Python that runs each chat's terminal (conpty.ts). Any Python 3.11 or later. */
   pythonBin: string
+  /**
+   * Windows only: Claude Code's own folder (its login, its conversations), where it is not `~/.claude`. Said here
+   * rather than by CLAUDE_CONFIG_DIR alone: a managed desktop drops the person's variables at each sign-in, and claude
+   * then starts in an empty folder, not logged in. An empty string leaves it to the variable.
+   */
+  claudeConfigDir: string
 }
 
 export function expandHome(path: string): string {
@@ -132,6 +138,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, platform: NodeJ
     markupFile: join(repo, 'web/src/overlay/markup.ts'),
     linkPort: 4399,
     pythonBin: '',
+    claudeConfigDir: '',
     ...(platform === 'win32' ? windowsDefaults(env) : {}),
     ...file,
   }
@@ -152,7 +159,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, platform: NodeJ
     overlayFile: expandHome(config.overlayFile),
     markupFile: expandHome(config.markupFile),
     pythonBin: config.pythonBin === '' ? '' : expandHome(config.pythonBin),
+    claudeConfigDir: config.claudeConfigDir === '' ? '' : expandHome(config.claudeConfigDir),
   }
+}
+
+/** Puts the settings' `claudeConfigDir` in the hub's environment, which each claude it starts on Windows gets. */
+export function useClaudeConfigDir(config: Pick<Config, 'claudeConfigDir'>, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): void {
+  if (platform === 'win32' && config.claudeConfigDir !== '') env.CLAUDE_CONFIG_DIR = config.claudeConfigDir
 }
 
 /**

@@ -132,6 +132,7 @@ export async function rig(overrides: Partial<Config> = {}): Promise<Rig> {
     markupFile: resolve(import.meta.dirname, '../../web/src/overlay/markup.ts'),
     linkPort: 0,
     pythonBin: '',
+    claudeConfigDir: '',
     ...overrides,
   }
   const store = new Store(join(dir, 'hub.db'))

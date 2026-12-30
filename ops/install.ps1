@@ -72,6 +72,8 @@ if (-not (Test-Path $config)) {
   $first = [ordered]@{ roots = @('~/dev/projects'); pinned = @(); allowedLogins = @() }
   # Named only where the hub would not find it by itself.
   if ($Claude -ne (Join-Path $env:USERPROFILE '.local\bin\claude.exe') -and $Claude -ne (Find 'claude.exe')) { $first.claudeBin = $Claude }
+  # Kept here: the variable may be gone at the next sign-in, or absent where the hub starts.
+  if ($env:CLAUDE_CONFIG_DIR) { $first.claudeConfigDir = $env:CLAUDE_CONFIG_DIR }
   [System.IO.File]::WriteAllText($config, (($first | ConvertTo-Json) + "`n"), $utf8)
   "Wrote ${config}: set roots to the folders that hold your projects"
 }
