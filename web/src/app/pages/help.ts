@@ -376,7 +376,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               <strong>Files</strong>: paste a screenshot into the message box (<kbd>⌘V</kbd>), drop files on the chat, or pick them with the paperclip
               (on a phone: a photo, the camera or a file). They go to the Mac at once and show small in the box; × takes one out. Sent, the message
               tells Claude where each is, and Claude reads them without asking. Up to 10 files a message, 25 MB each. The pictures show under your
-              message, any other file by its name. A workflow keeps its newest 50 files, and they go when it is archived.
+              message, any other file by its name. An iPhone's HEIC photo goes as a JPEG, which Claude can read. A workflow keeps its newest 50 files, and they go when it is archived.
             </li>
             <li>
               <strong>Context and cost</strong>: the meter in the top bar is how much of the context window the chat has used; a side chat has its own,

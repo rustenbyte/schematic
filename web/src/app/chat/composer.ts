@@ -6,6 +6,7 @@ import { Icon } from '../icon';
 import { Layout } from '../layout';
 import { attachedKey, draftKey } from '../drafts';
 import { ATTACHMENT_LIMIT, ATTACHMENTS, fileSize, splitAttached } from './attached';
+import { readable } from './photo';
 import { placeText, Speech } from '../speech';
 import { Voice } from '../voice';
 
@@ -329,6 +330,9 @@ function keepFiles(chatId: string, files: readonly KeptFile[]): void {
     .file .why { flex: none; max-width: 120px; color: var(--muted); }
     .file .mark { flex: none; color: var(--muted); }
     .file.failed .mark, .file.failed .why { color: var(--danger); }
+    /* Why it failed is read in full: a phone has no tooltip for the rest. */
+    .file.failed { max-width: 100%; height: auto; min-height: 40px; padding-block: 6px; }
+    .file.failed .why { flex: 0 1 auto; min-width: 0; max-width: none; white-space: normal; }
     .file.picture { width: 56px; height: 56px; padding: 0; overflow: hidden; background: repeating-conic-gradient(var(--surface-2) 0 25%, var(--surface) 0 50%) 0 0 / 12px 12px; }
     .file.picture img { display: block; width: 100%; height: 100%; object-fit: cover; }
     .file .spinner { flex: none; width: 12px; height: 12px; border: 2px solid var(--border-strong); border-top-color: var(--text-strong); border-radius: 50%; animation: spin 0.8s linear infinite; }
@@ -779,7 +783,8 @@ export class Composer {
       else if (file.size > ATTACHMENT_LIMIT) entry.error = `Too large: ${ATTACHMENT_LIMIT / 1024 / 1024} MB at most`;
       this.attached.update((list) => [...list, entry]);
       if (entry.error !== null) continue;
-      this.api.attach(chat, file, label).then(
+      // An iPhone's own photo goes as a JPEG, which Claude can read.
+      readable(file).then((sent) => this.api.attach(chat, sent, sent.name || label)).then(
         (kept) => this.attachedNow(chat, entry, kept),
         (error: unknown) => this.attachedNow(chat, entry, null, (error as Error).message),
       );
