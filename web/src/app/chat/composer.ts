@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, effect, ElementRef, inject, input, output, signal, viewChild } from '@angular/core';
+import { afterNextRender, ChangeDetectionStrategy, Component, computed, DestroyRef, effect, ElementRef, inject, input, output, signal, viewChild } from '@angular/core';
 import { Router } from '@angular/router';
 import { Api, type Attached, type Chat, type Command } from '../api';
 import { modelName } from '../format';
@@ -546,6 +546,20 @@ export class Composer {
         area.setSelectionRange(area.value.length, area.value.length);
       });
     });
+    // Another width wraps the text otherwise.
+    const destroyed = inject(DestroyRef);
+    afterNextRender(() => {
+      if (typeof ResizeObserver === 'undefined') return;
+      let width = 0;
+      const observer = new ResizeObserver(([entry]) => {
+        const now = entry?.contentRect.width ?? 0;
+        if (now === width) return;
+        width = now;
+        this.resize();
+      });
+      observer.observe(this.area().nativeElement);
+      destroyed.onDestroy(() => observer.disconnect());
+    });
   }
 
   focus(): void {
@@ -587,8 +601,10 @@ export class Composer {
     }
   }
 
+  /** Makes the box as high as its text. The page has the text only at its next render: it is put there first. */
   private resize(): void {
     const area = this.area().nativeElement;
+    if (area.value !== this.text()) area.value = this.text();
     area.style.height = 'auto';
     area.style.height = `${area.scrollHeight}px`;
   }

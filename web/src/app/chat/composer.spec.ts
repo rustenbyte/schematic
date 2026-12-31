@@ -41,6 +41,21 @@ describe('Composer', () => {
     expect(tab.defaultPrevented).toBe(false);
   });
 
+  it('fits its height to the text at once, back to one line when a long message is sent', async () => {
+    const { element, fixture } = await mount('default');
+    const area = element.querySelector('textarea') as HTMLTextAreaElement;
+    // jsdom lays nothing out: a line is 24 high here.
+    Object.defineProperty(area, 'scrollHeight', { get: () => area.value.split('\n').length * 24 });
+    area.value = 'one\ntwo\nthree';
+    area.dispatchEvent(new Event('input'));
+    await fixture.whenStable();
+    expect(area.style.height).toBe('72px');
+    area.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }));
+    await fixture.whenStable();
+    expect(area.value).toBe('');
+    expect(area.style.height).toBe('24px');
+  });
+
   it('lists skills with the hub’s lines in its order, and last the way to the Skills page', async () => {
     const { element, fixture } = await mount('default', [
       { name: 'code-review', description: 'Review the current diff…', when: 'You want bugs found.', group: 'check' },
