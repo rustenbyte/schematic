@@ -506,6 +506,11 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               Install is only there, and only you can press it: Claude cannot.
             </li>
             <li>
+              <strong>Popular</strong> shows what got the most stars on GitHub in the last 30 days, of the repositories with plugins for Claude
+              Code, looked up once a day while you look. Add source puts one's plugins under You could add, where you see what is in each before
+              you install it. Stars say that people like it, not that it is safe.
+            </li>
+            <li>
               What you install is there in every project, for new workflows; one that runs has it once it starts again. Remove is in its ⋯ menu,
               and Update shows where its source has another version.
             </li>

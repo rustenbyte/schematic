@@ -3,12 +3,12 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type Addable, type AddView, Api, type PluginContents, type Skill, type SkillsView } from '../api';
+import { type Addable, type AddView, Api, type PluginContents, type PopularRepo, type PopularView, type Skill, type SkillsView } from '../api';
 import { ContextMenu } from '../context-menu';
 import { Layout } from '../layout';
 import { Workspace } from '../workspace';
 import { SkillsPage } from './skills';
-import { addSections, hooksText, installsText, matches, originLabel, sections, skillCount, usesText } from './skills-model';
+import { addSections, hooksText, installsText, matches, originLabel, roughly, sections, skillCount, usesText } from './skills-model';
 
 const GROUPS: SkillsView['groups'] = [
   { id: 'build', label: 'While you build' },
@@ -60,6 +60,12 @@ const ADD: AddView = {
   writing: false,
 };
 
+function repo(name: string, more: Partial<PopularRepo> = {}): PopularRepo {
+  return { repo: name, when: `You want ${name}.`, description: `About ${name}.`, gained: 26_554, stars: 362_888, count: 1, plugins: [{ name: 'grill', what: 'Asks you first.' }], source: null, ...more };
+}
+
+const POPULAR: PopularView = { repos: [repo('acme/design'), repo('acme/mine', { source: 'mine', gained: 980, count: 12 })], at: 1, looking: false, error: null, writing: false };
+
 describe('the skills by moment', () => {
   it('follow the hub’s moments, with those not sorted yet before the other commands, and no empty ones', () => {
     expect(sections(VIEW).map((section) => [section.label, section.skills.map((one) => one.name)])).toEqual([
@@ -95,6 +101,7 @@ describe('the skills by moment', () => {
     expect(hooksText(['SessionStart', 'Odd'])).toBe(': when a session starts, on Odd');
     expect(hooksText([])).toBe('');
     expect([1, 80, 239_969, 1_324_406].map(installsText)).toEqual(['1 install', '80 installs', '240k installs', '1.3M installs']);
+    expect([980, 1000, 9436, 26_554, 99_960, 362_888, 999_600, 1_250_000].map(roughly)).toEqual(['980', '1k', '9.4k', '26.6k', '100k', '363k', '1M', '1.3M']);
   });
 });
 
@@ -211,5 +218,37 @@ describe('SkillsPage', () => {
     expect(page.text()).toContain('Repository not found');
     // Anthropic's own list stays: no Remove for it.
     expect(page.button('Remove')).toBeUndefined();
+  });
+
+  it('shows what is popular, and adding one leads to its plugins, with nothing installed', async () => {
+    const addSource = vi.fn(async () => ({ ...ADD, sources: [...ADD.sources, { name: 'design-kit', repo: 'Acme/Design', own: true, plugins: 1 }], plugins: [...ADD.plugins, plugin('grill', { source: 'design-kit' })] }));
+    const addPlugin = vi.fn();
+    const page = await open('/skills?show=popular', { popularSkills: async () => POPULAR, addSource, addable: addSource, addPlugin });
+    expect(page.text()).toContain('+26.6k stars');
+    expect(page.text()).toMatch(/Added ?\+980 stars/);
+    page.button('acme/mine').click();
+    await page.settle();
+    expect(page.text()).toContain('and 11 more');
+    expect(page.button('Add source')).toBeUndefined();
+    page.button('acme/design').click();
+    await page.settle();
+    expect(page.text()).toContain('Asks you first.');
+    page.button('Add source').click();
+    await page.settle();
+    await page.settle();
+    expect(addSource).toHaveBeenCalledWith('acme/design');
+    expect((page.element.querySelector('input[type=search]') as HTMLInputElement).value).toBe('design-kit');
+    expect(page.text()).toContain('You want grill.');
+    expect(page.text()).not.toContain('You want loud.');
+    expect(addPlugin).not.toHaveBeenCalled();
+  });
+
+  it('says that GitHub is asked, and why it was not read, with what was found before', async () => {
+    const first = await open('/skills?show=popular', { popularSkills: async () => ({ ...POPULAR, repos: [], at: null, looking: true }) });
+    expect(first.text()).toContain('Asking GitHub what is popular');
+    TestBed.resetTestingModule();
+    const failed = await open('/skills?show=popular', { popularSkills: async () => ({ ...POPULAR, error: 'GitHub did not answer' }) });
+    expect(failed.text()).toContain('GitHub did not answer');
+    expect(failed.text()).toContain('You want acme/design.');
   });
 });

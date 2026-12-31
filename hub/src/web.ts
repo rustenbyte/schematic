@@ -19,6 +19,7 @@ import type { Live } from './live.ts'
 import { readMarkup, tellMarkup } from './markup.ts'
 import type { MapEvent, Maps } from './maps.ts'
 import { Plugins } from './plugins.ts'
+import { Popular } from './popular.ts'
 import { NewProjects, readProjectRequest } from './new-project.ts'
 import { type Project, scanProjects } from './projects.ts'
 import type { Push } from './push.ts'
@@ -139,6 +140,8 @@ export class Web {
   private readonly skills: Skills
   /** The plugins the person could add, and has: Claude Code's own, changed by the person alone. */
   private readonly plugins: Plugins
+  /** What is popular on GitHub, for the person to add as a source. */
+  private readonly popular: Popular
   /** Starts what opens a file on this machine (`desktop.ts`); the tests keep what it is given. */
   launch: (command: DesktopCommand) => Promise<void> = launch
   /** The app's streams open now: none, and nobody is looking at anything. */
@@ -160,6 +163,7 @@ export class Web {
     this.sides = sides
     this.skills = skills
     this.plugins = new Plugins(config, store, skills)
+    this.popular = new Popular(config, store, skills, this.plugins)
     this.newProjects = new NewProjects(config)
     this.attachments = new Attachments(config.dataDir)
     // A chat gone: the files attached to it with it.
@@ -508,6 +512,7 @@ export class Web {
     // names what was shown. Only the person changes these, from the app: Claude has no tool for it.
     this.route('GET', '/api/skills/more', async () => this.plugins.view())
     this.route('GET', '/api/skills/more/look', async (context) => this.plugins.look(context.url.searchParams.get('id') ?? ''))
+    this.route('GET', '/api/skills/popular', async () => this.popular.view())
     this.route('POST', '/api/skills/more/install', async (context) => {
       const body = await this.body(context)
       return this.plugins.install(text(body.id, 'id'), text(body.print, 'print'))

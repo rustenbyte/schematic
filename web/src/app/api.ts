@@ -203,6 +203,30 @@ export type AddView = {
   writing: boolean;
 };
 
+/** A repository on GitHub with plugins, and the stars it got in the last 30 days (`gained`). */
+export type PopularRepo = {
+  repo: string;
+  when: string;
+  description: string;
+  gained: number;
+  stars: number;
+  /** How many plugins it has, and the first of them. */
+  count: number;
+  plugins: { name: string; what: string }[];
+  /** The source it is already, by name. */
+  source: string | null;
+};
+
+export type PopularView = {
+  repos: PopularRepo[];
+  /** When GitHub was asked; null before it ever was. */
+  at: number | null;
+  /** GitHub is being asked now. */
+  looking: boolean;
+  error: string | null;
+  writing: boolean;
+};
+
 /** What is in a plugin, shown before it is installed; Install names what was shown by its `print`. */
 export type PluginContents = {
   id: string;
@@ -769,6 +793,10 @@ export class Api {
   /** What the person could add, and what they added. */
   addable() {
     return this.call<AddView>('GET', '/api/skills/more');
+  }
+  /** What got the most stars on GitHub lately, of what could be a source. */
+  popularSkills() {
+    return this.call<PopularView>('GET', '/api/skills/popular');
   }
   /** What is in a plugin, before it is installed. */
   lookInto(id: string) {

@@ -160,6 +160,9 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
   - `plugins.ts`: the plugins the person could add and has, by `claude plugin …`: the sources (never the open directory
     built in), what is in one before it is installed (`look`; its `print` is what Install must name), install, update,
     remove. The person's alone, from the app: no tool for Claude, and never `-y`.
+  - `popular.ts`: what is popular on GitHub: the repositories with a `marketplace.json` by the stars of the last 30 days,
+    from GitHub's searches and its star history (`stargazers/history`; who starred when is no longer given out). It only
+    shows them: to have one, the person adds it as a source.
   - `push.ts`: notifications when a turn ends (Web Push: VAPID and aes128gcm with `node:crypto`), and who is using
     which chat.
   - `speech.ts`: speech to text on the Mac: whisper.cpp's server on a socket in the run folder, started when a recording
@@ -216,8 +219,8 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
     edge goes home from anywhere. Never call `history.pushState` past it on a phone. WebKit's Back passes over entries
     made without a tap, and Chromium's tests do not show it: try a change here in a `WKWebView` (`goBack()`).
   - `context-menu.ts`: the app's one menu (right-click, the menu key, a ⋯ button); `chat-actions.ts` is a chat's.
-  - `pages/skills.ts` and `pages/skills-add.ts`: Skills, what the person has and what they could add, by moment; its
-    pure logic in `pages/skills-model.ts`.
+  - `pages/skills.ts`, `pages/skills-add.ts` and `pages/skills-popular.ts`: Skills, what the person has and what they
+    could add, by moment, and what is popular on GitHub; its pure logic in `pages/skills-model.ts`.
   - `pages/usage.ts`: Usage: the limits, and the turns by day (`usage-chart.ts`), model, project, workflow and hour of the
     week (`usage-week.ts`); its pure logic in `pages/usage-model.ts`. A model family's colour is `[data-family]` in
     `styles.css`: chosen to be told apart by colour-blind eyes, so check a new one.

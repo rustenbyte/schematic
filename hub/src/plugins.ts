@@ -225,7 +225,7 @@ export class Plugins {
   async view(): Promise<AddView> {
     const { markets, available, installed } = await this.read()
     this.refresh(markets)
-    this.skills.also(available.map((entry) => ({ key: `plugin:${entry.id}`, name: entry.name, description: entry.description })))
+    this.skills.also('plugins', available.map((entry) => ({ key: `plugin:${entry.id}`, name: entry.name, description: entry.description })))
     const order = [...markets].sort((a, b) => Number(isOwn(b)) - Number(isOwn(a)))
     const added = await Promise.all(installed.map((plugin) => this.added(plugin, markets)))
     return {
@@ -240,6 +240,11 @@ export class Plugins {
       installed: added,
       writing: this.skills.busy(),
     }
+  }
+
+  /** The sources the person has, each repository's name (in lower case) with the source's. */
+  async sourceNames(): Promise<Map<string, string>> {
+    return new Map((await this.read()).markets.flatMap((market) => (market.repo === null ? [] : [[market.repo.toLowerCase(), market.name] as const])))
   }
 
   /** What is in a plugin the person could add: read from its marketplace on this machine, or from GitHub at its commit. */

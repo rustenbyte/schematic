@@ -42,7 +42,8 @@ hub ─ 127.0.0.1:4410…4419  a port of its own for each chat's running app (it
   use it, an example, and Try it, which opens a workflow with it in the box. It keeps itself: the list comes from your
   own workflows and Haiku writes the lines, through your subscription, for what is new or changed. **You could add**
   shows plugins from Anthropic's list and from repositories you add (`owner/name`): what is in one, and what of it runs
-  on the Mac, shows before Install does. `/` in the message box lists the same lines.
+  on the Mac, shows before Install does. **Popular** finds more: the repositories with plugins that got the most stars
+  on GitHub in the last 30 days, each a click away from being a source. `/` in the message box lists the same lines.
 - **Permission requests** appear in the app and in the terminal at once. Whichever you answer first wins. They wait
   for you as long as it takes: until you answer, Claude stops or the turn ends.
 - **Claude's questions** (AskUserQuestion) are a form in the chat: pick an option for each question, several where it

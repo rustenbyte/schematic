@@ -31,7 +31,7 @@ type Listed = { name: string; description: string; from: SkillOrigin; plugin?: s
 type Kept = { hash: string; at: number; line: Line | null }
 export type Line = { group: SkillGroup; when: string; example: string | null }
 
-/** Something to write a line for: a skill the person has (by its name), or a plugin they could add (`plugin:<id>`). */
+/** Something to write a line for: a skill the person has (by its name), a plugin they could add (`plugin:<id>`) or a repository (`repo:<owner/name>`). */
 export type Subject = { key: string; name: string; description: string }
 
 export type SkillView = {
@@ -163,8 +163,8 @@ export class Skills {
   private readonly silent = new Map<string, number>()
   private restUntil = 0
   private relistedAt = 0
-  /** What the person could add (`plugins.ts`), whose lines are written after those of what they have. */
-  private more: Subject[] = []
+  /** What the person could add (`plugins.ts`, `popular.ts`), by who named it: written after the lines of what they have. */
+  private readonly more = new Map<string, readonly Subject[]>()
 
   constructor(store: Store, chats: Chats, claudeDir = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude')) {
     this.store = store
@@ -244,8 +244,8 @@ export class Skills {
   }
 
   /** What the person could add, for their lines to be written too, once they have looked at it. */
-  also(subjects: readonly Subject[]): void {
-    this.more = [...subjects]
+  also(of: 'plugins' | 'popular', subjects: readonly Subject[]): void {
+    this.more.set(of, subjects)
     this.write()
   }
 
@@ -304,7 +304,7 @@ export class Skills {
     const now = Date.now()
     const have = [...this.have().list, ...Object.values(this.projects()).flat()].map((skill) => ({ key: skill.name, name: skill.name, description: skill.description }))
     const seen = new Set<string>()
-    return [...have, ...this.more].filter((subject) => {
+    return [...have, ...[...this.more.values()].flat()].filter((subject) => {
       if (seen.has(subject.key)) return false
       seen.add(subject.key)
       const kept = lines[subject.key]
