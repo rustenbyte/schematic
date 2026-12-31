@@ -1,7 +1,8 @@
 # schematic
 
 A self-hosted web UI for Claude Code (desktop first, also a phone PWA), with each project's architecture map beside its
-chats. See README.md for what it does and docs/protocol.md for the messages.
+chats. See docs/guide.md for what it does, docs/architecture.md for how it is built and why, and docs/protocol.md for the
+messages. README.md is the front page of the repository, for people who do not know schematic.
 
 What the person reads, and what Claude says to them, names a chat a **workflow** (it has its own worktree, branch and
 app) and the map the **schema**. The code keeps its names: `chatId`, `/c/:id`, `maps.ts`, `map/*`, `map_show`.
@@ -13,8 +14,10 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
 
 ## Workflow
 
-- The repository is `rustenbyte/schematic` on GitHub, private. `main` changes only through pull requests: work on a
-  branch, push it and open a PR. Never commit or push to `main`, and never merge.
+- The repository is `rustenbyte/schematic` on GitHub, **public** and MIT licensed: the person shows their work with it.
+  Everyone can read its issues, pull requests and commits, so never name the person's other projects there or say
+  anything about them, nor their machine, accounts or tailnet; "another project" will do. `main` changes only through
+  pull requests: work on a branch, push it and open a PR. Never commit or push to `main`, and never merge.
 - Each chat the app starts works in its own worktree (`.claude/worktrees/<chat id>`) on its own branch. It starts on
   `origin/main` until Claude chooses the branch the work builds on (`workflow_base`), here `main`: commit there and open
   the PR from there, into that branch. A new worktree has no `node_modules` or `.venv`: install what the checks need
@@ -225,7 +228,8 @@ the `CI_` variables, the `X-CI` header and the `ci-` tmux sessions.
     week (`usage-week.ts`); its pure logic in `pages/usage-model.ts`. A model family's colour is `[data-family]` in
     `styles.css`: chosen to be told apart by colour-blind eyes, so check a new one.
   - `pages/help.ts`: the in-app help, for the person using the app. Change it with any feature or key it describes:
-    its `SHORTCUTS` must list every key the app answers.
+    its `SHORTCUTS` must list every key the app answers. `docs/guide.md` says the same at length, for people on GitHub:
+    change the two together.
   - `workbench/*`: the frame every page in the middle is built on (`frame.ts`): a view in the middle with the dock
     beside it, in one of two scopes. A workflow (`/c/:chatId`, `workflow-page.ts`; a chat is a workflow to the person)
     has its Chat, App, Schema, Files (its worktree) and GitHub; a project (`/p/:projectId`) its Workflows and its own

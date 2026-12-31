@@ -226,8 +226,8 @@ export function trustQuestion(screen: string): { choice: 'yes' | 'no' | null } |
 
 /** Commands the web app does not send, and why. */
 export const REFUSED: Record<string, string> = {
-  login: 'Log in from a terminal on the Mac mini.',
-  logout: 'Log out from a terminal on the Mac mini.',
+  login: 'Log in from a terminal on the Mac.',
+  logout: 'Log out from a terminal on the Mac.',
 }
 
 /** The new chat's title until its first message names it: a workflow, to the person. */

@@ -6,7 +6,7 @@ function qualified(text: string): string[] {
 }
 
 test('a qualified name is found whole inside a type, in Python and in TypeScript', () => {
-  assert.deepEqual(qualified('tuple[cdtwee.cm.commits.Change, ...]'), ['cdtwee.cm.commits.Change']);
+  assert.deepEqual(qualified('tuple[shop.sales.orders.Order, ...]'), ['shop.sales.orders.Order']);
   assert.deepEqual(qualified('dict[str, shop.ports.Order] | None'), ['shop.ports.Order']);
   assert.deepEqual(qualified('Promise<readonly storefront.app.orders.order.Order[]>'), [
     'storefront.app.orders.order.Order',
