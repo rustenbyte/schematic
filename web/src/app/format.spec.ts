@@ -71,6 +71,17 @@ describe('stateOf', () => {
     expect(needsYou({ status: 'busy', phase: 'working', asks: [], review })).toBe(false);
   });
 
+  it('says that a step paused in its chain, and needs the person only where it paused by itself', () => {
+    const held = { status: 'stopped', phase: 'paused', asks: [], paused: { reason: 'step 2 ended its turn: “See **the screens**”' } } as const;
+    expect(stateOf({ ...held, asks: [] })).toEqual({ label: 'Paused', dot: 'waiting', title: 'Paused in its chain: step 2 ended its turn: “See the screens”' });
+    expect(needsYou({ ...held, asks: [] })).toBe(true);
+    const byYou = { status: 'idle', phase: 'paused', asks: [], paused: { reason: null } } as const;
+    expect(stateOf({ ...byYou, asks: [] })).toMatchObject({ label: 'Paused', dot: 'stopped' });
+    expect(needsYou({ ...byYou, asks: [] })).toBe(false);
+    expect(stateOf({ ...held, asks: [], phase: 'working', status: 'busy' }).label).toBe('Working');
+    expect(needsYou({ ...held, asks: [], phase: 'working', status: 'busy' })).toBe(false);
+  });
+
   it('reads a hub from before phases by its status', () => {
     expect(label({ status: 'stopped', asks: [], lastText: 'Hi' })).toBe('Answered');
     expect(label({ status: 'stopped', asks: [], lastText: '' })).toBe('New');

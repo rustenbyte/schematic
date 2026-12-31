@@ -7,7 +7,7 @@ import { engineFor, issuesNamed, readWork, type Work } from './auto-model.ts'
 import { type Config, shotsFolder } from './config.ts'
 import { imageOf } from './images.ts'
 import { githubRepo, projectId } from './projects.ts'
-import { type Phase, phaseOf } from './phase.ts'
+import { type Paused, type Phase, phaseOf } from './phase.ts'
 import type { ChatEvent, ChatRecord, Store } from './store.ts'
 import type { Terminal } from './tmux.ts'
 import { canBranch, catchUp, currentBranch, makeWorktree, moveWorktree, nameBranch, removeWorktree, restoreWorktree, type Worktree } from './worktrees.ts'
@@ -35,6 +35,8 @@ export type ChatView = Omit<ChatRecord, 'secret'> & {
   status: ChatStatus
   /** Where the chat stands, which the lists say (phase.ts). */
   phase: Phase
+  /** How it is paused in its chain (chains.ts), as its phase says once it is at rest; null for any other. */
+  paused: Paused | null
   /** What its last turn left running that wakes it again, a few words each, while it does. */
   background: string[]
   waitingFor?: string
@@ -74,9 +76,9 @@ export type SideView = {
   updatedAt: number
 }
 
-/** Whether a workflow waits for the person: itself, its work to accept, or a side chat of it. */
+/** Whether a workflow waits for the person: itself, its work to accept, its chain's pause there, or a side chat of it. */
 export function waitsForPerson(chat: ChatView): boolean {
-  return chat.phase === 'asking' || chat.phase === 'presented' || chat.sides.some((side) => side.waiting)
+  return chat.phase === 'asking' || chat.phase === 'presented' || (chat.phase === 'paused' && chat.paused?.reason != null) || chat.sides.some((side) => side.waiting)
 }
 
 /** Whether Claude is at work in a workflow, or in a side chat of it. */
@@ -483,6 +485,7 @@ export class Chats extends EventEmitter<{
       workdirId: projectId(workdir),
       status: runtime.status,
       phase: this.phase(chat.id, work !== undefined),
+      paused: this.pausedIn(chat.id) ?? null,
       background: runtime.waits?.on ?? [],
       waitingFor: runtime.waitingFor,
       hint: runtime.hint,
@@ -506,6 +509,7 @@ export class Chats extends EventEmitter<{
       waits: waits !== undefined,
       presented,
       accepted: this.store.acceptedLast(id),
+      paused: this.pausedIn(id),
       turn: this.store.lastTurn(id),
     })
   }
@@ -559,6 +563,14 @@ export class Chats extends EventEmitter<{
   events(id: string, after = 0, last?: number): ChatEvent[] {
     this.record(id)
     return this.store.events(id, after, last)
+  }
+
+  /** How a chat is paused as a step of a chain: the chains say (`Chains`), and `restate` it as that changes. */
+  pausedIn: (id: string) => Paused | undefined = () => undefined
+
+  /** Tells the app where a chat stands again: its chain changed that. */
+  restate(id: string): void {
+    this.changed(id)
   }
 
   private changed(id: string): void {

@@ -3,7 +3,7 @@ import type { ClaudeMark, Mark, OverlaySelection } from '../overlay/overlay';
 
 export type ChatStatus = 'stopped' | 'starting' | 'idle' | 'busy' | 'waiting';
 /** Where a chat stands, whether or not its claude runs (the hub's `phase.ts` says what each means). */
-export type Phase = 'new' | 'starting' | 'working' | 'background' | 'asking' | 'presented' | 'answered' | 'interrupted' | 'failed' | 'done';
+export type Phase = 'new' | 'starting' | 'working' | 'background' | 'asking' | 'presented' | 'paused' | 'answered' | 'interrupted' | 'failed' | 'done';
 
 export type RateLimit = { kind: string; percentUsed: number; resetsAt?: string };
 
@@ -37,6 +37,8 @@ export type Chat = {
   status: ChatStatus;
   /** Where it stands, which the lists say; a hub from before it says none. */
   phase?: Phase;
+  /** How it is paused in its chain: why it paused there by itself, for the person; no reason where they paused the chain. */
+  paused?: { reason: string | null } | null;
   /** What its last turn left running that wakes it again, a few words each. */
   background?: string[];
   waitingFor?: string;

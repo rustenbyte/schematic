@@ -41,6 +41,22 @@ test('what claude does now goes before what became of it, and a request before a
   assert.equal(phase({ waits: true, accepted: true }), 'done')
 })
 
+test('a step its chain paused says so at rest: by itself whatever its last turn came to, by the person where nothing goes on', () => {
+  const held = { reason: 'step 2 ended its turn without presenting its work' }
+  for (const status of ['idle', 'stopped'] as const) {
+    assert.equal(phase({ status, paused: held }), 'paused')
+    assert.equal(phase({ status, paused: { reason: null } }), 'paused')
+  }
+  assert.equal(phase({ paused: held, turn: ended('error') }), 'paused')
+  assert.equal(phase({ paused: held, waits: true }), 'paused')
+  assert.equal(phase({ paused: { reason: null }, turn: ended('error') }), 'failed')
+  assert.equal(phase({ paused: { reason: null }, waits: true }), 'background')
+  assert.equal(phase({ paused: held, status: 'busy' }), 'working')
+  assert.equal(phase({ paused: held, asks: 1 }), 'asking')
+  assert.equal(phase({ paused: held, presented: true }), 'presented')
+  assert.equal(phase({ paused: held, accepted: true }), 'done')
+})
+
 test('a claude slow to start may wait for the person, or have failed', () => {
   assert.equal(phase({ status: 'starting' }), 'starting')
   assert.equal(phase({ status: 'starting', hint: 'Welcome back' }), 'starting')

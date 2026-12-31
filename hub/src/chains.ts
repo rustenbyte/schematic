@@ -5,6 +5,7 @@ import { promisify } from 'node:util'
 import type { Acceptance } from './accept.ts'
 import { type Chats, type HubEvent, type PermissionAnswer, UserError } from './chats.ts'
 import type { GitHub, MilestoneIssue, MilestoneIssues } from './github.ts'
+import type { Paused } from './phase.ts'
 import { projectId } from './projects.ts'
 import type { Notice } from './push.ts'
 import type { Store, WorkRecord } from './store.ts'
@@ -466,6 +467,8 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
     this.waitMs = options.waitMs ?? WAIT_MS
     // The conflicts of a step at work are the chain's to send back, which counts them; of one it paused, the gate's.
     acceptance.seenTo = (chatId) => this.unattended(chatId)
+    // The lists say of a workflow that it is paused, as its chain does.
+    chats.pausedIn = (chatId) => this.pausedAt(chatId)
   }
 
   /** Hears the chats, and looks at the running and paused chains now and every while. */
@@ -633,6 +636,13 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
     return found !== undefined && found.chain.state === 'running' && found.step.reason === null
   }
 
+  /** How a workflow is paused as a step of a chain not over: by itself, with why, or as the person paused the chain. */
+  private pausedAt(chatId: string): Paused | undefined {
+    const found = this.stepOf(chatId)
+    if (found === undefined || (found.step.reason === null && found.chain.state !== 'paused')) return undefined
+    return { reason: found.step.reason }
+  }
+
   // What Claude asks.
 
   /**
@@ -696,11 +706,14 @@ export class Chains extends EventEmitter<{ chain: [ChainView] }> {
     return chain
   }
 
-  /** Changes a chain as it is now, and tells the app; `at` in the change keeps its place among the others. */
+  /** Changes a chain as it is now, and tells the app, of its steps' workflows that pause or go on by it too; `at` in the change keeps its place among the others. */
   private update(id: string, patch: Partial<Chain>): Chain {
     const chain = { ...this.find(id), at: Date.now(), ...patch }
+    const workflows = chain.steps.flatMap(({ chatId }) => (chatId === null ? [] : [chatId]))
+    const before = workflows.map((chatId) => this.pausedAt(chatId)?.reason)
     this.write(this.all().map((found) => (found.id === id ? chain : found)))
     this.emit('chain', this.view(chain))
+    for (const [at, chatId] of workflows.entries()) if (this.pausedAt(chatId)?.reason !== before[at]) this.chats.restate(chatId)
     return chain
   }
 

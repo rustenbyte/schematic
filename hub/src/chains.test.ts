@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { Chains, type ChainView, packageName, packagesOf, recommended, stepPrompt, stepsOf } from './chains.ts'
-import { type ChatView, UserError } from './chats.ts'
+import { type ChatView, UserError, waitsForPerson } from './chats.ts'
 import type { GitHub, MilestoneIssue, MilestoneIssues } from './github.ts'
 import type { Notice } from './push.ts'
 import { fakePullGh, type Rig, rig } from './testing.ts'
@@ -946,6 +946,30 @@ test('a step that stops waits for the person alone: the rest goes on, and the ch
   assert.equal(chain().state, 'running')
   await until('told to go on', () => typed(b).some((text) => /^The person resumed the chain/.test(text)))
   await assert.rejects(chains.act(id, 'resume'), /not paused/)
+})
+
+test('the workflows of paused steps read as paused, and the app hears it: for the person where a step paused by itself, not where they paused the chain', async () => {
+  const { id, b, c } = await sideBySide()
+  const told: string[] = []
+  r.chats.on('hub', (hub) => {
+    if (hub.kind === 'chat' && hub.chat.id === b) told.push(hub.chat.phase)
+  })
+  r.chats.receive(b, [{ type: 'turn.end', turnId: 't1', reason: 'answer', answer: 'Which colour do you want?' }])
+  await until('B paused', () => told.at(-1) === 'paused')
+  assert.match(r.chats.get(b).paused?.reason ?? '', /without presenting its work/)
+  assert.equal(waitsForPerson(r.chats.get(b)), true)
+  assert.equal(r.chats.get(c).paused, null)
+
+  await chains.act(id, 'resume')
+  await until('B told to go on', () => typed(b).some((text) => /^The person resumed the chain/.test(text)))
+  assert.equal(r.chats.get(b).paused, null)
+  assert.notEqual(told.at(-1), 'paused')
+
+  await chains.act(id, 'pause')
+  assert.deepEqual(r.chats.get(b).paused, { reason: null })
+  assert.equal(waitsForPerson(r.chats.get(b)), false)
+  await chains.act(id, 'stop')
+  assert.equal(r.chats.get(b).paused, null)
 })
 
 test('as many steps run at the same time as the person says, the first in the list first; changed while it runs', async () => {
