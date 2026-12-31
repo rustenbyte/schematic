@@ -48,7 +48,7 @@ export function relativePath(root: string, path: string): string {
 }
 
 /**
- * A qualified name inside a type, such as `cdtwee.cm.commits.Change` in `tuple[cdtwee.cm.commits.Change, ...]`. A
+ * A qualified name inside a type, such as `shop.sales.orders.Order` in `tuple[shop.sales.orders.Order, ...]`. A
  * file of TypeScript may be named with a dash, as `orders.order-line.OrderLine` is in `order-line.ts`.
  */
 export const QUALIFIED = /(?<![\w.-])(?:[A-Za-z_][\w-]*\.)+[A-Za-z_]\w*\b/g;

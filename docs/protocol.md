@@ -22,7 +22,7 @@ The body is one event or a list of events, in order. The plugin posts:
 | `hello` | at session start, and on `sync` | `sessionId`, `state`, `goesBack` (`true`: it answers `branch`; an older plugin, still running, says nothing of it), `mode`? (the permission mode), `model`?, `effort`? (as the last request had them) |
 | `mode` | the permission mode changed (Shift+Tab, plan mode ending, …) | `mode` (`default`, `acceptEdits`, `plan`, …) |
 | `model` | a main-loop request names another model or effort than the last | `model` (a full id), `effort`? (absent where the model takes none) |
-| `state` | `session.state` | `state` (`busy`, `waiting` or `idle`), `waitingFor`? |
+| `state` | `session.state` | `status` (`busy`, `waiting` or `idle`), `waitingFor`? |
 | `prompt` | `prompt.submit` | `text`, `origin` (`{kind:'composer'}` for typed text; `{kind:'task-notification'}` is Claude Code telling Claude a background task ended, kept but not shown, never the chat's name or last text) |
 | `turn.start` | a turn begins | `turnId`, `agentId`? |
 | `delta` | streamed text, at most every 120 ms | `turnId`, `step`, `index`, `text`. Not stored |
@@ -31,7 +31,7 @@ The body is one event or a list of events, in order. The plugin posts:
 | `tool.result` | after it runs | `id`, `tool`, `ok`, `text`, `filePath`?, `kind`? (`create`, `edit` or `overwrite`), `patch`? (structured hunks, up to 800 lines), `content`? (a new file), `truncated`?, `images`? (below), `answers`? (AskUserQuestion: what was answered, one per question, `null` for none), `show`? (what a `_show` tool showed, `map_show`, `files_show`, `github_show` or `app_show`, as the stream's `show` has it) |
 | `turn.end` | `turn.complete` | `turnId`, `reason` (`answer`, `aborted`, …), `durationMs`, `answer`, `usage`, `waits`? (a main-loop turn's: what it left running that wakes the session again, as its `classic.Stop` heard just before: background work as `<type>: <description>`, `shell: Run the gate` say, and timers as `wakeup: <cron>` or `cron: <cron>`; ten at most, absent when nothing), `row`? (a main-loop turn's: the handle of the transcript's last row, which a side chat branches off at) |
 | `usage` | after each turn, and on request | `usage: {startedAt, context, rateLimits, cost}` |
-| `commands` | on request | `commands: [{name, description, source, plugin?}]`; `source` is `builtin`, `plugin`, `mcp` or `user` (personal, claude.ai's and the project's alike: the hub tells those apart on disk) |
+| `commands` | on request | `list: [{name, description, source, plugin?}]`; `source` is `builtin`, `plugin`, `mcp` or `user` (personal, claude.ai's and the project's alike: the hub tells those apart on disk) |
 | `skills` | on `skills` | `ask` (as the hub sent it), `text`: what the model answered, `{lines: [{n, group, when, example}]}` as JSON, or `null` when it gave nothing. The hub checks it (below) |
 | `session.end` | `session.end` | `reason` (`clear` means `/clear`; the session goes on with a new id) |
 | `session` | after `/clear` | `sessionId`, the new id |
@@ -217,6 +217,11 @@ surface is not open. A bad request answers 400 `{error}`; so does a surface ther
 `POST /link/:chat/show` and `GET /link/:chat/sight` are the map's: the plugin a chat started with before the other
 surfaces asks there.
 
+### `POST /link/:chat/spoken`
+
+The plugin asks, as a prompt is submitted (`{prompt}`), whether it was spoken in voice mode, to tell Claude so. The answer
+is `{spoken}`.
+
 ### `POST /link/:chat/base`
 
 What a workflow builds on: Claude settles the branch its work belongs on with the plugin's `workflow_base {branch,
@@ -344,7 +349,7 @@ is, and a turn it starts ends `auto`.
 Claude Code marks a longer paste (`<pasted_content id="…">`), so the hub's longer messages come back in `prompt` with
 those marks: the hub takes them off.
 
-A chat created without a title is `New chat` until its first message that is not a slash command: its first line,
+A chat created without a title is `New workflow` until its first message that is not a slash command: its first line,
 cut near 60 characters, becomes the title.
 
 ## Side chats
@@ -378,6 +383,8 @@ All routes live under `/api`. Every request that changes something needs `X-CI: 
 
 | | |
 | --- | --- |
+| `POST /api/speech` | speech to text: a 16 kHz mono recording (`audio/wav`) in, its text out; 409 with `kind: "off"` and the reason where speech is off |
+| `POST /api/speech/warm` | starts whisper.cpp ahead of a recording |
 | `GET /api/me` | `{login, limits, speech, fileManager}`: `fileManager` (`Finder`, `Explorer`) only for a page on the hub's own machine, else null |
 | `GET /api/live`, `POST /api/live` | Reload newest: `{started}`, when the hub that answers started; `POST` (`{}`) first brings what runs up to the hub's folder as accepting schematic's own work does (below), and answers once the web app is built: `{state: 'live', built, head}`, `{state: 'restarting', built}` (the hub stops for launchd to start it again: the app waits for a hub with another `started`, then reloads), `{state: 'manual', built, reason}` or `{state: 'failed', error}`, each with `started`. 400 where the hub runs from no checkout of its own |
 | `GET /api/projects`, `GET /api/projects/:id` | projects with chat counts; in the list each has `place`: where the person put it (0 first), or null |

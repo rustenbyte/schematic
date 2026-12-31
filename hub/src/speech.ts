@@ -112,7 +112,7 @@ export class Speech {
       try {
         await access(model, constants.R_OK)
       } catch {
-        return `the speech model ${model} is missing: see Speech in the README`
+        return `the speech model ${model} is missing: see Speech in docs/install.md`
       }
     }
     return undefined

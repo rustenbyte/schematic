@@ -3,6 +3,7 @@ name = "schematic"
 version = "0.1.0"
 description = "Reads a Python application with its Angular frontend, or a Rust one, and maps their architecture: components, wires, routes and the flows their tests take."
 readme = "README.md"
+license = "MIT"
 authors = [
     { name = "rustenbyte", email = "mickrustenburg@gmail.com" }
 ]
