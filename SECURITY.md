@@ -45,8 +45,9 @@ no promised response time, and only the newest `main` is looked after.
   add.
 - There is no telemetry, and the app loads nothing from third parties. Your chats go to Anthropic, as Claude Code always
   sends them; the hub adds no one else. Data stays in `~/.schematic` (`hub.db` is SQLite).
-- GitHub is read by the hub, with `gh` as you are logged in, and only for a project with a GitHub remote. New project
-  asks it for your repositories, clones with `gh repo clone` and makes a private repository with `gh repo create`, the
+- GitHub is read by the hub, with `gh` as you are logged in, for a project with a GitHub remote. Popular, under Skills,
+  asks it for public repositories and their stars, at most once a day and only while you look at it: the searches are
+  the same for everyone and say nothing of you or your projects. New project asks it for your repositories, clones with `gh repo clone` and makes a private repository with `gh repo create`, the
   repository named as `owner/name` only (no other address or option reaches git), into a folder of a root. The app shows
   no pictures from GitHub (people are their initials), descriptions and comments go through the same sanitized markdown,
   and Open on GitHub is a plain link.

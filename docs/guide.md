@@ -166,8 +166,9 @@ Skills (in the sidebar, or the phone's Settings) sorts every skill Claude Code h
 build, while you build, checking, shipping, with a plain line each on when to use it, an example, and Try it, which
 opens a workflow with it in the box. It keeps itself: the list comes from your own workflows and Haiku writes the lines,
 through your subscription, for what is new or changed. **You could add** shows plugins from Anthropic's list and from
-repositories you add (`owner/name`): what is in one, and what of it runs on the Mac, shows before Install does. `/` in
-the message box lists the same lines.
+repositories you add (`owner/name`): what is in one, and what of it runs on the Mac, shows before Install does.
+**Popular** finds more: the repositories with plugins that got the most stars on GitHub in the last 30 days, each of
+which you can add as a source. `/` in the message box lists the same lines.
 
 ## Work to accept
 

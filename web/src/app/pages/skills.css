@@ -59,3 +59,4 @@
   .meta { max-width: 150px; }
   .more { padding: var(--s2) var(--s3) var(--s4); }
 }
+.asked { margin: var(--s3) 0 0; }

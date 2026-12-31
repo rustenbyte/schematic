@@ -43,7 +43,7 @@ The hub's modules stand in layers. Each uses only those below it:
 | --- | --- | --- |
 | Start | `main` | builds everything once and connects it |
 | Web | `web` | the REST API, the event stream and the web app's files |
-| Composed | `app-proxy`, `together`, `plugins` | what needs several features at once |
+| Composed | `app-proxy`, `together`, `plugins`, `popular` | what needs several features at once |
 | Features | `accept`, `apps`, `chains`, `github`, `link`, `push`, `sides`, `skills` | one capability each |
 | Chats | `chats` | a chat's life: its claude, its queue, its requests, its events |
 | Ground | `store`, `worktrees`, `tmux`, `projects`, `files`, `maps`, `config`, `auth` and others | know nothing of chats |

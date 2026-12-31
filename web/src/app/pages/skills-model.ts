@@ -38,6 +38,13 @@ export function addSections(plugins: readonly Addable[], groups: SkillsView['gro
   return [...moments, { id: 'other' as const, label: 'Other plugins', plugins: of('other') }, { id: null, label: 'Not sorted yet', plugins: of(null) }].filter((section) => section.plugins.length > 0);
 }
 
+/** A count as roughly as it matters: `980`, `9.4k`, `26.6k`, `363k`, `1.2M`. */
+export function roughly(count: number): string {
+  if (count < 1000) return String(count);
+  const [size, unit] = count >= 999_500 ? [count / 1_000_000, 'M'] : [count / 1000, 'k'];
+  return `${size >= 99.95 ? Math.round(size) : size.toFixed(1).replace(/\.0$/, '')}${unit}`;
+}
+
 /** How many people installed it, as roughly as it matters: `1.3M installs`, `240k installs`. */
 export function installsText(count: number): string {
   const short = count >= 1_000_000 ? `${(count / 1_000_000).toFixed(1)}M` : count >= 1000 ? `${Math.round(count / 1000)}k` : String(count);
