@@ -333,6 +333,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               Its <strong>state</strong> says where the work stands. <strong>Working</strong>: Claude is at it. <strong>In background</strong>: Claude
               answered and left something running, such as tests, which wakes it when it ends. <strong>Needs you</strong>: a question, a permission or
               a plan waits for your answer. <strong>Work to accept</strong>: the work is finished, for you to accept or send back.
+              <strong>Paused</strong>: a step of a chain that paused, for you to answer in it, or because you paused the chain.
               <strong>Answered</strong>: Claude answered, and the next word is yours. <strong>Done</strong>: you accepted its work, and asked nothing
               since. <strong>Interrupted</strong>: the last turn was stopped halfway. <strong>Failed</strong>: it ended on an error, or Claude did not
               start. <strong>New</strong>: nothing asked yet.
@@ -477,7 +478,7 @@ export const SHORTCUTS: readonly { title: string; rows: readonly Shortcut[] }[] 
               Presented again, the old card says so. Once accepted, the card offers to archive the workflow.
             </li>
             <li>
-              The workflows waiting for an answer, or with work to accept, are counted in the sidebar (on the phone, on its Workflows tab), and
+              The workflows waiting for an answer, with work to accept, or where a chain paused for you, are counted in the sidebar (on the phone, on its Workflows tab), and
               listed under Needs you on the Overview.
             </li>
           </ul>
